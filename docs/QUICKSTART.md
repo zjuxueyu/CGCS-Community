@@ -5,8 +5,8 @@
 ## 先打开一个有结果的工程
 
 1. Windows 64 位用户在发布页的 **Assets** 里选择 `CGCS_Setup.exe`。如果希望免安装，下载 `CGCS-portable.zip` 后完整解压，从解压目录启动 `cgcs.exe`。GitHub 自动生成的 `Source code` 压缩包供开发者使用。
-2. 把 `CGCS-Examples.zip` 解压到自己的文档目录。若已拿到本资料包，直接使用里面的 `examples` 文件夹即可。请把工程和软件安装目录分开放置。
-3. 启动 CGCS，使用“打开”选择 `01-Robot.cgcs`。以下三项练习都使用保存的结果。第一次查看时，先不要更改模型或重新求解。修改前先另存工程副本。
+2. 首次启动或按 **F1**，选择“六杆机器人跌落”。CGCS 会在“文档 / CGCS / Examples”中创建个人副本。也可解压独立的 `CGCS-Examples.zip`，使用“打开”选择 `01-Robot.cgcs`。
+3. 以下三项练习都使用保存的结果。第一次查看时，先不要更改模型或重新求解。修改前先另存工程副本。
 
 ## 01　六杆机器人什么时候触地？
 
@@ -38,7 +38,7 @@
 
 ## English
 
-Download `CGCS_Setup.exe` from the Windows x64 release, or extract the entire `CGCS-portable.zip` and run `cgcs.exe`. Extract the example archive into a writable folder outside the installation directory. Use the **Open** command in CGCS. View the stored results before making changes.
+Download `CGCS_Setup.exe` from the Windows x64 release, or extract the entire `CGCS-portable.zip` and run `cgcs.exe`. Select a project at first launch or press **F1**. The app opens a copy in Documents / CGCS / Examples. You can also extract the example archive and use **Open**. View the stored results before making changes.
 
 | File | View | Check |
 |---|---|---|

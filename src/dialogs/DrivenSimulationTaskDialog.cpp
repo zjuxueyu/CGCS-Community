@@ -1,0 +1,2432 @@
+﻿#include "dialogs/DrivenSimulationTaskDialog.h"
+
+#include <QAbstractItemView>
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QListWidgetItem>
+#include <QLocale>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSet>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QStringList>
+#include <QTableWidget>
+#include <QTableWidgetItem>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <cmath>
+#include <iterator>
+
+#include "ui/ChineseLocalization.h"
+#include "ui/UiHelpers.h"
+#include "ui/UiScale.h"
+
+namespace {
+
+// 线驱动每行是一个驱动组，组内单元号在下方列表里列出。
+enum DrivenElementColumn {
+    ElementColumn = 0,
+    MemberCountColumn,
+    StartDeltaColumn,
+    EndDeltaColumn,
+    StartStepColumn,
+    EndStepColumn,
+    DrivenElementColumnCount
+};
+
+enum DrivenInflationColumn {
+    InflationChamberColumn = 0,
+    CurrentVolumeColumn,
+    StartVolumeDeltaColumn,
+    EndVolumeDeltaColumn,
+    InflationStartStepColumn,
+    InflationEndStepColumn,
+    DrivenInflationColumnCount
+};
+
+enum DrivenJointColumn {
+    JointColumn = 0,
+    JointKindColumn,
+    JointStartValueColumn,
+    JointEndValueColumn,
+    JointStartStepColumn,
+    JointEndStepColumn,
+    DrivenJointColumnCount
+};
+
+enum DrivenSupportColumn {
+    SupportColumn = 0,
+    SupportDispXColumn,
+    SupportDispYColumn,
+    SupportDispZColumn,
+    SupportStartStepColumn,
+    SupportEndStepColumn,
+    DrivenSupportColumnCount
+};
+
+constexpr double kPaPerPa = 0.001;
+constexpr double paPerKpa = 1000.0;
+constexpr int kMaxDrivenStep = 1000;
+// 线驱动组行的标记：组号存在 Qt::UserRole，防止把别的模式的表格行当成驱动组读回。
+constexpr int kLineGroupRowRole = Qt::UserRole + 2;
+
+QString drivenRangeKey(int elementId, int segmentIndex) {
+    return QStringLiteral("%1:%2").arg(elementId).arg(std::max(0, segmentIndex));
+}
+
+QString drivenInflationKey(int loadId) {
+    return QString::number(std::max(0, loadId));
+}
+
+QString membraneElementSetKey(std::vector<int> ids) {
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    QStringList parts;
+    parts.reserve(static_cast<qsizetype>(ids.size()));
+    for (int id : ids) {
+        if (id > 0) {
+            parts.push_back(QString::number(id));
+        }
+    }
+    return parts.join(QLatin1Char(','));
+}
+
+int inferredDrivenStepCount(const std::vector<gt::analysis::DrivenElementDriveRange>& ranges,
+                            int fallback = 2) {
+    int maxStep = 0;
+    for (const gt::analysis::DrivenElementDriveRange& range : ranges) {
+        maxStep = std::max(maxStep, range.startStep);
+        maxStep = std::max(maxStep, range.endStep);
+    }
+    return std::max(2, maxStep > 0 ? maxStep : fallback);
+}
+
+QFrame* createSectionSeparator(QWidget* parent) {
+    auto* line = new QFrame(parent);
+    line->setFrameShape(QFrame::HLine);
+    line->setFrameShadow(QFrame::Sunken);
+    return line;
+}
+
+QWidget* createFrictionRow(QWidget* parent,
+                           QCheckBox*& groundContactCheck,
+                           QCheckBox*& frictionEnabledCheck,
+                           QComboBox*& frictionModeCombo,
+                           QDoubleSpinBox*& frictionMuSpin,
+                           QLabel*& frictionMuLabel) {
+    auto* row = new QWidget(parent);
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(6);
+
+    groundContactCheck = new QCheckBox(QStringLiteral("\u8003\u8651\u5730\u9762"), row);
+    layout->addWidget(groundContactCheck);
+
+    frictionEnabledCheck = new QCheckBox(QStringLiteral("\u8003\u8651\u6469\u64e6"), row);
+    layout->addWidget(frictionEnabledCheck);
+
+    frictionModeCombo = new QComboBox(row);
+    frictionModeCombo->addItem(QStringLiteral("\u4e0d\u8003\u8651\u6469\u64e6"), QStringLiteral("disabled"));
+    frictionModeCombo->addItem(QStringLiteral("\u8003\u8651\u6469\u64e6"), QStringLiteral("enabled"));
+    frictionModeCombo->setVisible(false);
+
+    frictionMuLabel = new QLabel(QStringLiteral("\u6469\u64e6\u7cfb\u6570 \u03bc"), row);
+    layout->addWidget(frictionMuLabel);
+
+    frictionMuSpin = new QDoubleSpinBox(row);
+    frictionMuSpin->setRange(0.0, 10.0);
+    frictionMuSpin->setDecimals(6);
+    frictionMuSpin->setSingleStep(0.01);
+    frictionMuSpin->setValue(0.15);
+    frictionMuSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    frictionMuSpin->setMaximumWidth(gt::ui::dp(78));
+    layout->addWidget(frictionMuSpin);
+
+    layout->addStretch(1);
+    return row;
+}
+
+} // namespace
+
+DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
+    : QDialog(parent) {
+    setWindowTitle(QStringLiteral("\u9a71\u52a8\u6a21\u62df"));
+    setModal(false);
+    setWindowModality(Qt::NonModal);
+    setSizeGripEnabled(false);
+
+    auto* rootLayout = new QVBoxLayout(this);
+    rootLayout->setContentsMargins(6, 6, 6, 6);
+    rootLayout->setSpacing(3);
+
+    auto* titleLabel = new QLabel(QStringLiteral("\u9a71\u52a8\u6a21\u62df\u4efb\u52a1"), this);
+    QFont titleFont = titleLabel->font();
+    titleFont.setPointSizeF(13.0 * gt::ui::UiScale::instance().fontScale());
+    titleFont.setBold(true);
+    titleLabel->setFont(titleFont);
+    rootLayout->addWidget(titleLabel);
+
+    auto* modeGroup = new QFrame(this);
+    auto* modeLayout = new QVBoxLayout(modeGroup);
+    modeLayout->setContentsMargins(0, 0, 0, 0);
+    modeLayout->setSpacing(2);
+
+    auto* modeTitle = new QLabel(QStringLiteral("分析模式"), modeGroup);
+    modeTitle->hide();
+    QFont sectionFont = font();
+    sectionFont.setBold(true);
+
+    auto* modeForm = new QFormLayout();
+    modeForm->setHorizontalSpacing(18);
+    modeForm->setVerticalSpacing(2);
+    modeForm->setFieldGrowthPolicy(QFormLayout::FieldsStayAtSizeHint);
+    modeForm->setLabelAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+
+    nameEdit_ = new QLineEdit(this);
+    nameEdit_->setMinimumWidth(gt::ui::dp(160));
+    modeForm->addRow(QStringLiteral("\u4efb\u52a1\u540d\u79f0"), nameEdit_);
+
+    driverModeCombo_ = new QComboBox(this);
+    driverModeCombo_->addItem(QStringLiteral("线驱动"), QStringLiteral("line"));
+    driverModeCombo_->addItem(QStringLiteral("空气驱动"), QStringLiteral("air"));
+    driverModeCombo_->addItem(QStringLiteral("关节驱动"), QStringLiteral("joint"));
+    driverModeCombo_->addItem(QStringLiteral("位移加载"), QStringLiteral("support"));
+    driverModeCombo_->setMinimumWidth(gt::ui::dp(120));
+
+    auto* driverModeRow = new QWidget(this);
+    auto* driverModeRowLayout = new QHBoxLayout(driverModeRow);
+    driverModeRowLayout->setContentsMargins(0, 0, 0, 0);
+    driverModeRowLayout->setSpacing(gt::ui::dp(10));
+    driverModeRowLayout->addWidget(driverModeCombo_, 0, Qt::AlignLeft | Qt::AlignVCenter);
+    airDriveModeWidget_ = new QWidget(driverModeRow);
+    auto* airDriveModeLayout = new QHBoxLayout(airDriveModeWidget_);
+    airDriveModeLayout->setContentsMargins(0, 0, 0, 0);
+    airDriveModeLayout->setSpacing(gt::ui::dp(6));
+    volumeDriveCheck_ = new QCheckBox(QStringLiteral("气量"), airDriveModeWidget_);
+    pressureDriveCheck_ = new QCheckBox(QStringLiteral("压强"), airDriveModeWidget_);
+    airDriveModeLayout->addWidget(volumeDriveCheck_);
+    airDriveModeLayout->addWidget(pressureDriveCheck_);
+    airDriveModeLayout->addStretch(1);
+    driverModeRowLayout->addWidget(airDriveModeWidget_, 0, Qt::AlignLeft | Qt::AlignVCenter);
+    driverModeRowLayout->addStretch(1);
+    modeForm->addRow(QStringLiteral("驱动类型"), driverModeRow);
+
+    auto* frictionRow = createFrictionRow(this,
+                                          groundContactCheck_,
+                                          frictionEnabledCheck_,
+                                          frictionModeCombo_,
+                                          frictionMuSpin_,
+                                          frictionMuLabel_);
+    modeForm->addRow(QString(), frictionRow);
+
+    modeLayout->addLayout(modeForm);
+    rootLayout->addWidget(modeGroup);
+
+    rootLayout->addWidget(createSectionSeparator(this));
+
+    auto* driveGroup = new QFrame(this);
+    auto* driveLayout = new QVBoxLayout(driveGroup);
+    driveLayout->setContentsMargins(0, 0, 0, 0);
+    driveLayout->setSpacing(2);
+
+    auto* driveHeaderRow = new QWidget(driveGroup);
+    auto* driveHeaderLayout = new QHBoxLayout(driveHeaderRow);
+    driveHeaderLayout->setContentsMargins(0, 0, 0, 0);
+    driveHeaderLayout->setSpacing(6);
+
+    auto* driveTitle = new QLabel(QStringLiteral("\u9a71\u52a8\u5bf9\u8c61"), driveHeaderRow);
+    driveTitle->setFont(sectionFont);
+    driveHeaderLayout->addWidget(driveTitle);
+    driveHeaderLayout->addStretch(1);
+
+    addGroupButton_ = new QPushButton(QStringLiteral("\u65b0\u5efa"), driveHeaderRow);
+    addGroupButton_->setObjectName(QStringLiteral("drivenAddGroupButton"));
+    addGroupButton_->setToolTip(QStringLiteral("\u65b0\u5efa\u9a71\u52a8\u7ec4"));
+    driveHeaderLayout->addWidget(addGroupButton_);
+
+    pickButton_ = new QPushButton(QStringLiteral("\u62fe\u53d6"), driveHeaderRow);
+    pickButton_->setObjectName(QStringLiteral("drivenPickButton"));
+    driveHeaderLayout->addWidget(pickButton_);
+
+    removeButton_ = new QPushButton(QStringLiteral("\u79fb\u9664"), driveHeaderRow);
+    removeButton_->setObjectName(QStringLiteral("drivenRemoveButton"));
+    driveHeaderLayout->addWidget(removeButton_);
+
+    driveLayout->addWidget(driveHeaderRow);
+
+    auto* elementRow = new QWidget(driveGroup);
+    auto* elementLayout = new QVBoxLayout(elementRow);
+    elementLayout->setContentsMargins(0, 0, 0, 0);
+    elementLayout->setSpacing(2);
+
+    elementTable_ = new QTableWidget(elementRow);
+    elementTable_->setObjectName(QStringLiteral("drivenElementTable"));
+    elementTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    elementTable_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    elementTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    elementTable_->verticalHeader()->setVisible(false);
+    elementTable_->setMinimumHeight(gt::ui::dp(170));
+    elementTable_->setMaximumHeight(gt::ui::dp(220));
+    elementTable_->setMinimumWidth(gt::ui::dp(320));
+    elementLayout->addWidget(elementTable_, 1);
+    driveLayout->addWidget(elementRow);
+
+    memberSection_ = new QWidget(driveGroup);
+    auto* memberLayout = new QVBoxLayout(memberSection_);
+    memberLayout->setContentsMargins(0, gt::ui::dp(2), 0, 0);
+    memberLayout->setSpacing(2);
+    auto* memberHeaderRow = new QWidget(memberSection_);
+    auto* memberHeaderLayout = new QHBoxLayout(memberHeaderRow);
+    memberHeaderLayout->setContentsMargins(0, 0, 0, 0);
+    memberHeaderLayout->setSpacing(6);
+    memberTitleLabel_ = new QLabel(QStringLiteral("单元"), memberHeaderRow);
+    memberTitleLabel_->setFont(sectionFont);
+    memberHeaderLayout->addWidget(memberTitleLabel_);
+    memberHeaderLayout->addStretch(1);
+    memberPickButton_ = new QPushButton(QStringLiteral("拾取"), memberHeaderRow);
+    memberPickButton_->setObjectName(QStringLiteral("drivenMemberPickButton"));
+    memberPickButton_->setToolTip(QStringLiteral("在视口中点选或框选单元，加入当前驱动组"));
+    memberHeaderLayout->addWidget(memberPickButton_);
+    memberRemoveButton_ = new QPushButton(QStringLiteral("移除"), memberHeaderRow);
+    memberRemoveButton_->setObjectName(QStringLiteral("drivenMemberRemoveButton"));
+    memberHeaderLayout->addWidget(memberRemoveButton_);
+    memberLayout->addWidget(memberHeaderRow);
+
+    // 当前组的单元只列单元号，横向排开自动换行；可多选后移除。
+    memberList_ = new QListWidget(memberSection_);
+    memberList_->setObjectName(QStringLiteral("drivenMemberList"));
+    memberList_->setFlow(QListView::LeftToRight);
+    memberList_->setWrapping(true);
+    memberList_->setResizeMode(QListView::Adjust);
+    memberList_->setSpacing(gt::ui::dp(4));
+    memberList_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    memberList_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    memberList_->setMinimumHeight(gt::ui::dp(72));
+    memberList_->setMinimumWidth(gt::ui::dp(320));
+    memberLayout->addWidget(memberList_, 1);
+    driveLayout->addWidget(memberSection_, 1);
+    driveLayout->addStretch(0);
+
+    elementHintLabel_ = new QLabel(this);
+    elementHintLabel_->setWordWrap(true);
+    elementHintLabel_->setStyleSheet(QStringLiteral("color:#8a97a4;"));
+    elementHintLabel_->setVisible(false);
+    driveLayout->addWidget(elementHintLabel_);
+
+    maxIterationsSpin_ = new QSpinBox(this);
+    maxIterationsSpin_->setRange(1, 1000000);
+    maxIterationsSpin_->setValue(gt::analysis::defaultDrivenSimulationOptions().maxIterations);
+    maxIterationsSpin_->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    maxIterationsSpin_->setMaximumWidth(gt::ui::dp(100));
+    modeForm->addRow(QStringLiteral("\u6700\u5927\u8fed\u4ee3\u6b21\u6570"), maxIterationsSpin_);
+
+    loadGroupList_ = new QListWidget(this);
+    loadGroupList_->setSelectionMode(QAbstractItemView::NoSelection);
+    loadGroupList_->setMinimumHeight(gt::ui::dp(72));
+    loadGroupList_->setMaximumHeight(gt::ui::dp(92));
+    loadGroupList_->setMinimumWidth(gt::ui::dp(320));
+    modeForm->addRow(QStringLiteral("\u8377\u8f7d\u7ec4"), loadGroupList_);
+
+    useCasadiCheck_ = new QCheckBox(QStringLiteral("Use CasADi AD"), this);
+    useCasadiCheck_->setChecked(true);
+    useCasadiCheck_->setVisible(false);
+
+    rootLayout->addWidget(driveGroup, 1);
+
+    auto* buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    connect(buttonBox, &QDialogButtonBox::accepted, this, &DrivenSimulationTaskDialog::tryAccept);
+    connect(buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    rootLayout->addWidget(buttonBox);
+
+    connect(elementTable_,
+            &QTableWidget::itemSelectionChanged,
+            this,
+            &DrivenSimulationTaskDialog::handleElementTableSelectionChanged);
+    connect(memberList_,
+            &QListWidget::itemSelectionChanged,
+            this,
+            &DrivenSimulationTaskDialog::syncElementHint);
+    // 输入框会吃掉表格点击。聚焦到其他驱动组或关节行时，让拾取目标和预览跟随切换。
+    connect(qApp,
+            &QApplication::focusChanged,
+            this,
+            [this](QWidget*, QWidget* now) {
+                if (elementTable_ == nullptr
+                    || (drivenOptions_.driverMode != QStringLiteral("line")
+                        && drivenOptions_.driverMode != QStringLiteral("joint"))) {
+                    return;
+                }
+                for (QWidget* widget = now; widget != nullptr; widget = widget->parentWidget()) {
+                    if (widget->parentWidget() != elementTable_->viewport()) {
+                        continue;
+                    }
+                    const QModelIndex index = elementTable_->indexAt(widget->geometry().center());
+                    if (index.isValid()
+                        && (index.row() != elementTable_->currentRow()
+                            || !elementTable_->selectionModel()->isRowSelected(index.row(), QModelIndex()))) {
+                        elementTable_->selectRow(index.row());
+                    }
+                    return;
+                }
+            });
+    connect(elementTable_,
+            &QTableWidget::cellClicked,
+            this,
+            [this](int row, int) {
+                if (elementTable_ == nullptr || row < 0 || row >= elementTable_->rowCount()) {
+                    return;
+                }
+                syncElementHint();
+            });
+    connect(driverModeCombo_,
+            &QComboBox::currentIndexChanged,
+            this,
+            [this]() {
+                captureCurrentTableState(drivenOptions_.airDriveMode);
+                if (driverModeCombo_ != nullptr) {
+                    drivenOptions_.driverMode = driverModeCombo_->currentData().toString();
+                }
+                syncDriverModeUi();
+            });
+    connect(volumeDriveCheck_,
+            &QCheckBox::toggled,
+            this,
+            [this](bool checked) {
+                if (!checked) {
+                    if (pressureDriveCheck_ != nullptr && !pressureDriveCheck_->isChecked()) {
+                        volumeDriveCheck_->setChecked(true);
+                    }
+                    return;
+                }
+                if (pressureDriveCheck_ != nullptr) {
+                    QSignalBlocker blocker(pressureDriveCheck_);
+                    pressureDriveCheck_->setChecked(false);
+                }
+                captureCurrentTableState(QStringLiteral("pressure"));
+                drivenOptions_.airDriveMode = QStringLiteral("volume_delta");
+                syncDriverModeUi();
+            });
+    connect(pressureDriveCheck_,
+            &QCheckBox::toggled,
+            this,
+            [this](bool checked) {
+                if (!checked) {
+                    if (volumeDriveCheck_ != nullptr && !volumeDriveCheck_->isChecked()) {
+                        pressureDriveCheck_->setChecked(true);
+                    }
+                    return;
+                }
+                if (volumeDriveCheck_ != nullptr) {
+                    QSignalBlocker blocker(volumeDriveCheck_);
+                    volumeDriveCheck_->setChecked(false);
+                }
+                captureCurrentTableState(QStringLiteral("volume_delta"));
+                drivenOptions_.airDriveMode = QStringLiteral("pressure");
+                syncDriverModeUi();
+            });
+    connect(pickButton_, &QPushButton::clicked, this, &DrivenSimulationTaskDialog::pickDrivenElementRequested);
+    connect(removeButton_, &QPushButton::clicked, this, &DrivenSimulationTaskDialog::removeSelectedElements);
+    connect(addGroupButton_, &QPushButton::clicked, this, &DrivenSimulationTaskDialog::addLineGroup);
+    connect(memberPickButton_,
+            &QPushButton::clicked,
+            this,
+            &DrivenSimulationTaskDialog::pickDrivenElementRequested);
+    connect(memberRemoveButton_, &QPushButton::clicked, this, &DrivenSimulationTaskDialog::removeSelectedMembers);
+    connect(frictionEnabledCheck_,
+            &QCheckBox::toggled,
+            this,
+            [this](bool enabled) {
+                if (frictionMuSpin_ != nullptr) {
+                    frictionMuSpin_->setEnabled(enabled);
+                    frictionMuSpin_->setVisible(enabled);
+                }
+                if (frictionMuLabel_ != nullptr) {
+                    frictionMuLabel_->setEnabled(enabled);
+                    frictionMuLabel_->setVisible(enabled);
+                }
+            });
+
+    gt::ui::UiScale::instance().applyToWidgetTree(this);
+    gt::ui::localizeWidgetTree(this);
+    const QSize initialSize = gt::ui::UiScale::instance().size(390, 530);
+    const QSize minimumSize = gt::ui::UiScale::instance().size(370, 480);
+    resize(sizeHint().expandedTo(initialSize));
+    setMinimumSize(minimumSize);
+    gt::ui::placeDialogTopRight(this, parentWidget());
+}
+
+void DrivenSimulationTaskDialog::setTask(const gt::analysis::AnalysisTask& task) {
+    taskId_ = task.id;
+    taskName_ = task.name;
+    runtimeStatus_ = task.runtimeStatus;
+    runtimeMessage_ = task.runtimeMessage;
+    hasResult_ = task.hasResult;
+
+    drivenOptions_ = gt::analysis::defaultDrivenSimulationOptions();
+    const QString taskDriverMode = task.drivenOptions.driverMode.trimmed().toLower();
+    drivenOptions_.driverMode = taskDriverMode == QStringLiteral("air")
+                                    ? QStringLiteral("air")
+                                    : (taskDriverMode == QStringLiteral("joint")
+                                           ? QStringLiteral("joint")
+                                           : (taskDriverMode == QStringLiteral("support")
+                                                  ? QStringLiteral("support")
+                                                  : QStringLiteral("line")));
+    drivenOptions_.airDriveMode = task.drivenOptions.airDriveMode.trimmed().toLower() == QStringLiteral("pressure")
+                                      ? QStringLiteral("pressure")
+                                      : QStringLiteral("volume_delta");
+    drivenOptions_.baseTaskSourceKey = task.drivenOptions.baseTaskSourceKey;
+    drivenOptions_.baseTaskId = task.drivenOptions.baseTaskId;
+    drivenOptions_.baseTaskName = task.drivenOptions.baseTaskName;
+    drivenOptions_.targetElementId = task.drivenOptions.targetElementId;
+    drivenOptions_.targetElementIds = task.drivenOptions.targetElementIds;
+    drivenOptions_.drivenElementRanges = task.drivenOptions.drivenElementRanges;
+    drivenOptions_.drivenInflationRanges = task.drivenOptions.drivenInflationRanges;
+    drivenOptions_.drivenJointRanges = task.drivenOptions.drivenJointRanges;
+    drivenOptions_.drivenSupportRanges = task.drivenOptions.drivenSupportRanges;
+    if (drivenOptions_.driverMode == QStringLiteral("line")
+        && drivenOptions_.targetElementIds.empty()
+        && drivenOptions_.targetElementId > 0) {
+        drivenOptions_.targetElementIds.push_back(drivenOptions_.targetElementId);
+    }
+    if (drivenOptions_.driverMode == QStringLiteral("line") && drivenOptions_.drivenElementRanges.empty()) {
+        for (int elementId : drivenOptions_.targetElementIds) {
+            gt::analysis::DrivenElementDriveRange range;
+            range.elementId = elementId;
+            drivenOptions_.drivenElementRanges.push_back(range);
+        }
+    }
+    if (drivenOptions_.driverMode == QStringLiteral("line") && !drivenOptions_.targetElementIds.empty()) {
+        drivenOptions_.targetElementId = drivenOptions_.targetElementIds.front();
+    }
+    drivenOptions_.startLength = task.drivenOptions.startLength;
+    drivenOptions_.endLength = task.drivenOptions.endLength;
+    drivenOptions_.stepCount = std::clamp(task.drivenOptions.stepCount, 2, kMaxDrivenStep);
+    rebuildLineGroupsFromRanges();
+    drivenOptions_.solverAlgorithm =
+        gt::analysis::normalizedFormFindingAlgorithm(task.drivenOptions.solverAlgorithm);
+    drivenOptions_.autoResidualTolerance = task.drivenOptions.autoResidualTolerance;
+    drivenOptions_.residualTolerance =
+        task.drivenOptions.residualTolerance > 0.0
+            ? task.drivenOptions.residualTolerance
+            : drivenOptions_.residualTolerance;
+    drivenOptions_.stepTolerance =
+        task.drivenOptions.stepTolerance > 0.0
+            ? task.drivenOptions.stepTolerance
+            : drivenOptions_.stepTolerance;
+    drivenOptions_.maxIterations =
+        task.drivenOptions.maxIterations > 0
+            ? task.drivenOptions.maxIterations
+            : drivenOptions_.maxIterations;
+    drivenOptions_.initialLambda = task.drivenOptions.initialLambda;
+    drivenOptions_.lambdaFactor = task.drivenOptions.lambdaFactor;
+    drivenOptions_.maxLambda = task.drivenOptions.maxLambda;
+    drivenOptions_.minLambda = gt::analysis::normalizedLmMinLambda(task.drivenOptions.minLambda);
+    drivenOptions_.finiteDifferenceStep = task.drivenOptions.finiteDifferenceStep;
+    drivenOptions_.useCasadi = true;
+    drivenOptions_.activeLoadGroupIds = task.drivenOptions.activeLoadGroupIds;
+    drivenOptions_.considerSelfWeight = false;
+    drivenOptions_.considerGroundContact = task.drivenOptions.considerGroundContact;
+    drivenOptions_.frictionMode = gt::analysis::normalizedStaticFrictionMode(task.drivenOptions.frictionMode);
+    drivenOptions_.globalFrictionMu =
+        task.drivenOptions.globalFrictionMu > 0.0 ? task.drivenOptions.globalFrictionMu : 0.15;
+    drivenOptions_.statusCallback = {};
+    drivenOptions_.iterationCallback = {};
+
+    responseCurveConfig_ = gt::analysis::defaultDrivenResponseCurveConfig();
+    responseCurveConfig_.responseType = QStringLiteral("element_force");
+    responseCurveConfig_.component = QStringLiteral("force");
+    responseCurveConfig_.targetId = std::max(0, drivenOptions_.targetElementId);
+
+    if (nameEdit_ != nullptr) {
+        nameEdit_->setText(task.name);
+    }
+    if (driverModeCombo_ != nullptr) {
+        QSignalBlocker blocker(driverModeCombo_);
+        const int modeIndex = driverModeCombo_->findData(drivenOptions_.driverMode);
+        driverModeCombo_->setCurrentIndex(modeIndex >= 0 ? modeIndex : 0);
+    }
+    if (volumeDriveCheck_ != nullptr && pressureDriveCheck_ != nullptr) {
+        QSignalBlocker volumeBlocker(volumeDriveCheck_);
+        QSignalBlocker pressureBlocker(pressureDriveCheck_);
+        const bool pressureMode = drivenOptions_.airDriveMode == QStringLiteral("pressure");
+        volumeDriveCheck_->setChecked(!pressureMode);
+        pressureDriveCheck_->setChecked(pressureMode);
+    }
+    if (maxIterationsSpin_ != nullptr) {
+        maxIterationsSpin_->setValue(std::max(1, drivenOptions_.maxIterations));
+    }
+    if (groundContactCheck_ != nullptr) {
+        groundContactCheck_->setChecked(drivenOptions_.considerGroundContact);
+    }
+    if (frictionEnabledCheck_ != nullptr) {
+        frictionEnabledCheck_->setChecked(drivenOptions_.frictionMode == QStringLiteral("enabled"));
+    }
+    if (frictionModeCombo_ != nullptr) {
+        const int frictionIndex = frictionModeCombo_->findData(drivenOptions_.frictionMode);
+        frictionModeCombo_->setCurrentIndex(frictionIndex >= 0 ? frictionIndex : 0);
+    }
+    if (frictionMuSpin_ != nullptr) {
+        frictionMuSpin_->setValue(drivenOptions_.globalFrictionMu > 0.0 ? drivenOptions_.globalFrictionMu : 0.15);
+    }
+    syncDriverModeUi();
+    rebuildLoadGroupList();
+    if (frictionEnabledCheck_ != nullptr) {
+        emit frictionEnabledCheck_->toggled(frictionEnabledCheck_->isChecked());
+    }
+    syncElementHint();
+}
+
+void DrivenSimulationTaskDialog::setBaseTaskOptions(const QVector<BaseTaskOption>& options) {
+    baseTaskOptions_ = options;
+}
+
+void DrivenSimulationTaskDialog::setElementOptions(const QVector<ElementOption>& options) {
+    captureCurrentTableState(drivenOptions_.airDriveMode);
+    elementOptions_ = options;
+    rebuildElementTable();
+}
+
+int inferredJointDrivenStepCount(const std::vector<gt::analysis::DrivenJointDriveRange>& ranges,
+                                 int fallback = 2) {
+    int maxStep = 0;
+    for (const gt::analysis::DrivenJointDriveRange& range : ranges) {
+        maxStep = std::max(maxStep, range.startStep);
+        maxStep = std::max(maxStep, range.endStep);
+    }
+    return std::max(2, maxStep > 0 ? maxStep : fallback);
+}
+
+int inferredSupportDrivenStepCount(const std::vector<gt::analysis::DrivenSupportDriveRange>& ranges,
+                                   int fallback = 2) {
+    int maxStep = 0;
+    for (const gt::analysis::DrivenSupportDriveRange& range : ranges) {
+        maxStep = std::max(maxStep, range.startStep);
+        maxStep = std::max(maxStep, range.endStep);
+    }
+    return std::max(2, maxStep > 0 ? maxStep : fallback);
+}
+
+void DrivenSimulationTaskDialog::setInflationLoadOptions(const QVector<InflationLoadOption>& options) {
+    captureCurrentTableState(drivenOptions_.airDriveMode);
+    inflationLoadOptions_ = options;
+    if (drivenOptions_.driverMode == QStringLiteral("air")) {
+        reconcileDrivenInflationRangesForAirMode();
+    }
+    rebuildElementTable();
+}
+
+void DrivenSimulationTaskDialog::setJointOptions(const QVector<JointOption>& options) {
+    captureCurrentTableState(drivenOptions_.airDriveMode);
+    jointOptions_ = options;
+    rebuildElementTable();
+}
+
+void DrivenSimulationTaskDialog::setSupportOptions(const QVector<SupportOption>& options) {
+    captureCurrentTableState(drivenOptions_.airDriveMode);
+    supportOptions_ = options;
+    rebuildElementTable();
+}
+
+void DrivenSimulationTaskDialog::setLoadGroupOptions(const std::vector<LoadGroupOption>& groups) {
+    loadGroups_ = groups;
+    rebuildLoadGroupList();
+}
+
+void DrivenSimulationTaskDialog::addElementOption(const ElementOption& option) {
+    if (option.id <= 0) {
+        return;
+    }
+    auto it = std::find_if(elementOptions_.begin(),
+                           elementOptions_.end(),
+                           [&option](const ElementOption& existing) {
+                               return existing.id == option.id
+                                      && existing.segmentIndex == option.segmentIndex;
+                           });
+    if (it == elementOptions_.end()) {
+        elementOptions_.push_back(option);
+    } else {
+        *it = option;
+    }
+}
+
+bool DrivenSimulationTaskDialog::frictionEnabled() const {
+    // 与 resultTask() 写出的 frictionMode 同一口径。
+    return drivenOptions_.driverMode != QStringLiteral("air")
+           && drivenOptions_.driverMode != QStringLiteral("joint")
+           && frictionEnabledCheck_ != nullptr
+           && frictionEnabledCheck_->isChecked();
+}
+
+QString DrivenSimulationTaskDialog::lineDriveSelectionError() const {
+    if (drivenOptions_.driverMode != QStringLiteral("line") || !frictionEnabled()) {
+        return QString();
+    }
+    QStringList wholeCables;
+    for (const LineDriveGroup& group : lineGroups_) {
+        for (const auto& [elementId, segmentIndex] : group.members) {
+            const QString label = QStringLiteral("E%1").arg(elementId);
+            if (segmentIndex <= 0 && frictionSegmentCableIds_.contains(elementId) && !wholeCables.contains(label)) {
+                wholeCables.push_back(label);
+            }
+        }
+    }
+    return wholeCables.isEmpty()
+               ? QString()
+               : QStringLiteral("考虑摩擦时连续索要驱动具体的索段，请把 %1 改选为具体段。")
+                     .arg(wholeCables.join(QStringLiteral("、")));
+}
+
+void DrivenSimulationTaskDialog::tryAccept() {
+    const QString error = lineDriveSelectionError();
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("驱动模拟"), error);
+        return;
+    }
+    accept();
+}
+
+int DrivenSimulationTaskDialog::addElementsToCurrentGroup(const QVector<ElementOption>& elements) {
+    const bool createdGroup = lineGroups_.empty();
+    if (createdGroup) {
+        lineGroups_.push_back(defaultLineGroup());
+    }
+    currentLineGroup_ = std::clamp(currentLineGroup_, 0, static_cast<int>(lineGroups_.size()) - 1);
+    LineDriveGroup& current = lineGroups_[static_cast<std::size_t>(currentLineGroup_)];
+    QSet<QString> currentKeys;
+    for (const auto& member : current.members) {
+        currentKeys.insert(drivenRangeKey(member.first, member.second));
+    }
+
+    int added = 0;
+    for (const ElementOption& option : elements) {
+        if (option.id <= 0) {
+            continue;
+        }
+        addElementOption(option);
+        const int segmentIndex = std::max(0, option.segmentIndex);
+        const QString key = drivenRangeKey(option.id, segmentIndex);
+        if (currentKeys.contains(key)) {
+            continue;
+        }
+        // 求解器每个单元（分段）只认一条驱动，已在别的组里就移过来。
+        for (std::size_t index = 0; index < lineGroups_.size(); ++index) {
+            if (static_cast<int>(index) == currentLineGroup_) {
+                continue;
+            }
+            std::erase_if(lineGroups_[index].members, [&option, segmentIndex](const std::pair<int, int>& member) {
+                return member.first == option.id && member.second == segmentIndex;
+            });
+        }
+        current.members.emplace_back(option.id, segmentIndex);
+        currentKeys.insert(key);
+        ++added;
+    }
+
+    if (drivenOptions_.driverMode == QStringLiteral("line")) {
+        if (createdGroup) {
+            rebuildElementTable();
+        } else {
+            updateLineGroupCountCells();
+            rebuildMemberList();
+            syncElementHint();
+        }
+    }
+    return added;
+}
+
+void DrivenSimulationTaskDialog::addCurrentInflationLoadId(int loadId) {
+    if (loadId <= 0) {
+        return;
+    }
+    drivenOptions_.driverMode = QStringLiteral("air");
+    reconcileDrivenInflationRangesForAirMode();
+    const bool rangeExists =
+        std::find_if(drivenOptions_.drivenInflationRanges.begin(),
+                     drivenOptions_.drivenInflationRanges.end(),
+                     [loadId](const gt::analysis::DrivenInflationDriveRange& range) {
+                         const int id = range.chamberId > 0 ? range.chamberId : range.loadId;
+                         return id == loadId;
+                     }) != drivenOptions_.drivenInflationRanges.end();
+    if (!rangeExists) {
+        if (const InflationLoadOption* option = inflationLoadOptionById(loadId)) {
+            drivenOptions_.drivenInflationRanges.push_back(defaultInflationRangeForOption(*option));
+        } else {
+            gt::analysis::DrivenInflationDriveRange range;
+            range.chamberId = loadId;
+            range.startStep = 1;
+            range.endStep = std::max(2, drivenOptions_.stepCount);
+            drivenOptions_.drivenInflationRanges.push_back(range);
+        }
+    }
+    syncDriverModeUi();
+}
+
+void DrivenSimulationTaskDialog::addCurrentSupportId(int constraintId) {
+    if (constraintId <= 0) {
+        return;
+    }
+    drivenOptions_.driverMode = QStringLiteral("support");
+    const bool rangeExists =
+        std::find_if(drivenOptions_.drivenSupportRanges.begin(),
+                     drivenOptions_.drivenSupportRanges.end(),
+                     [constraintId](const gt::analysis::DrivenSupportDriveRange& range) {
+                         return range.constraintId == constraintId;
+                     }) != drivenOptions_.drivenSupportRanges.end();
+    if (!rangeExists) {
+        gt::analysis::DrivenSupportDriveRange range;
+        range.constraintId = constraintId;
+        // 位移默认全零：能填哪几格由支座约束了哪些方向决定，用户随后自己填。
+        range.startStep = 1;
+        range.endStep = std::max(2, drivenOptions_.stepCount);
+        drivenOptions_.drivenSupportRanges.push_back(range);
+    }
+    syncDriverModeUi();
+    if (elementTable_ == nullptr) {
+        return;
+    }
+    for (int row = 0; row < elementTable_->rowCount(); ++row) {
+        QTableWidgetItem* item = elementTable_->item(row, SupportColumn);
+        if (item != nullptr && item->data(Qt::UserRole).toInt() == constraintId) {
+            elementTable_->selectRow(row);
+            elementTable_->setCurrentCell(row, SupportColumn);
+            break;
+        }
+    }
+}
+
+void DrivenSimulationTaskDialog::addCurrentJointId(int constraintId) {
+    if (constraintId <= 0) {
+        return;
+    }
+    drivenOptions_.driverMode = QStringLiteral("joint");
+    const bool rangeExists =
+        std::find_if(drivenOptions_.drivenJointRanges.begin(),
+                     drivenOptions_.drivenJointRanges.end(),
+                     [constraintId](const gt::analysis::DrivenJointDriveRange& range) {
+                         return range.constraintId == constraintId;
+                     }) != drivenOptions_.drivenJointRanges.end();
+    if (!rangeExists) {
+        gt::analysis::DrivenJointDriveRange range;
+        range.constraintId = constraintId;
+        if (const JointOption* option = jointOptionById(constraintId)) {
+            range.jointType = option->type;
+            range.coordinate = option->coordinate;
+        }
+        range.startStep = 1;
+        range.endStep = std::max(2, drivenOptions_.stepCount);
+        drivenOptions_.drivenJointRanges.push_back(range);
+    }
+    syncDriverModeUi();
+    if (elementTable_ == nullptr) {
+        return;
+    }
+    for (int row = 0; row < elementTable_->rowCount(); ++row) {
+        QTableWidgetItem* item = elementTable_->item(row, JointColumn);
+        if (item != nullptr && item->data(Qt::UserRole).toInt() == constraintId) {
+            elementTable_->selectRow(row);
+            elementTable_->setCurrentCell(row, JointColumn);
+            break;
+        }
+    }
+    syncElementHint();
+}
+
+gt::analysis::AnalysisTask DrivenSimulationTaskDialog::resultTask() const {
+    gt::analysis::AnalysisTask task = gt::analysis::makeDrivenSimulationTask(taskId_, taskName_);
+    task.id = taskId_;
+    task.typeKey = QStringLiteral("drivensimulation");
+    task.name = taskName_;
+    task.runtimeStatus = runtimeStatus_;
+    task.runtimeMessage = runtimeMessage_;
+    task.hasResult = hasResult_;
+    task.name = nameEdit_ != nullptr ? nameEdit_->text().trimmed() : task.name;
+    if (task.name.isEmpty()) {
+        task.name = QStringLiteral("Driven simulation");
+    }
+
+    task.drivenOptions = drivenOptions_;
+    task.drivenOptions.driverMode =
+        driverModeCombo_ != nullptr ? driverModeCombo_->currentData().toString() : drivenOptions_.driverMode;
+    const bool pressureAirMode =
+        pressureDriveCheck_ != nullptr
+            ? pressureDriveCheck_->isChecked()
+            : drivenOptions_.airDriveMode == QStringLiteral("pressure");
+    task.drivenOptions.airDriveMode =
+        pressureAirMode ? QStringLiteral("pressure") : QStringLiteral("volume_delta");
+    if (task.drivenOptions.driverMode == QStringLiteral("joint")
+        || task.drivenOptions.driverMode == QStringLiteral("support")) {
+        task.drivenOptions.airDriveMode = QStringLiteral("volume_delta");
+    } else if (task.drivenOptions.driverMode != QStringLiteral("air")) {
+        task.drivenOptions.driverMode = QStringLiteral("line");
+        task.drivenOptions.airDriveMode = QStringLiteral("volume_delta");
+    } else if (task.drivenOptions.airDriveMode != QStringLiteral("pressure")) {
+        task.drivenOptions.airDriveMode = QStringLiteral("volume_delta");
+    }
+    task.drivenOptions.statusCallback = {};
+    task.drivenOptions.iterationCallback = {};
+
+    task.drivenOptions.targetElementIds.clear();
+    task.drivenOptions.drivenElementRanges.clear();
+    task.drivenOptions.drivenInflationRanges.clear();
+    task.drivenOptions.drivenJointRanges.clear();
+    task.drivenOptions.drivenSupportRanges.clear();
+    if (task.drivenOptions.driverMode == QStringLiteral("air")) {
+        const QVector<gt::analysis::DrivenInflationDriveRange> ranges = tableDrivenInflationRanges();
+        task.drivenOptions.drivenInflationRanges.reserve(static_cast<std::size_t>(ranges.size()));
+        for (const gt::analysis::DrivenInflationDriveRange& range : ranges) {
+            task.drivenOptions.drivenInflationRanges.push_back(range);
+        }
+        task.drivenOptions.targetElementId = 0;
+        int inferredStepCount = 0;
+        for (const auto& range : task.drivenOptions.drivenInflationRanges) {
+            inferredStepCount = std::max(inferredStepCount, range.startStep);
+            inferredStepCount = std::max(inferredStepCount, range.endStep);
+        }
+        task.drivenOptions.stepCount = std::clamp(inferredStepCount > 0 ? inferredStepCount : 2, 2, kMaxDrivenStep);
+        if (!task.drivenOptions.drivenInflationRanges.empty()) {
+            const gt::analysis::DrivenInflationDriveRange& firstRange =
+                task.drivenOptions.drivenInflationRanges.front();
+            task.drivenOptions.startLength =
+                pressureAirMode
+                    ? firstRange.startGaugePressure
+                    : firstRange.startVolumeDelta;
+            task.drivenOptions.endLength =
+                pressureAirMode
+                    ? firstRange.endGaugePressure
+                    : firstRange.endVolumeDelta;
+        }
+    } else if (task.drivenOptions.driverMode == QStringLiteral("support")) {
+        const QVector<gt::analysis::DrivenSupportDriveRange> ranges = tableDrivenSupportRanges();
+        task.drivenOptions.drivenSupportRanges.reserve(static_cast<std::size_t>(ranges.size()));
+        int inferredStepCount = 0;
+        for (const gt::analysis::DrivenSupportDriveRange& range : ranges) {
+            task.drivenOptions.drivenSupportRanges.push_back(range);
+            inferredStepCount = std::max(inferredStepCount, range.startStep);
+            inferredStepCount = std::max(inferredStepCount, range.endStep);
+        }
+        task.drivenOptions.targetElementId = 0;
+        task.drivenOptions.stepCount =
+            std::clamp(inferredStepCount > 0 ? inferredStepCount : drivenOptions_.stepCount, 2, kMaxDrivenStep);
+        if (!task.drivenOptions.drivenSupportRanges.empty()) {
+            task.drivenOptions.startLength = 0.0;
+            task.drivenOptions.endLength =
+                task.drivenOptions.drivenSupportRanges.front().displacement.norm();
+        }
+    } else if (task.drivenOptions.driverMode == QStringLiteral("joint")) {
+        const QVector<gt::analysis::DrivenJointDriveRange> ranges = tableDrivenJointRanges();
+        task.drivenOptions.drivenJointRanges.reserve(static_cast<std::size_t>(ranges.size()));
+        int inferredStepCount = 0;
+        for (const gt::analysis::DrivenJointDriveRange& range : ranges) {
+            task.drivenOptions.drivenJointRanges.push_back(range);
+            inferredStepCount = std::max(inferredStepCount, range.startStep);
+            inferredStepCount = std::max(inferredStepCount, range.endStep);
+        }
+        task.drivenOptions.targetElementId = 0;
+        task.drivenOptions.stepCount =
+            std::clamp(inferredStepCount > 0 ? inferredStepCount : drivenOptions_.stepCount, 2, kMaxDrivenStep);
+        if (!task.drivenOptions.drivenJointRanges.empty()) {
+            task.drivenOptions.startLength = task.drivenOptions.drivenJointRanges.front().startValue;
+            task.drivenOptions.endLength = task.drivenOptions.drivenJointRanges.front().endValue;
+        }
+    } else {
+        const QVector<gt::analysis::DrivenElementDriveRange> ranges = tableDrivenRanges();
+        task.drivenOptions.targetElementIds.reserve(static_cast<std::size_t>(ranges.size()));
+        task.drivenOptions.drivenElementRanges.reserve(static_cast<std::size_t>(ranges.size()));
+        for (const gt::analysis::DrivenElementDriveRange& range : ranges) {
+            if (std::find(task.drivenOptions.targetElementIds.begin(),
+                          task.drivenOptions.targetElementIds.end(),
+                          range.elementId) == task.drivenOptions.targetElementIds.end()) {
+                task.drivenOptions.targetElementIds.push_back(range.elementId);
+            }
+            task.drivenOptions.drivenElementRanges.push_back(range);
+        }
+        task.drivenOptions.targetElementId =
+            task.drivenOptions.targetElementIds.empty() ? 0 : task.drivenOptions.targetElementIds.front();
+        task.drivenOptions.stepCount =
+            inferredDrivenStepCount(task.drivenOptions.drivenElementRanges, drivenOptions_.stepCount);
+        if (!task.drivenOptions.drivenElementRanges.empty()) {
+            task.drivenOptions.startLength = task.drivenOptions.drivenElementRanges.front().startDelta;
+            task.drivenOptions.endLength = task.drivenOptions.drivenElementRanges.front().endDelta;
+        }
+    }
+    task.drivenOptions.maxIterations =
+        maxIterationsSpin_ != nullptr ? std::max(1, maxIterationsSpin_->value())
+                                      : std::max(1, drivenOptions_.maxIterations);
+    task.drivenOptions.activeLoadGroupIds = checkedLoadGroupIds();
+    task.drivenOptions.solverAlgorithm =
+        gt::analysis::normalizedFormFindingAlgorithm(drivenOptions_.solverAlgorithm);
+    task.drivenOptions.autoResidualTolerance = drivenOptions_.autoResidualTolerance;
+    task.drivenOptions.residualTolerance =
+        drivenOptions_.residualTolerance > 0.0
+            ? drivenOptions_.residualTolerance
+            : gt::analysis::defaultDrivenSimulationOptions().residualTolerance;
+    task.drivenOptions.stepTolerance =
+        drivenOptions_.stepTolerance > 0.0
+            ? drivenOptions_.stepTolerance
+            : gt::analysis::defaultDrivenSimulationOptions().stepTolerance;
+    task.drivenOptions.initialLambda = drivenOptions_.initialLambda;
+    task.drivenOptions.lambdaFactor = drivenOptions_.lambdaFactor;
+    task.drivenOptions.maxLambda = drivenOptions_.maxLambda;
+    task.drivenOptions.minLambda = drivenOptions_.minLambda;
+    task.drivenOptions.finiteDifferenceStep = drivenOptions_.finiteDifferenceStep;
+    task.drivenOptions.useCasadi = true;
+    task.drivenOptions.considerSelfWeight = false;
+    task.drivenOptions.considerGroundContact =
+        groundContactCheck_ != nullptr && groundContactCheck_->isChecked();
+    task.drivenOptions.frictionMode =
+        task.drivenOptions.driverMode != QStringLiteral("air")
+                && task.drivenOptions.driverMode != QStringLiteral("joint")
+                && frictionEnabledCheck_ != nullptr
+                && frictionEnabledCheck_->isChecked()
+            ? QStringLiteral("enabled")
+            : QStringLiteral("disabled");
+    task.drivenOptions.globalFrictionMu =
+        task.drivenOptions.frictionMode == QStringLiteral("enabled") && frictionMuSpin_ != nullptr
+            ? frictionMuSpin_->value()
+            : 0.0;
+
+    task.drivenResult.responseCurveConfig = gt::analysis::defaultDrivenResponseCurveConfig();
+    task.drivenResult.responseCurveConfig.responseType = QStringLiteral("element_force");
+    task.drivenResult.responseCurveConfig.component = QStringLiteral("force");
+    task.drivenResult.responseCurveConfig.targetId = std::max(0, task.drivenOptions.targetElementId);
+    return task;
+}
+
+void DrivenSimulationTaskDialog::rebuildElementTable() {
+    if (elementTable_ == nullptr) {
+        return;
+    }
+
+    const bool airMode = drivenOptions_.driverMode == QStringLiteral("air");
+    const bool jointMode = drivenOptions_.driverMode == QStringLiteral("joint");
+    const bool supportMode = drivenOptions_.driverMode == QStringLiteral("support");
+    const bool pressureMode = airMode && drivenOptions_.airDriveMode == QStringLiteral("pressure");
+    if (airMode) {
+        elementTable_->setColumnCount(DrivenInflationColumnCount);
+        if (pressureMode) {
+            elementTable_->setHorizontalHeaderLabels({
+                QStringLiteral("气室"),
+                QStringLiteral("当前Δp"),
+                QStringLiteral("起始Δp"),
+                QStringLiteral("结束Δp"),
+                QStringLiteral("起始步"),
+                QStringLiteral("结束步")
+            });
+        } else {
+            elementTable_->setHorizontalHeaderLabels({
+                QStringLiteral("气室"),
+                QStringLiteral("当前V"),
+                QStringLiteral("起始ΔV"),
+                QStringLiteral("结束ΔV"),
+                QStringLiteral("起始步"),
+                QStringLiteral("结束步")
+            });
+        }
+    } else if (jointMode) {
+        elementTable_->setColumnCount(DrivenJointColumnCount);
+        elementTable_->setHorizontalHeaderLabels({
+            QStringLiteral("关节"),
+            QStringLiteral("状态"),
+            QStringLiteral("起始"),
+            QStringLiteral("结束"),
+            QStringLiteral("起始步"),
+            QStringLiteral("结束步")
+        });
+    } else if (supportMode) {
+        elementTable_->setColumnCount(DrivenSupportColumnCount);
+        elementTable_->setHorizontalHeaderLabels({
+            QStringLiteral("支座"),
+            QStringLiteral("X位移"),
+            QStringLiteral("Y位移"),
+            QStringLiteral("Z位移"),
+            QStringLiteral("起始步"),
+            QStringLiteral("结束步")
+        });
+    } else {
+        elementTable_->setColumnCount(DrivenElementColumnCount);
+        elementTable_->setHorizontalHeaderLabels({
+            QStringLiteral("\u9a71\u52a8"),
+            QStringLiteral("\u5355\u5143"),
+            QStringLiteral("\u8d77\u59cb\u0394L"),
+            QStringLiteral("\u7ed3\u675f\u0394L"),
+            QStringLiteral("\u8d77\u59cb\u6b65"),
+            QStringLiteral("\u7ed3\u675f\u6b65")
+        });
+    }
+    elementTable_->horizontalHeader()->setStretchLastSection(false);
+    for (int column = 0; column < elementTable_->columnCount(); ++column) {
+        elementTable_->horizontalHeader()->setSectionResizeMode(column, QHeaderView::Fixed);
+    }
+    if (supportMode) {
+        elementTable_->setColumnWidth(SupportColumn, gt::ui::dp(46));
+        elementTable_->setColumnWidth(SupportDispXColumn, gt::ui::dp(62));
+        elementTable_->setColumnWidth(SupportDispYColumn, gt::ui::dp(62));
+        elementTable_->setColumnWidth(SupportDispZColumn, gt::ui::dp(62));
+        elementTable_->setColumnWidth(SupportStartStepColumn, gt::ui::dp(44));
+        elementTable_->setColumnWidth(SupportEndStepColumn, gt::ui::dp(44));
+    } else {
+        elementTable_->setColumnWidth(0, gt::ui::dp(46));
+        elementTable_->setColumnWidth(1, gt::ui::dp(58));
+        elementTable_->setColumnWidth(2, gt::ui::dp(62));
+        elementTable_->setColumnWidth(3, gt::ui::dp(62));
+        elementTable_->setColumnWidth(4, gt::ui::dp(44));
+        elementTable_->setColumnWidth(5, gt::ui::dp(44));
+    }
+
+    elementTable_->blockSignals(true);
+    elementTable_->setRowCount(0);
+    QSet<QString> insertedKeys;
+    if (airMode) {
+        for (const gt::analysis::DrivenInflationDriveRange& range : drivenOptions_.drivenInflationRanges) {
+            const InflationLoadOption* option = inflationLoadOptionForRange(range);
+            if (option == nullptr) {
+                continue;
+            }
+            const int chamberId = option->id;
+            const QString key = QStringLiteral("mem:%1").arg(membraneElementSetKey(option->targetMembraneElementIds));
+            if (chamberId <= 0 || insertedKeys.contains(key)) {
+                continue;
+            }
+            const int row = elementTable_->rowCount();
+            elementTable_->insertRow(row);
+
+            const QString displayLabel =
+                option->shortLabel.isEmpty() ? QStringLiteral("C%1").arg(chamberId) : option->shortLabel;
+            auto* loadItem = new QTableWidgetItem(displayLabel);
+            loadItem->setData(Qt::UserRole, chamberId);
+            loadItem->setToolTip(option->label);
+            loadItem->setFlags(loadItem->flags() & ~Qt::ItemIsEditable);
+            elementTable_->setItem(row, InflationChamberColumn, loadItem);
+
+            auto* volumeItem = new QTableWidgetItem(
+                pressureMode
+                    ? QString::number(option->initialGaugePressure * kPaPerPa, 'g', 5)
+                    : QString::number(option->currentVolume, 'g', 5));
+            volumeItem->setData(Qt::UserRole,
+                                pressureMode ? option->initialGaugePressure : option->currentVolume);
+            volumeItem->setToolTip(pressureMode
+                                       ? QStringLiteral("Δp = %1 kPa").arg(option->initialGaugePressure * kPaPerPa, 0, 'g', 12)
+                                       : QStringLiteral("V = %1 m3").arg(option->currentVolume, 0, 'g', 12));
+            volumeItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            volumeItem->setFlags(volumeItem->flags() & ~Qt::ItemIsEditable);
+            elementTable_->setItem(row, CurrentVolumeColumn, volumeItem);
+
+            if (pressureMode) {
+                setSpinValueInCell(row, StartVolumeDeltaColumn, range.startGaugePressure * kPaPerPa);
+                setSpinValueInCell(row, EndVolumeDeltaColumn, range.endGaugePressure * kPaPerPa);
+            } else {
+                setSpinValueInCell(row, StartVolumeDeltaColumn, range.startVolumeDelta);
+                setSpinValueInCell(row, EndVolumeDeltaColumn, range.endVolumeDelta);
+            }
+            const int defaultEndStep = std::clamp(drivenOptions_.stepCount, 2, kMaxDrivenStep);
+            const int startStep = std::clamp(range.startStep <= 0 ? 1 : range.startStep, 1, kMaxDrivenStep);
+            const int endStep = std::clamp(range.endStep <= 0 ? defaultEndStep : range.endStep,
+                                           startStep,
+                                           kMaxDrivenStep);
+            setStepValueInCell(row, InflationStartStepColumn, startStep);
+            setStepValueInCell(row, InflationEndStepColumn, endStep);
+            insertedKeys.insert(key);
+        }
+        elementTable_->blockSignals(false);
+        syncElementHint();
+        return;
+    }
+
+    if (jointMode) {
+        for (const gt::analysis::DrivenJointDriveRange& range : drivenOptions_.drivenJointRanges) {
+            if (range.constraintId <= 0 || insertedKeys.contains(QString::number(range.constraintId))) {
+                continue;
+            }
+            const JointOption* option = jointOptionById(range.constraintId);
+            if (option == nullptr) {
+                continue;
+            }
+            const int row = elementTable_->rowCount();
+            elementTable_->insertRow(row);
+
+            const QString displayLabel =
+                option->shortLabel.isEmpty() ? QStringLiteral("J%1").arg(range.constraintId) : option->shortLabel;
+            auto* jointItem = new QTableWidgetItem(displayLabel);
+            jointItem->setData(Qt::UserRole, range.constraintId);
+            jointItem->setToolTip(option->label);
+            jointItem->setFlags(jointItem->flags() & ~Qt::ItemIsEditable);
+            elementTable_->setItem(row, JointColumn, jointItem);
+
+            const QString coordinate = range.coordinate.trimmed().toLower();
+            const QString kindLabel =
+                coordinate == QStringLiteral("angle") ? QStringLiteral("角度(rad)") : QStringLiteral("位移");
+            auto* kindItem = new QTableWidgetItem(kindLabel);
+            kindItem->setData(Qt::UserRole, coordinate);
+            kindItem->setFlags(kindItem->flags() & ~Qt::ItemIsEditable);
+            elementTable_->setItem(row, JointKindColumn, kindItem);
+
+            setSpinValueInCell(row, JointStartValueColumn, range.startValue);
+            setSpinValueInCell(row, JointEndValueColumn, range.endValue);
+            const int defaultEndStep = inferredJointDrivenStepCount(drivenOptions_.drivenJointRanges,
+                                                                    drivenOptions_.stepCount);
+            const int startStep = std::clamp(range.startStep <= 0 ? 1 : range.startStep, 1, kMaxDrivenStep);
+            const int endStep = std::clamp(range.endStep <= 0 ? defaultEndStep : range.endStep,
+                                           startStep,
+                                           kMaxDrivenStep);
+            setStepValueInCell(row, JointStartStepColumn, startStep);
+            setStepValueInCell(row, JointEndStepColumn, endStep);
+            insertedKeys.insert(QString::number(range.constraintId));
+        }
+        elementTable_->blockSignals(false);
+        syncElementHint();
+        return;
+    }
+
+    if (supportMode) {
+        for (const gt::analysis::DrivenSupportDriveRange& range : drivenOptions_.drivenSupportRanges) {
+            if (range.constraintId <= 0 || insertedKeys.contains(QString::number(range.constraintId))) {
+                continue;
+            }
+            const SupportOption* option = supportOptionById(range.constraintId);
+            if (option == nullptr) {
+                continue;
+            }
+            const int row = elementTable_->rowCount();
+            elementTable_->insertRow(row);
+
+            const QString displayLabel =
+                option->shortLabel.isEmpty() ? QStringLiteral("S%1").arg(range.constraintId) : option->shortLabel;
+            auto* supportItem = new QTableWidgetItem(displayLabel);
+            supportItem->setData(Qt::UserRole, range.constraintId);
+            supportItem->setToolTip(option->label);
+            supportItem->setFlags(supportItem->flags() & ~Qt::ItemIsEditable);
+            elementTable_->setItem(row, SupportColumn, supportItem);
+
+            // 支座约束了哪个方向，哪一格才能填位移；没约束的方向保持自由，格子置零禁用。
+            const double displacementComponents[3] = {range.displacement.x(),
+                                                      range.displacement.y(),
+                                                      range.displacement.z()};
+            for (int dof = 0; dof < 3; ++dof) {
+                const bool fixedBySupport = option->fixedTranslations[static_cast<std::size_t>(dof)];
+                setSpinValueInCell(row,
+                                   SupportDispXColumn + dof,
+                                   fixedBySupport ? displacementComponents[dof] : 0.0);
+                if (auto* edit = qobject_cast<QLineEdit*>(
+                        elementTable_->cellWidget(row, SupportDispXColumn + dof))) {
+                    if (fixedBySupport) {
+                        edit->setToolTip(QStringLiteral("支座约束了该方向，填该方向的目标位移。"));
+                    } else {
+                        edit->setEnabled(false);
+                        edit->setToolTip(QStringLiteral("支座未约束该方向，该方向保持自由，不能施加位移。"));
+                    }
+                }
+            }
+            const int defaultEndStep = inferredSupportDrivenStepCount(drivenOptions_.drivenSupportRanges,
+                                                                      drivenOptions_.stepCount);
+            const int startStep = std::clamp(range.startStep <= 0 ? 1 : range.startStep, 1, kMaxDrivenStep);
+            const int endStep = std::clamp(range.endStep <= 0 ? defaultEndStep : range.endStep,
+                                           startStep,
+                                           kMaxDrivenStep);
+            setStepValueInCell(row, SupportStartStepColumn, startStep);
+            setStepValueInCell(row, SupportEndStepColumn, endStep);
+            insertedKeys.insert(QString::number(range.constraintId));
+        }
+        elementTable_->blockSignals(false);
+        syncElementHint();
+        return;
+    }
+
+    if (lineGroups_.empty()) {
+        lineGroups_.push_back(defaultLineGroup());
+    }
+    currentLineGroup_ = std::clamp(currentLineGroup_, 0, static_cast<int>(lineGroups_.size()) - 1);
+    elementTable_->setRowCount(static_cast<int>(lineGroups_.size()));
+    for (int row = 0; row < static_cast<int>(lineGroups_.size()); ++row) {
+        const LineDriveGroup& group = lineGroups_[static_cast<std::size_t>(row)];
+        auto* groupItem = new QTableWidgetItem(QStringLiteral("D%1").arg(row + 1));
+        groupItem->setData(Qt::UserRole, row);
+        groupItem->setData(kLineGroupRowRole, true);
+        groupItem->setFlags(groupItem->flags() & ~Qt::ItemIsEditable);
+        elementTable_->setItem(row, ElementColumn, groupItem);
+
+        auto* countItem = new QTableWidgetItem();
+        countItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        countItem->setFlags(countItem->flags() & ~Qt::ItemIsEditable);
+        elementTable_->setItem(row, MemberCountColumn, countItem);
+
+        setSpinValueInCell(row, StartDeltaColumn, group.startDelta);
+        setSpinValueInCell(row, EndDeltaColumn, group.endDelta);
+        setStepValueInCell(row, StartStepColumn, group.startStep);
+        setStepValueInCell(row, EndStepColumn, group.endStep);
+    }
+    updateLineGroupCountCells();
+    elementTable_->selectRow(currentLineGroup_);
+    elementTable_->blockSignals(false);
+    rebuildMemberList();
+    syncElementHint();
+}
+
+void DrivenSimulationTaskDialog::handleElementTableSelectionChanged() {
+    if (drivenOptions_.driverMode == QStringLiteral("line")
+        && elementTable_ != nullptr
+        && elementTable_->selectionModel() != nullptr) {
+        int row = elementTable_->currentRow();
+        if (row < 0 || !elementTable_->selectionModel()->isRowSelected(row, QModelIndex())) {
+            const QModelIndexList selectedRows = elementTable_->selectionModel()->selectedRows();
+            row = selectedRows.isEmpty() ? -1 : selectedRows.front().row();
+        }
+        QTableWidgetItem* item = row >= 0 ? elementTable_->item(row, ElementColumn) : nullptr;
+        if (item != nullptr && item->data(kLineGroupRowRole).toBool()) {
+            const int groupIndex = item->data(Qt::UserRole).toInt();
+            if (groupIndex != currentLineGroup_
+                && groupIndex >= 0
+                && groupIndex < static_cast<int>(lineGroups_.size())) {
+                currentLineGroup_ = groupIndex;
+                rebuildMemberList();
+            }
+        }
+    }
+    syncElementHint();
+}
+
+void DrivenSimulationTaskDialog::rebuildLineGroupsFromRanges() {
+    lineGroups_.clear();
+    currentLineGroup_ = 0;
+    const int fallbackEndStep =
+        inferredDrivenStepCount(drivenOptions_.drivenElementRanges, drivenOptions_.stepCount);
+    QSet<QString> groupedKeys;
+    for (const gt::analysis::DrivenElementDriveRange& range : drivenOptions_.drivenElementRanges) {
+        const int segmentIndex = std::max(0, range.segmentIndex);
+        const QString key = drivenRangeKey(range.elementId, segmentIndex);
+        if (range.elementId <= 0 || groupedKeys.contains(key)) {
+            continue;
+        }
+        const int startStep = std::clamp(range.startStep <= 0 ? 1 : range.startStep, 1, kMaxDrivenStep);
+        const int endStep = std::clamp(range.endStep <= 0 ? fallbackEndStep : range.endStep,
+                                       startStep,
+                                       kMaxDrivenStep);
+        auto groupIt = std::find_if(lineGroups_.begin(),
+                                    lineGroups_.end(),
+                                    [&range, startStep, endStep](const LineDriveGroup& group) {
+                                        return group.startDelta == range.startDelta
+                                               && group.endDelta == range.endDelta
+                                               && group.startStep == startStep
+                                               && group.endStep == endStep;
+                                    });
+        if (groupIt == lineGroups_.end()) {
+            LineDriveGroup group;
+            group.startDelta = range.startDelta;
+            group.endDelta = range.endDelta;
+            group.startStep = startStep;
+            group.endStep = endStep;
+            lineGroups_.push_back(group);
+            groupIt = std::prev(lineGroups_.end());
+        }
+        groupIt->members.emplace_back(range.elementId, segmentIndex);
+        groupedKeys.insert(key);
+    }
+    if (lineGroups_.empty()) {
+        lineGroups_.push_back(defaultLineGroup());
+    }
+}
+
+DrivenSimulationTaskDialog::LineDriveGroup DrivenSimulationTaskDialog::defaultLineGroup() const {
+    LineDriveGroup group;
+    group.startStep = 1;
+    group.endStep = std::clamp(drivenOptions_.stepCount, 2, kMaxDrivenStep);
+    return group;
+}
+
+void DrivenSimulationTaskDialog::captureLineGroupParams() {
+    if (elementTable_ == nullptr) {
+        return;
+    }
+    for (int row = 0; row < elementTable_->rowCount(); ++row) {
+        QTableWidgetItem* item = elementTable_->item(row, ElementColumn);
+        if (item == nullptr || !item->data(kLineGroupRowRole).toBool()) {
+            continue;
+        }
+        const int groupIndex = item->data(Qt::UserRole).toInt();
+        if (groupIndex < 0 || groupIndex >= static_cast<int>(lineGroups_.size())) {
+            continue;
+        }
+        LineDriveGroup& group = lineGroups_[static_cast<std::size_t>(groupIndex)];
+        group.startDelta = spinValueFromCell(row, StartDeltaColumn, group.startDelta);
+        group.endDelta = spinValueFromCell(row, EndDeltaColumn, group.endDelta);
+        group.startStep = std::clamp(stepValueFromCell(row, StartStepColumn, group.startStep), 1, kMaxDrivenStep);
+        group.endStep = std::clamp(stepValueFromCell(row, EndStepColumn, group.endStep),
+                                   group.startStep,
+                                   kMaxDrivenStep);
+    }
+}
+
+void DrivenSimulationTaskDialog::addLineGroup() {
+    if (drivenOptions_.driverMode != QStringLiteral("line")) {
+        return;
+    }
+    captureLineGroupParams();
+    LineDriveGroup group = defaultLineGroup();
+    if (currentLineGroup_ >= 0 && currentLineGroup_ < static_cast<int>(lineGroups_.size())) {
+        group.startStep = lineGroups_[static_cast<std::size_t>(currentLineGroup_)].startStep;
+        group.endStep = lineGroups_[static_cast<std::size_t>(currentLineGroup_)].endStep;
+    }
+    lineGroups_.push_back(group);
+    currentLineGroup_ = static_cast<int>(lineGroups_.size()) - 1;
+    rebuildElementTable();
+}
+
+void DrivenSimulationTaskDialog::rebuildMemberList() {
+    if (memberList_ == nullptr) {
+        return;
+    }
+    const bool validGroup = currentLineGroup_ >= 0 && currentLineGroup_ < static_cast<int>(lineGroups_.size());
+    memberList_->blockSignals(true);
+    memberList_->clear();
+    if (validGroup) {
+        for (const auto& member : lineGroups_[static_cast<std::size_t>(currentLineGroup_)].members) {
+            const ElementOption* option = lineMemberOption(member.first, member.second);
+            if (option == nullptr) {
+                continue;
+            }
+            const QString displayLabel =
+                !option->shortLabel.isEmpty()
+                    ? option->shortLabel
+                    : (member.second > 0 ? QStringLiteral("E%1-S%2").arg(member.first).arg(member.second)
+                                         : QStringLiteral("E%1").arg(member.first));
+            auto* item = new QListWidgetItem(displayLabel, memberList_);
+            item->setData(Qt::UserRole, member.first);
+            item->setData(Qt::UserRole + 1, member.second);
+            item->setToolTip(option->label);
+        }
+    }
+    memberList_->blockSignals(false);
+    if (memberTitleLabel_ != nullptr) {
+        memberTitleLabel_->setText(validGroup ? QStringLiteral("D%1 单元").arg(currentLineGroup_ + 1)
+                                              : QStringLiteral("单元"));
+    }
+}
+
+void DrivenSimulationTaskDialog::updateLineGroupCountCells() {
+    if (elementTable_ == nullptr) {
+        return;
+    }
+    for (int row = 0; row < elementTable_->rowCount(); ++row) {
+        QTableWidgetItem* groupItem = elementTable_->item(row, ElementColumn);
+        QTableWidgetItem* countItem = elementTable_->item(row, MemberCountColumn);
+        if (groupItem == nullptr || countItem == nullptr || !groupItem->data(kLineGroupRowRole).toBool()) {
+            continue;
+        }
+        const int groupIndex = groupItem->data(Qt::UserRole).toInt();
+        if (groupIndex < 0 || groupIndex >= static_cast<int>(lineGroups_.size())) {
+            continue;
+        }
+        QStringList labels;
+        int count = 0;
+        for (const auto& member : lineGroups_[static_cast<std::size_t>(groupIndex)].members) {
+            const ElementOption* option = lineMemberOption(member.first, member.second);
+            if (option == nullptr) {
+                continue;
+            }
+            ++count;
+            if (labels.size() < 40) {
+                labels.push_back(option->shortLabel.isEmpty() ? QStringLiteral("E%1").arg(member.first)
+                                                              : option->shortLabel);
+            }
+        }
+        countItem->setText(QString::number(count));
+        countItem->setToolTip(count > labels.size() ? labels.join(QStringLiteral(", ")) + QStringLiteral(", …")
+                                                    : labels.join(QStringLiteral(", ")));
+    }
+}
+
+void DrivenSimulationTaskDialog::removeSelectedMembers() {
+    if (memberList_ == nullptr
+        || currentLineGroup_ < 0
+        || currentLineGroup_ >= static_cast<int>(lineGroups_.size())) {
+        return;
+    }
+    QSet<QString> removeKeys;
+    for (const QListWidgetItem* item : memberList_->selectedItems()) {
+        removeKeys.insert(drivenRangeKey(item->data(Qt::UserRole).toInt(),
+                                         std::max(0, item->data(Qt::UserRole + 1).toInt())));
+    }
+    if (removeKeys.isEmpty()) {
+        return;
+    }
+    std::erase_if(lineGroups_[static_cast<std::size_t>(currentLineGroup_)].members,
+                  [&removeKeys](const std::pair<int, int>& member) {
+                      return removeKeys.contains(drivenRangeKey(member.first, member.second));
+                  });
+    updateLineGroupCountCells();
+    rebuildMemberList();
+    syncElementHint();
+}
+
+const DrivenSimulationTaskDialog::ElementOption* DrivenSimulationTaskDialog::lineMemberOption(
+    int elementId,
+    int segmentIndex) const {
+    const ElementOption* option = elementOptionByKey(elementId, segmentIndex);
+    if (option == nullptr && segmentIndex > 0) {
+        option = elementOptionById(elementId);
+    }
+    return option;
+}
+
+void DrivenSimulationTaskDialog::syncElementHint() {
+    if (elementHintLabel_ == nullptr || elementTable_ == nullptr) {
+        return;
+    }
+
+    if (elementTable_->rowCount() <= 0) {
+        elementHintLabel_->setText(drivenOptions_.driverMode == QStringLiteral("air")
+                                       ? QStringLiteral("0 个气室")
+                                       : (drivenOptions_.driverMode == QStringLiteral("joint")
+                                              ? QStringLiteral("0 个关节")
+                                              : (drivenOptions_.driverMode == QStringLiteral("support")
+                                                     ? QStringLiteral("0 个支座")
+                                                     : QStringLiteral("0 elements selected"))));
+        emit drivenElementSelectionPreviewRequested({});
+        return;
+    }
+
+    if (drivenOptions_.driverMode == QStringLiteral("air")) {
+        const int selectedCount =
+            elementTable_->selectionModel() != nullptr
+                ? elementTable_->selectionModel()->selectedRows().size()
+                : 0;
+        elementHintLabel_->setText(QStringLiteral("%1 个气室%2")
+                                       .arg(elementTable_->rowCount())
+                                       .arg(selectedCount > 0
+                                                ? QStringLiteral(" | 已选择 %1 个").arg(selectedCount)
+                                                : QString()));
+        QVector<PreviewTarget> chamberTargets;
+        QSet<int> rows;
+        if (elementTable_->selectionModel() != nullptr) {
+            const QModelIndexList selectedRows = elementTable_->selectionModel()->selectedRows();
+            for (const QModelIndex& index : selectedRows) {
+                rows.insert(index.row());
+            }
+        }
+        chamberTargets.reserve(rows.size());
+        for (int row : rows) {
+            QTableWidgetItem* item = elementTable_->item(row, InflationChamberColumn);
+            if (item == nullptr) {
+                continue;
+            }
+            const int chamberId = item->data(Qt::UserRole).toInt();
+            const InflationLoadOption* option = inflationLoadOptionById(chamberId);
+            if (option == nullptr) {
+                continue;
+            }
+            PreviewTarget target;
+            target.elementId = -chamberId;
+            target.membraneElementIds = option->targetMembraneElementIds;
+            target.closureMode =
+                option->closureMode == QStringLiteral("auto_planar_cap")
+                    ? gt::model::InflationClosureMode::AutoPlanarCap
+                    : gt::model::InflationClosureMode::ClosedSurface;
+            target.label = option->shortLabel;
+            chamberTargets.push_back(target);
+        }
+        emit drivenElementSelectionPreviewRequested(chamberTargets);
+        return;
+    }
+
+    if (drivenOptions_.driverMode == QStringLiteral("joint")) {
+        const int selectedCount =
+            elementTable_->selectionModel() != nullptr
+                ? elementTable_->selectionModel()->selectedRows().size()
+                : 0;
+        elementHintLabel_->setText(QStringLiteral("%1 个关节%2")
+                                       .arg(elementTable_->rowCount())
+                                       .arg(selectedCount > 0
+                                                ? QStringLiteral(" | 已选择 %1 个").arg(selectedCount)
+                                                : QString()));
+        QSet<int> rows;
+        if (elementTable_->selectionModel() != nullptr) {
+            const QModelIndexList selectedRows = elementTable_->selectionModel()->selectedRows();
+            for (const QModelIndex& index : selectedRows) {
+                rows.insert(index.row());
+            }
+        }
+        QVector<PreviewTarget> jointTargets;
+        jointTargets.reserve(rows.size());
+        QSet<int> seenConstraintIds;
+        for (int row : rows) {
+            QTableWidgetItem* item = elementTable_->item(row, JointColumn);
+            if (item == nullptr) {
+                continue;
+            }
+            const int constraintId = item->data(Qt::UserRole).toInt();
+            if (constraintId <= 0 || seenConstraintIds.contains(constraintId)) {
+                continue;
+            }
+            const JointOption* option = jointOptionById(constraintId);
+            PreviewTarget target;
+            target.constraintId = constraintId;
+            target.label = option != nullptr && !option->shortLabel.isEmpty()
+                               ? option->shortLabel
+                               : QStringLiteral("J%1").arg(constraintId);
+            target.driveDelta =
+                spinValueFromCell(row, JointEndValueColumn, 0.0)
+                - spinValueFromCell(row, JointStartValueColumn, 0.0);
+            jointTargets.push_back(target);
+            seenConstraintIds.insert(constraintId);
+        }
+        emit drivenElementSelectionPreviewRequested(jointTargets);
+        return;
+    }
+
+    if (drivenOptions_.driverMode == QStringLiteral("support")) {
+        const int selectedCount =
+            elementTable_->selectionModel() != nullptr
+                ? elementTable_->selectionModel()->selectedRows().size()
+                : 0;
+        elementHintLabel_->setText(QStringLiteral("%1 个支座%2")
+                                       .arg(elementTable_->rowCount())
+                                       .arg(selectedCount > 0
+                                                ? QStringLiteral(" | 已选择 %1 个").arg(selectedCount)
+                                                : QString()));
+        QSet<int> rows;
+        if (elementTable_->selectionModel() != nullptr) {
+            const QModelIndexList selectedRows = elementTable_->selectionModel()->selectedRows();
+            for (const QModelIndex& index : selectedRows) {
+                rows.insert(index.row());
+            }
+        }
+        QVector<PreviewTarget> supportTargets;
+        supportTargets.reserve(rows.size());
+        QSet<int> seenConstraintIds;
+        for (int row : rows) {
+            QTableWidgetItem* item = elementTable_->item(row, SupportColumn);
+            if (item == nullptr) {
+                continue;
+            }
+            const int constraintId = item->data(Qt::UserRole).toInt();
+            if (constraintId <= 0 || seenConstraintIds.contains(constraintId)) {
+                continue;
+            }
+            const SupportOption* option = supportOptionById(constraintId);
+            PreviewTarget target;
+            target.constraintId = constraintId;
+            target.label = option != nullptr && !option->shortLabel.isEmpty()
+                               ? option->shortLabel
+                               : QStringLiteral("S%1").arg(constraintId);
+            target.driveDelta =
+                gt::math::Vector3(spinValueFromCell(row, SupportDispXColumn, 0.0),
+                                  spinValueFromCell(row, SupportDispYColumn, 0.0),
+                                  spinValueFromCell(row, SupportDispZColumn, 0.0))
+                    .norm();
+            supportTargets.push_back(target);
+            seenConstraintIds.insert(constraintId);
+        }
+        emit drivenElementSelectionPreviewRequested(supportTargets);
+        return;
+    }
+
+    // 线驱动：单元列表里选了就只显示这些单元，否则显示当前驱动组的全部单元。
+    const double delta = spinValueFromCell(currentLineGroup_, EndDeltaColumn, 0.0)
+                         - spinValueFromCell(currentLineGroup_, StartDeltaColumn, 0.0);
+    QVector<PreviewTarget> selectedTargets;
+    QSet<QString> previewKeys;
+    auto addPreviewTarget = [&](int elementId, int segmentIndex) {
+        segmentIndex = std::max(0, segmentIndex);
+        const QString key = drivenRangeKey(elementId, segmentIndex);
+        if (elementId > 0 && !previewKeys.contains(key)) {
+            PreviewTarget target;
+            target.elementId = elementId;
+            target.segmentIndex = segmentIndex;
+            target.driveDelta = delta;
+            target.label = segmentIndex > 0 ? QStringLiteral("E%1-S%2").arg(elementId).arg(segmentIndex)
+                                            : QStringLiteral("E%1").arg(elementId);
+            selectedTargets.push_back(target);
+            previewKeys.insert(key);
+        }
+    };
+    if (memberList_ != nullptr) {
+        for (const QListWidgetItem* item : memberList_->selectedItems()) {
+            addPreviewTarget(item->data(Qt::UserRole).toInt(), item->data(Qt::UserRole + 1).toInt());
+        }
+    }
+    int groupMemberCount = 0;
+    if (currentLineGroup_ >= 0 && currentLineGroup_ < static_cast<int>(lineGroups_.size())) {
+        const bool memberSelection = !selectedTargets.isEmpty();
+        for (const auto& member : lineGroups_[static_cast<std::size_t>(currentLineGroup_)].members) {
+            if (lineMemberOption(member.first, member.second) == nullptr) {
+                continue;
+            }
+            ++groupMemberCount;
+            if (!memberSelection) {
+                addPreviewTarget(member.first, member.second);
+            }
+        }
+    }
+    elementHintLabel_->setText(QStringLiteral("D%1 | %2 elements")
+                                   .arg(currentLineGroup_ + 1)
+                                   .arg(groupMemberCount));
+    if (selectedTargets.size() == 1) {
+        auto& label = selectedTargets.front().label;
+        label = QStringLiteral("D%1 · %2").arg(currentLineGroup_ + 1).arg(label);
+    }
+    emit drivenElementSelectionPreviewRequested(selectedTargets);
+}
+
+void DrivenSimulationTaskDialog::removeSelectedElements() {
+    if (elementTable_ == nullptr || elementTable_->selectionModel() == nullptr) {
+        return;
+    }
+
+    // 线驱动：删除选中的驱动组（连同组内单元），至少保留一个空组。
+    if (drivenOptions_.driverMode == QStringLiteral("line")) {
+        captureLineGroupParams();
+        std::vector<int> removeGroups;
+        for (const QModelIndex& index : elementTable_->selectionModel()->selectedRows()) {
+            QTableWidgetItem* item = elementTable_->item(index.row(), ElementColumn);
+            if (item == nullptr || !item->data(kLineGroupRowRole).toBool()) {
+                continue;
+            }
+            const int groupIndex = item->data(Qt::UserRole).toInt();
+            if (groupIndex >= 0 && groupIndex < static_cast<int>(lineGroups_.size())) {
+                removeGroups.push_back(groupIndex);
+            }
+        }
+        if (removeGroups.empty()) {
+            return;
+        }
+        std::sort(removeGroups.begin(), removeGroups.end());
+        removeGroups.erase(std::unique(removeGroups.begin(), removeGroups.end()), removeGroups.end());
+        for (auto it = removeGroups.rbegin(); it != removeGroups.rend(); ++it) {
+            lineGroups_.erase(lineGroups_.begin() + *it);
+        }
+        if (lineGroups_.empty()) {
+            lineGroups_.push_back(defaultLineGroup());
+        }
+        currentLineGroup_ = std::clamp(removeGroups.front(), 0, static_cast<int>(lineGroups_.size()) - 1);
+        rebuildElementTable();
+        return;
+    }
+
+    QSet<QString> removeKeys;
+    const QModelIndexList selectedRows = elementTable_->selectionModel()->selectedRows();
+    for (const QModelIndex& index : selectedRows) {
+        const bool airMode = drivenOptions_.driverMode == QStringLiteral("air");
+        const bool jointMode = drivenOptions_.driverMode == QStringLiteral("joint");
+        const bool supportMode = drivenOptions_.driverMode == QStringLiteral("support");
+        QTableWidgetItem* item = elementTable_->item(index.row(),
+                                                     airMode ? InflationChamberColumn
+                                                             : (jointMode ? JointColumn
+                                                                          : (supportMode ? SupportColumn
+                                                                                         : ElementColumn)));
+        if (item == nullptr) {
+            continue;
+        }
+        if (airMode) {
+            const int chamberId = item->data(Qt::UserRole).toInt();
+            if (chamberId > 0) {
+                gt::analysis::DrivenInflationDriveRange range;
+                range.chamberId = chamberId;
+                if (const InflationLoadOption* option = inflationLoadOptionById(chamberId)) {
+                    range.targetMembraneElementIds = option->targetMembraneElementIds;
+                }
+                removeKeys.insert(drivenInflationRangeKey(range));
+            }
+        } else if (jointMode || supportMode) {
+            const int constraintId = item->data(Qt::UserRole).toInt();
+            if (constraintId > 0) {
+                removeKeys.insert(QString::number(constraintId));
+            }
+        }
+    }
+    if (removeKeys.isEmpty()) {
+        return;
+    }
+
+    if (drivenOptions_.driverMode == QStringLiteral("air")) {
+        drivenOptions_.drivenInflationRanges.erase(
+            std::remove_if(drivenOptions_.drivenInflationRanges.begin(),
+                           drivenOptions_.drivenInflationRanges.end(),
+                           [&removeKeys](const gt::analysis::DrivenInflationDriveRange& range) {
+                               return removeKeys.contains(QStringLiteral("mem:%1")
+                                                              .arg(membraneElementSetKey(range.targetMembraneElementIds)))
+                                      || removeKeys.contains(QStringLiteral("chamber:%1")
+                                                                 .arg(range.chamberId > 0
+                                                                          ? range.chamberId
+                                                                          : range.loadId));
+                           }),
+            drivenOptions_.drivenInflationRanges.end());
+        rebuildElementTable();
+        return;
+    }
+
+    if (drivenOptions_.driverMode == QStringLiteral("joint")) {
+        drivenOptions_.drivenJointRanges.erase(
+            std::remove_if(drivenOptions_.drivenJointRanges.begin(),
+                           drivenOptions_.drivenJointRanges.end(),
+                           [&removeKeys](const gt::analysis::DrivenJointDriveRange& range) {
+                               return removeKeys.contains(QString::number(range.constraintId));
+                           }),
+            drivenOptions_.drivenJointRanges.end());
+        rebuildElementTable();
+        return;
+    }
+
+    drivenOptions_.drivenSupportRanges.erase(
+        std::remove_if(drivenOptions_.drivenSupportRanges.begin(),
+                       drivenOptions_.drivenSupportRanges.end(),
+                       [&removeKeys](const gt::analysis::DrivenSupportDriveRange& range) {
+                           return removeKeys.contains(QString::number(range.constraintId));
+                       }),
+        drivenOptions_.drivenSupportRanges.end());
+    rebuildElementTable();
+}
+
+void DrivenSimulationTaskDialog::rebuildLoadGroupList() {
+    if (loadGroupList_ == nullptr) {
+        return;
+    }
+
+    loadGroupList_->clear();
+    for (const LoadGroupOption& group : loadGroups_) {
+        const bool selfWeight =
+            group.name.trimmed().compare(QStringLiteral("self-weight"), Qt::CaseInsensitive) == 0;
+        auto* item = new QListWidgetItem(
+            selfWeight
+                ? QStringLiteral("自重（自动）")
+                : (group.autoGenerated ? QStringLiteral("%1（自动）").arg(group.name) : group.name),
+            loadGroupList_);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setData(Qt::UserRole, group.id);
+        const bool checked =
+            std::find(drivenOptions_.activeLoadGroupIds.begin(),
+                      drivenOptions_.activeLoadGroupIds.end(),
+                      group.id) != drivenOptions_.activeLoadGroupIds.end();
+        item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+    }
+
+    if (loadGroups_.empty()) {
+        auto* item = new QListWidgetItem(QStringLiteral("No load groups available"), loadGroupList_);
+        item->setFlags(Qt::NoItemFlags);
+    }
+}
+
+void DrivenSimulationTaskDialog::captureCurrentTableState(const QString& airDriveMode) {
+    if (elementTable_ == nullptr || elementTable_->rowCount() <= 0) {
+        return;
+    }
+    if (drivenOptions_.driverMode == QStringLiteral("air")) {
+        const QVector<gt::analysis::DrivenInflationDriveRange> ranges =
+            tableDrivenInflationRangesForMode(airDriveMode);
+        if (ranges.isEmpty()) {
+            return;
+        }
+        drivenOptions_.drivenInflationRanges.clear();
+        drivenOptions_.drivenInflationRanges.reserve(static_cast<std::size_t>(ranges.size()));
+        int inferredStepCount = 0;
+        for (const gt::analysis::DrivenInflationDriveRange& range : ranges) {
+            drivenOptions_.drivenInflationRanges.push_back(range);
+            inferredStepCount = std::max(inferredStepCount, range.startStep);
+            inferredStepCount = std::max(inferredStepCount, range.endStep);
+        }
+        if (inferredStepCount > 0) {
+            drivenOptions_.stepCount = std::clamp(inferredStepCount, 2, kMaxDrivenStep);
+        }
+        return;
+    }
+
+    if (drivenOptions_.driverMode == QStringLiteral("support")) {
+        const QVector<gt::analysis::DrivenSupportDriveRange> ranges = tableDrivenSupportRanges();
+        if (ranges.isEmpty()) {
+            return;
+        }
+        drivenOptions_.drivenSupportRanges.clear();
+        drivenOptions_.drivenSupportRanges.reserve(static_cast<std::size_t>(ranges.size()));
+        int inferredSupportStepCount = 0;
+        for (const gt::analysis::DrivenSupportDriveRange& range : ranges) {
+            drivenOptions_.drivenSupportRanges.push_back(range);
+            inferredSupportStepCount = std::max(inferredSupportStepCount, range.startStep);
+            inferredSupportStepCount = std::max(inferredSupportStepCount, range.endStep);
+        }
+        if (inferredSupportStepCount > 0) {
+            drivenOptions_.stepCount = std::clamp(inferredSupportStepCount, 2, kMaxDrivenStep);
+        }
+        return;
+    }
+
+    if (drivenOptions_.driverMode == QStringLiteral("joint")) {
+        const QVector<gt::analysis::DrivenJointDriveRange> ranges = tableDrivenJointRanges();
+        if (ranges.isEmpty()) {
+            return;
+        }
+        drivenOptions_.drivenJointRanges.clear();
+        drivenOptions_.drivenJointRanges.reserve(static_cast<std::size_t>(ranges.size()));
+        int inferredStepCount = 0;
+        for (const gt::analysis::DrivenJointDriveRange& range : ranges) {
+            drivenOptions_.drivenJointRanges.push_back(range);
+            inferredStepCount = std::max(inferredStepCount, range.startStep);
+            inferredStepCount = std::max(inferredStepCount, range.endStep);
+        }
+        if (inferredStepCount > 0) {
+            drivenOptions_.stepCount = std::clamp(inferredStepCount, 2, kMaxDrivenStep);
+        }
+        return;
+    }
+
+    // 线驱动的组成员一直在 lineGroups_ 里，表格只承载各组的 ΔL 与起止步。
+    captureLineGroupParams();
+    int inferredStepCount = 0;
+    for (const LineDriveGroup& group : lineGroups_) {
+        inferredStepCount = std::max(inferredStepCount, group.endStep);
+    }
+    if (inferredStepCount > 0) {
+        drivenOptions_.stepCount = std::clamp(inferredStepCount, 2, kMaxDrivenStep);
+    }
+}
+
+std::vector<int> DrivenSimulationTaskDialog::checkedLoadGroupIds() const {
+    std::vector<int> ids;
+    if (loadGroupList_ == nullptr) {
+        return ids;
+    }
+
+    for (int row = 0; row < loadGroupList_->count(); ++row) {
+        QListWidgetItem* item = loadGroupList_->item(row);
+        if (item == nullptr || !item->flags().testFlag(Qt::ItemIsUserCheckable)) {
+            continue;
+        }
+        if (item->checkState() == Qt::Checked) {
+            ids.push_back(item->data(Qt::UserRole).toInt());
+        }
+    }
+    return ids;
+}
+
+void DrivenSimulationTaskDialog::syncDriverModeUi() {
+    if (driverModeCombo_ != nullptr) {
+        drivenOptions_.driverMode = driverModeCombo_->currentData().toString();
+    }
+    if (drivenOptions_.driverMode == QStringLiteral("joint")
+        || drivenOptions_.driverMode == QStringLiteral("support")) {
+        drivenOptions_.airDriveMode = QStringLiteral("volume_delta");
+    } else if (drivenOptions_.driverMode != QStringLiteral("air")) {
+        drivenOptions_.driverMode = QStringLiteral("line");
+    } else if (drivenOptions_.airDriveMode != QStringLiteral("pressure")) {
+        drivenOptions_.airDriveMode = QStringLiteral("volume_delta");
+    }
+    const bool airMode = drivenOptions_.driverMode == QStringLiteral("air");
+    const bool jointMode = drivenOptions_.driverMode == QStringLiteral("joint");
+    const bool supportMode = drivenOptions_.driverMode == QStringLiteral("support");
+    const bool pressureMode = airMode && drivenOptions_.airDriveMode == QStringLiteral("pressure");
+    if (airMode) {
+        reconcileDrivenInflationRangesForAirMode();
+    }
+    if (volumeDriveCheck_ != nullptr && pressureDriveCheck_ != nullptr) {
+        QSignalBlocker volumeBlocker(volumeDriveCheck_);
+        QSignalBlocker pressureBlocker(pressureDriveCheck_);
+        volumeDriveCheck_->setChecked(!pressureMode);
+        pressureDriveCheck_->setChecked(pressureMode);
+    }
+    if (airDriveModeWidget_ != nullptr) {
+        airDriveModeWidget_->setVisible(airMode);
+    }
+    // 线驱动：上表是驱动组（新建/删除），下方是当前组的单元号列表（拾取/移除）。
+    const bool lineMode = !airMode && !jointMode && !supportMode;
+    if (memberSection_ != nullptr) {
+        memberSection_->setVisible(lineMode);
+    }
+    if (addGroupButton_ != nullptr) {
+        addGroupButton_->setVisible(lineMode);
+    }
+    if (pickButton_ != nullptr) {
+        pickButton_->setVisible(!lineMode);
+    }
+    if (removeButton_ != nullptr) {
+        removeButton_->setText(lineMode ? QStringLiteral("删除") : QStringLiteral("移除"));
+        removeButton_->setToolTip(lineMode ? QStringLiteral("删除选中的驱动组") : QString());
+    }
+    if (elementTable_ != nullptr) {
+        elementTable_->setMinimumHeight(gt::ui::dp(lineMode ? 110 : 170));
+        elementTable_->setMaximumHeight(gt::ui::dp(lineMode ? 160 : 220));
+    }
+    // 索长驱动与位移加载都走分段摩擦求解；气压/关节驱动暂不支持摩擦。
+    const bool frictionCapable = !airMode && !jointMode;
+    if (pickButton_ != nullptr) {
+        pickButton_->setEnabled(!airMode);
+        pickButton_->setToolTip(airMode
+                                    ? QStringLiteral("空气驱动按气室选择，不需要拾取线单元。")
+                                    : (jointMode
+                                           ? QStringLiteral("在视口中拾取转动副或棱柱副。")
+                                           : (supportMode
+                                                  ? QStringLiteral("在视口中拾取要施加位移的支座。")
+                                                  : QString())));
+    }
+    if (frictionEnabledCheck_ != nullptr) {
+        frictionEnabledCheck_->setEnabled(frictionCapable);
+        if (!frictionCapable) {
+            frictionEnabledCheck_->setChecked(false);
+        }
+    }
+    if (frictionMuSpin_ != nullptr) {
+        frictionMuSpin_->setEnabled(frictionCapable && frictionEnabledCheck_ != nullptr && frictionEnabledCheck_->isChecked());
+        frictionMuSpin_->setVisible(frictionCapable && frictionEnabledCheck_ != nullptr && frictionEnabledCheck_->isChecked());
+    }
+    if (frictionMuLabel_ != nullptr) {
+        frictionMuLabel_->setEnabled(frictionCapable);
+        frictionMuLabel_->setVisible(frictionCapable && frictionEnabledCheck_ != nullptr && frictionEnabledCheck_->isChecked());
+    }
+    rebuildElementTable();
+}
+
+bool DrivenSimulationTaskDialog::inflationOptionMatchesCurrentAirMode(
+    const InflationLoadOption& option) const {
+    return option.id > 0 && !option.targetMembraneElementIds.empty();
+}
+
+gt::analysis::DrivenInflationDriveRange DrivenSimulationTaskDialog::defaultInflationRangeForOption(
+    const InflationLoadOption& option) const {
+    gt::analysis::DrivenInflationDriveRange range;
+    range.loadId = 0;
+    range.chamberId = option.id;
+    range.targetMembraneElementIds = option.targetMembraneElementIds;
+    range.closureMode =
+        option.closureMode == QStringLiteral("auto_planar_cap")
+            ? gt::model::InflationClosureMode::AutoPlanarCap
+            : gt::model::InflationClosureMode::ClosedSurface;
+    range.externalPressure = option.externalPressure;
+    range.gasTemperature = option.gasTemperature;
+    range.volumeRegularization = option.volumeRegularization;
+    range.reverseDirection = option.reverseDirection;
+    range.startVolumeDelta = option.referenceVolumeDelta;
+    range.endVolumeDelta = option.referenceVolumeDelta;
+    range.startGaugePressure = option.initialGaugePressure;
+    range.endGaugePressure = option.initialGaugePressure;
+    range.startStep = 1;
+    range.endStep = std::clamp(drivenOptions_.stepCount, 2, kMaxDrivenStep);
+    return range;
+}
+
+void DrivenSimulationTaskDialog::reconcileDrivenInflationRangesForAirMode() {
+    if (drivenOptions_.driverMode != QStringLiteral("air")) {
+        return;
+    }
+
+    for (gt::analysis::DrivenInflationDriveRange& range : drivenOptions_.drivenInflationRanges) {
+        const InflationLoadOption* option = inflationLoadOptionForRange(range);
+        if (option == nullptr) {
+            continue;
+        }
+        const double startVolumeDelta = range.startVolumeDelta;
+        const double endVolumeDelta = range.endVolumeDelta;
+        const double startGaugePressure = range.startGaugePressure;
+        const double endGaugePressure = range.endGaugePressure;
+        const int startStep = range.startStep;
+        const int endStep = range.endStep;
+        range = defaultInflationRangeForOption(*option);
+        range.startVolumeDelta = startVolumeDelta;
+        range.endVolumeDelta = endVolumeDelta;
+        range.startGaugePressure = startGaugePressure;
+        range.endGaugePressure = endGaugePressure;
+        range.startStep = startStep;
+        range.endStep = endStep;
+    }
+
+    drivenOptions_.drivenInflationRanges.erase(
+        std::remove_if(drivenOptions_.drivenInflationRanges.begin(),
+                       drivenOptions_.drivenInflationRanges.end(),
+                       [this](const gt::analysis::DrivenInflationDriveRange& range) {
+                           const InflationLoadOption* option = inflationLoadOptionForRange(range);
+                           return option == nullptr || !inflationOptionMatchesCurrentAirMode(*option);
+                       }),
+        drivenOptions_.drivenInflationRanges.end());
+
+    if (!drivenOptions_.drivenInflationRanges.empty()) {
+        return;
+    }
+
+    const auto optionIt = std::find_if(inflationLoadOptions_.begin(),
+                                       inflationLoadOptions_.end(),
+                                       [this](const InflationLoadOption& option) {
+                                           return inflationOptionMatchesCurrentAirMode(option);
+                                       });
+    if (optionIt != inflationLoadOptions_.end()) {
+        drivenOptions_.drivenInflationRanges.push_back(defaultInflationRangeForOption(*optionIt));
+    }
+}
+
+const DrivenSimulationTaskDialog::InflationLoadOption* DrivenSimulationTaskDialog::inflationLoadOptionForRange(
+    const gt::analysis::DrivenInflationDriveRange& range) const {
+    if (!range.targetMembraneElementIds.empty()) {
+        const QString rangeKey = membraneElementSetKey(range.targetMembraneElementIds);
+        for (const InflationLoadOption& option : inflationLoadOptions_) {
+            if (membraneElementSetKey(option.targetMembraneElementIds) == rangeKey) {
+                return &option;
+            }
+        }
+    }
+    const int chamberId = range.chamberId > 0 ? range.chamberId : range.loadId;
+    return chamberId > 0 ? inflationLoadOptionById(chamberId) : nullptr;
+}
+
+QString DrivenSimulationTaskDialog::drivenInflationRangeKey(
+    const gt::analysis::DrivenInflationDriveRange& range) const {
+    const QString membraneKey = membraneElementSetKey(range.targetMembraneElementIds);
+    if (!membraneKey.isEmpty()) {
+        return QStringLiteral("mem:%1").arg(membraneKey);
+    }
+    const int chamberId = range.chamberId > 0 ? range.chamberId : range.loadId;
+    return QStringLiteral("chamber:%1").arg(std::max(0, chamberId));
+}
+
+QVector<gt::analysis::DrivenElementDriveRange> DrivenSimulationTaskDialog::tableDrivenRanges() const {
+    QVector<gt::analysis::DrivenElementDriveRange> ranges;
+    if (elementTable_ == nullptr) {
+        return ranges;
+    }
+    // 每个驱动组展开成组内各单元的一条驱动；组参数以表格里正在编辑的值为准。
+    QSet<QString> seenKeys;
+    for (int row = 0; row < elementTable_->rowCount(); ++row) {
+        QTableWidgetItem* item = elementTable_->item(row, ElementColumn);
+        if (item == nullptr || !item->data(kLineGroupRowRole).toBool()) {
+            continue;
+        }
+        const int groupIndex = item->data(Qt::UserRole).toInt();
+        if (groupIndex < 0 || groupIndex >= static_cast<int>(lineGroups_.size())) {
+            continue;
+        }
+        const LineDriveGroup& group = lineGroups_[static_cast<std::size_t>(groupIndex)];
+        gt::analysis::DrivenElementDriveRange range;
+        range.startDelta = spinValueFromCell(row, StartDeltaColumn, group.startDelta);
+        range.endDelta = spinValueFromCell(row, EndDeltaColumn, group.endDelta);
+        range.startStep = std::clamp(stepValueFromCell(row, StartStepColumn, group.startStep), 1, kMaxDrivenStep);
+        range.endStep = std::clamp(stepValueFromCell(row, EndStepColumn, group.endStep),
+                                   range.startStep,
+                                   kMaxDrivenStep);
+        for (const auto& member : group.members) {
+            const QString key = drivenRangeKey(member.first, member.second);
+            if (member.first <= 0
+                || seenKeys.contains(key)
+                || lineMemberOption(member.first, member.second) == nullptr) {
+                continue;
+            }
+            range.elementId = member.first;
+            range.segmentIndex = member.second;
+            ranges.push_back(range);
+            seenKeys.insert(key);
+        }
+    }
+    return ranges;
+}
+
+QVector<gt::analysis::DrivenInflationDriveRange> DrivenSimulationTaskDialog::tableDrivenInflationRanges() const {
+    const QString mode =
+        pressureDriveCheck_ != nullptr && pressureDriveCheck_->isChecked()
+            ? QStringLiteral("pressure")
+            : drivenOptions_.airDriveMode;
+    return tableDrivenInflationRangesForMode(mode);
+}
+
+QVector<gt::analysis::DrivenInflationDriveRange> DrivenSimulationTaskDialog::tableDrivenInflationRangesForMode(
+    const QString& airDriveMode) const {
+    QVector<gt::analysis::DrivenInflationDriveRange> ranges;
+    if (elementTable_ == nullptr) {
+        return ranges;
+    }
+    const bool pressureAirMode = airDriveMode.trimmed().toLower() == QStringLiteral("pressure");
+    QSet<QString> seenKeys;
+    ranges.reserve(elementTable_->rowCount());
+    for (int row = 0; row < elementTable_->rowCount(); ++row) {
+        QTableWidgetItem* item = elementTable_->item(row, InflationChamberColumn);
+        if (item == nullptr) {
+            continue;
+        }
+        const int chamberId = item->data(Qt::UserRole).toInt();
+        const InflationLoadOption* option = inflationLoadOptionById(chamberId);
+        if (option == nullptr || !inflationOptionMatchesCurrentAirMode(*option)) {
+            continue;
+        }
+        const QString key = QStringLiteral("mem:%1").arg(membraneElementSetKey(option->targetMembraneElementIds));
+        if (chamberId <= 0 || seenKeys.contains(key)) {
+            continue;
+        }
+        gt::analysis::DrivenInflationDriveRange range;
+        range.loadId = 0;
+        range.chamberId = chamberId;
+        range.targetMembraneElementIds = option->targetMembraneElementIds;
+        range.closureMode =
+            option->closureMode == QStringLiteral("auto_planar_cap")
+                ? gt::model::InflationClosureMode::AutoPlanarCap
+                : gt::model::InflationClosureMode::ClosedSurface;
+        range.externalPressure = option->externalPressure;
+        range.gasTemperature = option->gasTemperature;
+        range.volumeRegularization = option->volumeRegularization;
+        range.reverseDirection = option->reverseDirection;
+        if (pressureAirMode) {
+            range.startGaugePressure = spinValueFromCell(row, StartVolumeDeltaColumn, 0.0) * paPerKpa;
+            range.endGaugePressure = spinValueFromCell(row, EndVolumeDeltaColumn, 0.0) * paPerKpa;
+            range.startVolumeDelta = option->referenceVolumeDelta;
+            range.endVolumeDelta = option->referenceVolumeDelta;
+        } else {
+            range.startVolumeDelta = spinValueFromCell(row, StartVolumeDeltaColumn, 0.0);
+            range.endVolumeDelta = spinValueFromCell(row, EndVolumeDeltaColumn, 0.0);
+            range.startGaugePressure = option->initialGaugePressure;
+            range.endGaugePressure = option->initialGaugePressure;
+        }
+        const int defaultEndStep = std::clamp(drivenOptions_.stepCount, 2, kMaxDrivenStep);
+        range.startStep = std::clamp(stepValueFromCell(row, InflationStartStepColumn, 1), 1, kMaxDrivenStep);
+        range.endStep = std::clamp(stepValueFromCell(row, InflationEndStepColumn, defaultEndStep),
+                                   range.startStep,
+                                   kMaxDrivenStep);
+        ranges.push_back(range);
+        seenKeys.insert(key);
+    }
+    return ranges;
+}
+
+QVector<gt::analysis::DrivenJointDriveRange> DrivenSimulationTaskDialog::tableDrivenJointRanges() const {
+    QVector<gt::analysis::DrivenJointDriveRange> ranges;
+    if (elementTable_ == nullptr) {
+        return ranges;
+    }
+    QSet<int> seenIds;
+    ranges.reserve(elementTable_->rowCount());
+    for (int row = 0; row < elementTable_->rowCount(); ++row) {
+        QTableWidgetItem* item = elementTable_->item(row, JointColumn);
+        if (item == nullptr) {
+            continue;
+        }
+        const int constraintId = item->data(Qt::UserRole).toInt();
+        if (constraintId <= 0 || seenIds.contains(constraintId)) {
+            continue;
+        }
+        const JointOption* option = jointOptionById(constraintId);
+        if (option == nullptr) {
+            continue;
+        }
+        gt::analysis::DrivenJointDriveRange range;
+        range.constraintId = constraintId;
+        range.jointType = option->type;
+        range.coordinate = option->coordinate;
+        range.startValue = spinValueFromCell(row, JointStartValueColumn, 0.0);
+        range.endValue = spinValueFromCell(row, JointEndValueColumn, 0.0);
+        if (std::abs(range.startValue) <= 1.0e-12 && std::abs(range.endValue) <= 1.0e-12) {
+            seenIds.insert(constraintId);
+            continue;
+        }
+        const int defaultEndStep = inferredJointDrivenStepCount(drivenOptions_.drivenJointRanges,
+                                                                drivenOptions_.stepCount);
+        range.startStep = std::clamp(stepValueFromCell(row, JointStartStepColumn, 1), 1, kMaxDrivenStep);
+        range.endStep = std::clamp(stepValueFromCell(row, JointEndStepColumn, defaultEndStep),
+                                   range.startStep,
+                                   kMaxDrivenStep);
+        ranges.push_back(range);
+        seenIds.insert(constraintId);
+    }
+    return ranges;
+}
+
+const DrivenSimulationTaskDialog::ElementOption* DrivenSimulationTaskDialog::elementOptionById(int elementId) const {
+    for (const ElementOption& option : elementOptions_) {
+        if (option.id == elementId) {
+            return &option;
+        }
+    }
+    return nullptr;
+}
+
+const DrivenSimulationTaskDialog::ElementOption* DrivenSimulationTaskDialog::elementOptionByKey(
+    int elementId,
+    int segmentIndex) const {
+    for (const ElementOption& option : elementOptions_) {
+        if (option.id == elementId && option.segmentIndex == segmentIndex) {
+            return &option;
+        }
+    }
+    return nullptr;
+}
+
+const DrivenSimulationTaskDialog::InflationLoadOption* DrivenSimulationTaskDialog::inflationLoadOptionById(int loadId) const {
+    for (const InflationLoadOption& option : inflationLoadOptions_) {
+        if (option.id == loadId) {
+            return &option;
+        }
+    }
+    return nullptr;
+}
+
+const DrivenSimulationTaskDialog::JointOption* DrivenSimulationTaskDialog::jointOptionById(int constraintId) const {
+    for (const JointOption& option : jointOptions_) {
+        if (option.id == constraintId) {
+            return &option;
+        }
+    }
+    return nullptr;
+}
+
+const DrivenSimulationTaskDialog::SupportOption* DrivenSimulationTaskDialog::supportOptionById(
+    int constraintId) const {
+    for (const SupportOption& option : supportOptions_) {
+        if (option.id == constraintId) {
+            return &option;
+        }
+    }
+    return nullptr;
+}
+
+QVector<gt::analysis::DrivenSupportDriveRange> DrivenSimulationTaskDialog::tableDrivenSupportRanges() const {
+    QVector<gt::analysis::DrivenSupportDriveRange> ranges;
+    if (elementTable_ == nullptr) {
+        return ranges;
+    }
+    QSet<int> seenIds;
+    ranges.reserve(elementTable_->rowCount());
+    for (int row = 0; row < elementTable_->rowCount(); ++row) {
+        QTableWidgetItem* item = elementTable_->item(row, SupportColumn);
+        if (item == nullptr) {
+            continue;
+        }
+        const int constraintId = item->data(Qt::UserRole).toInt();
+        if (constraintId <= 0 || seenIds.contains(constraintId)) {
+            continue;
+        }
+        gt::analysis::DrivenSupportDriveRange range;
+        range.constraintId = constraintId;
+        // 如实读回表格，不做有效性过滤：刚拾取的支座位移就是 0，在这里丢掉的话
+        // "先拾取、再填位移"的中间状态会在任何一次表格重建时消失。
+        range.displacement = gt::math::Vector3(spinValueFromCell(row, SupportDispXColumn, 0.0),
+                                               spinValueFromCell(row, SupportDispYColumn, 0.0),
+                                               spinValueFromCell(row, SupportDispZColumn, 0.0));
+        const int defaultEndStep = inferredSupportDrivenStepCount(drivenOptions_.drivenSupportRanges,
+                                                                  drivenOptions_.stepCount);
+        range.startStep = std::clamp(stepValueFromCell(row, SupportStartStepColumn, 1), 1, kMaxDrivenStep);
+        range.endStep = std::clamp(stepValueFromCell(row, SupportEndStepColumn, defaultEndStep),
+                                   range.startStep,
+                                   kMaxDrivenStep);
+        ranges.push_back(range);
+        seenIds.insert(constraintId);
+    }
+    return ranges;
+}
+
+double DrivenSimulationTaskDialog::spinValueFromCell(int row, int column, double fallback) const {
+    if (elementTable_ == nullptr) {
+        return fallback;
+    }
+    QWidget* widget = elementTable_->cellWidget(row, column);
+    auto* edit = dynamic_cast<QLineEdit*>(widget);
+    if (edit == nullptr) {
+        return fallback;
+    }
+    bool ok = false;
+    double value = QLocale().toDouble(edit->text().trimmed(), &ok);
+    if (!ok) {
+        value = edit->text().trimmed().toDouble(&ok);
+    }
+    return ok && std::isfinite(value) ? value : fallback;
+}
+
+void DrivenSimulationTaskDialog::setSpinValueInCell(int row, int column, double value) {
+    if (elementTable_ == nullptr) {
+        return;
+    }
+    auto* edit = new QLineEdit(elementTable_);
+    auto* validator = new QDoubleValidator(-1.0e12, 1.0e12, 6, edit);
+    validator->setNotation(QDoubleValidator::StandardNotation);
+    edit->setValidator(validator);
+    edit->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    edit->setText(QString::number(std::isfinite(value) ? value : 0.0, 'g', 8));
+    edit->setToolTip(QStringLiteral("驱动目标值"));
+    elementTable_->setCellWidget(row, column, edit);
+    if (drivenOptions_.driverMode == QStringLiteral("line") || drivenOptions_.driverMode == QStringLiteral("joint")) {
+        connect(edit, &QLineEdit::textChanged, this, [this, edit]() {
+            if (edit->hasAcceptableInput() && !elementTable_->signalsBlocked()) {
+                syncElementHint();
+            }
+        });
+    }
+}
+
+int DrivenSimulationTaskDialog::stepValueFromCell(int row, int column, int fallback) const {
+    if (elementTable_ == nullptr) {
+        return fallback;
+    }
+    QWidget* widget = elementTable_->cellWidget(row, column);
+    auto* spin = dynamic_cast<QSpinBox*>(widget);
+    if (spin == nullptr) {
+        return fallback;
+    }
+    return spin->value();
+}
+
+void DrivenSimulationTaskDialog::setStepValueInCell(int row, int column, int value) {
+    if (elementTable_ == nullptr) {
+        return;
+    }
+    auto* spin = new QSpinBox(elementTable_);
+    spin->setRange(1, kMaxDrivenStep);
+    spin->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+    spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    spin->setValue(std::clamp(value, 1, kMaxDrivenStep));
+    spin->setToolTip(QStringLiteral("驱动生效步范围"));
+    elementTable_->setCellWidget(row, column, spin);
+
+    const bool isStartStepColumn =
+        column == StartStepColumn || column == InflationStartStepColumn || column == JointStartStepColumn
+        || column == SupportStartStepColumn;
+    const bool isEndStepColumn =
+        column == EndStepColumn || column == InflationEndStepColumn || column == JointEndStepColumn
+        || column == SupportEndStepColumn;
+    if (isStartStepColumn) {
+        connect(spin,
+                QOverload<int>::of(&QSpinBox::valueChanged),
+                this,
+                [this, row](int startValue) {
+                    if (elementTable_ == nullptr) {
+                        return;
+                    }
+                    const bool airMode = drivenOptions_.driverMode == QStringLiteral("air");
+                    const bool jointMode = drivenOptions_.driverMode == QStringLiteral("joint");
+                    const bool supportMode = drivenOptions_.driverMode == QStringLiteral("support");
+                    const int endColumn = airMode ? InflationEndStepColumn
+                                                  : (jointMode ? JointEndStepColumn
+                                                               : (supportMode ? SupportEndStepColumn
+                                                                              : EndStepColumn));
+                    auto* endSpin = dynamic_cast<QSpinBox*>(elementTable_->cellWidget(row, endColumn));
+                    if (endSpin == nullptr) {
+                        return;
+                    }
+                    QSignalBlocker blockEnd(endSpin);
+                    endSpin->setMinimum(startValue);
+                    if (endSpin->value() < startValue) {
+                        endSpin->setValue(startValue);
+                    }
+                });
+    } else if (isEndStepColumn) {
+        connect(spin,
+                QOverload<int>::of(&QSpinBox::valueChanged),
+                this,
+                [this, row](int endValue) {
+                    if (elementTable_ == nullptr) {
+                        return;
+                    }
+                    const bool airMode = drivenOptions_.driverMode == QStringLiteral("air");
+                    const bool jointMode = drivenOptions_.driverMode == QStringLiteral("joint");
+                    const bool supportMode = drivenOptions_.driverMode == QStringLiteral("support");
+                    const int startColumn = airMode ? InflationStartStepColumn
+                                                    : (jointMode ? JointStartStepColumn
+                                                                 : (supportMode ? SupportStartStepColumn
+                                                                                : StartStepColumn));
+                    auto* startSpin = dynamic_cast<QSpinBox*>(elementTable_->cellWidget(row, startColumn));
+                    if (startSpin == nullptr || startSpin->value() <= endValue) {
+                        return;
+                    }
+                    QSignalBlocker blockStart(startSpin);
+                    startSpin->setValue(endValue);
+                });
+    }
+}

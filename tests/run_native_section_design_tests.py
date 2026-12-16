@@ -1,0 +1,64 @@
+"""Run section design-check regression tests against a current Windows Ninja build.
+
+Build general_tensegrity_native first. Like run_native_real_joint_tests.py this links the
+exact objects and libraries listed for cgcs.exe (minus main.cpp), then copies the
+sections/ library next to the test executable.
+"""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+
+
+def main():
+    root = Path(__file__).resolve().parents[1]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build-dir", type=Path, default=root / "build/Release")
+    parser.add_argument("--work-dir", type=Path, default=root / "build/section-design-native-tests")
+    parser.add_argument("--source", type=Path, default=root / "tests/SectionDesignCheckTests.cpp",
+                        help="test source to build (e.g. an ad hoc dialog screenshot harness)")
+    parser.add_argument("--vcvars", type=Path,
+                        default=Path(os.environ.get("VCVARS64", "vcvars64.bat")))
+    args = parser.parse_args()
+    build, work = args.build_dir.resolve(), args.work_dir.resolve()
+    work.mkdir(parents=True, exist_ok=True)
+    lines = (build / "build.ninja").read_text(encoding="utf-8").splitlines()
+    link_start = next(i for i, line in enumerate(lines) if line.startswith("build cgcs.exe:"))
+    compile_start = next(i for i, line in enumerate(lines)
+                         if line.startswith("build ") and "src\\main.cpp.obj:" in line)
+
+    def setting(start, key):
+        return next(line.split(" = ", 1)[1] for line in lines[start:]
+                    if line.startswith(f"  {key} ="))
+
+    objects = [build / path for path in re.findall(r"(CMakeFiles\\\S+\.obj)(?=\s)", lines[link_start])
+               if not path.endswith("\\main.cpp.obj")]
+    source = args.source.resolve()
+    obj, exe = work / "section-design-tests.obj", work / "section-design-tests.exe"
+    compile_response, link_response = work / "compile.rsp", work / "link.rsp"
+    flags = "\n".join(setting(compile_start, key) for key in ("DEFINES", "FLAGS", "INCLUDES"))
+    compile_response.write_text(flags + "\n" + subprocess.list2cmdline(
+        ["/nologo", "/bigobj", "/utf-8", f"/Fo{obj}", "/c", str(source)]), encoding="utf-8")
+    link_response.write_text(subprocess.list2cmdline(
+        ["/nologo", "/SUBSYSTEM:CONSOLE", "/MACHINE:X64", f"/OUT:{exe}", str(obj), *map(str, objects)])
+        + "\n" + setting(link_start, "LINK_LIBRARIES") + "\n" + setting(link_start, "LINK_PATH"),
+        encoding="utf-8")
+    commands = ["@echo off"]
+    if args.vcvars.is_file():
+        commands += [f'call "{args.vcvars.resolve()}" >nul', "if errorlevel 1 exit /b 1"]
+    commands += [f'cd /d "{build}"', f'cl @"{compile_response}"', "if errorlevel 1 exit /b 1",
+                 f'link @"{link_response}"', "exit /b %errorlevel%"]
+    script = work / "build.cmd"
+    script.write_text("\n".join(commands) + "\n", encoding="utf-8")
+    subprocess.run(["cmd.exe", "/d", "/c", str(script)], check=True)
+    shutil.copytree(root / "sections", work / "sections", dirs_exist_ok=True)
+    environment = os.environ.copy()
+    environment["PATH"] = str(build) + os.pathsep + environment.get("PATH", "")
+    environment["QT_QPA_PLATFORM"] = "offscreen"
+    return subprocess.run([str(exe)], cwd=work, env=environment).returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,313 @@
+#include "MainWindow.h"
+#include "AiDynamicAnalysis.h"
+
+#include <QEventLoop>
+#include <QProgressDialog>
+#include <QTimer>
+
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonValue>
+
+#include <algorithm>
+#include <vector>
+
+namespace {
+
+int intFromJsonValue(const QJsonValue& value) {
+    if (value.isDouble()) {
+        return value.toInt();
+    }
+    if (value.isString()) {
+        bool ok = false;
+        const int id = value.toString().trimmed().toInt(&ok);
+        return ok ? id : 0;
+    }
+    return 0;
+}
+
+std::vector<int> intVectorFromJsonArray(const QJsonArray& array) {
+    std::vector<int> values;
+    values.reserve(static_cast<std::size_t>(array.size()));
+    for (const QJsonValue& value : array) {
+        const int id = intFromJsonValue(value);
+        if (id > 0 && std::find(values.begin(), values.end(), id) == values.end()) {
+            values.push_back(id);
+        }
+    }
+    return values;
+}
+
+QJsonArray idJsonArray(const std::vector<int>& values) {
+    QJsonArray array;
+    for (int value : values) {
+        array.push_back(value);
+    }
+    return array;
+}
+
+QJsonObject analysisTaskSemanticJson(const gt::analysis::AnalysisTask& task) {
+    QJsonObject item;
+    item.insert(QStringLiteral("module"), QStringLiteral("analysis"));
+    item.insert(QStringLiteral("notDesignWorkflow"), true);
+    const QString typeKey = task.typeKey.trimmed().toLower();
+    if (typeKey == QStringLiteral("static")) {
+        item.insert(QStringLiteral("functionCn"), QStringLiteral("静力分析"));
+        item.insert(QStringLiteral("functionEn"), QStringLiteral("static analysis"));
+        item.insert(QStringLiteral("intentKey"), QStringLiteral("static_analysis"));
+        item.insert(QStringLiteral("recommendedTool"), QStringLiteral("analysis.run_task"));
+    } else if (typeKey == QStringLiteral("dynamic")) {
+        item.insert("functionCn", QStringLiteral("动力时程分析"));
+        item.insert("functionEn", "dynamic analysis");
+        item.insert("intentKey", "dynamic_analysis");
+        item.insert("recommendedTool", task.hasResult ? "post.read_dynamic_results" : "analysis.run_task");
+    } else if (typeKey == QStringLiteral("drivensimulation")) {
+        item.insert(QStringLiteral("functionCn"), QStringLiteral("驱动模拟"));
+        item.insert(QStringLiteral("functionEn"), QStringLiteral("driven simulation"));
+        item.insert(QStringLiteral("intentKey"), QStringLiteral("driven_simulation"));
+        item.insert(QStringLiteral("recommendedTool"), QStringLiteral("analysis.run_task"));
+    } else {
+        item.insert(QStringLiteral("functionCn"), task.name);
+        item.insert(QStringLiteral("functionEn"), task.name);
+        item.insert(QStringLiteral("intentKey"), QStringLiteral("analysis_task"));
+    }
+    return item;
+}
+
+QJsonObject modalResultSummary(const gt::analysis::AnalysisTask& task) {
+    constexpr int kListedModes = 5;
+    QJsonArray frequencies;
+    const int listed = std::min(task.modalResult.modeCount, kListedModes);
+    for (int idx = 0; idx < listed; ++idx) {
+        frequencies.push_back(QString::number(task.modalResult.frequencyHz(idx), 'g', 4).toDouble());
+    }
+    QJsonObject summary{{QStringLiteral("modeCount"), task.modalResult.modeCount},
+                        {QStringLiteral("firstFrequenciesHz"), frequencies}};
+    if (!task.modalResult.warnings.empty()) {
+        summary.insert(QStringLiteral("warningCount"), static_cast<int>(task.modalResult.warnings.size()));
+    }
+    return summary;
+}
+
+} // namespace
+
+void MainWindow::registerAiAnalysisTools() {
+    aiToolRegistry_.registerTool(
+        {QStringLiteral("analysis.query_tasks"), QStringLiteral("返回分析任务及其语义模块标签。静力分析属于分析模块，不属于设计工作流。"), gt::ai::toolSchema(R"JSON({"type":"object","properties":{}})JSON")},
+        [this](const QJsonObject&) {
+            QJsonArray tasks;
+            for (const gt::analysis::AnalysisTask& task : analysisTaskState_.tasks) {
+                QJsonObject item;
+                item.insert(QStringLiteral("id"), task.id);
+                item.insert(QStringLiteral("name"), task.name);
+                item.insert(QStringLiteral("typeKey"), task.typeKey);
+                item.insert(QStringLiteral("semantic"), analysisTaskSemanticJson(task));
+                item.insert(QStringLiteral("status"), task.runtimeStatus);
+                item.insert(QStringLiteral("message"), task.runtimeMessage);
+                item.insert(QStringLiteral("hasResult"), task.hasResult);
+                item.insert(QStringLiteral("activeLoadGroupIds"), idJsonArray(task.options.activeLoadGroupIds));
+                if (task.typeKey == "static") {
+                    item.insert("usableAsDynamicBase", gt::ai::dynamic::usableBase(&task));
+                } else if (task.typeKey == "dynamic") {
+                    const auto& o = task.dynamicOptions;
+                    item.insert("analysisType", o.analysisType);
+                    item.insert("startFromCurrentState", o.startFromCurrentState);
+                    item.insert("baseStaticTaskId", o.baseStaticTaskId);
+                    item.insert("timeStep", o.timeStep);
+                    item.insert("totalTime", o.totalTime);
+                    item.insert("frameCount", int(task.staticResult.steps.size()));
+                }
+                tasks.push_back(item);
+            }
+            QJsonObject data;
+            data.insert(QStringLiteral("tasks"), tasks);
+            return gt::ai::ToolResult{true, QStringLiteral("分析任务已返回。"), data};
+        });
+
+    aiToolRegistry_.registerTool(
+        {QStringLiteral("analysis.create_modal_task"), QStringLiteral("创建模态分析任务。该任务总是先求解基础平衡态，再计算模态。固定 schema: {name, modeCount, massModel consistent|lumped, activeLoadGroupIds, considerSelfWeight, eigenSolver auto|sparse|dense（默认 auto：大模型用稀疏 Lanczos，小模型用稠密全谱）, eigenvalueTolerance, maxEigenIterations}。"), gt::ai::toolSchema(R"JSON({"properties":{"name":{"type":"string"},"modeCount":{"type":"integer"},"massModel":{"type":"string","enum":["consistent","lumped"]},"activeLoadGroupIds":{"type":"array","items":{"type":"integer"}},"considerSelfWeight":{"type":"boolean"},"eigenSolver":{"type":"string","enum":["auto","sparse","dense"]},"eigenvalueTolerance":{"type":"number"},"maxEigenIterations":{"type":"integer"}},"type":"object"})JSON")},
+        [this](const QJsonObject& parameters) {
+            const int id = gt::analysis::nextTaskId(analysisTaskState_);
+            gt::analysis::AnalysisTask task =
+                gt::analysis::makeModalTask(id,
+                                            parameters.value(QStringLiteral("name")).toString().trimmed().isEmpty()
+                                                ? QStringLiteral("AI 模态分析 %1").arg(id)
+                                                : parameters.value(QStringLiteral("name")).toString().trimmed());
+            task.modalOptions.modeCount = std::max(1, parameters.value(QStringLiteral("modeCount")).toInt(10));
+            const QString massModel = parameters.value(QStringLiteral("massModel")).toString(QStringLiteral("consistent")).trimmed().toLower();
+            task.modalOptions.massModel = massModel == QStringLiteral("lumped")
+                                              ? QStringLiteral("lumped")
+                                              : QStringLiteral("consistent");
+            const QString eigenSolver =
+                parameters.value(QStringLiteral("eigenSolver")).toString(QStringLiteral("auto")).trimmed().toLower();
+            task.modalOptions.eigenSolver =
+                eigenSolver == QStringLiteral("sparse") || eigenSolver == QStringLiteral("dense")
+                    ? eigenSolver
+                    : QStringLiteral("auto");
+            task.modalOptions.eigenvalueTolerance =
+                parameters.value(QStringLiteral("eigenvalueTolerance")).toDouble(1.0e-8);
+            task.modalOptions.maxEigenIterations =
+                std::max(1, parameters.value(QStringLiteral("maxEigenIterations")).toInt(300));
+            task.options = gt::analysis::defaultStaticOptions();
+            task.options.activeLoadGroupIds =
+                intVectorFromJsonArray(parameters.value(QStringLiteral("activeLoadGroupIds")).toArray());
+            task.options.considerLoads = !task.options.activeLoadGroupIds.empty();
+            task.options.considerSelfWeight =
+                parameters.value(QStringLiteral("considerSelfWeight")).toBool(false);
+            analysisTaskState_.tasks.push_back(task);
+            refreshTaskTreeView();
+            markProjectDirty();
+            QJsonObject data;
+            data.insert(QStringLiteral("taskId"), id);
+            data.insert(QStringLiteral("name"), task.name);
+            data.insert(QStringLiteral("modeCount"), task.modalOptions.modeCount);
+            data.insert(QStringLiteral("massModel"), task.modalOptions.massModel);
+            data.insert(QStringLiteral("activeLoadGroupIds"), idJsonArray(task.options.activeLoadGroupIds));
+            return gt::ai::ToolResult{true, QStringLiteral("模态分析任务已创建。"), data};
+        });
+
+    aiToolRegistry_.registerTool(
+        {QStringLiteral("analysis.create_dynamic_task"),
+         QStringLiteral("创建动力时程任务。地震 groundMotions，冲击 velocityImpacts/impactLoad，断索 cableRuptures/ruptureStressMPa，索长驱动 cableDrives。指定收敛静力任务或明确直接起步。时长和步长用秒。"),
+         gt::ai::dynamic::creationSchema()},
+        [this](const QJsonObject& p) {
+            const auto* model = analysisBaselineModel();
+            if (!model) return gt::ai::toolError(QStringLiteral("当前没有分析模型。"), "no_model", false);
+            const int id = gt::analysis::nextTaskId(analysisTaskState_);
+            auto name = p.value("name").toString().trimmed();
+            if (name.isEmpty()) name = QStringLiteral("AI 动力时程 %1").arg(id);
+            auto task = gt::analysis::makeDynamicTask(id, name);
+            const auto* base = findAnalysisTask(p.value("baseStaticTaskId").toInt());
+            const auto error = gt::ai::dynamic::configure(p, *model, base, task);
+            if (!error.isEmpty()) return gt::ai::toolError(error, "invalid_parameters", true);
+            if (task.dynamicOptions.considerGroundContact && !guiModel_.groundContactOptions().enabled)
+                return gt::ai::toolError(QStringLiteral("请先在模型中启用地面接触。"), "ground_disabled", false);
+            QJsonObject data = gt::ai::dynamic::summary(task);
+            data.insert("name", name);
+            analysisTaskState_.tasks.push_back(std::move(task));
+            refreshTaskTreeView();
+            markProjectDirty();
+            return gt::ai::ToolResult{true, QStringLiteral("已创建动力时程任务，尚未求解。"), data};
+        });
+
+    aiToolRegistry_.registerTool(
+        {QStringLiteral("post.read_dynamic_results"),
+         QStringLiteral("读取已有动力任务的状态、警告、实际断索和已保存帧位移峰值。给 subnodeId 可分页读位移及运行期广义节点平动速度、加速度 XYZ。"),
+         gt::ai::toolSchema(R"JSON({"type":"object","required":["taskId"],"properties":{
+            "taskId":{"type":"integer"},"subnodeId":{"type":"integer"},
+            "offset":{"type":"integer"},"limit":{"type":"integer","description":"1..200，默认 20"}
+         }})JSON")},
+        [this](const QJsonObject& p) {
+            const auto* task = findAnalysisTask(p.value("taskId").toInt());
+            if (!task || task->typeKey != "dynamic" || !task->hasResult || task->staticResult.steps.empty())
+                return gt::ai::toolError(QStringLiteral("没有可读的动力时程结果。"), "no_dynamic_result", false);
+            const int node = p.value("subnodeId").toInt();
+            const int start = p.contains("offset") ? p.value("offset").toInt(-1) : 0;
+            const int limit = p.contains("limit") ? p.value("limit").toInt() : 20;
+            if ((p.contains("subnodeId") && node <= 0) || start < 0 || start >= int(task->staticResult.steps.size())
+                || limit < 1 || limit > 200)
+                return gt::ai::toolError(QStringLiteral("请核对子节点编号和分页范围。"), "invalid_parameters", true);
+            const auto data = gt::ai::dynamic::summary(*task, node, start, limit);
+            if (node && data.value("samples").toArray().isEmpty())
+                return gt::ai::toolError(QStringLiteral("该页没有目标子节点结果。"), "missing_subnode", true);
+            return gt::ai::ToolResult{true, data.value("completed").toBool()
+                ? QStringLiteral("已读取动力结果，峰值仅统计保存帧。")
+                : QStringLiteral("仅部分结果，未成功完成动力时程。"), data};
+        });
+
+    aiToolRegistry_.registerTool(
+        {QStringLiteral("analysis.run_task"), QStringLiteral("运行分析任务。参数: taskId。成功时 data.resultSummary 给出控制值（静力/驱动：最大位移、最大拉力、最大压力、最大弯矩、最大应力及其对象；模态：前几阶频率；动力：已保存帧位移峰值、实际断索及告警），够用时不必再查询，明细用 post.*。"), gt::ai::toolSchema(R"JSON({"required":["taskId"],"properties":{"taskId":{"type":"integer"}},"type":"object"})JSON")},
+        [this](const QJsonObject& parameters) {
+            if (constructionSimulationRunning()) {
+                return gt::ai::ToolResult{false, QStringLiteral("施工过程正在计算，请先停止施工模拟再运行主分析。"), {}};
+            }
+            const int taskId = parameters.value(QStringLiteral("taskId")).toInt();
+            gt::analysis::AnalysisTask* task = findAnalysisTask(taskId);
+            if (task == nullptr) {
+                return gt::ai::ToolResult{false, QStringLiteral("未找到任务。"), {}};
+            }
+            bool ok = false;
+            if (task->typeKey == QStringLiteral("static")) {
+                ok = executeStaticAnalysisTask(*task);
+            } else if (task->typeKey == QStringLiteral("drivensimulation")) {
+                ok = executeDrivenSimulationTask(*task);
+            } else if (task->typeKey == QStringLiteral("modal")) {
+                ok = executeModalAnalysisTask(*task);
+            } else if (task->typeKey == "dynamic") {
+                const auto& options = task->dynamicOptions;
+                if (options.analysisType == "seismic" && options.groundMotions.empty())
+                    return gt::ai::toolError(QStringLiteral("该地震任务没有地震记录，请先在动力分析中选择地震波。"), "missing_record", false);
+                const QString gridError = gt::ai::dynamic::checkTimeGrid(options);
+                if (!gridError.isEmpty()) return gt::ai::toolError(gridError, "invalid_time_grid", false);
+                QString error;
+                if (!startBackgroundDynamicAnalysisTask(*task, &error)) {
+                    return gt::ai::toolError(error.isEmpty() ? QStringLiteral("无法启动动力任务。") : error,
+                                             "dynamic_launch_failed", false, {{"taskId", taskId}});
+                }
+                // Keep the normal worker, progress and writeback path. The agent must not
+                // continue its next model edit until this exact job has finished.
+                const int jobId = backgroundSolveJobs_.back().jobId;
+                const auto stop = backgroundSolveJobs_.back().stopRequested;
+                QProgressDialog progress(QStringLiteral("正在计算动力时程…"), QStringLiteral("停止"), 0, 0, this);
+                progress.setWindowModality(Qt::WindowModal);
+                progress.setMinimumDuration(0);
+                QEventLoop loop;
+                QTimer timer;
+                connect(&progress, &QProgressDialog::canceled, &loop, [stop]() { stop->store(true); });
+                connect(&timer, &QTimer::timeout, &loop, [&]() {
+                    if (aiStopRequested_) stop->store(true);
+                    for (const auto& job : backgroundSolveJobs_) {
+                        if (job.jobId != jobId) continue;
+                        if (job.running) {
+                            progress.setLabelText(job.statusText);
+                            return;
+                        }
+                        break;
+                    }
+                    loop.quit();
+                });
+                timer.start(60);
+                progress.show();
+                loop.exec();
+                progress.hide();
+                task = findAnalysisTask(taskId);
+                if (stop->load() || aiStopRequested_)
+                    return gt::ai::toolError(QStringLiteral("动力计算已取消。"), "cancelled", false, {{"taskId",taskId}});
+                ok = task && task->typeKey == "dynamic" && task->runtimeStatus == "completed"
+                    && task->hasResult && task->dynamicResult.completed;
+            } else {
+                return gt::ai::ToolResult{false, QStringLiteral("不支持的任务类型。"), {}};
+            }
+            task = findAnalysisTask(taskId);
+            if (task == nullptr) {
+                return gt::ai::ToolResult{false, QStringLiteral("任务执行后已不存在。"), {}};
+            }
+            QJsonObject data;
+            data.insert(QStringLiteral("taskId"), task->id);
+            data.insert(QStringLiteral("status"), task->runtimeStatus);
+            data.insert(QStringLiteral("message"), task->runtimeMessage);
+            data.insert(QStringLiteral("hasResult"), task->hasResult);
+            if (task->typeKey == "dynamic") {
+                data.insert("typeKey", task->typeKey);
+                data.insert("resultSummary", gt::ai::dynamic::summary(*task));
+                if (!ok) {
+                    data.insert("nonConverged", task->hasResult);
+                    return gt::ai::toolError(QStringLiteral("动力分析未完成。") + task->runtimeMessage,
+                                             "dynamic_solve_failed", task->hasResult, data);
+                }
+            } else if (!ok) {
+                data.insert(QStringLiteral("nonConverged"), true);
+                data.insert(QStringLiteral("stopReason"), QStringLiteral("calculation_failed_or_not_converged"));
+            } else if (task->hasResult && task->typeKey == QStringLiteral("modal")) {
+                data.insert(QStringLiteral("resultSummary"), modalResultSummary(*task));
+            } else if (task->hasResult) {
+                const gt::ai::ToolResult summary = aiToolRegistry_.execute(
+                    {QStringLiteral("post.summarize_result"),
+                     QJsonObject{{QStringLiteral("taskId"), task->id}, {QStringLiteral("compact"), true}}});
+                if (summary.ok) {
+                    data.insert(QStringLiteral("resultSummary"), summary.data);
+                }
+            }
+            return gt::ai::ToolResult{ok, ok ? QStringLiteral("分析任务已完成。") : QStringLiteral("分析任务未成功完成。"), data};
+        });
+}

@@ -1,0 +1,75 @@
+{
+  "opencascade": {
+    "version": "7.9.3",
+    "upstream": [
+      "git+https://github.com/Open-Cascade-SAS/OCCT@V7_9_3"
+    ]
+  },
+  "highs": {
+    "version": "1.14.0",
+    "upstream": [
+      "git+https://github.com/ERGO-Code/HiGHS@v1.14.0"
+    ]
+  },
+  "fcl": {
+    "version": "0.7.0#5",
+    "upstream": [
+      "git+https://github.com/flexible-collision-library/fcl@a3fbc9fe4f619d7bb1117dc137daa497d2de454b"
+    ]
+  },
+  "ccd": {
+    "version": "2.1#4",
+    "upstream": [
+      "git+https://github.com/danfis/libccd@v2.1"
+    ]
+  },
+  "octomap": {
+    "version": "1.10.0",
+    "upstream": [
+      "git+https://github.com/OctoMap/octomap@v1.10.0"
+    ]
+  },
+  "spectra": {
+    "version": "1.0.1",
+    "upstream": [
+      "git+https://github.com/Microsoft/vcpkg#ports/spectra",
+      "git+https://github.com/yixuan/spectra@v1.0.1"
+    ]
+  },
+  "eigen3": {
+    "version": "5.0.1",
+    "upstream": [
+      "git+https://gitlab.com/libeigen/eigen@5.0.1"
+    ]
+  },
+  "freetype": {
+    "version": "2.14.3",
+    "upstream": [
+      "git+https://gitlab.freedesktop.org/freetype/freetype@VER-2-14-3"
+    ]
+  },
+  "libpng": {
+    "version": "1.6.58",
+    "upstream": [
+      "git+https://github.com/pnggroup/libpng@v1.6.58"
+    ]
+  },
+  "zlib": {
+    "version": "1.3.1",
+    "upstream": [
+      "git+https://github.com/madler/zlib@v1.3.1"
+    ]
+  },
+  "bzip2": {
+    "version": "1.0.8#6",
+    "upstream": [
+      "https://sourceware.org/pub/bzip2/bzip2-1.0.8.tar.gz"
+    ]
+  },
+  "brotli": {
+    "version": "1.2.0",
+    "upstream": [
+      "git+https://github.com/google/brotli@v1.2.0"
+    ]
+  }
+}

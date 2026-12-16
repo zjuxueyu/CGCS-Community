@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">CGCS software icon</title>
+  <desc id="desc">A minimal CGCS lettermark with four colored letters arranged as a square.</desc>
+  <defs>
+    <linearGradient id="bg" x1="30" y1="18" x2="226" y2="238" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#101a2a"/>
+      <stop offset="0.62" stop-color="#0b1220"/>
+      <stop offset="1" stop-color="#050812"/>
+    </linearGradient>
+    <linearGradient id="c1" x1="50" y1="42" x2="111" y2="105" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#67f3df"/>
+      <stop offset="1" stop-color="#11a8bd"/>
+    </linearGradient>
+    <linearGradient id="g1" x1="141" y1="42" x2="207" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#d7e0ec"/>
+      <stop offset="1" stop-color="#8192aa"/>
+    </linearGradient>
+    <linearGradient id="c2" x1="49" y1="137" x2="111" y2="206" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8bd8ff"/>
+      <stop offset="1" stop-color="#2c72e8"/>
+    </linearGradient>
+    <linearGradient id="s1" x1="142" y1="136" x2="207" y2="207" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffd36c"/>
+      <stop offset="1" stop-color="#f08a11"/>
+    </linearGradient>
+    <filter id="softShadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#000814" flood-opacity="0.42"/>
+    </filter>
+  </defs>
+
+  <rect x="14" y="14" width="228" height="228" rx="46" fill="url(#bg)"/>
+  <path d="M57 43h142M57 213h142M43 57v142M213 57v142" fill="none" stroke="#ffffff" stroke-width="2" opacity="0.06"/>
+
+  <g filter="url(#softShadow)" font-family="Segoe UI, Arial, sans-serif" font-weight="900" font-size="92" text-anchor="middle" dominant-baseline="central" letter-spacing="-5">
+    <text x="74" y="77" fill="url(#c1)">C</text>
+    <text x="182" y="77" fill="url(#g1)">G</text>
+    <text x="74" y="181" fill="url(#c2)">C</text>
+    <text x="182" y="181" fill="url(#s1)">S</text>
+  </g>
+</svg>

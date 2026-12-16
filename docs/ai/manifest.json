@@ -1,0 +1,196 @@
+{
+  "version": 4,
+  "systemPrompts": {
+    "main_native": "system_prompts/main_native.md",
+    "main_text": "system_prompts/main_text.md",
+    "import_workflow": "system_prompts/import_workflow.md",
+    "solid_modeling": "system_prompts/solid_modeling.md"
+  },
+  "alwaysLoad": [
+    "00_core_rules.md",
+    "05_tool_index.md",
+    "10_task_routing.md"
+  ],
+  "guidePacks": {
+    "import_workflow": [
+      "workflows/import_workflow.md"
+    ],
+    "model_query": [
+      "tool_contracts/model_query.md"
+    ],
+    "modelling": [
+      "workflows/modelling.md",
+      "tool_contracts/templates.md"
+    ],
+    "image_input": [
+      "workflows/image_input.md"
+    ],
+    "inflatable_capsule_template": [
+      "tool_contracts/inflatable_capsule_template.md"
+    ],
+    "geometry_kit": [
+      "tool_contracts/geometry_kit.md"
+    ],
+    "line_elements": [
+      "workflows/modelling.md",
+      "tool_contracts/line_elements.md"
+    ],
+    "beam_elements": [
+      "workflows/modelling.md",
+      "tool_contracts/beam_elements.md"
+    ],
+    "membranes": [
+      "workflows/modelling.md",
+      "tool_contracts/membranes.md"
+    ],
+    "loads_constraints": [
+      "workflows/loads_constraints.md",
+      "tool_contracts/loads_constraints.md"
+    ],
+    "section_library": [
+      "workflows/section_library.md",
+      "tool_contracts/section_library.md"
+    ],
+    "static_analysis": [
+      "workflows/static_analysis.md",
+      "tool_contracts/analysis_post.md"
+    ],
+    "result_reading": [
+      "workflows/result_reading.md",
+      "tool_contracts/analysis_post.md"
+    ],
+    "full_stress_optimization": [
+      "workflows/full_stress_optimization.md",
+      "tool_contracts/optimizations.md",
+      "tool_contracts/analysis_post.md"
+    ],
+    "structural_optimization": [
+      "workflows/structural_optimization.md",
+      "tool_contracts/optimizations.md",
+      "tool_contracts/analysis_post.md"
+    ],
+    "driven_simulation": [
+      "workflows/driven_simulation.md",
+      "tool_contracts/analysis_post.md"
+    ],
+    "design_formfinding": [
+      "workflows/design_workflows.md"
+    ],
+    "design_forcefinding": [
+      "workflows/design_workflows.md"
+    ],
+    "design_topology": [
+      "workflows/design_workflows.md"
+    ],
+    "construction_simulation": [
+      "workflows/construction_simulation.md"
+    ]
+  },
+  "routingRules": [
+    {
+      "name": "import_workflow",
+      "keywords": ["文件夹", "格式转换", "智能导入", "格式转化", "midas", "3d3s", "sap2000", "sup2000", "ansys", "folder", "import_workflow"],
+      "packs": ["import_workflow"]
+    },
+    {
+      "name": "modelling",
+      "keywords": ["建立", "创建", "生成", "建模", "重建", "create", "model"],
+      "packs": ["modelling"]
+    },
+    {
+      "name": "membrane",
+      "keywords": ["索膜", "充气膜", "气膜", "膜结构", "膜面", "膜片", "膜单元", "膜材", "张拉膜", "建膜", "铺膜", "张膜", "三角膜", "膜屋盖", "加膜", "覆膜", "蒙膜", "膜布", "膜顶", "膜网格", "膜力", "薄膜", "膜棚", "膜伞", "膜板", "膜体", "拉膜", "膜边界", "膜刚度", "膜厚", "膜预张力", "膜预应力", "膜屋面", "膜曲面", "inflatable", "membrane"],
+      "packs": ["membranes", "design_formfinding", "modelling", "loads_constraints"]
+    },
+    {
+      "name": "inflatable_capsule_template",
+      "keywords": ["充气膜", "气膜", "半胶囊", "胶囊", "囊体", "inflatable", "capsule"],
+      "packs": ["inflatable_capsule_template"]
+    },
+    {
+      "name": "capsule",
+      "keywords": ["胶囊", "囊体", "胶囊型", "capsule"],
+      "packs": ["modelling", "membranes", "line_elements", "loads_constraints"]
+    },
+    {
+      "name": "cable",
+      "keywords": ["索", "杆", "线单元", "cable", "strut", "line element", "line_element", "bar element", "rod element", "tie rod"],
+      "packs": ["line_elements"]
+    },
+    {
+      "name": "beam_structure",
+      "keywords": ["网架", "网壳", "梁", "框架", "桁架", "space frame", "lattice", "beam", "frame", "truss"],
+      "packs": ["modelling", "beam_elements"]
+    },
+    {
+      "name": "load_or_support",
+      "keywords": ["压力", "内压", "充气", "荷载", "恒荷载", "活荷载", "温度荷载", "雪荷载", "风荷载", "恒载", "活载", "温度", "雪", "风", "支座", "pressure", "load", "dead load", "live load", "temperature", "snow", "wind", "support"],
+      "packs": ["loads_constraints"]
+    },
+    {
+      "name": "static_analysis",
+      "keywords": ["静力", "分析", "计算", "求解", "位移", "内力", "应力", "static", "analysis", "solve"],
+      "packs": ["static_analysis", "result_reading"]
+    },
+    {
+      "name": "section_sizing",
+      "keywords": ["截面选配", "截面优化", "满应力", "选截面", "优化截面", "section sizing", "full stress", "section optimization"],
+      "packs": ["static_analysis", "result_reading", "section_library", "full_stress_optimization"]
+    },
+    {
+      "name": "model_query",
+      "keywords": ["查询", "查看", "列出", "明细", "哪些", "多少", "几根", "几个", "分组", "query", "list"],
+      "packs": ["model_query"]
+    },
+    {
+      "name": "form_finding",
+      "keywords": ["找形", "form finding", "form-finding", "formfinding"],
+      "packs": ["design_formfinding"]
+    },
+    {
+      "name": "force_finding",
+      "keywords": ["找力", "自应力", "force finding", "forcefinding", "selfstress", "self-stress"],
+      "packs": ["design_forcefinding"]
+    },
+    {
+      "name": "topology",
+      "keywords": ["拓扑", "topology"],
+      "packs": ["design_topology"]
+    },
+    {
+      "name": "modal_or_dynamic",
+      "keywords": ["模态", "振型", "固有频率", "频率", "周期", "modal", "frequency", "动力", "时程", "断索", "地震", "冲击", "阻尼", "dynamic", "time history", "seismic", "impact", "cable rupture"],
+      "packs": ["static_analysis", "result_reading"]
+    },
+    {
+      "name": "stability",
+      "keywords": ["稳定性", "屈曲", "临界荷载", "stability", "buckling"],
+      "packs": ["design_forcefinding", "result_reading"]
+    },
+    {
+      "name": "structural_optimization",
+      "keywords": ["预应力优化", "索力优化", "初始索力", "内力水平优化", "形状优化", "几何优化", "优化矢高", "优化节点高度", "结构优化", "prestress", "shape optimization", "structural optimization"],
+      "packs": ["structural_optimization"]
+    },
+    {
+      "name": "driven_simulation",
+      "keywords": ["驱动", "充气驱动", "气室", "driven"],
+      "packs": ["driven_simulation"]
+    },
+    {
+      "name": "construction_simulation",
+      "keywords": ["施工", "安装顺序", "先装", "先安装", "再安装", "分批安装", "临时支撑", "construction"],
+      "packs": ["construction_simulation"]
+    },
+    {
+      "name": "result_reading",
+      "keywords": ["结果", "云图", "最大位移", "高亮", "result", "contour"],
+      "packs": ["result_reading"]
+    },
+    {
+      "name": "geometry_kit",
+      "keywords": ["气球", "球形", "球体", "球面膜", "穹顶", "圆环", "环面", "组合结构", "组合形状", "几何体", "balloon", "sphere", "dome", "torus", "geometry"],
+      "packs": ["modelling", "geometry_kit"]
+    }
+  ]
+}

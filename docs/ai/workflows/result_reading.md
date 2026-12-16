@@ -1,0 +1,16 @@
+# Result Reading Workflow
+
+读取结果流程：
+
+1. 刚运行完的任务，`analysis.run_task` 返回的 `resultSummary` 已有控制值，够用时直接引用。读取之前已有的结果时，先调用 `post.query_results` 确认 `taskId` 和可用结果。
+2. 需要表格数值时调用 `post.read_result_steps`。
+3. 读取梁内力时传 `beamElementIds` 或留空，并设置 `includeBeamForces=true`、`includeBeamMoments=true`。
+4. 读取线内力时传 `lineElementIds` 或留空，并设置 `includeLineForces=true`。
+5. 读取节点位移时传 `subnodeIds` 或留空，并设置 `includeNodes=true`。
+6. 用户问“应力 / 构件应力 / 最大应力 / 应力明细 / 梁最大组合应力”时，调用 `post.read_result_steps` 并设置 `includeElementStress=true`。
+7. 需要高亮时复用返回的单元或节点 ID。
+8. 向用户展示结果数值时，在图上标注：`post.annotate_result(taskId, quantity, mode, topN/ids/threshold, sign)` 由程序直接取值、按数值着色并高亮，返回的 `items` 就是标出的数值，回复里直接引用（写成“索 #12：85.3 kN”）。例如最大拉力索 `quantity="lineForce", sign="max", topN=5`，最大压力 `sign="min"`，位移超过 20 mm 的节点 `quantity="displacement", mode="threshold", threshold=20`。要在变形图上看先 `post.show_result`，再 `view.focus_items` 聚焦被标对象。
+
+应力字段口径（`stressMpa`、`segmentStressResults`、`signedMaxStressMpa`、`maxAbsStressMpa` 及 `...Truncated` 分批读取规则）见 `tool_contracts/analysis_post.md`。
+
+如果用户问“刚才的满应力优化结果”，优先根据最近一次工具结果总结；只有用户明确要求核对模型当前截面时，才重新查询截面分配。

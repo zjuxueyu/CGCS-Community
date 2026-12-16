@@ -4,9 +4,9 @@
 
 Build systems from cables (including continuous cables), bars, beams, membranes and rigid bodies. Run nonlinear static and dynamic analyses and optimize the design.
 
-<!-- DOWNLOADS -->
-**Windows x64 downloads will be enabled with the first stable release.** Look for `CGCS_Setup.exe` or the portable `CGCS-portable.zip`.
-<!-- /DOWNLOADS -->
+**[Website](https://zjuxueyu.github.io/CGCS-Community/)** · **[Windows installer](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe)** · **[Portable ZIP](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-portable.zip)** · **[Starter projects](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-Examples.zip)**
+
+On first launch or with **F1**, open a personal copy of a bundled project.
 
 [Getting started](docs/QUICKSTART.md#english) · [Explore the source](docs/SOURCE.md) · [Examples](examples/)
 
@@ -27,3 +27,9 @@ When does a six-strut robot hit the ground after its suspension cable breaks? Op
 - **AI assistance**　Select cables, right-click to ask the assistant to change their initial tension, then compare displacements. The starter projects already include saved results.
 
 For issue reports, include the version, a minimal reproducible model, the steps and the expected result. Remove private data and credentials before sharing.
+
+---
+
+[Build and test](BUILDING.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+**Source availability**　[CGCS Community terms](LICENSE.md) restrict commercial redistribution and apply only to explicitly approved official releases.

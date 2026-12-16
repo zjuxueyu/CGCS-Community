@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">CGCS generalized node icon concept</title>
+  <desc id="desc">A rigid triangular node connected by tension cables, emphasizing generalized coordinates.</desc>
+  <defs>
+    <linearGradient id="cable" x1="42" y1="44" x2="214" y2="214" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#bafaff"/>
+      <stop offset="0.55" stop-color="#30d1ee"/>
+      <stop offset="1" stop-color="#0785b4"/>
+    </linearGradient>
+    <linearGradient id="rigid" x1="90" y1="79" x2="167" y2="174" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8b9aa2"/>
+      <stop offset="1" stop-color="#112736"/>
+    </linearGradient>
+    <filter id="shadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="7" stdDeviation="6" flood-color="#00101a" flood-opacity="0.30"/>
+    </filter>
+  </defs>
+  <g fill="none" stroke="url(#cable)" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M58 68L198 68L128 211Z"/>
+    <path d="M58 188L198 188L128 45Z"/>
+  </g>
+  <g fill="none" stroke="#8af2ff" stroke-width="4" stroke-linecap="round" opacity="0.45">
+    <path d="M58 68L198 188M198 68L58 188M128 45V211"/>
+  </g>
+  <g filter="url(#shadow)">
+    <path d="M128 79L168 151H88Z" fill="url(#rigid)" stroke="#eef9fc" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M128 79V151M88 151L128 124L168 151" fill="none" stroke="#d5e5ec" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="0.75"/>
+  </g>
+  <g fill="#16c7ea" stroke="#f4ffff" stroke-width="3.2">
+    <circle cx="58" cy="68" r="12"/>
+    <circle cx="198" cy="68" r="12"/>
+    <circle cx="58" cy="188" r="12"/>
+    <circle cx="198" cy="188" r="12"/>
+    <circle cx="128" cy="45" r="10"/>
+    <circle cx="128" cy="211" r="10"/>
+  </g>
+</svg>

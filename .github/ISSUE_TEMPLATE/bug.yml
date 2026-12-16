@@ -1,0 +1,28 @@
+name: 问题反馈 / Bug report
+description: 界面、建模、求解或导入导出异常 / Report unexpected behavior
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: 请移除私密工程、用户路径与密钥。安全问题参阅 SECURITY.md。Remove private data. Use a private channel for security issues.
+  - type: input
+    id: version
+    attributes:
+      label: 软件版本和系统 / CGCS version and OS
+      placeholder: Windows 11 x64, CGCS Community 0.10.0
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤与最小算例 / Steps and minimal model
+      description: 涉及计算时请标明单位、边界条件、荷载和求解设置。Include units, supports, loads and solver settings.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: 预期与实际结果 / Expected and observed behavior
+    validations:
+      required: true

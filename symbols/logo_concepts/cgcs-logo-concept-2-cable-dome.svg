@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">CGCS cable dome icon concept</title>
+  <desc id="desc">A cable dome arc with a rigid plate core and radial prestress members.</desc>
+  <defs>
+    <linearGradient id="arc" x1="42" y1="70" x2="214" y2="196" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#c6fbff"/>
+      <stop offset="0.52" stop-color="#33d3ef"/>
+      <stop offset="1" stop-color="#0a89b7"/>
+    </linearGradient>
+    <linearGradient id="plate" x1="87" y1="101" x2="171" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#83939c"/>
+      <stop offset="1" stop-color="#132a38"/>
+    </linearGradient>
+    <filter id="shadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="7" stdDeviation="6" flood-color="#00101a" flood-opacity="0.30"/>
+    </filter>
+  </defs>
+  <path d="M45 158C72 72 184 72 211 158" fill="none" stroke="url(#arc)" stroke-width="11" stroke-linecap="round"/>
+  <path d="M45 158H211M75 111L128 198M181 111L128 198M128 82V198" fill="none" stroke="#83f0ff" stroke-width="4.5" stroke-linecap="round" opacity="0.55"/>
+  <g filter="url(#shadow)">
+    <path d="M89 142L128 119L167 142L167 176L128 199L89 176Z" fill="url(#plate)" stroke="#edf9fc" stroke-width="5" stroke-linejoin="round"/>
+    <path d="M89 142L128 164L167 142M128 164V199" fill="none" stroke="#d3e4eb" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" opacity="0.76"/>
+  </g>
+  <g fill="#14c6ea" stroke="#f4ffff" stroke-width="3.2">
+    <circle cx="45" cy="158" r="12"/>
+    <circle cx="75" cy="111" r="10"/>
+    <circle cx="128" cy="82" r="11"/>
+    <circle cx="181" cy="111" r="10"/>
+    <circle cx="211" cy="158" r="12"/>
+    <circle cx="128" cy="198" r="10"/>
+  </g>
+</svg>

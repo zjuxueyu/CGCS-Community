@@ -1,0 +1,359 @@
+#include "dialogs/DynamicResponseCurveDialog.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include <QComboBox>
+#include <QFormLayout>
+#include <QSignalBlocker>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QPainter>
+#include <QVBoxLayout>
+#include <QWidget>
+
+#include "ui/PlotAxisHelpers.h"
+#include "ui/UiScale.h"
+
+class DynamicResponseCurveDialog::CurveCanvas : public QWidget {
+public:
+    explicit CurveCanvas(QWidget* parent = nullptr)
+        : QWidget(parent) {
+        setMinimumSize(gt::ui::dps(560, 340));
+    }
+
+    void setCurve(const QVector<CurvePoint>& points, const QString& xLabel, const QString& yLabel) {
+        points_ = points;
+        xLabel_ = xLabel;
+        yLabel_ = yLabel;
+        update();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter painter(this);
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        painter.fillRect(rect(), QColor(30, 36, 43));
+
+        // 先算数据范围与刻度文字，再按文字实宽定左边距，避免长数字被固定窄矩形裁掉。
+        const bool hasData = points_.size() >= 1;
+        double xMin = 0.0;
+        double xMax = 1.0;
+        double yMin = 0.0;
+        double yMax = 1.0;
+        if (hasData) {
+            xMin = xMax = points_.front().x;
+            yMin = yMax = points_.front().y;
+            for (const auto& point : points_) {
+                xMin = std::min(xMin, point.x);
+                xMax = std::max(xMax, point.x);
+                yMin = std::min(yMin, point.y);
+                yMax = std::max(yMax, point.y);
+            }
+        }
+        const double xSpan = std::max(1.0e-12, xMax - xMin);
+        double ySpan = yMax - yMin;
+        if (!(ySpan > 1.0e-12)) {
+            const double pad = std::max(1.0, std::abs(yMax)) * 0.1;
+            yMin -= pad;
+            yMax += pad;
+            ySpan = yMax - yMin;
+        }
+
+        const QString yMaxText = QString::number(yMax, 'g', 4);
+        const QString yMinText = QString::number(yMin, 'g', 4);
+        const QFontMetricsF metrics(font());
+        const qreal leftMargin = hasData
+                                     ? gt::ui::plotMarginForTicks(metrics,
+                                                                  {yMaxText, yMinText},
+                                                                  gt::ui::dp(64),
+                                                                  gt::ui::dp(12))
+                                     : gt::ui::dp(64);
+        const QRectF plotRect = rect().adjusted(leftMargin,
+                                                gt::ui::dp(22),
+                                                -gt::ui::dp(24),
+                                                -gt::ui::dp(52));
+        painter.setPen(QPen(QColor(58, 69, 80), 1.0));
+        painter.setBrush(Qt::NoBrush);
+        painter.drawRect(plotRect);
+
+        if (!hasData) {
+            painter.setPen(QColor(138, 151, 164));
+            painter.drawText(plotRect, Qt::AlignCenter, QStringLiteral("无响应数据"));
+            return;
+        }
+
+        painter.setPen(QPen(QColor(58, 68, 78, 170), 1.0, Qt::DashLine));
+        for (int idx = 1; idx < 5; ++idx) {
+            const double t = static_cast<double>(idx) / 5.0;
+            const double y = plotRect.bottom() - plotRect.height() * t;
+            painter.drawLine(QPointF(plotRect.left(), y), QPointF(plotRect.right(), y));
+        }
+
+        // 零线（若 y 范围跨零）。
+        if (yMin < 0.0 && yMax > 0.0) {
+            const double yZero = plotRect.bottom() - (0.0 - yMin) / ySpan * plotRect.height();
+            painter.setPen(QPen(QColor(150, 158, 168), 1.0, Qt::SolidLine));
+            painter.drawLine(QPointF(plotRect.left(), yZero), QPointF(plotRect.right(), yZero));
+        }
+
+        auto mapPoint = [&](const CurvePoint& point) {
+            const double x = plotRect.left() + (point.x - xMin) / xSpan * plotRect.width();
+            const double y = plotRect.bottom() - (point.y - yMin) / ySpan * plotRect.height();
+            return QPointF(x, y);
+        };
+
+        painter.setPen(QPen(QColor(86, 148, 235), 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        for (int idx = 1; idx < points_.size(); ++idx) {
+            painter.drawLine(mapPoint(points_[idx - 1]), mapPoint(points_[idx]));
+        }
+
+        painter.setPen(QColor(154, 166, 178));
+        painter.drawText(QRectF(plotRect.left(), plotRect.bottom() + 12, plotRect.width(), 22),
+                         Qt::AlignCenter, xLabel_);
+        painter.save();
+        painter.translate(18, plotRect.center().y());
+        painter.rotate(-90.0);
+        painter.drawText(QRectF(-plotRect.height() / 2.0, -30, plotRect.height(), 22),
+                         Qt::AlignCenter, yLabel_);
+        painter.restore();
+
+        painter.drawText(QRectF(plotRect.left() - 10, plotRect.bottom() + 4, 90, 16),
+                         Qt::AlignLeft | Qt::AlignTop, QString::number(xMin, 'g', 4));
+        painter.drawText(QRectF(plotRect.right() - 80, plotRect.bottom() + 4, 90, 16),
+                         Qt::AlignRight | Qt::AlignTop, QString::number(xMax, 'g', 4));
+        const qreal yTickWidth = plotRect.left() - gt::ui::dp(10);
+        painter.drawText(QRectF(gt::ui::dp(2), plotRect.top() - 8, yTickWidth, 16),
+                         Qt::AlignRight | Qt::AlignVCenter | Qt::TextDontClip, yMaxText);
+        painter.drawText(QRectF(gt::ui::dp(2), plotRect.bottom() - 8, yTickWidth, 16),
+                         Qt::AlignRight | Qt::AlignVCenter | Qt::TextDontClip, yMinText);
+    }
+
+private:
+    QVector<CurvePoint> points_;
+    QString xLabel_;
+    QString yLabel_;
+};
+
+DynamicResponseCurveDialog::DynamicResponseCurveDialog(QWidget* parent)
+    : QDialog(parent) {
+    setWindowTitle(QStringLiteral("动力时程响应曲线"));
+    resize(gt::ui::dp(760), gt::ui::dp(520));
+
+    auto* rootLayout = new QVBoxLayout(this);
+
+    auto* controlRow = new QHBoxLayout();
+    quantityCombo_ = new QComboBox(this);
+    quantityCombo_->addItem(QStringLiteral("位移"), QStringLiteral("displacement"));
+    quantityCombo_->addItem(QStringLiteral("速度"), QStringLiteral("velocity"));
+    quantityCombo_->addItem(QStringLiteral("加速度"), QStringLiteral("acceleration"));
+    quantityCombo_->addItem(QStringLiteral("动能(整体)"), QStringLiteral("kinetic_energy"));
+    componentCombo_ = new QComboBox(this);
+    componentCombo_->addItem(QStringLiteral("X 分量"), 0);
+    componentCombo_->addItem(QStringLiteral("Y 分量"), 1);
+    componentCombo_->addItem(QStringLiteral("Z 分量"), 2);
+    componentCombo_->addItem(QStringLiteral("合量"), 3);
+    nodeCombo_ = new QComboBox(this);
+
+    auto* quantityLabel = new QLabel(QStringLiteral("响应量"), this);
+    auto* componentLabel = new QLabel(QStringLiteral("方向"), this);
+    auto* nodeLabel = new QLabel(QStringLiteral("子节点"), this);
+    controlRow->addWidget(quantityLabel);
+    controlRow->addWidget(quantityCombo_);
+    controlRow->addSpacing(gt::ui::dp(8));
+    controlRow->addWidget(componentLabel);
+    controlRow->addWidget(componentCombo_);
+    controlRow->addSpacing(gt::ui::dp(8));
+    controlRow->addWidget(nodeLabel);
+    controlRow->addWidget(nodeCombo_, 1);
+    rootLayout->addLayout(controlRow);
+
+    canvas_ = new CurveCanvas(this);
+    rootLayout->addWidget(canvas_, 1);
+
+    infoLabel_ = new QLabel(this);
+    infoLabel_->setStyleSheet(QStringLiteral("color:#8a97a4;"));
+    rootLayout->addWidget(infoLabel_);
+
+    quantityCombo_->setCurrentIndex(1); // 默认显示速度（动力分析的典型关注量）
+    componentCombo_->setCurrentIndex(3); // 默认合量
+
+    connect(quantityCombo_, &QComboBox::currentIndexChanged, this, [this](int) { refreshCurve(); });
+    connect(componentCombo_, &QComboBox::currentIndexChanged, this, [this](int) { refreshCurve(); });
+    connect(nodeCombo_, &QComboBox::currentIndexChanged, this, [this](int) { refreshCurve(); });
+}
+
+void DynamicResponseCurveDialog::setTaskName(const QString& taskName) {
+    taskName_ = taskName;
+    setWindowTitle(QStringLiteral("动力时程响应曲线 - %1").arg(taskName));
+}
+
+void DynamicResponseCurveDialog::setResult(const gt::analysis::DynamicAnalysisResult* result) {
+    result_ = result;
+    rebuildNodeCombo();
+    refreshCurve();
+}
+
+void DynamicResponseCurveDialog::setReferenceModel(const gt::model::GuiModel* model) {
+    referenceModel_ = model;
+    rebuildNodeCombo();
+    refreshCurve();
+}
+
+void DynamicResponseCurveDialog::rebuildNodeCombo() {
+    if (nodeCombo_ == nullptr) {
+        return;
+    }
+    const int previous = nodeCombo_->currentData().isValid() ? nodeCombo_->currentData().toInt() : -1;
+    const QSignalBlocker blocker(nodeCombo_);
+    nodeCombo_->clear();
+    if (result_ == nullptr) {
+        return;
+    }
+    // 收集可用子节点（有 dof 映射），按 id 升序。优先用模型节点名标注。
+    std::vector<int> subnodeIds;
+    subnodeIds.reserve(result_->subnodeToDofBase.size());
+    for (const auto& entry : result_->subnodeToDofBase) {
+        subnodeIds.push_back(entry.first);
+    }
+    std::sort(subnodeIds.begin(), subnodeIds.end());
+    for (int subnodeId : subnodeIds) {
+        nodeCombo_->addItem(QStringLiteral("子节点 %1").arg(subnodeId), subnodeId);
+    }
+    if (previous >= 0) {
+        const int idx = nodeCombo_->findData(previous);
+        if (idx >= 0) {
+            nodeCombo_->setCurrentIndex(idx);
+        }
+    }
+}
+
+void DynamicResponseCurveDialog::refreshCurve() {
+    if (canvas_ == nullptr) {
+        return;
+    }
+    QVector<CurvePoint> points;
+    const QString selectedQuantity = quantityCombo_->currentData().toString();
+    const bool kineticEnergyMode = selectedQuantity == QStringLiteral("kinetic_energy");
+    // 动能是整体量，不依赖节点/方向选择。
+    if (componentCombo_ != nullptr) {
+        componentCombo_->setEnabled(!kineticEnergyMode);
+    }
+    if (nodeCombo_ != nullptr) {
+        nodeCombo_->setEnabled(!kineticEnergyMode);
+    }
+    if (kineticEnergyMode) {
+        if (result_ == nullptr || result_->steps.empty()) {
+            canvas_->setCurve(points, QStringLiteral("时间 (s)"), QStringLiteral("动能 (J)"));
+            if (infoLabel_ != nullptr) {
+                infoLabel_->setText(QStringLiteral("无可用的动力时程数据。"));
+            }
+            return;
+        }
+        points.reserve(static_cast<int>(result_->steps.size()));
+        double peak = 0.0;
+        for (const auto& step : result_->steps) {
+            CurvePoint point;
+            point.x = step.time;
+            point.y = step.kineticEnergy;
+            peak = std::max(peak, std::abs(step.kineticEnergy));
+            points.push_back(point);
+        }
+        canvas_->setCurve(points, QStringLiteral("时间 (s)"), QStringLiteral("动能 (J)"));
+        if (infoLabel_ != nullptr) {
+            infoLabel_->setText(QStringLiteral("整体动能 | 峰值 %1 J | 帧数 %2")
+                                    .arg(peak, 0, 'g', 6)
+                                    .arg(points.size()));
+        }
+        return;
+    }
+
+    if (result_ == nullptr || result_->steps.empty() || nodeCombo_->count() == 0) {
+        canvas_->setCurve(points, QStringLiteral("时间 (s)"), QStringLiteral("响应"));
+        if (infoLabel_ != nullptr) {
+            infoLabel_->setText(QStringLiteral("无可用的动力时程数据。"));
+        }
+        return;
+    }
+
+    const int subnodeId = nodeCombo_->currentData().toInt();
+    const auto dofIt = result_->subnodeToDofBase.find(subnodeId);
+    if (dofIt == result_->subnodeToDofBase.end()) {
+        canvas_->setCurve(points, QStringLiteral("时间 (s)"), QStringLiteral("响应"));
+        return;
+    }
+    const int dofBase = dofIt->second;
+    const QString quantity = quantityCombo_->currentData().toString();
+    const int component = componentCombo_->currentData().toInt();
+    const int dofNumber = result_->dofNumber;
+    const gt::math::Vector& q0 = result_->equilibriumState;
+
+    auto sampleVector = [&](const gt::analysis::DynamicStepState& step) -> const gt::math::Vector& {
+        if (quantity == QStringLiteral("velocity")) {
+            return step.velocity;
+        }
+        if (quantity == QStringLiteral("acceleration")) {
+            return step.acceleration;
+        }
+        return step.displacement;
+    };
+
+    points.reserve(static_cast<int>(result_->steps.size()));
+    for (const auto& step : result_->steps) {
+        const gt::math::Vector& vec = sampleVector(step);
+        if (vec.size() < dofBase + 3) {
+            continue;
+        }
+        auto valueAt = [&](int comp) {
+            double v = vec(dofBase + comp);
+            // 位移相对参考平衡态。
+            if (quantity == QStringLiteral("displacement") && q0.size() >= dofBase + 3
+                && q0.size() >= dofNumber) {
+                v -= q0(dofBase + comp);
+            }
+            return v;
+        };
+        double y = 0.0;
+        if (component == 3) {
+            const double vx = valueAt(0);
+            const double vy = valueAt(1);
+            const double vz = valueAt(2);
+            y = std::sqrt(vx * vx + vy * vy + vz * vz);
+        } else {
+            y = valueAt(component);
+        }
+        CurvePoint point;
+        point.x = step.time;
+        point.y = y;
+        points.push_back(point);
+    }
+
+    const QString quantityLabel = quantity == QStringLiteral("velocity")
+                                      ? QStringLiteral("速度")
+                                      : quantity == QStringLiteral("acceleration")
+                                            ? QStringLiteral("加速度")
+                                            : QStringLiteral("位移");
+    const QStringList compNames = {QStringLiteral("X"), QStringLiteral("Y"),
+                                   QStringLiteral("Z"), QStringLiteral("合量")};
+    const QString unit = quantity == QStringLiteral("velocity")
+                             ? QStringLiteral("m/s")
+                             : quantity == QStringLiteral("acceleration")
+                                   ? QStringLiteral("m/s^2")
+                                   : QStringLiteral("m");
+    const QString yLabel = QStringLiteral("%1 %2 (%3)")
+                               .arg(quantityLabel, compNames.value(component), unit);
+    canvas_->setCurve(points, QStringLiteral("时间 (s)"), yLabel);
+
+    if (infoLabel_ != nullptr && !points.isEmpty()) {
+        double peak = 0.0;
+        for (const auto& p : points) {
+            peak = std::max(peak, std::abs(p.y));
+        }
+        infoLabel_->setText(QStringLiteral("子节点 %1 | %2 %3 | 峰值 %4 %5 | 帧数 %6")
+                                .arg(subnodeId)
+                                .arg(quantityLabel, compNames.value(component))
+                                .arg(peak, 0, 'g', 6)
+                                .arg(unit)
+                                .arg(points.size()));
+    }
+}

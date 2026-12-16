@@ -1,0 +1,17 @@
+name: 功能建议 / Feature request
+description: 介绍你的使用场景 / Suggest an improvement
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: use
+    attributes:
+      label: 想完成哪项工作？ / What are you trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 建议的操作和验证方式 / Proposed behavior and how to check it
+    validations:
+      required: true

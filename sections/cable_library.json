@@ -1,0 +1,27 @@
+{
+  "library": "cable",
+  "name": "CGCS structural cable recommended library",
+  "items": [
+    {"name": "Cable 12.7mm", "nominalDiameterMm": 12.7, "areaMm2": 98.7, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 186000, "tags": ["cable", "prestress", "light"]},
+    {"name": "Cable 15.2mm", "nominalDiameterMm": 15.2, "areaMm2": 140.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 260000, "tags": ["cable", "prestress", "light"]},
+    {"name": "Cable 17.8mm", "nominalDiameterMm": 17.8, "areaMm2": 199.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 370000, "tags": ["cable", "prestress", "medium"]},
+    {"name": "Cable 21.6mm", "nominalDiameterMm": 21.6, "areaMm2": 300.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 560000, "tags": ["cable", "prestress", "medium"]},
+    {"name": "Cable 24.0mm", "nominalDiameterMm": 24.0, "areaMm2": 350.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 650000, "tags": ["cable", "prestress", "medium"]},
+    {"name": "Cable 28.0mm", "nominalDiameterMm": 28.0, "areaMm2": 500.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 930000, "tags": ["cable", "prestress", "heavy"]},
+    {"name": "Cable 32.0mm", "nominalDiameterMm": 32.0, "areaMm2": 650.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 1210000, "tags": ["cable", "prestress", "heavy"]},
+    {"name": "Cable 36.0mm", "nominalDiameterMm": 36.0, "areaMm2": 820.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 1520000, "tags": ["cable", "prestress", "heavy"]},
+    {"name": "Cable 40.0mm", "nominalDiameterMm": 40.0, "areaMm2": 1200.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 2230000, "tags": ["cable", "prestress", "heavy"]},
+    {"name": "Cable 45.0mm", "nominalDiameterMm": 45.0, "areaMm2": 1600.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 3000000, "tags": ["cable", "prestress", "heavy"]},
+    {"name": "Cable 50.0mm", "nominalDiameterMm": 50.0, "areaMm2": 2000.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 3750000, "tags": ["cable", "prestress", "heavy"]},
+    {"name": "Cable 60.0mm", "nominalDiameterMm": 60.0, "areaMm2": 2800.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 5250000, "tags": ["cable", "prestress", "heavy"]},
+    {"name": "Cable 70.0mm", "nominalDiameterMm": 70.0, "areaMm2": 3800.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 7100000, "tags": ["cable", "prestress", "heavy"]},
+    {"name": "Cable 80.0mm", "nominalDiameterMm": 80.0, "areaMm2": 4900.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 9150000, "tags": ["cable", "prestress", "heavy"]},
+    {"name": "Cable 90.0mm", "nominalDiameterMm": 90.0, "areaMm2": 6300.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 11750000, "tags": ["cable", "prestress", "heavy"]},
+    {"name": "Cable 100.0mm", "nominalDiameterMm": 100.0, "areaMm2": 7800.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 14550000, "tags": ["cable", "prestress", "heavy"]},
+    {"name": "Cable 120.0mm", "nominalDiameterMm": 120.0, "areaMm2": 11300.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 21100000, "tags": ["cable", "prestress", "heavy"]},
+    {"name": "Cable 140.0mm", "nominalDiameterMm": 140.0, "areaMm2": 15300.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 28500000, "tags": ["cable", "prestress", "heavy"]},
+    {"name": "Cable 160.0mm", "nominalDiameterMm": 160.0, "areaMm2": 19700.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 36800000, "tags": ["cable", "prestress", "heavy"]},
+    {"name": "Cable 180.0mm", "nominalDiameterMm": 180.0, "areaMm2": 25300.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 47300000, "tags": ["cable", "prestress", "heavy"]},
+    {"name": "Cable 200.0mm", "nominalDiameterMm": 200.0, "areaMm2": 31400.0, "elasticModulusPa": 195000000000, "densityKgM3": 7850, "breakingForceN": 58700000, "tags": ["cable", "prestress", "heavy"]}
+  ]
+}

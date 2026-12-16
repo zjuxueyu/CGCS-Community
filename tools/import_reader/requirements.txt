@@ -1,0 +1,4 @@
+pypdf==6.10.2
+defusedxml==0.7.1
+pyinstaller>=6,<7
+typing_extensions>=4.12

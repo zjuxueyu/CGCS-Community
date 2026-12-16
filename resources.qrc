@@ -1,0 +1,57 @@
+<RCC>
+    <qresource prefix="/">
+        <file>symbols/New project.png</file>
+        <file>symbols/project_import.png</file>
+        <file>symbols/project_save.png</file>
+        <file>symbols/project_save as.png</file>
+        <file>symbols/list.png</file>
+        <file>symbols/save.png</file>
+        <file>symbols/interface_scale.svg</file>
+        <file>symbols/view setting.png</file>
+        <file>symbols/model_import.png</file>
+        <file>symbols/model_export.png</file>
+        <file>symbols/add.png</file>
+        <file>symbols/move.png</file>
+        <file>symbols/copy.png</file>
+        <file>symbols/element.png</file>
+        <file>symbols/devide cable.png</file>
+        <file>symbols/connect cables.png</file>
+        <file>symbols/connect nodes.png</file>
+        <file>symbols/realjoint.png</file>
+        <file>symbols/membrane.png</file>
+        <file>symbols/load.png</file>
+        <file>symbols/constraint.png</file>
+        <file>symbols/ground.png</file>
+        <file>symbols/fream.png</file>
+        <file>symbols/beam.png</file>
+        <file>symbols/group.png</file>
+        <file>symbols/edit.png</file>
+        <file>symbols/delete.png</file>
+        <file>symbols/delete useless nodes.png</file>
+        <file>symbols/clear.png</file>
+        <file>symbols/shape.png</file>
+        <file>symbols/topologyfinding.png</file>
+        <file>symbols/formfind.png</file>
+        <file>symbols/forcefinding.png</file>
+        <file>symbols/workspace_file.svg</file>
+        <file>symbols/workspace_modelling.svg</file>
+        <file>symbols/workspace_design.svg</file>
+        <file>symbols/workspace_analysis.svg</file>
+        <file>symbols/AI.png</file>
+        <file>symbols/logo.png</file>
+        <file>symbols/logo_cropped.png</file>
+        <file>symbols/cgcs_logo.svg</file>
+        <file>symbols/cgcs_splash.svg</file>
+        <file>symbols/play.png</file>
+        <file>symbols/stop.png</file>
+        <file>symbols/drive.png</file>
+        <file>symbols/occupy.png</file>
+        <file>symbols/movie.png</file>
+        <file>symbols/static.png</file>
+        <file>symbols/modal_analysis.png</file>
+        <file>symbols/dynamic.png</file>
+        <file>resources/seismic/el_centro_1940_ns.txt</file>
+        <file>resources/seismic/duzce_1999_lamont362_n.txt</file>
+        <file>resources/seismic/manjil_1990_abbar_l.txt</file>
+    </qresource>
+</RCC>

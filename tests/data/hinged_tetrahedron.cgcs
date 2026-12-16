@@ -1,0 +1,574 @@
+{
+  "format": "general-tensegrity-native",
+  "version": 1,
+  "generalizedNodes": [
+    {
+      "id": 1,
+      "name": "RB-1",
+      "kind": "Rigid body",
+      "mass": 0,
+      "sourceFile": "",
+      "meshVertices": [],
+      "meshFaces": [],
+      "candidatePoints": [],
+      "selectedAnchorMask": [],
+      "subnodes": [
+        {
+          "id": 1,
+          "name": "P1",
+          "localCoord": [
+            0,
+            1,
+            8.48528137423857
+          ],
+          "active": true
+        },
+        {
+          "id": 2,
+          "name": "P2",
+          "localCoord": [
+            0,
+            -1,
+            8.48528137423857
+          ],
+          "active": true
+        },
+        {
+          "id": 3,
+          "name": "P3",
+          "localCoord": [
+            -1,
+            0,
+            7.07106781186548
+          ],
+          "active": true
+        },
+        {
+          "id": 4,
+          "name": "P4",
+          "localCoord": [
+            1,
+            0,
+            7.07106781186548
+          ],
+          "active": true
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "RB-2",
+      "kind": "Rigid body",
+      "mass": 0,
+      "sourceFile": "",
+      "meshVertices": [],
+      "meshFaces": [],
+      "candidatePoints": [],
+      "selectedAnchorMask": [],
+      "subnodes": [
+        {
+          "id": 5,
+          "name": "P1",
+          "localCoord": [
+            -1,
+            0,
+            7.07106781186548
+          ],
+          "active": true
+        },
+        {
+          "id": 6,
+          "name": "P2",
+          "localCoord": [
+            1,
+            0,
+            7.07106781186548
+          ],
+          "active": true
+        },
+        {
+          "id": 7,
+          "name": "P3",
+          "localCoord": [
+            0,
+            1,
+            5.65685424949238
+          ],
+          "active": true
+        },
+        {
+          "id": 8,
+          "name": "P4",
+          "localCoord": [
+            0,
+            -1,
+            5.65685424949238
+          ],
+          "active": true
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "RB-3",
+      "kind": "Rigid body",
+      "mass": 0,
+      "sourceFile": "",
+      "meshVertices": [],
+      "meshFaces": [],
+      "candidatePoints": [],
+      "selectedAnchorMask": [],
+      "subnodes": [
+        {
+          "id": 9,
+          "name": "P1",
+          "localCoord": [
+            0,
+            1,
+            5.65685424949238
+          ],
+          "active": true
+        },
+        {
+          "id": 10,
+          "name": "P2",
+          "localCoord": [
+            0,
+            -1,
+            5.65685424949238
+          ],
+          "active": true
+        },
+        {
+          "id": 11,
+          "name": "P3",
+          "localCoord": [
+            -1,
+            0,
+            4.24264068711929
+          ],
+          "active": true
+        },
+        {
+          "id": 12,
+          "name": "P4",
+          "localCoord": [
+            1,
+            0,
+            4.24264068711929
+          ],
+          "active": true
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "name": "RB-4",
+      "kind": "Rigid body",
+      "mass": 0,
+      "sourceFile": "",
+      "meshVertices": [],
+      "meshFaces": [],
+      "candidatePoints": [],
+      "selectedAnchorMask": [],
+      "subnodes": [
+        {
+          "id": 13,
+          "name": "P1",
+          "localCoord": [
+            -1,
+            0,
+            4.24264068711929
+          ],
+          "active": true
+        },
+        {
+          "id": 14,
+          "name": "P2",
+          "localCoord": [
+            1,
+            0,
+            4.24264068711929
+          ],
+          "active": true
+        },
+        {
+          "id": 15,
+          "name": "P3",
+          "localCoord": [
+            0,
+            1,
+            2.82842712474619
+          ],
+          "active": true
+        },
+        {
+          "id": 16,
+          "name": "P4",
+          "localCoord": [
+            0,
+            -1,
+            2.82842712474619
+          ],
+          "active": true
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "RB-5",
+      "kind": "Rigid body",
+      "mass": 0,
+      "sourceFile": "",
+      "meshVertices": [],
+      "meshFaces": [],
+      "candidatePoints": [],
+      "selectedAnchorMask": [],
+      "subnodes": [
+        {
+          "id": 17,
+          "name": "P1",
+          "localCoord": [
+            0,
+            1,
+            2.82842712474619
+          ],
+          "active": true
+        },
+        {
+          "id": 18,
+          "name": "P2",
+          "localCoord": [
+            0,
+            -1,
+            2.82842712474619
+          ],
+          "active": true
+        },
+        {
+          "id": 19,
+          "name": "P3",
+          "localCoord": [
+            -1,
+            0,
+            1.4142135623731
+          ],
+          "active": true
+        },
+        {
+          "id": 20,
+          "name": "P4",
+          "localCoord": [
+            1,
+            0,
+            1.4142135623731
+          ],
+          "active": true
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "RB-6",
+      "kind": "Rigid body",
+      "mass": 0,
+      "sourceFile": "",
+      "meshVertices": [],
+      "meshFaces": [],
+      "candidatePoints": [],
+      "selectedAnchorMask": [],
+      "subnodes": [
+        {
+          "id": 21,
+          "name": "P1",
+          "localCoord": [
+            -1,
+            0,
+            1.4142135623731
+          ],
+          "active": true
+        },
+        {
+          "id": 22,
+          "name": "P2",
+          "localCoord": [
+            1,
+            0,
+            1.4142135623731
+          ],
+          "active": true
+        },
+        {
+          "id": 23,
+          "name": "P3",
+          "localCoord": [
+            0,
+            1,
+            0
+          ],
+          "active": true
+        },
+        {
+          "id": 24,
+          "name": "P4",
+          "localCoord": [
+            0,
+            -1,
+            0
+          ],
+          "active": true
+        }
+      ]
+    }
+  ],
+  "elements": [
+    {
+      "id": 1,
+      "name": "Cable 1",
+      "analysisType": 1,
+      "role": "Cable",
+      "subnodeIds": [
+        1,
+        9,
+        17,
+        23
+      ],
+      "forceValue": 0,
+      "stiffness": 10,
+      "restLength": 8.38528137423857,
+      "rhoOverE": 0
+    },
+    {
+      "id": 2,
+      "name": "Cable 2",
+      "analysisType": 1,
+      "role": "Cable",
+      "subnodeIds": [
+        2,
+        10,
+        18,
+        24
+      ],
+      "forceValue": 0,
+      "stiffness": 10,
+      "restLength": 8.48528137423857,
+      "rhoOverE": 0
+    },
+    {
+      "id": 3,
+      "name": "Cable 3",
+      "analysisType": 1,
+      "role": "Cable",
+      "subnodeIds": [
+        3,
+        11,
+        19
+      ],
+      "forceValue": 0,
+      "stiffness": 10,
+      "restLength": 5.55685424949238,
+      "rhoOverE": 0
+    },
+    {
+      "id": 4,
+      "name": "Cable 4",
+      "analysisType": 1,
+      "role": "Cable",
+      "subnodeIds": [
+        4,
+        12,
+        20
+      ],
+      "forceValue": 0,
+      "stiffness": 10,
+      "restLength": 5.65685424949238,
+      "rhoOverE": 0
+    }
+  ],
+  "loadGroups": [
+    {
+      "id": 1,
+      "name": "self-weight",
+      "autoGenerated": true
+    }
+  ],
+  "loads": [],
+  "constraints": [
+    {
+      "id": 1,
+      "name": "Support 1",
+      "type": "Support",
+      "subnodeIds": [
+        23
+      ],
+      "fixedTranslations": [
+        true,
+        true,
+        true
+      ],
+      "prescribedTranslation": [
+        0,
+        1,
+        0
+      ],
+      "ratio": 0
+    },
+    {
+      "id": 2,
+      "name": "Support 2",
+      "type": "Support",
+      "subnodeIds": [
+        24
+      ],
+      "fixedTranslations": [
+        true,
+        true,
+        true
+      ],
+      "prescribedTranslation": [
+        0,
+        -1,
+        0
+      ],
+      "ratio": 0
+    },
+    {
+      "id": 3,
+      "name": "Support 3",
+      "type": "Support",
+      "subnodeIds": [
+        22
+      ],
+      "fixedTranslations": [
+        true,
+        true,
+        true
+      ],
+      "prescribedTranslation": [
+        1,
+        0,
+        1.4142135623731
+      ],
+      "ratio": 0
+    },
+    {
+      "id": 4,
+      "name": "revolute joint 1",
+      "type": "Revolute",
+      "subnodeIds": [
+        21,
+        22,
+        19,
+        20
+      ],
+      "fixedTranslations": [
+        false,
+        false,
+        false
+      ],
+      "prescribedTranslation": [
+        0,
+        0,
+        0
+      ],
+      "ratio": 0
+    },
+    {
+      "id": 5,
+      "name": "revolute joint 2",
+      "type": "Revolute",
+      "subnodeIds": [
+        17,
+        18,
+        15,
+        16
+      ],
+      "fixedTranslations": [
+        false,
+        false,
+        false
+      ],
+      "prescribedTranslation": [
+        0,
+        0,
+        0
+      ],
+      "ratio": 0
+    },
+    {
+      "id": 6,
+      "name": "revolute joint 3",
+      "type": "Revolute",
+      "subnodeIds": [
+        13,
+        14,
+        11,
+        12
+      ],
+      "fixedTranslations": [
+        false,
+        false,
+        false
+      ],
+      "prescribedTranslation": [
+        0,
+        0,
+        0
+      ],
+      "ratio": 0
+    },
+    {
+      "id": 7,
+      "name": "revolute joint 4",
+      "type": "Revolute",
+      "subnodeIds": [
+        9,
+        10,
+        7,
+        8
+      ],
+      "fixedTranslations": [
+        false,
+        false,
+        false
+      ],
+      "prescribedTranslation": [
+        0,
+        0,
+        0
+      ],
+      "ratio": 0
+    },
+    {
+      "id": 8,
+      "name": "revolute joint 5",
+      "type": "Revolute",
+      "subnodeIds": [
+        5,
+        6,
+        3,
+        4
+      ],
+      "fixedTranslations": [
+        false,
+        false,
+        false
+      ],
+      "prescribedTranslation": [
+        0,
+        0,
+        0
+      ],
+      "ratio": 0
+    }
+  ],
+  "nodeGroups": [],
+  "elementGroups": [],
+  "solutionGuess": {
+    "values": [],
+    "dofNumber": 0,
+    "constraintNumber": 0,
+    "unknownNumber": 0,
+    "source": ""
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "name": "cgcs-community",
+  "version-string": "0.10.0",
+  "builtin-baseline": "b83a134447208c35f740e4b6faf1263b0d6e860e",
+  "dependencies": [
+    "eigen3",
+    "fcl",
+    "highs",
+    "spectra",
+    "opencascade"
+  ],
+  "features": {
+    "mkl": {
+      "description": "Optional Intel MKL backend, excluded from public binaries.",
+      "dependencies": [
+        "intel-mkl"
+      ]
+    }
+  }
+}
