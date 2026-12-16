@@ -18,8 +18,8 @@
         "VCPKG_APPLOCAL_DEPS": "OFF",
         "CMAKE_PREFIX_PATH": "$env{QT_ROOT_DIR}",
         "CMAKE_CXX_COMPILER": "cl",
-        "CGCS_ENABLE_MKL": "OFF",
-        "CGCS_ENABLE_GMSH": "OFF"
+        "CGCS_ENABLE_MKL": "ON",
+        "CGCS_USE_GMSH_DLL": "OFF"
       }
     },
     {
@@ -35,7 +35,7 @@
         "CMAKE_PREFIX_PATH": "$env{QT_ROOT_DIR}",
         "CMAKE_CXX_COMPILER": "cl",
         "CGCS_ENABLE_MKL": "OFF",
-        "CGCS_ENABLE_GMSH": "OFF"
+        "CGCS_USE_GMSH_DLL": "OFF"
       }
     }
   ],

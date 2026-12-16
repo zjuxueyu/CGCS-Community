@@ -10,6 +10,8 @@ On first launch or with **F1**, open a personal copy of a bundled project.
 
 [Getting started](docs/QUICKSTART.md#english) · [Explore the source](docs/SOURCE.md) · [Examples](examples/)
 
+Both Windows packages include **Intel oneMKL / PARDISO** and the standalone **Gmsh 4.15.2** program.
+
 ## First run
 
 When does a six-strut robot hit the ground after its suspension cable breaks? Open `01-Robot.cgcs` and replay the saved dynamic analysis. The cable breaks at 0.50 s. Step through the results near 0.79 s to see the first recorded ground contact.

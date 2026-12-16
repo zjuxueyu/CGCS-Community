@@ -41,6 +41,7 @@ jobs:
           python -m venv build\py || exit /b 1
           build\py\Scripts\python -m pip install -r tools\import_reader\requirements.txt || exit /b 1
           build\py\Scripts\python tools\import_reader\package.py || exit /b 1
+          python tools\prepare_gmsh.py --dist dist || exit /b 1
       - name: Configure, build, test and package
         shell: cmd
         run: |
@@ -58,6 +59,7 @@ jobs:
           path: |
             dist/CGCS_Setup.exe
             dist/CGCS-portable.zip
+            dist/gmsh-4.15.2-source.tgz
           if-no-files-found: error
           retention-days: 7
           compression-level: 0

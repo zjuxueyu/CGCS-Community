@@ -7,6 +7,7 @@ import os
 import subprocess
 import tempfile
 import zipfile
+from prepare_gmsh import DIGESTS, EXE_SHA, SOURCE
 
 root = Path(__file__).resolve().parents[1]
 binary = root / "build/Release"
@@ -25,7 +26,7 @@ def files(crt):
         if not file.is_file() or file.is_symlink():
             raise ValueError(str(file))
         name = name or file.name
-        if name in inventory or any(x in name.lower() for x in ("gmsh", "mkl_", ".pdb", ".pyc", ".pfx")):
+        if name in inventory or any(x in name.lower() for x in (".pdb", ".pyc", ".pfx")):
             raise ValueError(name)
         inventory[name] = file
 
@@ -37,9 +38,19 @@ def files(crt):
                 add(file, prefix + "/" + file.relative_to(base).as_posix())
 
     add(binary / "cgcs.exe")
+    mkl = {"libiomp5md.dll", "libimalloc.dll", "mkl_intel_thread.2.dll", "mkl_core.2.dll"}
+    mkl.update(f"mkl_{prefix}{arch}.2.dll" for prefix in ("", "vml_") for arch in ("def", "mc3", "avx2", "avx512"))
+    if sha(binary / "tools/gmsh/gmsh.exe") != EXE_SHA:
+        raise ValueError("Run tools/prepare_gmsh.py with the approved Gmsh CLI archive")
+    for n in ("gmsh.exe", "LICENSE.txt", "CREDITS.txt", "README.txt", "CHANGELOG.txt"):
+        add(binary / "tools/gmsh" / n, "tools/gmsh/" + n)
     for file in sorted(binary.glob("*.dll")):
+        if "gmsh" in file.name.lower() or (file.name.lower().startswith("mkl_") and file.name not in mkl):
+            raise ValueError(f"Unexpected DLL in Release build: {file.name}")
         if file.name.lower() not in {"dxcompiler.dll", "dxil.dll", "d3dcompiler_47.dll"}:
             add(file)
+    if not mkl.issubset(inventory):
+        raise ValueError(f"Missing Intel runtime libraries: {mkl.difference(inventory)}")
     for name in ("msvcp140", "msvcp140_1", "msvcp140_2", "vcruntime140", "vcruntime140_1"):
         add(crt / (name + ".dll"))
     for name in ("generic", "iconengines", "imageformats", "networkinformation", "platforms", "styles", "tls", "translations"):
@@ -51,7 +62,7 @@ def files(crt):
                  "THIRD_PARTY_NOTICES.md", "CONTRIBUTING.md", "SECURITY.md", "docs/QUICKSTART.md", "docs/SOURCE.md"):
         add(root / name, name)
     tree(reader, "tools/import-reader")
-    for key in ("platforms/qwindows.dll", "Qt6Core.dll", "casadi.dll", "TKernel.dll",
+    for key in ("platforms/qwindows.dll", "Qt6Core.dll", "casadi.dll", "TKernel.dll", "licenses/oneMKL/license.rtf",
                 "tools/import-reader/cgcs_document_reader.exe", "examples/01-Robot.cgcs"):
         if key not in inventory:
             raise FileNotFoundError(key)
@@ -60,6 +71,8 @@ def files(crt):
 
 def make(dist, crt):
     dist.mkdir(exist_ok=True, parents=True)
+    if sha(dist / SOURCE) != DIGESTS["src/" + SOURCE]:
+        raise ValueError("Include the Gmsh source archive in this release")
     items = files(crt)
     archive = dist / "CGCS-portable.zip"
     setup = dist / "CGCS_Setup.exe"
@@ -70,6 +83,7 @@ def make(dist, crt):
         stage = Path(tmp)
         (stage / "manifest").write_text("".join(sha(p)+"  "+n+"\n" for n,p in items.items()), encoding="utf-8")
         src = (root / "tools/windows/Setup.cs").read_text(encoding="utf-8").replace("@VERSION@", version)
+        src = src.replace("@PAYLOAD_ID@", sha(stage / "manifest")[:12])
         csc = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
         base = [str(csc), "/nologo", "/target:winexe", "/platform:x64", "/codepage:65001", "/optimize+",
                 "/win32icon:" + str(root / "symbols/cgcs_icon.ico"), "/resource:manifest,manifest",
@@ -87,6 +101,7 @@ def make(dist, crt):
         env["PATH"] = os.path.expandvars(r"%SystemRoot%\System32;%SystemRoot%")
         env["QT_QPA_PLATFORM"] = "windows"
         app = stage / "CGCS"
+        subprocess.run([str(app / "cgcs.exe"), "--verify-backends"], cwd=app, env=env, check=True, timeout=180)
         subprocess.run([str(app / "cgcs.exe"), "--verify-examples"], cwd=app, env=env, check=True, timeout=90)
         sample = stage / "test.docx"
         with zipfile.ZipFile(sample, "w") as z:

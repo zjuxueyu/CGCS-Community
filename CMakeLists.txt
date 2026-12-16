@@ -1,5 +1,10 @@
 cmake_minimum_required(VERSION 3.20)
 
+option(CGCS_ENABLE_MKL "Enable Intel oneMKL and PARDISO" ON)
+if(CGCS_ENABLE_MKL)
+    list(APPEND VCPKG_MANIFEST_FEATURES "mkl")
+endif()
+
 project(GeneralTensegrityNative VERSION 0.10.0 LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -33,13 +38,15 @@ endif()
 file(GLOB GT_CASADI_RUNTIME_DLLS "${GT_CASADI_BIN_DIR}/casadi*.dll")
 
 # Local copy, not in git (89 MB). The membrane mesher loads it from the exe folder.
-option(CGCS_ENABLE_GMSH "Use separately licensed Gmsh runtime (not distributed)" OFF)
+option(CGCS_USE_GMSH_DLL "Use in-process Gmsh DLL instead of the standalone CLI (separate licensing)" OFF)
 set(GT_GMSH_RUNTIME_DLL "${CMAKE_CURRENT_SOURCE_DIR}/external/gmsh/gmsh-4.15.dll")
-if(CGCS_ENABLE_GMSH AND EXISTS "${GT_GMSH_RUNTIME_DLL}")
+if(CGCS_USE_GMSH_DLL AND EXISTS "${GT_GMSH_RUNTIME_DLL}")
     list(APPEND GT_VCPKG_RUNTIME_DLLS "${GT_GMSH_RUNTIME_DLL}")
     message(STATUS "Gmsh runtime enabled from ${GT_GMSH_RUNTIME_DLL}")
+elseif(CGCS_USE_GMSH_DLL)
+    message(FATAL_ERROR "In-process Gmsh was requested but its DLL is absent")
 else()
-    message(STATUS "Gmsh runtime DLL not found; membrane cutting will fall back to TQMesh.")
+    message(STATUS "Membrane meshing: standalone Gmsh CLI with TQMesh fallback")
 endif()
 
 set(GT_LOCAL_EIGEN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/external/include/eigen3")
@@ -70,8 +77,10 @@ else()
     message(STATUS "HiGHS not found; sensitivity-based LP section refinement will be disabled")
 endif()
 
-option(CGCS_ENABLE_MKL "Use an independently supplied MKL" OFF)
 if(CGCS_ENABLE_MKL)
+    set(MKL_INTERFACE "ilp64")
+    set(MKL_LINK "dynamic")
+    set(MKL_THREADING "intel_thread")
     find_package(MKL CONFIG REQUIRED)
 endif()
 if(CGCS_ENABLE_MKL AND MKL_FOUND)
@@ -565,6 +574,7 @@ add_executable(general_tensegrity_native
     src/model/SectionLibraryService.h
     src/model/MembraneMesher.h
     src/model/GmshMembraneMesher.cpp
+    src/model/GmshCommandMesher.cpp
     src/model/MembraneDirectionFieldService.cpp
     src/model/MembraneDirectionFieldService.h
     src/model/MembraneCuttingPatternService.cpp
@@ -795,7 +805,7 @@ if(MSVC)
     target_compile_options(general_tensegrity_native PRIVATE /utf-8 /bigobj)
 endif()
 
-if(CGCS_ENABLE_GMSH)
+if(CGCS_USE_GMSH_DLL)
     target_compile_definitions(general_tensegrity_native PRIVATE CGCS_ENABLE_GMSH)
 endif()
 

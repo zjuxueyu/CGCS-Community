@@ -1,6 +1,10 @@
 #include <QApplication>
 #include <QShortcut>
 #include "CommunityStart.h"
+#include "model/MembraneMesher.h"
+#ifdef GT_HAS_MKL_PARDISO
+#include <Eigen/PardisoSupport>
+#endif
 
 #include "util/ExceptionText.h"
 #include <QDateTime>
@@ -11143,6 +11147,48 @@ int main(int argc, char* argv[]) {
     gt::ui::installChineseLocalization(app);
 
     const QStringList args = app.arguments();
+    if (args.size() == 2 && args.at(1) == QStringLiteral("--verify-backends")) {
+        QTextStream log(stdout);
+#ifdef GT_HAS_MKL_PARDISO
+        using Matrix = Eigen::SparseMatrix<double, Eigen::ColMajor, long long>;
+        Matrix a(2, 2);
+        a.insert(0,0)=4; a.insert(1,0)=1; a.insert(0,1)=1; a.insert(1,1)=3;
+        a.makeCompressed();
+        Eigen::PardisoLLT<Matrix, Eigen::Upper> solver;
+        solver.compute(a);
+        if (solver.info()!=Eigen::Success) return 21;
+        Eigen::VectorXd rhs(2);
+        rhs << 6, 7;
+        const Eigen::VectorXd x=solver.solve(rhs);
+        if (solver.info()!=Eigen::Success || !x.allFinite() || (a*x-rhs).norm()>1.e-10) return 22;
+        log << "OK oneMKL PARDISO  x=" << x(0) << "," << x(1) << Qt::endl;
+#else
+        log << "PARDISO not enabled" << Qt::endl;
+        return 23;
+#endif
+        auto mesher = gt::model::createDefaultMembraneMesher();
+        gt::model::MembraneMesherInput input;
+        input.boundary={{0,0},{0,2},{1,2},{1,1},{2,1},{2,0},{0,0}};
+        input.interiorHints={{0.4,0.4},{1.5,0.5}};
+        input.targetSpacing=0.45;
+        input.parametricSurfaceExpressions={"u","v","0"};
+        gt::model::MembraneMesherOutput result;
+        QString error;
+        if (!mesher || !mesher->build(input,&result,&error) || result.mesherName!="gmsh" ||
+            result.boundaryPointVertexIndices.size()!=6 || result.boundaryEdges.size()!=6) {
+            log << "Gmsh verification failed: " << result.mesherName << " " << error << Qt::endl;
+            return 24;
+        }
+        double area=0;
+        for (const auto& t:result.triangles) {
+            const auto &p=result.vertices.at(t[0]), &q=result.vertices.at(t[1]), &r=result.vertices.at(t[2]);
+            area+=0.5*std::abs((q.x-p.x)*(r.y-p.y)-(r.x-p.x)*(q.y-p.y));
+        }
+        if (std::abs(area-3.0)>1.e-9) return 25;
+        log << "OK Gmsh  area=" << area << " triangles=" << result.triangles.size()
+            << " boundary=6 embedded=2" << Qt::endl;
+        return 0;
+    }
     if (args.size() == 2 && args.at(1) == QStringLiteral("--verify-examples")) {
         for (const auto &name : cgcs::community::exampleFiles()) {
             gt::io::ProjectWorkspace project;

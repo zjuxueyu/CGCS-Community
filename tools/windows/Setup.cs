@@ -17,7 +17,7 @@ class Setup {
     const string Key = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\CGCS-Community-" + Version;
     static readonly string Parent = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CGCS-Community");
     static readonly string Folder = Path.Combine(Parent, Version);
-    static readonly string Remover = Path.Combine(Parent,"Remove-"+Version+".exe");
+    static readonly string Remover = Path.Combine(Parent,"Remove-"+Version+"-@PAYLOAD_ID@.exe");
     static readonly Dictionary<string,string> List = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
     static Stream Resource(string name) { return Assembly.GetExecutingAssembly().GetManifestResourceStream(name); }
     static string Hash(string file) {

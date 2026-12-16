@@ -16,6 +16,8 @@ build\py\Scripts\python -m pip install -r tools\import_reader\requirements.txt
 build\py\Scripts\python tools\import_reader\package.py
 cmake --preset msvc-release
 cmake --build --preset msvc-release --parallel 4
+python tools\prepare_gmsh.py --dist dist
+build\Release\cgcs.exe --verify-backends
 build\Release\cgcs.exe --verify-examples
 build\py\Scripts\python tools\check_examples.py
 build\py\Scripts\python tests\run_native_dynamic_ground_contact_tests.py --build-dir build/Release --vcvars "%VCVARS64%" --qt-plugins "%QT_PLUGINS%"
@@ -25,7 +27,13 @@ The application is `build\Release\cgcs.exe`. F1 opens the example picker. The in
 
 ## Native dependencies
 
-The vcpkg manifest selects Eigen, FCL, Spectra, HiGHS and Open CASCADE. The Release preset uses Eigen and the integrated TQMesh fallback. MKL and Gmsh are off. Separately supplied dependencies require their own license review. CasADi 3.7.2 MSVC x64 headers, import library and DLLs are under `external/include`, `external/lib` and `external/bin`. To relink a local rebuild, replace those three sets consistently, then rebuild in a clean directory. The third-party source archives and notices are described in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The vcpkg manifest selects Eigen, FCL, Spectra, HiGHS and Open CASCADE. The Release preset enables the vcpkg mkl feature, Eigen with oneMKL, and PARDISO (dynamic Intel threading, ILP64). Small dynamic systems may select Eigen SparseLU to avoid overhead. For an Eigen-only developer build configure with `-DCGCS_ENABLE_MKL=OFF` in a clean build directory. The release packaging tests require oneMKL. CasADi 3.7.2 MSVC x64 headers, import library and DLLs are under `external/include`, `external/lib` and `external/bin`. To relink a local rebuild, replace those three sets consistently, then rebuild in a clean directory. The third-party source archives and notices are described in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+### Gmsh and TQMesh
+
+`tools/prepare_gmsh.py` downloads the official Windows x64 Gmsh 4.15.2 program archive and matching source from gmsh.info, verifies SHA-256, stages the independent executable with its notices in `build/Release/tools/gmsh` and puts source in `dist`. You may pass `--cache DIR` containing the two original archives. Distribute that source beside the two Windows packages. Use `cgcs.exe --verify-backends` to run a real PARDISO solve and a Gmsh mesh with a concave boundary and two interior points.
+
+CGCS invokes the standalone program for supported membrane charts using standard GEO and MSH 2.2 files. TQMesh is the fallback if Gmsh is unavailable or its mesh is rejected. Keep `CGCS_USE_GMSH_DLL=OFF` in the distribution preset. This switch selects the optional **in-process DLL**, independent of CLI use. Do not ship a linked build under these terms without separate authorization.
 
 ## Build and check both packages
 

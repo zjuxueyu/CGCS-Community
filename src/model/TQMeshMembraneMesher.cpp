@@ -246,12 +246,4 @@ std::unique_ptr<IMembraneMesher> createTQMeshMembraneMesher() {
     return std::make_unique<TQMeshMembraneMesher>();
 }
 
-std::unique_ptr<IMembraneMesher> createDefaultMembraneMesher() {
-#ifdef CGCS_ENABLE_GMSH
-    return createGmshMembraneMesher();
-#else
-    return createTQMeshMembraneMesher();
-#endif
-}
-
 } // namespace gt::model
