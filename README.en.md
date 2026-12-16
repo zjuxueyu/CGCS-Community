@@ -8,6 +8,8 @@ Build systems from cables (including continuous cables), bars, beams, membranes 
 
 On first launch or with **F1**, open a personal copy of a bundled project.
 
+**Build from source on Windows x64**　Extract the [source ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/main.zip) and double-click `build.bat`. The first build downloads dependencies and asks before installing missing Microsoft C++ tools. Run `build\Release\cgcs.exe` when it finishes. [Build guide and troubleshooting](BUILDING.md)
+
 [Getting started](docs/QUICKSTART.md#english) · [Explore the source](docs/SOURCE.md) · [Examples](examples/)
 
 Both Windows packages include **Intel oneMKL / PARDISO** and the standalone **Gmsh 4.15.2** program.

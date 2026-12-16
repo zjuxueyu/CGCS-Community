@@ -2,7 +2,36 @@
 
 只想使用软件的用户请下载[安装版或免安装版](https://github.com/zjuxueyu/CGCS-Community/releases/latest)。本页供开发和复现实验使用。
 
-## Toolchain
+## 双击编译 · Windows x64
+
+1. 下载 [源码 ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/main.zip) 并全部解压。建议使用空间充足的本地磁盘和短目录，如 `D:\CGCS`。不要在压缩包中直接运行。也可以使用克隆的仓库。
+2. 双击根目录的 **`build.bat`**。无需打开开发者命令行或手动设置环境变量。若找不到 Visual Studio 2022 C++ 工具，阅读微软条款后输入 `y`，在 Windows 管理员窗口确认安装。遇到重启提示，重启后再双击一次。
+3. 等待最后显示 **构建完成 / Build succeeded**，打开 `build\Release\cgcs.exe`。按 F1 试用示例。修改 C++ 后再次双击同一脚本可增量编译。AI 服务需另行配置。
+
+首次构建需要网络，耗时和磁盘空间主要取决于本机缓存。Open CASCADE 等库首次从源码编译时可能耗时数小时，建议预留数十 GB。已安装的兼容工具会优先复用。未找到的 Python、Git、Qt、CMake、Ninja 与 vcpkg 会自动准备。项目内生成文件集中在 `build` 和 `dist`，pip 和 vcpkg 也可能使用当前用户的缓存。脚本只在当前进程中设置环境变量。微软编译工具属于系统安装。
+
+- **失败后**　查看 `build\build.log` 末尾的错误，排除问题后再次双击。Python 启动前的报错直接显示在窗口中。下载中断时保留 `build` 可以复用已有文件。网络需要能访问 GitHub、NuGet、PyPI、Qt、微软和 gmsh.info 等站点。
+- **缺少 SDK**　在 Visual Studio Installer 的“修改”里勾选“使用 C++ 的桌面开发”、MSVC v143 x64/x86 和 Windows 10 或 11 SDK。
+- **路径过长、目录移动或切换工具链**　关闭 CGCS，把旧 `build` 目录重命名留存，再从短路径构建。不要把旧目录里的 CMake 缓存复制到新路径。
+- **内存不足**　在源码目录的命令提示符运行 `build.bat --jobs 2`。磁盘紧张时可将整个源码目录解压到其他盘。
+
+## Double-click build · Windows x64
+
+Extract the entire [source ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/main.zip) to a short, writable directory. Double-click **`build.bat`**. Review the Microsoft terms and confirm installation and elevation if VS 2022 C++ Build Tools are missing. Restart and rerun if requested. After **Build succeeded**, open `build\Release\cgcs.exe`. The build includes the offline reader, oneMKL/PARDISO and standalone Gmsh. It checks both backends and the bundled examples.
+
+The first build needs internet access. Allow tens of GB and potentially several hours for uncached native dependencies. Rerun after edits or interrupted downloads. See `build\build.log` or the console for setup errors. For a missing SDK, add Desktop development with C++, MSVC v143 and the Windows SDK in Visual Studio Installer. If relocating the source tree, keep your old build directory separate. AI access requires your own configuration.
+
+| Command (cmd.exe) | 用途 / Purpose |
+|---|---|
+| `build.bat --check` | 仅检测，不下载或编译 / Detect the toolchain without installing or building |
+| `build.bat --no-pause` | 脚本调用 / Build without waiting for a key |
+| `build.bat --jobs 2` | 限制并行数 / Limit parallel jobs |
+| `build.bat --tests` | 加测文档导入、动力接触与共旋梁 / Additional reader, ground contact and beam tests |
+| `build.bat --package` | 另生成安装版和免安装包 / Also create both packages under `dist` |
+
+Optional overrides include `QT_ROOT_DIR` (Qt 6.8.3 MSVC x64), `VCPKG_ROOT` (bootstrapped checkout at the manifest baseline), `CGCS_TOOLS_DIR` (a short local directory for shared tools), and `CGCS_PORTABLE_PYTHON=1` (use the private Python 3.12 runtime). Existing vcpkg checkouts at other commits are left untouched. Only share the tools directory with trusted builds. Qt is downloaded with aqtinstall when missing. The compiler installer is checked for a valid Microsoft signature. Private Python and MinGit archives are checked against pinned SHA-256 hashes. The launcher applies PowerShell settings to the build process only. Package creation also requires the CRT and .NET tools described below.
+
+## 手动构建 / Manual toolchain
 
 Use an x64 Visual Studio 2022 Developer Command Prompt with the C++ desktop workload, Windows SDK, Git, CMake 3.25+, Ninja and Python 3.10+ on PATH. Install Qt 6.8.3 for MSVC 2022 x64 with Qt SVG. Use a full checkout of [vcpkg](https://github.com/microsoft/vcpkg) with bootstrap-vcpkg.bat completed. Set VCPKG_ROOT to that checkout and QT_ROOT_DIR to the Qt kit containing bin, lib and plugins. Use a short writable path. The initial vcpkg build includes OCCT and can take substantial disk space and time.
 

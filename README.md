@@ -8,6 +8,8 @@ CGCS 用索（含连续索）、杆、梁、膜和刚体构建结构体系，开
 
 首次启动或按 **F1** 可直接打开自带算例的个人副本。
 
+**从源码编译**　Windows x64 上下载 [源码 ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/main.zip)，全部解压后双击 `build.bat`。首次构建会联网准备依赖，缺少微软 C++ 工具时请确认安装。成功后运行 `build\Release\cgcs.exe`。[构建说明与常见问题](BUILDING.md)
+
 [第一次使用](docs/QUICKSTART.md)　·　[从算例读源码](docs/SOURCE.md)　·　[入门工程](examples/)
 
 两个 Windows 包均内置 **Intel oneMKL / PARDISO** 和可独立运行的 **Gmsh 4.15.2**，无需另装。

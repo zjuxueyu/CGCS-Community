@@ -224,14 +224,15 @@ function(gt_copy_runtime_dlls target_name)
         ${GT_VCPKG_RUNTIME_DLLS}
     )
 
-    if(_runtime_dlls)
+    # Ninja emits a post-build batch file. A single command containing all DLL
+    # paths can exceed cmd.exe's line limit even in a normal Downloads folder.
+    foreach(_dll IN LISTS _runtime_dlls)
         add_custom_command(TARGET ${target_name} POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-                ${_runtime_dlls}
-                $<TARGET_FILE_DIR:${target_name}>
-            COMMAND_EXPAND_LISTS
+            COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+                "${_dll}" "$<TARGET_FILE_DIR:${target_name}>"
+            VERBATIM
         )
-    endif()
+    endforeach()
 endfunction()
 
 function(gt_deploy_qt_runtime target_name)
