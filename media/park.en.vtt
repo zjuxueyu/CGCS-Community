@@ -1,0 +1,71 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:05.143
+Wind Sail · A clear 12 × 8 m waterfront space
+
+00:00:05.143 --> 00:00:07.929
+Raise two opposite corners and anchor all four
+
+00:00:07.929 --> 00:00:11.357
+Install four edge cables with 20 kN of initial tension each
+
+00:00:11.357 --> 00:00:14.786 line:11.5% position:36% size:68%
+Tool log · Anchors and edge cables
+
+00:00:14.786 --> 00:00:18.143 line:11.5% position:36% size:68%
+Mesh the membrane inside the cable loop
+
+00:00:18.143 --> 00:00:21.071 line:11.5% position:36% size:68%
+Eight segments per edge · 158 membrane triangles
+
+00:00:21.071 --> 00:00:25.000 line:11.5% position:36% size:68%
+Prescribe 1.8 kN/m · Target RMS residual 0.001 N
+
+00:00:25.000 --> 00:00:28.000 line:11.5% position:36% size:68%
+Solve monitor · Prescribed-force form-finding
+
+00:00:28.000 --> 00:00:32.857 line:11.5% position:36% size:68%
+A new curve at each stiffness reduction
+
+00:00:32.857 --> 00:00:36.143 line:11.5% position:36% size:68%
+Check convergence at zero auxiliary stiffness
+
+00:00:36.143 --> 00:00:40.786 line:11.5% position:36% size:68%
+Form found · RMS residual 8.197e-04 N
+
+00:00:40.786 --> 00:00:44.214 line:11.5% position:36% size:68%
+Tool log · Form-finding converged
+
+00:00:44.214 --> 00:00:47.429 line:11.5% position:36% size:68%
+Inspect the tensioned surface
+
+00:00:47.429 --> 00:00:51.857 line:11.5% position:36% size:68%
+Apply shape · Restore elasticity · Auto tolerance
+
+00:00:51.857 --> 00:00:53.357 line:11.5% position:36% size:68%
+Recheck the elastic model with improved_lm
+
+00:00:53.357 --> 00:00:58.000 line:11.5% position:36% size:68%
+Elastic equilibrium · RMS residual 5.409e-07 N
+
+00:00:58.000 --> 00:01:01.429 line:11.5% position:36% size:68%
+Tool log · Elastic equilibrium converged
+
+00:01:01.429 --> 00:01:06.357 line:11.5% position:36% size:68%
+Inspect the elastic equilibrium geometry
+
+00:01:06.357 --> 00:01:11.429 line:11.5% position:36% size:68%
+Apply self-weight and locate the peak displacement
+
+00:01:11.429 --> 00:01:13.286 line:11.5% position:36% size:68%
+Solve monitor · Self-weight analysis
+
+00:01:13.286 --> 00:01:17.571 line:11.5% position:36% size:68%
+Self-weight · RMS residual 3.561e-09 N
+
+00:01:17.571 --> 00:01:20.786
+Inspect the displacement field
+
+00:01:20.786 --> 00:01:26.143
+Peak displacement 2.086 mm at node 71 · Save the project
+

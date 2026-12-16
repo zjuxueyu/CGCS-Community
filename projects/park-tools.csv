@@ -1,0 +1,18 @@
+﻿序号 / No.,视频时间 / Video time,CGCS 工具 / Tool,状态 / Status,执行结果 / Result,算法 / Algorithm,残差 RMS / N,容差 / Tolerance,迭代次数 / Iterations,参数 / Arguments (JSON)
+1,00:00:06.929,model.create_single_nodes,完成 / OK,节点已创建。,,,,,"{""nodes"":[{""x"":-6,""y"":-4,""z"":2.8},{""x"":6,""y"":-4,""z"":6.6},{""x"":6,""y"":4,""z"":2.8},{""x"":-6,""y"":4,""z"":6.6}]}"
+2,00:00:07.429,constraint.create_supports,完成 / OK,支座已创建。,,,,,"{""supports"":[{""fixX"":true,""fixY"":true,""fixZ"":true,""targetSubnodeId"":1},{""fixX"":true,""fixY"":true,""fixZ"":true,""targetSubnodeId"":2},{""fixX"":true,""fixY"":true,""fixZ"":true,""targetSubnodeId"":3},{""fixX"":true,""fixY"":true,""fixZ"":true,""targetSubnodeId"":4}]}"
+3,00:00:07.929,model.create_line_elements,完成 / OK,Line elements created.,,,,,"{""elements"":[{""A"":0.0001,""E"":200000000000,""density"":7850,""initialStrain"":0.001,""role"":""Cable"",""subnodeIds"":[1,2]},{""A"":0.0001,""E"":200000000000,""density"":7850,""initialStrain"":0.001,""role"":""Cable"",""subnodeIds"":[2,3]},{""A"":0.0001,""E"":200000000000,""density"":7850,""initialStrain"":0.001,""role"":""Cable"",""subnodeIds"":[3,4]},{""A"":0.0001,""E"":200000000000,""density"":7850,""initialStrain"":0.001,""role"":""Cable"",""subnodeIds"":[4,1]}]}"
+4,00:00:08.429,view.display_settings,完成 / OK,显示设置已更新：索线宽 3、显示约束。,,,,,"{""cableWidth"":3,""showConstraints"":true}"
+5,00:00:17.143,membrane.create_patches,完成 / OK,膜片已创建：1 个闭合框，158 个膜三角形，92 个生成节点，32 段边界线。,,,,,"{""E"":1000000000,""analysisType"":0,""boundaryElementIds"":[1,2,3,4],""density"":1200,""divisionCount"":8,""forceValue"":1800,""thickness"":0.001}"
+6,00:00:17.643,view.display_settings,完成 / OK,显示设置已更新：显示节点、隐藏约束。,,,,,"{""showConstraints"":false,""showNodes"":true}"
+7,00:00:22.714,design.update_task_options,完成 / OK,Design task options updated.,,,,,"{""autoResidualTolerance"":false,""residualTolerance"":0.001,""solverAlgorithm"":""lm_membrane"",""stepKey"":""equilibrium"",""workflow"":""parameter""}"
+8,00:00:24.000,design.run_workflow,完成 / OK,指定膜力找形收敛 / Form-finding converged,lm_membrane,0.0008196574789058835,0.001,135,"{""includeStability"":false,""workflow"":""parameter""}"
+9,00:00:48.286,design.apply_designed_model,完成 / OK,已将找形平衡态写入建模模型。,,,,,"{""workflow"":""parameter""}"
+10,00:00:49.571,design.update_task_options,完成 / OK,Design task options updated.,,,,,"{""autoResidualTolerance"":true,""solverAlgorithm"":""improved_lm"",""stepKey"":""equilibrium"",""workflow"":""parameter""}"
+11,00:00:50.857,design.run_workflow,完成 / OK,弹性复算收敛 / Elastic equilibrium converged,improved_lm,5.409364245198333e-07,自动 / Auto,5,"{""includeStability"":false,""workflow"":""parameter""}"
+12,00:01:09.429,load.query_groups,完成 / OK,荷载组已返回。,,,,,{}
+13,00:01:09.929,analysis.create_static_task,完成 / OK,Static task created.,,,,,"{""loadFactors"":[{""factor"":1,""loadGroupId"":1}],""name"":""风帆 · 自重""}"
+14,00:01:10.429,analysis.run_task,完成 / OK,自重分析收敛 / Self-weight analysis converged,,3.561e-09,,7,"{""taskId"":1}"
+15,00:01:17.571,post.show_result,完成 / OK,结果已显示。,,,,,"{""kind"":""displacement"",""taskId"":1}"
+16,00:01:20.786,post.annotate_result,完成 / OK,节点 / Node 71 · 2.086 mm,,,,,"{""clearExisting"":true,""decimals"":3,""mode"":""top"",""quantity"":""displacement"",""taskId"":1,""topN"":1,""unit"":""mm""}"
+17,00:01:22.071,project.save,完成 / OK,工程已保存。 WindSail.cgcs,,,,,"{""path"":""WindSail.cgcs""}"

@@ -1,0 +1,23 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:02.857
+Umbrella membrane · Eight outer anchors and a central opening
+
+00:00:02.857 --> 00:00:06.071
+Prescribed force 2 kN/m · Fabric thickness 1 mm
+
+00:00:06.071 --> 00:00:10.071
+Equilibrium shape · RMS residual 0.04983 N
+
+00:00:10.071 --> 00:00:13.500
+Cables and membrane share the same stress scale
+
+00:00:13.500 --> 00:00:16.786
+Isolate the fabric to inspect its stress distribution
+
+00:00:16.786 --> 00:00:20.429
+Read stresses at five locations in MPa
+
+00:00:20.429 --> 00:00:23.714
+At equilibrium, all 1,674 elements read 2.000 MPa
+

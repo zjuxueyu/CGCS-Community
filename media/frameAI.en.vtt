@@ -1,0 +1,77 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.350
+Space frame · Lower cable and strut system
+
+00:00:03.350 --> 00:00:05.210
+Select cables 10, 11 and 12
+
+00:00:05.210 --> 00:00:06.800
+Right-click a selected cable
+
+00:00:06.800 --> 00:00:08.650
+Select “Ask AI” for the three selected members
+
+00:00:08.650 --> 00:00:10.430
+The selection appears in the chat box
+
+00:00:10.430 --> 00:00:13.430
+“Increase the initial tension of these three cables by 10%.”
+
+00:00:13.430 --> 00:00:16.550
+Initial tension per cable is 349.47 kN
+
+00:00:16.550 --> 00:00:19.140
+All three now carry 384.42 kN. The other 14 are unchanged.
+
+00:00:19.140 --> 00:00:22.070
+“Recalculate under gravity and the upper chord load. Mark the peak displacement.”
+
+00:00:22.070 --> 00:00:23.650
+Recalculated displacement field
+
+00:00:23.650 --> 00:00:26.210
+Peak displacement is 42.96 mm at node 54
+
+00:00:28.290 --> 00:00:31.640
+Optimize the lower system with the original prestress
+
+00:00:31.640 --> 00:00:33.350
+Select 17 cables and 6 struts
+
+00:00:33.350 --> 00:00:34.900
+Right-click the lower system
+
+00:00:34.900 --> 00:00:37.060
+Select “Ask AI” for all 23 selected members
+
+00:00:37.060 --> 00:00:38.570
+Reference the lower system in the chat
+
+00:00:38.570 --> 00:00:42.290
+“Minimize deflection by reshaping the lower system. Keep the upper frame fixed.”
+
+00:00:42.290 --> 00:00:45.290
+Vary three pairs of strut elevations at constant prestress
+
+00:00:45.290 --> 00:00:48.570
+Compare the two layouts
+
+00:00:48.570 --> 00:00:51.850
+Track the objective through iterations
+
+00:00:51.850 --> 00:00:53.720
+Apply the optimized geometry
+
+00:00:53.720 --> 00:00:56.720
+Lower the central pair by 1.000 m and raise the outer pairs by 0.316 m
+
+00:00:56.720 --> 00:00:58.930
+“Recalculate and compare with the baseline.”
+
+00:00:58.930 --> 00:01:00.720
+Recalculated displacement field
+
+00:01:00.720 --> 00:01:03.850
+Peak displacement drops from 42.42 to 32.04 mm under the same load
+

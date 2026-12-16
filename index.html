@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b121b"><title>CGCS · 非线性分析与优化</title>
+<meta name="description" content="面向结构工程、机械工程与机器人领域。用索（含连续索）、杆、梁、膜和刚体构建结构体系，开展非线性静力与动力分析及结构优化。">
+<link rel="icon" href="mark.svg"><link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="viewer.css">
+<link rel="stylesheet" href="features.css">
+</head>
+<body>
+<header><div class="wrap bar">
+<a href="#home" class="brand"><img src="mark.svg" alt="">CGCS</a><nav id="nav"></nav>
+<div class="acts"><button id="lang"></button><button id="saved"></button><button id="menu" aria-expanded="false"></button></div>
+</div></header>
+<main>
+<section id="home">
+ <div class="wrap hero">
+  <div class="lead"><div class="kicker">Constrained General Cable Structures</div><h1 id="intro">非线性分析与优化<em>.</em></h1><p id="scope"><span>面向结构工程、机械工程与机器人领域。</span>用索（含连续索）、杆、梁、膜和刚体构建结构体系，<span class="purpose">开展非线性静力与动力分析及结构优化。</span></p><div id="downloads"><a id="getApp" href="https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe">下载 Windows 版</a><a id="firstRun" href="https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-Examples.zip">新手算例</a><a id="repo" href="https://github.com/zjuxueyu/CGCS-Community">GitHub ↗</a></div></div>
+  <div class="stage"><canvas id="shell" tabindex="0"></canvas><div id="tools"><button id="prev"></button><button id="heroOpen"></button><button id="next"></button></div><button id="max"></button></div>
+ </div>
+</section>
+<div id="high" class="wrap"></div>
+<section id="gallery"><div class="wrap">
+ <div class="galleryHead"><h2 id="more"></h2><div id="filters"></div></div>
+ <div id="pickBar"></div><div id="cases"></div>
+</div></section>
+</main>
+<footer><div class="wrap"><a class="brand" href="#home"><img src="mark.svg" alt="">CGCS</a><a id="top" href="#home"></a></div></footer>
+<dialog id="modal" aria-labelledby="modalTitle"><div class="modalBar"><h2 id="modalTitle"></h2><div class="acts"><button id="star"></button><button id="close"></button></div></div>
+<div id="content"></div>
+</dialog>
+<script src="models.js"></script>
+<script src="draw.js"></script>
+<script src="cases.js"></script>
+<script src="media.js"></script>
+<script src="gallery.js"></script>
+<script src="experiments.js"></script>
+<script src="features.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

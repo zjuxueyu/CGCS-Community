@@ -1,0 +1,23 @@
+WEBVTT
+
+00:00:00.000 --> 00:00:03.000
+Thick-panel origami · 4 rigid bodies, 4 revolute joints and 3 supports
+
+00:00:03.000 --> 00:00:06.640
+Sliding cable 1 runs through points 11, 1, 51 and 61
+
+00:00:06.640 --> 00:00:08.100
+Run force-finding in the design workspace
+
+00:00:08.100 --> 00:00:10.500
+33 constraint equations · Constraint matrix rank 23
+
+00:00:10.500 --> 00:00:12.800
+Two cables · One independent self-stress mode
+
+00:00:12.800 --> 00:00:15.600
+Normalized cable forces　T₁ ∶ T₂ = 1 ∶ 0.317716
+
+00:00:15.600 --> 00:00:17.980
+Mode residual norm ≈ 3.48 × 10⁻¹⁵
+
