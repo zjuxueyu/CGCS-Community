@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CGCS · 第一次使用</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#142436;background:#f2f5fa;font:16px/1.65 "Segoe UI","Microsoft YaHei UI",sans-serif}
+header{background:#0b1725;color:#fff;padding:18px 0 36px}main,.wrap{width:min(1100px,91%);margin:auto}nav,.bar{display:flex;gap:18px;align-items:center;justify-content:space-between}nav b{font-size:22px;letter-spacing:1px}nav b:before{content:"";display:inline-block;width:13px;height:13px;border:3px solid #ff783f;transform:rotate(45deg);margin:0 13px 0 3px;vertical-align:-1px}
+button{font:inherit;color:inherit;background:transparent;cursor:pointer;border:1px solid #62809b;padding:4px 14px;border-radius:8px} h1,h2,p{margin:0}h1{font-size:clamp(27px,4vw,46px);margin:26px 0 10px;line-height:1.25}em{font-style:normal;color:#ff783f}header p{color:#cddbe8;max-width:72ch}main{padding-bottom:32px}
+ol{display:grid;grid-template-columns:repeat(3,1fr);gap:24px;list-style:none;padding:0;margin:24px 0}li{font-size:15px}li b{display:block;color:#1d4163;margin-bottom:4px;font-size:17px}
+section{background:#fff;border:1px solid #d9e1ea;border-radius:14px;overflow:hidden;margin-bottom:20px;display:grid;grid-template-columns:1.1fr 1fr;align-items:center}
+article{padding:clamp(18px,2.4vw,33px)}img{display:block;width:100%;height:auto}h2{line-height:1.35;font-size:clamp(21px,2.2vw,28px);margin:9px 0 12px}section p{color:#374c63;margin-bottom:14px}small{color:#647387;font-size:14px}code{font:600 14px/1.5 Consolas,monospace;color:#225776;background:#edf5fc;padding:4px 7px;border-radius:5px}strong{color:#0f3e62}.hint{padding-left:14px;border-left:3px solid #ff783f;margin:0;font-size:15px}
+html:lang(en) [lang=zh],html:lang(zh-CN) [lang=en]{display:none}footer{margin:25px 0;color:#53677e;font-size:14px}
+@media(max-width:800px){section,ol{grid-template-columns:1fr}ol{gap:10px}li b{display:inline;margin-right:8px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<nav><b>CGCS</b><button id="language" type="button">English</button></nav>
+<h1><span lang="zh">打开第一个工程</span><span lang="en">Open your first project</span><em>.</em></h1>
+<p lang="zh">从六杆机器人开始。拖动时间滑块，看看它在哪一刻触地。三个工程都保存了结果，可以直接查看。</p>
+<p lang="en">Start with the six-strut robot. Move the time slider to see when it touches the ground. All three projects have saved results.</p>
+</div></header>
+<main>
+<ol lang="zh"><li><b>01　安装 CGCS</b>已有 CGCS 可以跳过。否则从项目发布页下载 CGCS_Setup.exe。这个算例包不含安装器。</li><li><b>02　找到文件</b>完整解压算例包。工程就在 START.html 旁边的 examples 文件夹里。</li><li><b>03　打开结果</b>启动 CGCS，点“打开”，选下方文件。先看结果，想修改时另存一份。</li></ol>
+<ol lang="en"><li><b>01　Install CGCS</b>If needed, get CGCS_Setup.exe from the release page. This example pack does not include the app.</li><li><b>02　Find the files</b>Extract the entire archive. The examples folder is next to START.html.</li><li><b>03　View the results</b>Start CGCS, choose Open and select a file below. Save a copy before editing.</li></ol>
+<section><img alt="六杆机器人 · Six-strut robot" src="docs/images/drop.jpg"><article><code>01-Robot.cgcs</code>
+<div lang="zh"><h2>机器人什么时候触地？</h2><p>进入“分析 / 后处理”，选中“动力时程 1”并播放。暂停后拖动时间滑块，先看 0.50 秒吊索断开，再从 0.78 秒往后逐帧看。</p><p class="hint">首次记录触地在 <strong>0.79 秒</strong>。回弹后，1.12 秒再次触地。画面的色标显示总位移。</p></div>
+<div lang="en"><h2>When does the robot land?</h2><p>Open Analysis / post-processing, select 动力时程 1 and play the animation. The suspension cable breaks at 0.50 s. Pause at 0.78 s and advance a frame.</p><p class="hint">First recorded contact occurs at <strong>0.79 s</strong>. After rebound, it lands again at 1.12 s. The legend shows total displacement.</p></div></article></section>
+<section><img alt="小网架 · Space frame" src="docs/images/frameAI.jpg"><article><code>02-Frame.cgcs</code>
+<div lang="zh"><h2>哪个节点移动最多？</h2><p>在“分析 / 后处理”中选择“自重 + 上弦 2 kN/m²”，查看总位移云图。三段索的初始索力已经调过，直接查看即可。</p><p class="hint"><strong>54 号节点</strong>的总位移最大，约为 42.96 mm。</p></div>
+<div lang="en"><h2>Which node moves the most?</h2><p>View total displacement under 自重 + 上弦 2 kN/m². The initial tensions of three cables have already been changed.</p><p class="hint"><strong>Node 54</strong> has the largest displacement, about 42.96 mm.</p></div></article></section>
+<section><img alt="伞状膜 · Umbrella membrane" src="docs/images/umbrella.jpg"><article><code>03-Membrane.cgcs</code>
+<div lang="zh"><h2>膜面应力均匀吗？</h2><p>进入“形态”，查看平衡找形结果。仅显示膜单元，避免边索影响色标。此例指定膜力为 2 kN/m，膜厚为 1 mm。</p><p class="hint">在这个找形态下，1,674 个膜单元的换算应力均为 <strong>2.000 MPa</strong>，保留三位小数。</p></div>
+<div lang="en"><h2>Is the stress uniform?</h2><p>View the equilibrium result in the form design workspace. Isolate the membrane so the edge cables do not affect the scale. The specified force is 2 kN/m for a thickness of 1 mm.</p><p class="hint">All 1,674 membrane elements give <strong>2.000 MPa</strong> to three decimals in this form-found state.</p></div></article></section>
+<footer><span lang="zh">这三个练习无需 AI 密钥。请勿把自己的工程保存在软件安装目录里。</span><span lang="en">No AI key is required for these exercises. Save your projects outside the installation folder.</span></footer>
+</main>
+<script>document.getElementById('language').onclick=function(){const en=document.documentElement.lang!=='en';document.documentElement.lang=en?'en':'zh-CN';this.textContent=en?'简体中文':'English';document.title=en?'CGCS · Getting started':'CGCS · 第一次使用'}</script>
+</body></html>

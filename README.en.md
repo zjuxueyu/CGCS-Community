@@ -1,0 +1,29 @@
+# CGCS
+
+**Structural engineering · Mechanical engineering · Robotics**　|　[简体中文](README.md)
+
+Build systems from cables (including continuous cables), bars, beams, membranes and rigid bodies. Run nonlinear static and dynamic analyses and optimize the design.
+
+<!-- DOWNLOADS -->
+**Windows x64 downloads will be enabled with the first stable release.** Look for `CGCS_Setup.exe` or the portable `CGCS-portable.zip`.
+<!-- /DOWNLOADS -->
+
+[Getting started](docs/QUICKSTART.md#english) · [Explore the source](docs/SOURCE.md) · [Examples](examples/)
+
+## First run
+
+When does a six-strut robot hit the ground after its suspension cable breaks? Open `01-Robot.cgcs` and replay the saved dynamic analysis. The cable breaks at 0.50 s. Step through the results near 0.79 s to see the first recorded ground contact.
+
+| [Six-strut robot](examples/01-Robot.cgcs) | [Space frame](examples/02-Frame.cgcs) | [Umbrella membrane](examples/03-Membrane.cgcs) |
+|---|---|---|
+| ![Robot](docs/images/drop.jpg) | ![Frame](docs/images/frameAI.jpg) | ![Membrane](docs/images/umbrella.jpg) |
+| Release and rebound | Peak displacement | Uniform-stress form-finding |
+
+## What you can explore
+
+- **Rigid–flexible modeling**　Connect cables to rigid bodies and study sliding and friction at multiple guides.
+- **Nonlinear analysis**　Use automatic differentiation to formulate equilibrium equations. Follow cable dome erection, mechanism motion and robot drops.
+- **Form design**　Explore membrane form-finding, self-stress modes and topology optimization.
+- **AI assistance**　Select cables, right-click to ask the assistant to change their initial tension, then compare displacements. The starter projects already include saved results.
+
+For issue reports, include the version, a minimal reproducible model, the steps and the expected result. Remove private data and credentials before sharing.
