@@ -1,23 +1,42 @@
 # CGCS
 
-[简体中文](../README.md) · [Website](https://zjuxueyu.github.io/CGCS-Community/?lang=en) · [Quick start](QUICKSTART.md#english) · [Source guide](SOURCE.md)
+[简体中文](../README.md) · [Website and demos](https://zjuxueyu.github.io/CGCS-Community/?lang=en) · [Download for Windows](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe) · [Source guide](SOURCE.md)
 
-Model structures, machines and robots with cables (including continuous cables), bars, beams, membranes and rigid bodies. Run nonlinear static and dynamic analyses and optimize the design.
+**CGCS** (Constrained General Cable Structures) is a desktop application for nonlinear analysis and optimization in structural engineering, mechanical engineering and robotics. It combines cables, including continuous cables, with bars, beams, membranes and rigid bodies in a single model for static and dynamic analysis.
 
-**Windows x64**　[Installer](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe) · [Portable ZIP](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-portable.zip)　|　To build from source, [download the ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/main.zip), extract it and double-click [`build.bat`](../BUILDING.md).
+Engineers can build a model in the 3D view, edit the design and replay the results. Researchers can start from the same example and trace the calculation to its C++ implementation and numerical tests.
+
+**[Rigid–flexible modeling](https://zjuxueyu.github.io/CGCS-Community/?lang=en#coupled)**　CGCS solves rigid-body motion and cable sliding together. In a cable-driven arm, for example, you can study how joint rotation and friction at guides affect tension in each segment.
+
+**[Nonlinear analysis](https://zjuxueyu.github.io/CGCS-Community/?lang=en#solver)**　The solver uses automatic differentiation and handles large displacements, slack cables and contact. Simulate a cable dome being lifted and tensioned in stages, or a robot hitting the ground and rebounding.
+
+**[Form design and optimization](https://zjuxueyu.github.io/CGCS-Community/?lang=en#design)**　Find an equilibrium surface for a prescribed membrane tension, compute self-stress modes for a given geometry and constraints, or select a cable and strut layout from a ground structure. Response gradients let you optimize node positions and prestress together.
+
+**[Built-in AI agent](https://zjuxueyu.github.io/CGCS-Community/?lang=en#ai)**　Connect an AI service and describe your design goals in plain language. The agent can design a structure from scratch using CGCS tools to build the model, apply loads and constraints, find equilibrium shapes, run static and dynamic analyses, and interpret the results. In an existing model, it can edit selected members, optimize prestress and cross-sections, and investigate convergence failures using solver logs.
+
+## Getting started
+
+Press **F1** to open a bundled example and inspect its saved results. No AI service is required.
 
 | [Six-strut robot](../examples/01-Robot.cgcs) | [Space frame](../examples/02-Frame.cgcs) | [Umbrella membrane](../examples/03-Membrane.cgcs) |
 |:---:|:---:|:---:|
-| ![Robot after release](images/drop.jpg) | ![Cable-supported frame](images/frameAI.jpg) | ![Membrane stress](images/umbrella.jpg) |
-| First recorded contact at 0.79 s | Peak displacement of 42.96 mm | Uniform stress of about 2 MPa |
+| ![Robot drop](images/drop.jpg) | ![Prestressed frame](images/frameAI.jpg) | ![Membrane form-finding](images/umbrella.jpg) |
+| First recorded contact at 0.79 s | Peak displacement of 42.96 mm at node 54 | Uniform stress of about 2 MPa |
 
-Press **F1** to view the saved results or [download the examples separately](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-Examples.zip).
+To try the agent, select several lower cables in the space frame, right-click and choose **Ask AI**.
 
-- **Rigid–flexible modeling**　Study sliding and friction as continuous cables pass through guides on rigid bodies.
-- **Nonlinear analysis**　Use automatic differentiation to simulate cable dome lifting and tensioning, mechanism motion and contact.
-- **Form design**　Find equilibrium shapes and self-stress modes, and optimize cable and strut layouts.
-- **AI assistance**　Select cables, right-click **Ask AI** and type “Double the initial tension in the selected cables.”
+> Keep the geometry, cross-sections and loads fixed. Vary each selected cable’s initial tension within 20% of its current value to minimize peak displacement. Compare the peak values before and after optimization and mark the node with the largest displacement on the model.
 
-The [draft terms](../LICENSE.md) restrict commercial redistribution only for releases that explicitly adopt them with the rights holder’s approval.
+[Example walkthrough](QUICKSTART.md#english) · [Download the examples](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-Examples.zip)
 
-[Third-party notices](../THIRD_PARTY_NOTICES.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md)
+## Installation
+
+**Windows x64**　Run the [installer](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe) or extract the entire [portable ZIP](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-portable.zip) and open `cgcs.exe`. Both packages include Intel oneMKL / PARDISO and Gmsh.
+
+**Building from source**　Extract the [source ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/main.zip) and double-click `build.bat`. The first build needs internet access. See the [build and test guide](../BUILDING.md).
+
+## Contributing
+
+[Report an issue](https://github.com/zjuxueyu/CGCS-Community/issues) · [Contribution guide](CONTRIBUTING.md) · [Security and privacy](SECURITY.md)
+
+The [draft terms](../LICENSE.md) restrict commercial redistribution only for releases that explicitly adopt them with the rights holder’s approval. [Third-party components](../THIRD_PARTY_NOTICES.md) retain their own licenses.
