@@ -43,7 +43,7 @@ CGCS 用**广义自由度**描述节点平移、梁截面转动和刚体运动�
 
 ## 许可与联系
 
-[CGCS Community 使用与分发条款](LICENSE.md) 经权利人批准并由正式版本明确采用后生效。按该条款，商业分发须另行获得书面授权。[第三方组件](THIRD_PARTY_NOTICES.md) 遵循各自的许可。
+CGCS Community v0.10.0 按[使用与分发条款](LICENSE.md) 公开源码。商业分发须另行获得书面授权。[第三方组件](THIRD_PARTY_NOTICES.md) 遵循各自的许可。
 
 科研合作、工程交流或商业授权咨询，欢迎联系 [xueyu@bjut.edu.cn](mailto:xueyu@bjut.edu.cn)。
 

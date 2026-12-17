@@ -43,7 +43,7 @@ If CGCS helps with your research or design work, consider starring the project o
 
 ## License and contact
 
-The [CGCS Community terms](../LICENSE.md) apply to official releases that explicitly adopt them with the rights holder’s approval. Under these terms, commercial redistribution requires separate written permission. [Third-party components](../THIRD_PARTY_NOTICES.md) retain their own licenses.
+CGCS Community v0.10.0 is available in source form under the [CGCS Community terms](../LICENSE.md). Commercial redistribution requires separate written permission. [Third-party components](../THIRD_PARTY_NOTICES.md) retain their own licenses.
 
 For research collaborations, engineering questions or commercial licensing, contact [xueyu@bjut.edu.cn](mailto:xueyu@bjut.edu.cn).
 
