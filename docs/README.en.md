@@ -4,7 +4,7 @@
 
 **CGCS** (Constrained General Cable Structures) is a desktop application for nonlinear analysis and optimization in structural engineering, mechanical engineering and robotics. You can combine cables, including continuous cables, with bars, beams, membranes and rigid bodies in a single 3D model, solve for static equilibrium and dynamic response, and replay the results.
 
-CGCS uses **generalized degrees of freedom** to describe nodal translations, rotations of beam cross-sections and rigid-body motion. A **single energy functional** combines element strain energies, the potential of external loads and constraint terms. **Automatic differentiation** yields the equilibrium and constraint equations and their Jacobian. CGCS solves this nonlinear system iteratively using methods such as Levenberg–Marquardt and damped Newton.
+CGCS uses **generalized degrees of freedom** to describe nodal translations, rotations of beam cross-sections and rigid-body motion. A **single energy functional** combines element strain energies, the potential of external loads and constraint terms. **Automatic differentiation** yields the equilibrium and constraint equations and their Jacobian. Depending on the analysis or optimization task, CGCS uses general-purpose nonlinear solution strategies such as trust-region methods and homotopy continuation.
 
 **[Rigid–flexible modeling](https://zjuxueyu.github.io/CGCS-Community/?lang=en#coupled)**　CGCS solves rigid-body motion and cable sliding together. In a cable-driven arm, for example, you can study how joint rotation and friction at guides affect tension in each segment.
 
