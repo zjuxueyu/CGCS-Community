@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/SpaceFrameTemplateDialog.h"
 
 #include "dialogs/SectionSelectionDialog.h"
@@ -74,7 +75,7 @@ void setupPositivePhysicalEdit(gt::ui::UnitValueWidget* edit,
 
 SpaceFrameTemplateDialog::SpaceFrameTemplateDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("网架模板"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "网架模板"));
     setModal(true);
     resize(gt::ui::dp(1120), gt::ui::dp(720));
     setMinimumSize(gt::ui::dps(920, 560));
@@ -102,15 +103,15 @@ void SpaceFrameTemplateDialog::buildUi() {
     parameterLayout->setContentsMargins(0, 0, gt::ui::dp(8), 0);
     parameterLayout->setSpacing(gt::ui::dp(10));
 
-    auto* basicGroup = new QGroupBox(QStringLiteral("基础参数"), parameterPanel);
+    auto* basicGroup = new QGroupBox(QCoreApplication::translate("CGCS", "基础参数"), parameterPanel);
     auto* basicForm = new QFormLayout(basicGroup);
     basicForm->setHorizontalSpacing(gt::ui::dp(12));
     basicForm->setVerticalSpacing(gt::ui::dp(8));
     nameEdit_ = new QLineEdit(basicGroup);
     kindCombo_ = new QComboBox(basicGroup);
-    kindCombo_->addItem(QStringLiteral("平面网架"), QStringLiteral("flat"));
-    kindCombo_->addItem(QStringLiteral("柱面网架"), QStringLiteral("cylindrical"));
-    kindCombo_->addItem(QStringLiteral("球面网架"), QStringLiteral("spherical"));
+    kindCombo_->addItem(QCoreApplication::translate("CGCS", "平面网架"), QStringLiteral("flat"));
+    kindCombo_->addItem(QCoreApplication::translate("CGCS", "柱面网架"), QStringLiteral("cylindrical"));
+    kindCombo_->addItem(QCoreApplication::translate("CGCS", "球面网架"), QStringLiteral("spherical"));
     spanXEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, basicGroup);
     spanYEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, basicGroup);
     divisionsXSpin_ = new QSpinBox(basicGroup);
@@ -119,49 +120,49 @@ void SpaceFrameTemplateDialog::buildUi() {
         spin->setRange(1, 200);
         spin->setSingleStep(1);
     }
-    basicForm->addRow(QStringLiteral("名称"), nameEdit_);
-    basicForm->addRow(QStringLiteral("类型"), kindCombo_);
-    basicForm->addRow(QStringLiteral("X向跨度"), spanXEdit_);
-    basicForm->addRow(QStringLiteral("Y向跨度"), spanYEdit_);
-    basicForm->addRow(QStringLiteral("X向划分"), divisionsXSpin_);
-    basicForm->addRow(QStringLiteral("Y向划分"), divisionsYSpin_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "名称"), nameEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "类型"), kindCombo_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "X向跨度"), spanXEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "Y向跨度"), spanYEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "X向划分"), divisionsXSpin_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "Y向划分"), divisionsYSpin_);
     parameterLayout->addWidget(basicGroup);
 
-    auto* shapeGroup = new QGroupBox(QStringLiteral("曲面与层高"), parameterPanel);
+    auto* shapeGroup = new QGroupBox(QCoreApplication::translate("CGCS", "曲面与层高"), parameterPanel);
     auto* shapeForm = new QFormLayout(shapeGroup);
     shapeForm->setHorizontalSpacing(gt::ui::dp(12));
     shapeForm->setVerticalSpacing(gt::ui::dp(8));
     depthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, shapeGroup);
     riseEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, shapeGroup);
     radiusEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, shapeGroup);
-    shapeForm->addRow(QStringLiteral("层间高度"), depthEdit_);
-    shapeForm->addRow(QStringLiteral("矢高"), riseEdit_);
-    shapeForm->addRow(QStringLiteral("半径"), radiusEdit_);
+    shapeForm->addRow(QCoreApplication::translate("CGCS", "层间高度"), depthEdit_);
+    shapeForm->addRow(QCoreApplication::translate("CGCS", "矢高"), riseEdit_);
+    shapeForm->addRow(QCoreApplication::translate("CGCS", "半径"), radiusEdit_);
     parameterLayout->addWidget(shapeGroup);
 
-    auto* systemGroup = new QGroupBox(QStringLiteral("体系设置"), parameterPanel);
+    auto* systemGroup = new QGroupBox(QCoreApplication::translate("CGCS", "体系设置"), parameterPanel);
     auto* systemForm = new QFormLayout(systemGroup);
     systemForm->setHorizontalSpacing(gt::ui::dp(12));
     systemForm->setVerticalSpacing(gt::ui::dp(8));
-    doubleLayerCheck_ = new QCheckBox(QStringLiteral("双层网架"), systemGroup);
+    doubleLayerCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "双层网架"), systemGroup);
     denseGridLayerCombo_ = new QComboBox(systemGroup);
-    denseGridLayerCombo_->addItem(QStringLiteral("上弦密网格"), QStringLiteral("upper"));
-    denseGridLayerCombo_->addItem(QStringLiteral("下弦密网格"), QStringLiteral("lower"));
-    includeDiagonalsCheck_ = new QCheckBox(QStringLiteral("生成腹杆"), systemGroup);
-    includeSupportsCheck_ = new QCheckBox(QStringLiteral("生成支座约束"), systemGroup);
+    denseGridLayerCombo_->addItem(QCoreApplication::translate("CGCS", "上弦密网格"), QStringLiteral("upper"));
+    denseGridLayerCombo_->addItem(QCoreApplication::translate("CGCS", "下弦密网格"), QStringLiteral("lower"));
+    includeDiagonalsCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成腹杆"), systemGroup);
+    includeSupportsCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成支座约束"), systemGroup);
     supportModeCombo_ = new QComboBox(systemGroup);
-    supportModeCombo_->addItem(QStringLiteral("角点"), QStringLiteral("corners"));
-    supportModeCombo_->addItem(QStringLiteral("边界"), QStringLiteral("edges"));
-    supportModeCombo_->addItem(QStringLiteral("全部网格点"), QStringLiteral("all"));
-    supportModeCombo_->addItem(QStringLiteral("不生成"), QStringLiteral("none"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "角点"), QStringLiteral("corners"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "边界"), QStringLiteral("edges"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "全部网格点"), QStringLiteral("all"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "不生成"), QStringLiteral("none"));
     systemForm->addRow(QString(), doubleLayerCheck_);
-    systemForm->addRow(QStringLiteral("密网格层"), denseGridLayerCombo_);
+    systemForm->addRow(QCoreApplication::translate("CGCS", "密网格层"), denseGridLayerCombo_);
     systemForm->addRow(QString(), includeDiagonalsCheck_);
     systemForm->addRow(QString(), includeSupportsCheck_);
-    systemForm->addRow(QStringLiteral("支座位置"), supportModeCombo_);
+    systemForm->addRow(QCoreApplication::translate("CGCS", "支座位置"), supportModeCombo_);
     parameterLayout->addWidget(systemGroup);
 
-    auto* materialGroup = new QGroupBox(QStringLiteral("材料与截面"), parameterPanel);
+    auto* materialGroup = new QGroupBox(QCoreApplication::translate("CGCS", "材料与截面"), parameterPanel);
     auto* materialForm = new QFormLayout(materialGroup);
     materialForm->setHorizontalSpacing(gt::ui::dp(12));
     materialForm->setVerticalSpacing(gt::ui::dp(8));
@@ -179,19 +180,19 @@ void SpaceFrameTemplateDialog::buildUi() {
     auto* sectionLayout = new QHBoxLayout(sectionRow);
     sectionLayout->setContentsMargins(0, 0, 0, 0);
     sectionLayout->setSpacing(gt::ui::dp(8));
-    sectionButton_ = new QPushButton(QStringLiteral("选择截面"), sectionRow);
-    sectionLabel_ = new QLabel(QStringLiteral("未选择截面"), sectionRow);
+    sectionButton_ = new QPushButton(QCoreApplication::translate("CGCS", "选择截面"), sectionRow);
+    sectionLabel_ = new QLabel(QCoreApplication::translate("CGCS", "未选择截面"), sectionRow);
     sectionLabel_->setWordWrap(true);
     sectionLayout->addWidget(sectionButton_);
     sectionLayout->addWidget(sectionLabel_, 1);
-    materialForm->addRow(QStringLiteral("截面"), sectionRow);
+    materialForm->addRow(QCoreApplication::translate("CGCS", "截面"), sectionRow);
     materialForm->addRow(QStringLiteral("E"), elasticModulusEdit_);
     materialForm->addRow(QStringLiteral("A"), areaEdit_);
     materialForm->addRow(QStringLiteral("Iy"), inertiaYEdit_);
     materialForm->addRow(QStringLiteral("Iz"), inertiaZEdit_);
     materialForm->addRow(QStringLiteral("J"), torsionEdit_);
-    materialForm->addRow(QStringLiteral("密度"), densityEdit_);
-    materialForm->addRow(QStringLiteral("泊松比"), poissonRatioSpin_);
+    materialForm->addRow(QCoreApplication::translate("CGCS", "密度"), densityEdit_);
+    materialForm->addRow(QCoreApplication::translate("CGCS", "泊松比"), poissonRatioSpin_);
     parameterLayout->addWidget(materialGroup);
     parameterLayout->addStretch(1);
 
@@ -202,7 +203,7 @@ void SpaceFrameTemplateDialog::buildUi() {
     auto* previewLayout = new QVBoxLayout(previewPanel);
     previewLayout->setContentsMargins(gt::ui::dp(10), 0, 0, 0);
     previewLayout->setSpacing(gt::ui::dp(8));
-    auto* previewTitle = new QLabel(QStringLiteral("预览"), previewPanel);
+    auto* previewTitle = new QLabel(QCoreApplication::translate("CGCS", "预览"), previewPanel);
     QFont previewTitleFont = previewTitle->font();
     previewTitleFont.setBold(true);
     previewTitle->setFont(previewTitleFont);
@@ -231,10 +232,10 @@ void SpaceFrameTemplateDialog::buildUi() {
 
     buttonBox_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     if (QPushButton* okButton = buttonBox_->button(QDialogButtonBox::Ok)) {
-        okButton->setText(QStringLiteral("创建"));
+        okButton->setText(QCoreApplication::translate("CGCS", "创建"));
     }
     if (QPushButton* cancelButton = buttonBox_->button(QDialogButtonBox::Cancel)) {
-        cancelButton->setText(QStringLiteral("取消"));
+        cancelButton->setText(QCoreApplication::translate("CGCS", "取消"));
     }
     connect(buttonBox_, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttonBox_, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -459,12 +460,12 @@ void SpaceFrameTemplateDialog::updateSectionLabel() {
     }
     const QString label = gt::sections::sectionShapeLabel(sectionLibraryKind_);
     if (label.isEmpty() && sectionName_.trimmed().isEmpty()) {
-        sectionLabel_->setText(QStringLiteral("未选择截面"));
+        sectionLabel_->setText(QCoreApplication::translate("CGCS", "未选择截面"));
         return;
     }
     sectionLabel_->setText(sectionName_.trimmed().isEmpty()
                                ? label
-                               : QStringLiteral("%1 · %2").arg(label.isEmpty() ? QStringLiteral("截面") : label,
+                               : QStringLiteral("%1 · %2").arg(label.isEmpty() ? QCoreApplication::translate("CGCS", "截面") : label,
                                                                sectionName_.trimmed()));
 }
 
@@ -487,7 +488,7 @@ void SpaceFrameTemplateDialog::refreshPreview() {
     if (estimate > kPreviewNodeLimit) {
         previewModel_.reset();
         previewViewport_->setGuiModel(nullptr);
-        previewInfoLabel_->setText(QStringLiteral("当前规模约 %1 个节点，预览已暂停；创建时仍会按当前参数生成。")
+        previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "当前规模约 %1 个节点，预览已暂停；创建时仍会按当前参数生成。")
                                        .arg(estimate));
         return;
     }
@@ -507,7 +508,7 @@ void SpaceFrameTemplateDialog::refreshPreview() {
     previewViewport_->fitView();
 
     const QJsonObject data = result.data;
-    previewInfoLabel_->setText(QStringLiteral("节点 %1 | 梁单元 %2 | 腹杆 %3 | 支座 %4")
+    previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "节点 %1 | 梁单元 %2 | 腹杆 %3 | 支座 %4")
                                    .arg(data.value(QStringLiteral("nodeCount")).toInt())
                                    .arg(data.value(QStringLiteral("beamElementCount")).toInt())
                                    .arg(data.value(QStringLiteral("webMemberCount")).toInt())

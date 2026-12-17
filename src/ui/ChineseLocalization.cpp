@@ -1,3 +1,5 @@
+#include <QMenu>
+#include "ui/UiLanguage.h"
 #include "ui/ChineseLocalization.h"
 
 #include <QAbstractButton>
@@ -1035,6 +1037,42 @@ QString translateMultiline(const QString& text) {
     return lines.join(QLatin1Char('\n'));
 }
 
+// Legacy widgets include labels that arrive through factories, designer data and
+// menus. Translate only their display strings. Never write through an item model
+// or a text editor (both can hold user data and feed the solver).
+void translateEnglishWidget(QWidget* widget) {
+    if (!widget || widget->objectName() == QStringLiteral("languageButton")) return;
+    const auto set = [](const QString& original, auto setter) {
+        if (original.isEmpty()) return;
+        const QString translated = gt::ui::displayText(original);
+        if (original != translated) setter(translated);
+    };
+    set(widget->windowTitle(), [widget](const QString& t) { widget->setWindowTitle(t); });
+    set(widget->toolTip(), [widget](const QString& t) { widget->setToolTip(t); });
+    set(widget->statusTip(), [widget](const QString& t) { widget->setStatusTip(t); });
+    set(widget->accessibleName(), [widget](const QString& t) { widget->setAccessibleName(t); });
+    if (auto* button = qobject_cast<QAbstractButton*>(widget)) {
+        set(button->text(), [button](const QString& t) { button->setText(t); });
+    } else if (auto* label = qobject_cast<QLabel*>(widget)) {
+        set(label->text(), [label](const QString& t) { label->setText(t); });
+    } else if (auto* edit = qobject_cast<QLineEdit*>(widget)) {
+        set(edit->placeholderText(), [edit](const QString& t) { edit->setPlaceholderText(t); });
+    } else if (auto* box = qobject_cast<QGroupBox*>(widget)) {
+        set(box->title(), [box](const QString& t) { box->setTitle(t); });
+    } else if (auto* tabs = qobject_cast<QTabWidget*>(widget)) {
+        for (int i = 0; i < tabs->count(); ++i) {
+            set(tabs->tabText(i), [tabs,i](const QString& t) { tabs->setTabText(i,t); });
+            set(tabs->tabToolTip(i), [tabs,i](const QString& t) { tabs->setTabToolTip(i,t); });
+        }
+    } else if (auto* menu = qobject_cast<QMenu*>(widget)) {
+        for (auto* action : menu->actions()) {
+            set(action->text(), [action](const QString& t) { action->setText(t); });
+            set(action->toolTip(), [action](const QString& t) { action->setToolTip(t); });
+        }
+    }
+}
+
+
 class ChineseLocalizationFilter : public QObject {
 public:
     using QObject::QObject;
@@ -1046,7 +1084,8 @@ protected:
                 || event->type() == QEvent::Polish
                 || event->type() == QEvent::LanguageChange)) {
             if (auto* widget = qobject_cast<QWidget*>(watched)) {
-                gt::ui::localizeWidgetTree(widget);
+                if (gt::ui::isEnglish()) translateEnglishWidget(widget);
+                else gt::ui::localizeWidgetTree(widget);
             }
         }
         return QObject::eventFilter(watched, event);
@@ -1072,6 +1111,7 @@ void localizeButtonBox(QDialogButtonBox* box) {
 namespace gt::ui {
 
 QString zhText(const QString& text) {
+    if (isEnglish()) return displayText(text);
     if (text.isEmpty()) {
         return text;
     }
@@ -1124,6 +1164,7 @@ void installChineseLocalization(QCoreApplication& app) {
 }
 
 void localizeTreeItem(QTreeWidgetItem* item) {
+    if (isEnglish()) return;
     if (item == nullptr) {
         return;
     }
@@ -1136,6 +1177,7 @@ void localizeTreeItem(QTreeWidgetItem* item) {
 }
 
 void localizeTreeWidget(QTreeWidget* tree) {
+    if (isEnglish()) return;
     if (tree == nullptr) {
         return;
     }
@@ -1148,6 +1190,7 @@ void localizeTreeWidget(QTreeWidget* tree) {
 }
 
 void localizeWidgetTree(QWidget* root) {
+    if (isEnglish()) return;
     if (root == nullptr || root->property("_gtChineseLocalizing").toBool()) {
         return;
     }

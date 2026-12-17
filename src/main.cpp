@@ -1,3 +1,7 @@
+#include "ui/UiLanguage.h"
+#include <QTranslator>
+#include <QSettings>
+#include <QMessageBox>
 #include <QApplication>
 #include <QShortcut>
 #include "CommunityStart.h"
@@ -11144,9 +11148,24 @@ int main(int argc, char* argv[]) {
     gt::ui::UiScale::instance().initialize(app.primaryScreen());
     gt::ui::UiScale::instance().applyApplicationFont();
     app.setStyleSheet(gt::ui::UiScale::instance().globalStyleSheet());
+    QStringList args = app.arguments();
+    QString language = QSettings().value(QStringLiteral("ui/language"), QStringLiteral("zh")).toString();
+    for (int i = 1; i < args.size();) {
+        if (args[i] == QStringLiteral("--lang=en") || args[i] == QStringLiteral("--lang=zh")) {
+            language = args.takeAt(i).mid(7);
+        } else {
+            ++i;
+        }
+    }
+    QTranslator english;
+    if (language == QStringLiteral("en")) {
+        if (!english.load(QStringLiteral(":/i18n/cgcs_en.qm")) || !app.installTranslator(&english)) {
+            QMessageBox::critical(nullptr, QStringLiteral("CGCS"), QStringLiteral("Could not load the English language pack."));
+            return 1;
+        }
+        gt::ui::englishUi = true;
+    }
     gt::ui::installChineseLocalization(app);
-
-    const QStringList args = app.arguments();
     if (args.size() == 2 && args.at(1) == QStringLiteral("--verify-backends")) {
         QTextStream log(stdout);
 #ifdef GT_HAS_MKL_PARDISO
@@ -11363,7 +11382,7 @@ int main(int argc, char* argv[]) {
     auto *welcomeAction = new QShortcut(QKeySequence(Qt::Key_F1), &window);
     QObject::connect(welcomeAction,&QShortcut::activated,&window,[&window](){
         const auto path = cgcs::community::welcome(&window,true);
-        if (!path.isEmpty()) QProcess::startDetached(QCoreApplication::applicationFilePath(), QStringList{path});
+        if (!path.isEmpty()) QProcess::startDetached(QCoreApplication::applicationFilePath(), QStringList{gt::ui::isEnglish() ? QStringLiteral("--lang=en") : QStringLiteral("--lang=zh"), path});
     });
     if (args.size() == 1 || args.at(1) == QStringLiteral("--welcome")) {
         const auto path = cgcs::community::welcome(&window,args.size() > 1);

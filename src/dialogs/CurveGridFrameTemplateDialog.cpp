@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/CurveGridFrameTemplateDialog.h"
 
 #include "dialogs/SectionSelectionDialog.h"
@@ -160,7 +161,7 @@ int findDataIndex(QComboBox* combo, const QString& value) {
 
 CurveGridFrameTemplateDialog::CurveGridFrameTemplateDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("曲面网架"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "曲面网架"));
     setModal(true);
     resize(gt::ui::dp(1180), gt::ui::dp(760));
     setMinimumSize(gt::ui::dps(960, 600));
@@ -190,7 +191,7 @@ void CurveGridFrameTemplateDialog::buildUi() {
     parameterLayout->setContentsMargins(0, 0, gt::ui::dp(4), 0);
     parameterLayout->setSpacing(gt::ui::dp(8));
 
-    auto* basicGroup = new QGroupBox(QStringLiteral("基础参数"), parameterPanel);
+    auto* basicGroup = new QGroupBox(QCoreApplication::translate("CGCS", "基础参数"), parameterPanel);
     auto* basicForm = new QFormLayout(basicGroup);
     basicForm->setHorizontalSpacing(gt::ui::dp(12));
     basicForm->setVerticalSpacing(gt::ui::dp(6));
@@ -206,27 +207,27 @@ void CurveGridFrameTemplateDialog::buildUi() {
     curveDivisionsSpin_->setSpecialValueText(QStringLiteral("按控制点"));
     targetCurveGridLengthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, basicGroup);
     depthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, basicGroup);
-    basicForm->addRow(QStringLiteral("名称"), nameEdit_);
-    basicForm->addRow(QStringLiteral("网架宽度"), widthEdit_);
-    basicForm->addRow(QStringLiteral("宽度划分"), widthDivisionsSpin_);
-    basicForm->addRow(QStringLiteral("曲线划分"), curveDivisionsSpin_);
-    basicForm->addRow(QStringLiteral("目标网格长"), targetCurveGridLengthEdit_);
-    basicForm->addRow(QStringLiteral("层间高度"), depthEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "名称"), nameEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "网架宽度"), widthEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "宽度划分"), widthDivisionsSpin_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "曲线划分"), curveDivisionsSpin_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "目标网格长"), targetCurveGridLengthEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "层间高度"), depthEdit_);
     parameterLayout->addWidget(basicGroup);
 
-    auto* curveGroup = new QGroupBox(QStringLiteral("曲线控制点"), parameterPanel);
+    auto* curveGroup = new QGroupBox(QCoreApplication::translate("CGCS", "曲线控制点"), parameterPanel);
     auto* curveLayout = new QVBoxLayout(curveGroup);
     curveLayout->setContentsMargins(gt::ui::dp(9), gt::ui::dp(9), gt::ui::dp(9), gt::ui::dp(9));
     curveLayout->setSpacing(gt::ui::dp(6));
     fitModeCombo_ = new QComboBox(curveGroup);
     fitModeCombo_->setMaximumWidth(gt::ui::dp(kLineEditWidth));
-    fitModeCombo_->addItem(QStringLiteral("拟合曲线"), QStringLiteral("curve"));
-    fitModeCombo_->addItem(QStringLiteral("拟合直线"), QStringLiteral("line"));
+    fitModeCombo_->addItem(QCoreApplication::translate("CGCS", "拟合曲线"), QStringLiteral("curve"));
+    fitModeCombo_->addItem(QCoreApplication::translate("CGCS", "拟合直线"), QStringLiteral("line"));
     auto* fitModeRow = new QWidget(curveGroup);
     auto* fitModeLayout = new QHBoxLayout(fitModeRow);
     fitModeLayout->setContentsMargins(0, 0, 0, 0);
     fitModeLayout->setSpacing(gt::ui::dp(8));
-    fitModeLayout->addWidget(new QLabel(QStringLiteral("拟合方式"), fitModeRow), 0);
+    fitModeLayout->addWidget(new QLabel(QCoreApplication::translate("CGCS", "拟合方式"), fitModeRow), 0);
     fitModeLayout->addWidget(fitModeCombo_, 1);
     curveLayout->addWidget(fitModeRow, 0);
     curvePointTable_ = new QTableWidget(curveGroup);
@@ -243,10 +244,10 @@ void CurveGridFrameTemplateDialog::buildUi() {
     auto* pointButtonLayout = new QHBoxLayout(pointButtonRow);
     pointButtonLayout->setContentsMargins(0, 0, 0, 0);
     pointButtonLayout->setSpacing(gt::ui::dp(4));
-    addPointButton_ = new QPushButton(QStringLiteral("添加点"), pointButtonRow);
-    removePointButton_ = new QPushButton(QStringLiteral("删除点"), pointButtonRow);
-    straightButton_ = new QPushButton(QStringLiteral("直线"), pointButtonRow);
-    archButton_ = new QPushButton(QStringLiteral("拱线"), pointButtonRow);
+    addPointButton_ = new QPushButton(QCoreApplication::translate("CGCS", "添加点"), pointButtonRow);
+    removePointButton_ = new QPushButton(QCoreApplication::translate("CGCS", "删除点"), pointButtonRow);
+    straightButton_ = new QPushButton(QCoreApplication::translate("CGCS", "直线"), pointButtonRow);
+    archButton_ = new QPushButton(QCoreApplication::translate("CGCS", "拱线"), pointButtonRow);
     pointButtonLayout->addWidget(addPointButton_);
     pointButtonLayout->addWidget(removePointButton_);
     pointButtonLayout->addStretch(1);
@@ -255,43 +256,43 @@ void CurveGridFrameTemplateDialog::buildUi() {
     curveLayout->addWidget(pointButtonRow);
     parameterLayout->addWidget(curveGroup);
 
-    auto* directionGroup = new QGroupBox(QStringLiteral("方向设置"), parameterPanel);
+    auto* directionGroup = new QGroupBox(QCoreApplication::translate("CGCS", "方向设置"), parameterPanel);
     auto* directionForm = new QFormLayout(directionGroup);
     directionForm->setHorizontalSpacing(gt::ui::dp(12));
     directionForm->setVerticalSpacing(gt::ui::dp(6));
-    directionForm->addRow(QStringLiteral("宽度方向 XYZ"),
+    directionForm->addRow(QCoreApplication::translate("CGCS", "宽度方向 XYZ"),
                           makeVectorRow(widthDirectionXSpin_,
                                         widthDirectionYSpin_,
                                         widthDirectionZSpin_,
                                         QVector3D(0.0f, 1.0f, 0.0f),
                                         directionGroup));
-    directionForm->addRow(QStringLiteral("层偏移方向 XYZ"),
+    directionForm->addRow(QCoreApplication::translate("CGCS", "层偏移方向 XYZ"),
                           makeVectorRow(layerOffsetXSpin_,
                                         layerOffsetYSpin_,
                                         layerOffsetZSpin_,
                                         QVector3D(0.0f, 0.0f, -1.0f),
                                         directionGroup));
-    centerWidthCheck_ = new QCheckBox(QStringLiteral("以曲线为宽度中心线"), directionGroup);
+    centerWidthCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "以曲线为宽度中心线"), directionGroup);
     directionForm->addRow(QString(), centerWidthCheck_);
     directionGroup->hide();
 
-    auto* supportGroup = new QGroupBox(QStringLiteral("支座"), parameterPanel);
+    auto* supportGroup = new QGroupBox(QCoreApplication::translate("CGCS", "支座"), parameterPanel);
     auto* supportForm = new QFormLayout(supportGroup);
     supportForm->setHorizontalSpacing(gt::ui::dp(12));
     supportForm->setVerticalSpacing(gt::ui::dp(6));
-    includeSupportsCheck_ = new QCheckBox(QStringLiteral("生成支座约束"), supportGroup);
+    includeSupportsCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成支座约束"), supportGroup);
     supportModeCombo_ = new QComboBox(supportGroup);
     supportModeCombo_->setMaximumWidth(gt::ui::dp(kLineEditWidth));
-    supportModeCombo_->addItem(QStringLiteral("曲线两端"), QStringLiteral("curve_ends"));
-    supportModeCombo_->addItem(QStringLiteral("角点"), QStringLiteral("corners"));
-    supportModeCombo_->addItem(QStringLiteral("边界"), QStringLiteral("edges"));
-    supportModeCombo_->addItem(QStringLiteral("宽度边界"), QStringLiteral("width_edges"));
-    supportModeCombo_->addItem(QStringLiteral("不生成"), QStringLiteral("none"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "曲线两端"), QStringLiteral("curve_ends"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "角点"), QStringLiteral("corners"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "边界"), QStringLiteral("edges"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "宽度边界"), QStringLiteral("width_edges"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "不生成"), QStringLiteral("none"));
     supportForm->addRow(QString(), includeSupportsCheck_);
-    supportForm->addRow(QStringLiteral("支座位置"), supportModeCombo_);
+    supportForm->addRow(QCoreApplication::translate("CGCS", "支座位置"), supportModeCombo_);
     parameterLayout->addWidget(supportGroup);
 
-    auto* materialGroup = new QGroupBox(QStringLiteral("材料与截面"), parameterPanel);
+    auto* materialGroup = new QGroupBox(QCoreApplication::translate("CGCS", "材料与截面"), parameterPanel);
     auto* materialForm = new QFormLayout(materialGroup);
     materialForm->setHorizontalSpacing(gt::ui::dp(12));
     materialForm->setVerticalSpacing(gt::ui::dp(6));
@@ -310,19 +311,19 @@ void CurveGridFrameTemplateDialog::buildUi() {
     auto* sectionLayout = new QHBoxLayout(sectionRow);
     sectionLayout->setContentsMargins(0, 0, 0, 0);
     sectionLayout->setSpacing(gt::ui::dp(8));
-    sectionButton_ = new QPushButton(QStringLiteral("选择截面"), sectionRow);
-    sectionLabel_ = new QLabel(QStringLiteral("未选择截面"), sectionRow);
+    sectionButton_ = new QPushButton(QCoreApplication::translate("CGCS", "选择截面"), sectionRow);
+    sectionLabel_ = new QLabel(QCoreApplication::translate("CGCS", "未选择截面"), sectionRow);
     sectionLabel_->setWordWrap(true);
     sectionLayout->addWidget(sectionButton_);
     sectionLayout->addWidget(sectionLabel_, 1);
-    materialForm->addRow(QStringLiteral("截面"), sectionRow);
+    materialForm->addRow(QCoreApplication::translate("CGCS", "截面"), sectionRow);
     materialForm->addRow(QStringLiteral("E"), elasticModulusEdit_);
     materialForm->addRow(QStringLiteral("A"), areaEdit_);
     materialForm->addRow(QStringLiteral("Iy"), inertiaYEdit_);
     materialForm->addRow(QStringLiteral("Iz"), inertiaZEdit_);
     materialForm->addRow(QStringLiteral("J"), torsionEdit_);
-    materialForm->addRow(QStringLiteral("密度"), densityEdit_);
-    materialForm->addRow(QStringLiteral("泊松比"), poissonRatioSpin_);
+    materialForm->addRow(QCoreApplication::translate("CGCS", "密度"), densityEdit_);
+    materialForm->addRow(QCoreApplication::translate("CGCS", "泊松比"), poissonRatioSpin_);
     parameterLayout->addWidget(materialGroup);
     parameterLayout->addStretch(1);
     scrollArea->setWidget(parameterPanel);
@@ -332,7 +333,7 @@ void CurveGridFrameTemplateDialog::buildUi() {
     auto* previewLayout = new QVBoxLayout(previewPanel);
     previewLayout->setContentsMargins(gt::ui::dp(10), 0, 0, 0);
     previewLayout->setSpacing(gt::ui::dp(8));
-    auto* previewTitle = new QLabel(QStringLiteral("预览"), previewPanel);
+    auto* previewTitle = new QLabel(QCoreApplication::translate("CGCS", "预览"), previewPanel);
     QFont previewTitleFont = previewTitle->font();
     previewTitleFont.setBold(true);
     previewTitle->setFont(previewTitleFont);
@@ -363,10 +364,10 @@ void CurveGridFrameTemplateDialog::buildUi() {
 
     buttonBox_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     if (QPushButton* okButton = buttonBox_->button(QDialogButtonBox::Ok)) {
-        okButton->setText(QStringLiteral("创建"));
+        okButton->setText(QCoreApplication::translate("CGCS", "创建"));
     }
     if (QPushButton* cancelButton = buttonBox_->button(QDialogButtonBox::Cancel)) {
-        cancelButton->setText(QStringLiteral("取消"));
+        cancelButton->setText(QCoreApplication::translate("CGCS", "取消"));
     }
     connect(buttonBox_, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttonBox_, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -583,12 +584,12 @@ void CurveGridFrameTemplateDialog::updateSectionLabel() {
     }
     const QString label = gt::sections::sectionShapeLabel(sectionLibraryKind_);
     if (label.isEmpty() && sectionName_.trimmed().isEmpty()) {
-        sectionLabel_->setText(QStringLiteral("未选择截面"));
+        sectionLabel_->setText(QCoreApplication::translate("CGCS", "未选择截面"));
         return;
     }
     sectionLabel_->setText(sectionName_.trimmed().isEmpty()
                                ? label
-                               : QStringLiteral("%1 · %2").arg(label.isEmpty() ? QStringLiteral("截面") : label,
+                               : QStringLiteral("%1 · %2").arg(label.isEmpty() ? QCoreApplication::translate("CGCS", "截面") : label,
                                                                sectionName_.trimmed()));
 }
 
@@ -694,7 +695,7 @@ void CurveGridFrameTemplateDialog::refreshPreview() {
     if (curvePoints().size() < 2) {
         previewModel_.reset();
         previewViewport_->setGuiModel(nullptr);
-        previewInfoLabel_->setText(QStringLiteral("至少需要两个有效曲线控制点。"));
+        previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "至少需要两个有效曲线控制点。"));
         return;
     }
 
@@ -702,7 +703,7 @@ void CurveGridFrameTemplateDialog::refreshPreview() {
     if (estimate > kPreviewNodeLimit) {
         previewModel_.reset();
         previewViewport_->setGuiModel(nullptr);
-        previewInfoLabel_->setText(QStringLiteral("当前规模约 %1 个节点，预览已暂停；创建时仍会按当前参数生成。")
+        previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "当前规模约 %1 个节点，预览已暂停；创建时仍会按当前参数生成。")
                                        .arg(estimate));
         return;
     }
@@ -722,7 +723,7 @@ void CurveGridFrameTemplateDialog::refreshPreview() {
     previewViewport_->fitView();
 
     const QJsonObject data = result.data;
-    previewInfoLabel_->setText(QStringLiteral("节点 %1 | 梁单元 %2 | 腹杆 %3 | 支座 %4 | 曲线网格长 %5")
+    previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "节点 %1 | 梁单元 %2 | 腹杆 %3 | 支座 %4 | 曲线网格长 %5")
                                    .arg(data.value(QStringLiteral("nodeCount")).toInt())
                                    .arg(data.value(QStringLiteral("beamElementCount")).toInt())
                                    .arg(data.value(QStringLiteral("webMemberCount")).toInt())

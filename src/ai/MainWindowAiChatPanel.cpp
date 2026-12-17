@@ -427,7 +427,7 @@ void MainWindow::showAiChoices() {
     auto selected = std::make_shared<QVector<bool>>(options.size(), false);
     QPushButton* confirm = nullptr;
     if (multiSelect) {
-        confirm = new QPushButton(QStringLiteral("确定"), aiChoicePanel_);
+        confirm = new QPushButton(QCoreApplication::translate("CGCS", "确定"), aiChoicePanel_);
         confirm->setObjectName(QStringLiteral("aiChoiceConfirm"));
         confirm->setEnabled(false);
         confirm->setCursor(Qt::PointingHandCursor);
@@ -514,11 +514,11 @@ void MainWindow::refreshAiPlanPanel() {
     const bool allDone = (doneCount == total && blockedCount == 0);
     QString headerText = aiPlanCollapsed_ ? QStringLiteral("▸ ") : QStringLiteral("▾ ");
     if (allDone) {
-        headerText += QStringLiteral("任务已完成 · %1/%2").arg(doneCount).arg(total);
+        headerText += QCoreApplication::translate("CGCS", "任务已完成 · %1/%2").arg(doneCount).arg(total);
     } else if (blockedCount > 0) {
-        headerText += QStringLiteral("任务计划 · %1/%2（%3 项受阻）").arg(doneCount).arg(total).arg(blockedCount);
+        headerText += QCoreApplication::translate("CGCS", "任务计划 · %1/%2（%3 项受阻）").arg(doneCount).arg(total).arg(blockedCount);
     } else {
-        headerText += QStringLiteral("任务计划 · %1/%2").arg(doneCount).arg(total);
+        headerText += QCoreApplication::translate("CGCS", "任务计划 · %1/%2").arg(doneCount).arg(total);
         if (aiPlanCollapsed_ && !activeTitle.isEmpty()) {
             QString shortActive = activeTitle;
             if (shortActive.size() > 22) shortActive = shortActive.left(22) + QStringLiteral("…");
@@ -639,7 +639,7 @@ void MainWindow::queueAiSteerMessage() {
     aiInputEdit_->clear();
     appendAiChatMessage(QStringLiteral("User"), message);
     appendAiChatMessage(QStringLiteral("系统"),
-                        QStringLiteral("已排队中途补充指令（共 %1 条，将在下一轮自动注入）。").arg(aiQueuedSteerMessages_.size()));
+                        QCoreApplication::translate("CGCS", "已排队中途补充指令（共 %1 条，将在下一轮自动注入）。").arg(aiQueuedSteerMessages_.size()));
 }
 
 QString MainWindow::consumeQueuedAiSteerText(QStringList* extraGuidePacks) {
@@ -685,36 +685,36 @@ QWidget* MainWindow::buildAiChatPanel(QWidget* parent) {
     chatHeaderLayout->setSpacing(gt::ui::dp(4));
     auto* intelligentImportBtn = new QToolButton(chatHeader);
     intelligentImportBtn->setObjectName(QStringLiteral("aiIntelligentImportButton"));
-    intelligentImportBtn->setText(QStringLiteral("智能导入"));
-    intelligentImportBtn->setToolTip(QStringLiteral("选择单个文件或整个文件夹，提取并校验后直接新建工程；不确定时弹窗确认"));
+    intelligentImportBtn->setText(QCoreApplication::translate("CGCS", "智能导入"));
+    intelligentImportBtn->setToolTip(QCoreApplication::translate("CGCS", "选择单个文件或整个文件夹，提取并校验后直接新建工程；不确定时弹窗确认"));
     intelligentImportBtn->setAutoRaise(true);
     intelligentImportBtn->setCursor(Qt::PointingHandCursor);
     intelligentImportBtn->setPopupMode(QToolButton::InstantPopup);
     auto* importMenu = new QMenu(intelligentImportBtn);
-    auto* fileAction = importMenu->addAction(QStringLiteral("选择单个文件…"));
-    auto* folderAction = importMenu->addAction(QStringLiteral("选择整个文件夹…"));
-    auto* resumeAction = importMenu->addAction(QStringLiteral("恢复上次导入…"));
-    auto* propertiesAction=importMenu->addAction(QStringLiteral("补充当前模型的材料或截面…"));
+    auto* fileAction = importMenu->addAction(QCoreApplication::translate("CGCS", "选择单个文件…"));
+    auto* folderAction = importMenu->addAction(QCoreApplication::translate("CGCS", "选择整个文件夹…"));
+    auto* resumeAction = importMenu->addAction(QCoreApplication::translate("CGCS", "恢复上次导入…"));
+    auto* propertiesAction=importMenu->addAction(QCoreApplication::translate("CGCS", "补充当前模型的材料或截面…"));
     fileAction->setObjectName(QStringLiteral("aiImportSingleFile"));
     folderAction->setObjectName(QStringLiteral("aiImportFolder"));
     intelligentImportBtn->setMenu(importMenu);
     chatHeaderLayout->addWidget(intelligentImportBtn);
     const auto beginImport = [this](const QString& input,bool propertiesOnly=false) {
         if (aiStatus_.busy) {
-            QMessageBox::information(this, QStringLiteral("智能导入"), QStringLiteral("AI 正在处理任务，请等待当前步骤完成或先停止。"));
+            QMessageBox::information(this, QCoreApplication::translate("CGCS", "智能导入"), QCoreApplication::translate("CGCS", "AI 正在处理任务，请等待当前步骤完成或先停止。"));
             return;
         }
         if (input.isEmpty()) return;
         const bool singleFile=QFileInfo(input).isFile();
         if(propertiesOnly && !guiModel_.importAudit().contains("defaultEntries")) {
-            QMessageBox::information(this,QStringLiteral("补充参数"),QStringLiteral("当前工程没有新版智能导入的默认属性记录，无法可靠匹配补充。"));return;
+            QMessageBox::information(this,QCoreApplication::translate("CGCS", "补充参数"),QCoreApplication::translate("CGCS", "当前工程没有新版智能导入的默认属性记录，无法可靠匹配补充。"));return;
         }
         if(propertiesOnly)aiImportTask_.requestPropertySupplement(input);else aiImportTask_.requestNewProject(input);
         const auto started = aiToolRegistry_.execute({QStringLiteral("project.import_workflow"),
             {{QStringLiteral("action"), QStringLiteral("start")}, {QStringLiteral("path"), input},{QStringLiteral("properties_only"),propertiesOnly}}});
         if (!started.ok) {
             aiImportTask_ = gt::ai::ImportTask();
-            QMessageBox::warning(this, QStringLiteral("智能导入"), started.message);
+            QMessageBox::warning(this, QCoreApplication::translate("CGCS", "智能导入"), started.message);
             return;
         }
         // Known layouts execute locally before making any network request.
@@ -771,7 +771,7 @@ QWidget* MainWindow::buildAiChatPanel(QWidget* parent) {
             "长度/力单位、坐标系、连接关系或不支持的语义不确定时弹窗确认；未声明且尚未使用的质量单位可填 unspecified。"
             "校验成功后直接新建未保存工程，无需选择生成文件名或保存位置。"
             "报告提取结果和确认事项。")
-            .arg(singleFile ? QStringLiteral("单个文件") : QStringLiteral("整个文件夹"),
+            .arg(singleFile ? QCoreApplication::translate("CGCS", "单个文件") : QCoreApplication::translate("CGCS", "整个文件夹"),
                  QDir::fromNativeSeparators(input),
                  singleFile ? QStringLiteral("只允许从这个文件读取信息，不得扫描父目录或读取旁边的文件。")
                             : QStringLiteral("递归检查此文件夹及其所有子文件夹中的资料，不能漏读相关信息。")));
@@ -780,24 +780,24 @@ QWidget* MainWindow::buildAiChatPanel(QWidget* parent) {
         restoreImageDraft();
     };
     const auto selectImportSource=[this,beginImport](bool singleFile) {
-        const auto input=singleFile?QFileDialog::getOpenFileName(this,QStringLiteral("选择模型资料文件（仅读取此文件）"),QString(),QStringLiteral("所有文件 (*.*)"))
-            :QFileDialog::getExistingDirectory(this,QStringLiteral("选择模型资料文件夹（包含所有子文件夹）"));
+        const auto input=singleFile?QFileDialog::getOpenFileName(this,QCoreApplication::translate("CGCS", "选择模型资料文件（仅读取此文件）"),QString(),QCoreApplication::translate("CGCS", "所有文件 (*.*)"))
+            :QFileDialog::getExistingDirectory(this,QCoreApplication::translate("CGCS", "选择模型资料文件夹（包含所有子文件夹）"));
         beginImport(input);
     };
     connect(fileAction, &QAction::triggered, this, [selectImportSource]() { selectImportSource(true); });
     connect(folderAction, &QAction::triggered, this, [selectImportSource]() { selectImportSource(false); });
     connect(resumeAction,&QAction::triggered,this,[this,beginImport](){
         QSettings settings;const auto input=settings.value(QStringLiteral("aiImport/lastInput")).toString();
-        if(input.isEmpty()||!QFileInfo::exists(input)){QMessageBox::information(this,QStringLiteral("恢复导入"),QStringLiteral("没有可恢复的来源，请重新选择文件或文件夹。"));return;}
+        if(input.isEmpty()||!QFileInfo::exists(input)){QMessageBox::information(this,QCoreApplication::translate("CGCS", "恢复导入"),QCoreApplication::translate("CGCS", "没有可恢复的来源，请重新选择文件或文件夹。"));return;}
         beginImport(input,settings.value(QStringLiteral("aiImport/lastPropertiesOnly"),false).toBool());
     });
-    connect(propertiesAction,&QAction::triggered,this,[this,beginImport](){beginImport(QFileDialog::getOpenFileName(this,QStringLiteral("选择材料或截面补充资料"),QString(),QStringLiteral("所有文件 (*.*)")),true);});
+    connect(propertiesAction,&QAction::triggered,this,[this,beginImport](){beginImport(QFileDialog::getOpenFileName(this,QCoreApplication::translate("CGCS", "选择材料或截面补充资料"),QString(),QCoreApplication::translate("CGCS", "所有文件 (*.*)")),true);});
     chatHeaderLayout->addStretch(1);
     aiCameraLockBtn_ = new QToolButton(chatHeader);
     aiCameraLockBtn_->setCheckable(true);
     aiCameraLockBtn_->setChecked(aiAllowCameraControl_);
-    aiCameraLockBtn_->setText(QStringLiteral("视角跟随"));
-    aiCameraLockBtn_->setToolTip(QStringLiteral("勾选时允许 AI 自动聚焦/适配三维视角；取消勾选可锁定当前相机视角"));
+    aiCameraLockBtn_->setText(QCoreApplication::translate("CGCS", "视角跟随"));
+    aiCameraLockBtn_->setToolTip(QCoreApplication::translate("CGCS", "勾选时允许 AI 自动聚焦/适配三维视角；取消勾选可锁定当前相机视角"));
     aiCameraLockBtn_->setAutoRaise(true);
     aiCameraLockBtn_->setCursor(Qt::PointingHandCursor);
     aiCameraLockBtn_->setFixedHeight(gt::ui::dp(22));
@@ -808,13 +808,13 @@ QWidget* MainWindow::buildAiChatPanel(QWidget* parent) {
     connect(aiCameraLockBtn_, &QToolButton::toggled, this, [this](bool checked) {
         aiAllowCameraControl_ = checked;
         if (aiCameraLockBtn_ != nullptr) {
-            aiCameraLockBtn_->setText(checked ? QStringLiteral("视角跟随") : QStringLiteral("视角已锁"));
+            aiCameraLockBtn_->setText(checked ? QCoreApplication::translate("CGCS", "视角跟随") : QCoreApplication::translate("CGCS", "视角已锁"));
         }
     });
     chatHeaderLayout->addWidget(aiCameraLockBtn_, 0, Qt::AlignRight | Qt::AlignVCenter);
     aiExportTraceBtn_ = new QToolButton(chatHeader);
-    aiExportTraceBtn_->setText(QStringLiteral("轨迹"));
-    aiExportTraceBtn_->setToolTip(QStringLiteral("查看或导出当前 AI 运行统计（Token、工具调用、耗时、成功状态）"));
+    aiExportTraceBtn_->setText(QCoreApplication::translate("CGCS", "轨迹"));
+    aiExportTraceBtn_->setToolTip(QCoreApplication::translate("CGCS", "查看或导出当前 AI 运行统计（Token、工具调用、耗时、成功状态）"));
     aiExportTraceBtn_->setAutoRaise(true);
     aiExportTraceBtn_->setCursor(Qt::PointingHandCursor);
     aiExportTraceBtn_->setFixedHeight(gt::ui::dp(22));
@@ -824,8 +824,8 @@ QWidget* MainWindow::buildAiChatPanel(QWidget* parent) {
     connect(aiExportTraceBtn_, &QToolButton::clicked, this, &MainWindow::exportAiTrace);
     chatHeaderLayout->addWidget(aiExportTraceBtn_, 0, Qt::AlignRight | Qt::AlignVCenter);
     aiClearHistoryBtn_ = new QToolButton(chatHeader);
-    aiClearHistoryBtn_->setText(QStringLiteral("清空"));
-    aiClearHistoryBtn_->setToolTip(QStringLiteral("清空AI对话记录和上下文"));
+    aiClearHistoryBtn_->setText(QCoreApplication::translate("CGCS", "清空"));
+    aiClearHistoryBtn_->setToolTip(QCoreApplication::translate("CGCS", "清空AI对话记录和上下文"));
     aiClearHistoryBtn_->setAutoRaise(true);
     aiClearHistoryBtn_->setCursor(Qt::PointingHandCursor);
     aiClearHistoryBtn_->setFixedHeight(gt::ui::dp(22));
@@ -845,7 +845,7 @@ QWidget* MainWindow::buildAiChatPanel(QWidget* parent) {
     planLayout->setContentsMargins(gt::ui::dp(8), gt::ui::dp(4), gt::ui::dp(8), gt::ui::dp(6));
     planLayout->setSpacing(gt::ui::dp(3));
     aiPlanToggleBtn_ = new QToolButton(aiPlanPanel_);
-    aiPlanToggleBtn_->setText(QStringLiteral("▾ 任务计划"));
+    aiPlanToggleBtn_->setText(QCoreApplication::translate("CGCS", "▾ 任务计划"));
     aiPlanToggleBtn_->setAutoRaise(true);
     aiPlanToggleBtn_->setCursor(Qt::PointingHandCursor);
     aiPlanToggleBtn_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -874,7 +874,7 @@ QWidget* MainWindow::buildAiChatPanel(QWidget* parent) {
             this, &MainWindow::hoverAiConversationLink);
     aiConversationEdit_ = conversationBrowser;
     aiConversationEdit_->setReadOnly(true);
-    aiConversationEdit_->setPlainText(QStringLiteral("AI助手已就绪。\n可以输入：建立一个10米×10米的网架结构"));
+    aiConversationEdit_->setPlainText(QCoreApplication::translate("CGCS", "AI助手已就绪。\n可以输入：建立一个10米×10米的网架结构"));
     layout->addWidget(aiConversationEdit_, 1);
     aiConversationEdit_->setAcceptRichText(true);
     aiConversationEdit_->setFrameShape(QFrame::NoFrame);
@@ -915,7 +915,7 @@ QWidget* MainWindow::buildAiChatPanel(QWidget* parent) {
     inputEdit->onImages = [this](const QList<QImage>& images) { addAiPendingImages(images); };
     aiInputEdit_ = inputEdit;
     aiInputEdit_->setFixedHeight(gt::ui::dp(72));
-    aiInputEdit_->setPlaceholderText(QStringLiteral("输入结构设计要求（Enter 发送，Shift+Enter 换行）"));
+    aiInputEdit_->setPlaceholderText(QCoreApplication::translate("CGCS", "输入结构设计要求（Enter 发送，Shift+Enter 换行）"));
     aiInputEdit_->setStyleSheet(QStringLiteral(
         "QPlainTextEdit { background: #232a32; border: 1px solid #2f3841; border-radius: 6px; padding: 5px; }"
         "QPlainTextEdit:focus { border: 1px solid #2f6fed; background: #232a32; }"));
@@ -942,7 +942,7 @@ void MainWindow::addAiPendingImages(const QList<QImage>& images) {
     refreshAiAttachmentPanel();
     if (skipped && aiInputEdit_ != nullptr) {
         QToolTip::showText(aiInputEdit_->mapToGlobal(QPoint(0, 0)),
-                           QStringLiteral("每条消息最多 %1 张图片").arg(gt::ai::kMaxImagesPerMessage), aiInputEdit_);
+                           QCoreApplication::translate("CGCS", "每条消息最多 %1 张图片").arg(gt::ai::kMaxImagesPerMessage), aiInputEdit_);
     }
     if (aiInputEdit_ != nullptr) aiInputEdit_->setFocus();
 }
@@ -983,7 +983,7 @@ void MainWindow::refreshAiAttachmentPanel() {
         auto* remove = new QToolButton(thumb);
         remove->setObjectName(QStringLiteral("aiAttachmentRemove%1").arg(index + 1));
         remove->setText(QStringLiteral("×"));
-        remove->setToolTip(QStringLiteral("移除这张图片"));
+        remove->setToolTip(QCoreApplication::translate("CGCS", "移除这张图片"));
         remove->setCursor(Qt::PointingHandCursor);
         remove->setFixedSize(gt::ui::dps(16, 16));
         remove->setStyleSheet(QStringLiteral(
@@ -1041,8 +1041,8 @@ void MainWindow::setAiActivity(const QString& title, const QString& detail, bool
     // While busy the send button becomes the stop button (see its click handler).
     if (aiSendBtn_) {
         aiSendBtn_->setEnabled(!busy || !aiStopRequested_);
-        aiSendBtn_->setText(busy ? QStringLiteral("停止") : QStringLiteral("发送"));
-        aiSendBtn_->setToolTip(busy ? QStringLiteral("当前请求或工具结束后停止 AI 自动执行；任务计划保留，可输入“继续”恢复")
+        aiSendBtn_->setText(busy ? QCoreApplication::translate("CGCS", "停止") : QCoreApplication::translate("CGCS", "发送"));
+        aiSendBtn_->setToolTip(busy ? QCoreApplication::translate("CGCS", "当前请求或工具结束后停止 AI 自动执行；任务计划保留，可输入“继续”恢复")
                                     : QString());
     }
     if (aiConnectBtn_) aiConnectBtn_->setEnabled(!busy);
@@ -1052,8 +1052,8 @@ void MainWindow::setAiActivity(const QString& title, const QString& detail, bool
     if (aiInputEdit_) {
         aiInputEdit_->setPlaceholderText(
             busy && !aiImportTask_.participates()
-                ? QStringLiteral("AI 运行中，输入补充要求按 Enter 可在下一轮插入…")
-                : QStringLiteral("输入结构设计要求（Enter 发送，Shift+Enter 换行）"));
+                ? QCoreApplication::translate("CGCS", "AI 运行中，输入补充要求按 Enter 可在下一轮插入…")
+                : QCoreApplication::translate("CGCS", "输入结构设计要求（Enter 发送，Shift+Enter 换行）"));
     }
     if (busy) {
         hideAiFollowUpActions();
@@ -1151,8 +1151,8 @@ void MainWindow::recordAiTraceEvent(const QString& type, const QJsonObject& payl
 
 void MainWindow::exportAiTrace() {
     if (aiTraceEvents_.isEmpty()) {
-        QMessageBox::information(this, QStringLiteral("AI 运行轨迹"),
-                                 QStringLiteral("当前会话还没有 AI 运行记录。"));
+        QMessageBox::information(this, QCoreApplication::translate("CGCS", "AI 运行轨迹"),
+                                 QCoreApplication::translate("CGCS", "当前会话还没有 AI 运行记录。"));
         return;
     }
 
@@ -1189,7 +1189,7 @@ void MainWindow::exportAiTrace() {
                 ++llmSucceeded;
             } else {
                 ++llmFailed;
-                failureNotes << QStringLiteral("- 第 %1 轮模型请求失败（HTTP %2）")
+                failureNotes << QCoreApplication::translate("CGCS", "- 第 %1 轮模型请求失败（HTTP %2）")
                                     .arg(llmRequests)
                                     .arg(ev.value(QStringLiteral("httpStatus")).toInt());
             }
@@ -1219,7 +1219,7 @@ void MainWindow::exportAiTrace() {
                 ++toolFailed;
                 QString msg = ev.value(QStringLiteral("message")).toString().simplified();
                 if (msg.size() > 80) msg = msg.left(80) + QStringLiteral("...");
-                failureNotes << QStringLiteral("- 工具 %1 失败：%2").arg(toolName, msg);
+                failureNotes << QCoreApplication::translate("CGCS", "- 工具 %1 失败：%2").arg(toolName, msg);
             }
             if (!toolName.isEmpty()) {
                 ToolStat& s = toolStats[toolName];
@@ -1249,24 +1249,24 @@ void MainWindow::exportAiTrace() {
     });
 
     auto fmtSec = [](qint64 ms) {
-        return QStringLiteral("%1 秒").arg(QString::number(ms / 1000.0, 'f', 2));
+        return QCoreApplication::translate("CGCS", "%1 秒").arg(QString::number(ms / 1000.0, 'f', 2));
     };
 
     QStringList lines;
     lines << QStringLiteral("=== CGCS AI 运行统计 ===");
-    lines << QStringLiteral("模型：%1").arg(modelLabel.isEmpty() ? QStringLiteral("未配置") : modelLabel);
+    lines << QCoreApplication::translate("CGCS", "模型：%1").arg(modelLabel.isEmpty() ? QStringLiteral("未配置") : modelLabel);
     if (aiTraceSessionStartedAt_.isValid()) {
-        lines << QStringLiteral("开始时间：%1").arg(aiTraceSessionStartedAt_.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
+        lines << QCoreApplication::translate("CGCS", "开始时间：%1").arg(aiTraceSessionStartedAt_.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")));
     }
-    lines << QStringLiteral("整体状态：%1").arg(
+    lines << QCoreApplication::translate("CGCS", "整体状态：%1").arg(
         overallSuccess
             ? QStringLiteral("成功（无报错）")
-            : QStringLiteral("存在失败（模型请求失败 %1 次，工具失败 %2 次）").arg(llmFailed).arg(toolFailed));
-    lines << QStringLiteral("请求轮数：%1 轮（成功 %2，失败 %3）").arg(llmRequests).arg(llmSucceeded).arg(llmFailed);
-    lines << QStringLiteral("运行时间：%1（模型等待 %2，工具执行 %3）")
+            : QCoreApplication::translate("CGCS", "存在失败（模型请求失败 %1 次，工具失败 %2 次）").arg(llmFailed).arg(toolFailed));
+    lines << QCoreApplication::translate("CGCS", "请求轮数：%1 轮（成功 %2，失败 %3）").arg(llmRequests).arg(llmSucceeded).arg(llmFailed);
+    lines << QCoreApplication::translate("CGCS", "运行时间：%1（模型等待 %2，工具执行 %3）")
                  .arg(fmtSec(totalRunMs), fmtSec(totalLlmElapsedMs), fmtSec(totalToolElapsedMs));
     if (hasTokenTotals) {
-        lines << QStringLiteral("Token 消耗：总计 %1（输入 %2，缓存命中 %3，输出 %4）")
+        lines << QCoreApplication::translate("CGCS", "Token 消耗：总计 %1（输入 %2，缓存命中 %3，输出 %4）")
                      .arg(totalTokens)
                      .arg(totalInputTokens)
                      .arg(totalCachedInputTokens)
@@ -1275,16 +1275,16 @@ void MainWindow::exportAiTrace() {
         lines << QStringLiteral("Token 消耗：服务端未返回统计");
     }
     if (!aiLoadedGuidePacks_.isEmpty()) {
-        lines << QStringLiteral("已加载指南包：%1").arg(aiLoadedGuidePacks_.join(QStringLiteral(", ")));
+        lines << QCoreApplication::translate("CGCS", "已加载指南包：%1").arg(aiLoadedGuidePacks_.join(QStringLiteral(", ")));
     }
     lines << QString();
-    lines << QStringLiteral("工具调用统计（共 %1 次，成功 %2，失败 %3）：").arg(toolCalls).arg(toolSucceeded).arg(toolFailed);
+    lines << QCoreApplication::translate("CGCS", "工具调用统计（共 %1 次，成功 %2，失败 %3）：").arg(toolCalls).arg(toolSucceeded).arg(toolFailed);
     if (sortedTools.isEmpty()) {
         lines << QStringLiteral("  （无工具调用）");
     } else {
         for (const auto& item : sortedTools) {
             const ToolStat& s = item.second;
-            lines << QStringLiteral("  - %1：%2 次（成功 %3，失败 %4，耗时 %5 ms）")
+            lines << QCoreApplication::translate("CGCS", "  - %1：%2 次（成功 %3，失败 %4，耗时 %5 ms）")
                          .arg(item.first)
                          .arg(s.total)
                          .arg(s.ok)
@@ -1339,7 +1339,7 @@ void MainWindow::exportAiTrace() {
     };
 
     QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("AI 运行轨迹"));
+    dialog.setWindowTitle(QCoreApplication::translate("CGCS", "AI 运行轨迹"));
     dialog.resize(gt::ui::dp(560), gt::ui::dp(420));
     auto* vbox = new QVBoxLayout(&dialog);
     auto* viewer = new QPlainTextEdit(&dialog);
@@ -1348,9 +1348,9 @@ void MainWindow::exportAiTrace() {
     vbox->addWidget(viewer, 1);
 
     auto* btnRow = new QHBoxLayout();
-    auto* copyBtn = new QPushButton(QStringLiteral("复制"), &dialog);
-    auto* exportBtn = new QPushButton(QStringLiteral("导出..."), &dialog);
-    auto* closeBtn = new QPushButton(QStringLiteral("关闭"), &dialog);
+    auto* copyBtn = new QPushButton(QCoreApplication::translate("CGCS", "复制"), &dialog);
+    auto* exportBtn = new QPushButton(QCoreApplication::translate("CGCS", "导出..."), &dialog);
+    auto* closeBtn = new QPushButton(QCoreApplication::translate("CGCS", "关闭"), &dialog);
     btnRow->addWidget(copyBtn);
     btnRow->addWidget(exportBtn);
     btnRow->addStretch(1);
@@ -1361,14 +1361,14 @@ void MainWindow::exportAiTrace() {
         if (QClipboard* cb = QApplication::clipboard()) {
             cb->setText(reportText);
         }
-        copyBtn->setText(QStringLiteral("已复制"));
+        copyBtn->setText(QCoreApplication::translate("CGCS", "已复制"));
     });
     connect(exportBtn, &QPushButton::clicked, &dialog, [this, &dialog, reportText, compactJson]() {
         const QString defaultName = QStringLiteral("cgcs_ai_stats_%1.txt")
             .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd_HHmmss")));
         const QString filePath = QFileDialog::getSaveFileName(
             &dialog,
-            QStringLiteral("导出 AI 运行统计"),
+            QCoreApplication::translate("CGCS", "导出 AI 运行统计"),
             defaultName,
             QStringLiteral("文本文件 (*.txt);;Markdown 文件 (*.md);;精简 JSON (*.json);;所有文件 (*.*)"));
         if (filePath.isEmpty()) {
@@ -1376,8 +1376,8 @@ void MainWindow::exportAiTrace() {
         }
         QFile file(filePath);
         if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
-            QMessageBox::warning(&dialog, QStringLiteral("导出失败"),
-                                 QStringLiteral("无法写入文件：%1\n%2").arg(filePath, file.errorString()));
+            QMessageBox::warning(&dialog, QCoreApplication::translate("CGCS", "导出失败"),
+                                 QCoreApplication::translate("CGCS", "无法写入文件：%1\n%2").arg(filePath, file.errorString()));
             return;
         }
         if (filePath.endsWith(QStringLiteral(".json"), Qt::CaseInsensitive)) {
@@ -1386,8 +1386,8 @@ void MainWindow::exportAiTrace() {
             file.write(reportText.toUtf8());
         }
         file.close();
-        QMessageBox::information(&dialog, QStringLiteral("导出成功"),
-                                 QStringLiteral("已保存到：\n%1").arg(QDir::toNativeSeparators(filePath)));
+        QMessageBox::information(&dialog, QCoreApplication::translate("CGCS", "导出成功"),
+                                 QCoreApplication::translate("CGCS", "已保存到：\n%1").arg(QDir::toNativeSeparators(filePath)));
     });
     connect(closeBtn, &QPushButton::clicked, &dialog, &QDialog::accept);
     dialog.exec();
@@ -1576,11 +1576,11 @@ void MainWindow::appendAiChatMessage(const QString& speaker, const QString& mess
 
     QString block;
     if (normalizedSpeaker.compare(QStringLiteral("Thinking"), Qt::CaseInsensitive) == 0) {
-        block = QStringLiteral("\n╔════ Thinking / 思考链 ════\n%1\n╚════════════════════").arg(trimmedMessage);
+        block = QCoreApplication::translate("CGCS", "\n╔════ Thinking / 思考链 ════\n%1\n╚════════════════════").arg(trimmedMessage);
     } else if (normalizedSpeaker == QStringLiteral("工具调用")) {
-        block = QStringLiteral("\n┌─ 工具结果 ──────────\n%1\n└──────────────────").arg(trimmedMessage);
+        block = QCoreApplication::translate("CGCS", "\n┌─ 工具结果 ──────────\n%1\n└──────────────────").arg(trimmedMessage);
     } else if (normalizedSpeaker == QStringLiteral("工具结果")) {
-        block = QStringLiteral("\n┌─ 工具结果 ──────────\n%1\n└──────────────────").arg(trimmedMessage);
+        block = QCoreApplication::translate("CGCS", "\n┌─ 工具结果 ──────────\n%1\n└──────────────────").arg(trimmedMessage);
     } else {
         block = QStringLiteral("\n[%1]\n%2").arg(normalizedSpeaker, trimmedMessage);
     }
@@ -1917,7 +1917,7 @@ void MainWindow::handleAiConnectClicked() {
 void MainWindow::handleAiSettingsClicked() {
     if (aiStatus_.busy) return;
     QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("AI连接配置"));
+    dialog.setWindowTitle(QCoreApplication::translate("CGCS", "AI连接配置"));
     dialog.setModal(true);
 
     auto* rootLayout = new QVBoxLayout(&dialog);
@@ -1929,10 +1929,10 @@ void MainWindow::handleAiSettingsClicked() {
     formLayout->setVerticalSpacing(gt::ui::dp(8));
 
     auto* urlEdit = new QLineEdit(&dialog);
-    urlEdit->setPlaceholderText(QStringLiteral("Responses 或 Chat Completions 地址"));
+    urlEdit->setPlaceholderText(QCoreApplication::translate("CGCS", "Responses 或 Chat Completions 地址"));
     urlEdit->setText(aiEndpointUrl());
     urlEdit->setMinimumWidth(gt::ui::dp(420));
-    formLayout->addRow(QStringLiteral("接口地址"), urlEdit);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "接口地址"), urlEdit);
 
     auto* keyEdit = new QLineEdit(&dialog);
     keyEdit->setEchoMode(QLineEdit::Password);
@@ -1940,7 +1940,7 @@ void MainWindow::handleAiSettingsClicked() {
     keyEdit->setText(aiApiKey());
     formLayout->addRow(QStringLiteral("API Key"), keyEdit);
 
-    auto* nativeToolsCheck = new QCheckBox(QStringLiteral("使用原生工具调用（推荐）"), &dialog);
+    auto* nativeToolsCheck = new QCheckBox(QCoreApplication::translate("CGCS", "使用原生工具调用（推荐）"), &dialog);
     nativeToolsCheck->setObjectName(QStringLiteral("aiNativeToolCalls"));
     nativeToolsCheck->setChecked(aiNativeToolCallsEnabled_);
     nativeToolsCheck->setToolTip(QStringLiteral(
@@ -1948,7 +1948,7 @@ void MainWindow::handleAiSettingsClicked() {
         "服务不支持时会自动退回文本协议；智能导入始终使用文本协议。"));
     formLayout->addRow(QString(), nativeToolsCheck);
 
-    auto* showReasoningCheck = new QCheckBox(QStringLiteral("显示完整思考过程"), &dialog);
+    auto* showReasoningCheck = new QCheckBox(QCoreApplication::translate("CGCS", "显示完整思考过程"), &dialog);
     showReasoningCheck->setObjectName(QStringLiteral("aiShowReasoning"));
     showReasoningCheck->setChecked(aiShowReasoning_);
     showReasoningCheck->setToolTip(QStringLiteral(
@@ -1966,7 +1966,7 @@ void MainWindow::handleAiSettingsClicked() {
     contextSpin->setToolTip(QStringLiteral(
         "模型的上下文长度，决定保留多少对话历史。\n"
         "自动：按模型名推断（如 deepseek 128k、gpt-4.1 1M），未知模型按 128k 处理。"));
-    formLayout->addRow(QStringLiteral("上下文长度"), contextSpin);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "上下文长度"), contextSpin);
 
     rootLayout->addLayout(formLayout);
 
@@ -2100,7 +2100,7 @@ void MainWindow::handleAiSendClicked() {
             aiAgentTask_.resume(message, localGuidePacks);
             refreshAiPlanPanel();
             QString note = answering ? QStringLiteral("已作为对 AI 问题的回答，继续当前任务。")
-                                     : QStringLiteral("继续上一个任务：%1").arg(aiAgentTask_.goal());
+                                     : QCoreApplication::translate("CGCS", "继续上一个任务：%1").arg(aiAgentTask_.goal());
             if (aiAgentTask_.hasPlan()) note += QStringLiteral("\n%1").arg(aiAgentTask_.planText());
             appendAiChatMessage(QStringLiteral("系统"), note);
             sendAiRequest(message, false, 0, 0, aiAgentTask_.guidePacks());

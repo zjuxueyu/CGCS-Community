@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "optimization/StructuralOptimizationSettingsPanel.h"
 
 #include <QAbstractItemView>
@@ -162,7 +163,7 @@ void hideCellWidgets(QTableWidget* table) {
 }
 
 QPushButton* createPickButton(QWidget* parent) {
-    auto* button = new QPushButton(QStringLiteral("拾取"), parent);
+    auto* button = new QPushButton(QCoreApplication::translate("CGCS", "拾取"), parent);
     button->setCheckable(true);
     return button;
 }
@@ -231,7 +232,7 @@ QString loadGroupName(const StructuralOptimizationSettingsPanel::LoadGroupOption
     if (group.name.compare(QStringLiteral("self-weight"), Qt::CaseInsensitive) == 0) {
         return QStringLiteral("自重");
     }
-    return group.name.isEmpty() ? QStringLiteral("荷载组 %1").arg(group.id) : group.name;
+    return group.name.isEmpty() ? QCoreApplication::translate("CGCS", "荷载组 %1").arg(group.id) : group.name;
 }
 
 // Secondary dialog for one load case: its name and the load groups it applies, each with a factor.
@@ -249,7 +250,7 @@ public:
         auto* root = new QVBoxLayout(this);
         auto* form = new QFormLayout();
         name_ = new QLineEdit(name, this);
-        form->addRow(QStringLiteral("名称"), name_);
+        form->addRow(QCoreApplication::translate("CGCS", "名称"), name_);
         root->addLayout(form);
 
         table_ = new QTableWidget(static_cast<int>(groups.size()), 3, this);
@@ -271,7 +272,7 @@ public:
             use->setData(kIdRole, group.id);
             table_->setItem(row, 0, use);
             auto* nameItem = new QTableWidgetItem(loadGroupName(group));
-            nameItem->setToolTip(QStringLiteral("荷载组 %1，%2 项荷载").arg(group.id).arg(group.loadCount));
+            nameItem->setToolTip(QCoreApplication::translate("CGCS", "荷载组 %1，%2 项荷载").arg(group.id).arg(group.loadCount));
             table_->setItem(row, 1, nameItem);
             auto* spin = new QDoubleSpinBox(table_);
             spin->setRange(-1000.0, 1000.0);
@@ -284,8 +285,8 @@ public:
 
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
         ok_ = buttons->button(QDialogButtonBox::Ok);
-        ok_->setText(QStringLiteral("确定"));
-        buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+        ok_->setText(QCoreApplication::translate("CGCS", "确定"));
+        buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("CGCS", "取消"));
         root->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -363,9 +364,9 @@ QWidget* StructuralOptimizationSettingsPanel::buildLoadCaseGroup() {
     loadCaseTable_->setTextElideMode(Qt::ElideRight);
     layout->addWidget(loadCaseTable_);
 
-    auto* addButton = new QPushButton(QStringLiteral("添加"), box);
-    auto* editButton = new QPushButton(QStringLiteral("编辑"), box);
-    auto* removeButton = new QPushButton(QStringLiteral("删除"), box);
+    auto* addButton = new QPushButton(QCoreApplication::translate("CGCS", "添加"), box);
+    auto* editButton = new QPushButton(QCoreApplication::translate("CGCS", "编辑"), box);
+    auto* removeButton = new QPushButton(QCoreApplication::translate("CGCS", "删除"), box);
     layout->addLayout(buttonRow({addButton, editButton, removeButton}));
     connect(addButton, &QPushButton::clicked, this, &StructuralOptimizationSettingsPanel::addLoadCase);
     connect(editButton, &QPushButton::clicked, this, [this]() { editLoadCase(selectedLoadCaseIndex()); });
@@ -393,10 +394,10 @@ QWidget* StructuralOptimizationSettingsPanel::buildVariableGroup() {
     variableTable_->setColumnWidth(4, gt::ui::dp(70));
     layout->addWidget(variableTable_);
 
-    auto* addButton = new QPushButton(QStringLiteral("新建"), box);
+    auto* addButton = new QPushButton(QCoreApplication::translate("CGCS", "新建"), box);
     variablePickButton_ = createPickButton(box);
-    auto* clearButton = new QPushButton(QStringLiteral("清空"), box);
-    auto* removeButton = new QPushButton(QStringLiteral("删除"), box);
+    auto* clearButton = new QPushButton(QCoreApplication::translate("CGCS", "清空"), box);
+    auto* removeButton = new QPushButton(QCoreApplication::translate("CGCS", "删除"), box);
     layout->addLayout(buttonRow({addButton, variablePickButton_, clearButton, removeButton}));
     connect(addButton, &QPushButton::clicked, this, &StructuralOptimizationSettingsPanel::addVariable);
     connect(variablePickButton_, &QPushButton::clicked, this, [this](bool checked) {
@@ -440,17 +441,17 @@ QWidget* StructuralOptimizationSettingsPanel::buildPrestressGroup() {
             return;
         }
         QMenu menu(groupTable_);
-        QAction* useCurrent = menu.addAction(QStringLiteral("采用当前预应力"));
+        QAction* useCurrent = menu.addAction(QCoreApplication::translate("CGCS", "采用当前预应力"));
         if (menu.exec(groupTable_->viewport()->mapToGlobal(position)) == useCurrent) {
             useCurrentPrestress(groupId);
         }
     });
     layout->addWidget(groupTable_);
 
-    auto* addButton = new QPushButton(QStringLiteral("新建"), box);
+    auto* addButton = new QPushButton(QCoreApplication::translate("CGCS", "新建"), box);
     groupPickButton_ = createPickButton(box);
-    auto* clearButton = new QPushButton(QStringLiteral("清空"), box);
-    auto* removeButton = new QPushButton(QStringLiteral("删除"), box);
+    auto* clearButton = new QPushButton(QCoreApplication::translate("CGCS", "清空"), box);
+    auto* removeButton = new QPushButton(QCoreApplication::translate("CGCS", "删除"), box);
     layout->addLayout(buttonRow({addButton, groupPickButton_, clearButton, removeButton}));
     connect(addButton, &QPushButton::clicked, this, &StructuralOptimizationSettingsPanel::addGroup);
     connect(groupPickButton_, &QPushButton::clicked, this, [this](bool checked) {
@@ -485,12 +486,12 @@ QWidget* StructuralOptimizationSettingsPanel::buildObjectiveGroup() {
     objectives_[DisplacementNormRow].use->setChecked(true);
 
     int row = ObjectiveRowCount + 1;
-    grid->addWidget(new QLabel(QStringLiteral("均匀性单元"), box), row, 0);
+    grid->addWidget(new QLabel(QCoreApplication::translate("CGCS", "均匀性单元"), box), row, 0);
     auto* uniformityRow = new QHBoxLayout();
     uniformityRow->setSpacing(gt::ui::dp(4));
     uniformitySummaryLabel_ = new QLabel(box);
     pickUniformityButton_ = createPickButton(box);
-    clearUniformityButton_ = new QPushButton(QStringLiteral("清空"), box);
+    clearUniformityButton_ = new QPushButton(QCoreApplication::translate("CGCS", "清空"), box);
     allowNarrow(pickUniformityButton_);
     allowNarrow(clearUniformityButton_);
     uniformityRow->addWidget(uniformitySummaryLabel_, 1);
@@ -498,17 +499,17 @@ QWidget* StructuralOptimizationSettingsPanel::buildObjectiveGroup() {
     uniformityRow->addWidget(clearUniformityButton_);
     grid->addLayout(uniformityRow, row, 1, 1, 3);
     ++row;
-    keepCableTensionCheck_ = new QCheckBox(QStringLiteral("索单元保持受拉"), box);
-    keepCableTensionCheck_->setToolTip(QStringLiteral("任一荷载工况下索单元受压即视为超限"));
+    keepCableTensionCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "索单元保持受拉"), box);
+    keepCableTensionCheck_->setToolTip(QCoreApplication::translate("CGCS", "任一荷载工况下索单元受压即视为超限"));
     grid->addWidget(keepCableTensionCheck_, row, 0, 1, 2);
     auto* iterationRow = new QHBoxLayout();
     iterationRow->setSpacing(gt::ui::dp(4));
     iterationRow->addStretch(1);
-    iterationRow->addWidget(new QLabel(QStringLiteral("最大迭代"), box));
+    iterationRow->addWidget(new QLabel(QCoreApplication::translate("CGCS", "最大迭代"), box));
     maxIterationsSpin_ = new QSpinBox(box);
     maxIterationsSpin_->setRange(1, 100);
     maxIterationsSpin_->setValue(20);
-    maxIterationsSpin_->setSuffix(QStringLiteral(" 轮"));
+    maxIterationsSpin_->setSuffix(QCoreApplication::translate("CGCS", " 轮"));
     maxIterationsSpin_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     maxIterationsSpin_->setMinimumWidth(gt::ui::dp(76));
     iterationRow->addWidget(maxIterationsSpin_);
@@ -865,15 +866,15 @@ void StructuralOptimizationSettingsPanel::refreshUniformitySummary() {
         return;
     }
     uniformitySummaryLabel_->setText(uniformityElementIds_.empty()
-                                         ? QStringLiteral("全部索单元")
-                                         : QStringLiteral("%1 根").arg(static_cast<int>(uniformityElementIds_.size())));
+                                         ? QCoreApplication::translate("CGCS", "全部索单元")
+                                         : QCoreApplication::translate("CGCS", "%1 根").arg(static_cast<int>(uniformityElementIds_.size())));
     uniformitySummaryLabel_->setToolTip(idList(uniformityElementIds_));
 }
 
 void StructuralOptimizationSettingsPanel::addLoadCase() {
     LoadCaseDraft draft;
     for (int number = static_cast<int>(loadCases_.size()) + 1;; ++number) {
-        const QString name = QStringLiteral("工况%1").arg(number);
+        const QString name = QCoreApplication::translate("CGCS", "工况%1").arg(number);
         if (std::none_of(loadCases_.begin(), loadCases_.end(), [&](const LoadCaseDraft& other) { return other.name == name; })) {
             draft.name = name;
             break;
@@ -896,7 +897,7 @@ void StructuralOptimizationSettingsPanel::editLoadCase(int index) {
         return;
     }
     LoadCaseDraft draft = loadCases_[static_cast<std::size_t>(index)];
-    if (!runLoadCaseDialog(QStringLiteral("编辑工况 · %1").arg(draft.name), &draft)) {
+    if (!runLoadCaseDialog(QCoreApplication::translate("CGCS", "编辑工况 · %1").arg(draft.name), &draft)) {
         return;
     }
     loadCases_[static_cast<std::size_t>(index)] = std::move(draft);
@@ -1023,14 +1024,14 @@ void StructuralOptimizationSettingsPanel::rebuildVariableTable() {
         QStringList counts;
         QStringList tips;
         if (!draft.subnodeIds.empty()) {
-            counts.push_back(QStringLiteral("%1 个").arg(static_cast<int>(draft.subnodeIds.size())));
-            tips.push_back(QStringLiteral("节点 %1").arg(idList(draft.subnodeIds)));
+            counts.push_back(QCoreApplication::translate("CGCS", "%1 个").arg(static_cast<int>(draft.subnodeIds.size())));
+            tips.push_back(QCoreApplication::translate("CGCS", "节点 %1").arg(idList(draft.subnodeIds)));
         }
         if (!draft.bodyIds.empty()) {
-            counts.push_back(QStringLiteral("%1 刚体").arg(static_cast<int>(draft.bodyIds.size())));
-            tips.push_back(QStringLiteral("刚体 %1").arg(idList(draft.bodyIds)));
+            counts.push_back(QCoreApplication::translate("CGCS", "%1 刚体").arg(static_cast<int>(draft.bodyIds.size())));
+            tips.push_back(QCoreApplication::translate("CGCS", "刚体 %1").arg(idList(draft.bodyIds)));
         }
-        auto* nodesItem = new QTableWidgetItem(counts.isEmpty() ? QStringLiteral("未拾取") : counts.join(QStringLiteral(" + ")));
+        auto* nodesItem = new QTableWidgetItem(counts.isEmpty() ? QCoreApplication::translate("CGCS", "未拾取") : counts.join(QStringLiteral(" + ")));
         nodesItem->setToolTip(tips.join(QLatin1Char('\n')));
         variableTable_->setItem(row, 1, nodesItem);
 
@@ -1207,17 +1208,17 @@ void StructuralOptimizationSettingsPanel::rebuildGroupTable() {
         const QString currentText =
             uniform ? QStringLiteral("%1 kN").arg(current.meanKn, 0, 'g', 5)
                     : QStringLiteral("%1 ~ %2 kN").arg(current.minKn, 0, 'g', 4).arg(current.maxKn, 0, 'g', 4);
-        auto* membersItem = new QTableWidgetItem(members ? QStringLiteral("%1 根").arg(static_cast<int>(draft.elementIds.size()))
-                                                         : QStringLiteral("未拾取"));
+        auto* membersItem = new QTableWidgetItem(members ? QCoreApplication::translate("CGCS", "%1 根").arg(static_cast<int>(draft.elementIds.size()))
+                                                         : QCoreApplication::translate("CGCS", "未拾取"));
         if (members) {
-            membersItem->setToolTip(QStringLiteral("单元 %1\n当前预应力 %2").arg(idList(draft.elementIds), currentText));
+            membersItem->setToolTip(QCoreApplication::translate("CGCS", "单元 %1\n当前预应力 %2").arg(idList(draft.elementIds), currentText));
         }
         groupTable_->setItem(row, 1, membersItem);
 
         auto* startSpin = createCellSpin(groupTable_, -1.0e7, 1.0e7, 3, draft.startKn);
         startSpin->setEnabled(members);
         if (members) {
-            startSpin->setToolTip(QStringLiteral("当前 %1").arg(currentText));
+            startSpin->setToolTip(QCoreApplication::translate("CGCS", "当前 %1").arg(currentText));
         }
         connect(startSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this, groupId](double value) {
             GroupDraft& group = groups_[groupId];

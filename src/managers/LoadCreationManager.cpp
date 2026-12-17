@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "managers/LoadCreationManager.h"
 
 #include <QCheckBox>
@@ -31,46 +32,46 @@ namespace {
 
 QString targetLabelText(const LoadCreationManager::TargetInfo& targetInfo) {
     if (!targetInfo.isValid()) {
-        return QStringLiteral("未选择");
+        return QCoreApplication::translate("CGCS", "未选择");
     }
     return QStringLiteral("%1 / %2").arg(targetInfo.ownerLabel, targetInfo.subnodeLabel);
 }
 
 QString targetSummaryText(const QVector<LoadCreationManager::TargetInfo>& targets) {
     if (targets.isEmpty()) {
-        return QStringLiteral("未选择");
+        return QCoreApplication::translate("CGCS", "未选择");
     }
     if (targets.size() == 1) {
         return targetLabelText(targets.front());
     }
-    return QStringLiteral("已选择 %1 个目标").arg(targets.size());
+    return QCoreApplication::translate("CGCS", "已选择 %1 个目标").arg(targets.size());
 }
 
 QString lineTargetSummaryText(const QVector<LoadCreationManager::LineTargetInfo>& targets) {
     if (targets.isEmpty()) {
-        return QStringLiteral("未选择");
+        return QCoreApplication::translate("CGCS", "未选择");
     }
     if (targets.size() == 1) {
         return targets.front().label;
     }
-    return QStringLiteral("已选择 %1 个索/杆/梁单元").arg(targets.size());
+    return QCoreApplication::translate("CGCS", "已选择 %1 个索/杆/梁单元").arg(targets.size());
 }
 
 QString membraneTargetSummaryText(const QVector<LoadCreationManager::MembraneTargetInfo>& targets) {
     if (targets.isEmpty()) {
-        return QStringLiteral("未选择");
+        return QCoreApplication::translate("CGCS", "未选择");
     }
     if (targets.size() == 1) {
         return targets.front().label;
     }
-    return QStringLiteral("已选择 %1 个膜单元").arg(targets.size());
+    return QCoreApplication::translate("CGCS", "已选择 %1 个膜单元").arg(targets.size());
 }
 
 QString chamberTargetSummaryText(const QVector<LoadCreationManager::MembraneTargetInfo>& targets) {
     if (targets.isEmpty()) {
-        return QStringLiteral("未选择");
+        return QCoreApplication::translate("CGCS", "未选择");
     }
-    return QStringLiteral("气室 1 / 包含 %1 个膜单元").arg(targets.size());
+    return QCoreApplication::translate("CGCS", "气室 1 / 包含 %1 个膜单元").arg(targets.size());
 }
 
 std::vector<int> connectedType1MembraneRegion(const gt::model::GuiModel& model,
@@ -298,7 +299,7 @@ void LoadCreationManager::openWithInitialSelection(const QVector<int>& subnodeId
         if (viewport_ != nullptr) {
             viewport_->endPickMode();
         }
-        setHint(QStringLiteral("已选择 %1 个节点荷载目标，输入荷载分量后创建。")
+        setHint(QCoreApplication::translate("CGCS", "已选择 %1 个节点荷载目标，输入荷载分量后创建。")
                     .arg(currentTargets_.size()));
     }
 }
@@ -322,7 +323,7 @@ void LoadCreationManager::openWithInitialElementSelection(const QVector<int>& el
         if (viewport_ != nullptr) {
             viewport_->endPickMode();
         }
-        setHint(QStringLiteral("已选择 %1 个温度荷载目标，输入 dT 和 alpha 后创建。")
+        setHint(QCoreApplication::translate("CGCS", "已选择 %1 个温度荷载目标，输入 dT 和 alpha 后创建。")
                     .arg(currentLineTargets_.size()));
     }
 }
@@ -336,7 +337,7 @@ void LoadCreationManager::setTargetsFromBoxSelection(const QVector<int>& subnode
     if (viewport_ != nullptr) {
         viewport_->endPickMode();
     }
-    setHint(QStringLiteral("已框选 %1 个节点荷载目标，输入荷载分量后创建。")
+    setHint(QCoreApplication::translate("CGCS", "已框选 %1 个节点荷载目标，输入荷载分量后创建。")
                 .arg(currentTargets_.size()));
 }
 
@@ -350,7 +351,7 @@ void LoadCreationManager::setLineTargetsFromBoxSelection(const QVector<int>& ele
     if (viewport_ != nullptr) {
         viewport_->endPickMode();
     }
-    setHint(QStringLiteral("已框选 %1 个索/杆/梁荷载目标，输入荷载分量后创建。")
+    setHint(QCoreApplication::translate("CGCS", "已框选 %1 个索/杆/梁荷载目标，输入荷载分量后创建。")
                 .arg(currentLineTargets_.size()));
 }
 
@@ -392,7 +393,7 @@ void LoadCreationManager::ensureDialog() {
 
 void LoadCreationManager::buildDialog() {
     dialog_ = new QDialog(ownerWidget_);
-    dialog_->setWindowTitle(QStringLiteral("创建荷载"));
+    dialog_->setWindowTitle(QCoreApplication::translate("CGCS", "创建荷载"));
     dialog_->setModal(false);
     dialog_->setWindowModality(Qt::NonModal);
     dialog_->setWindowFlag(Qt::WindowStaysOnTopHint, true);
@@ -402,45 +403,45 @@ void LoadCreationManager::buildDialog() {
     rootLayout->setContentsMargins(gt::ui::dp(16), gt::ui::dp(16), gt::ui::dp(16), gt::ui::dp(16));
     rootLayout->setSpacing(gt::ui::dp(10));
 
-    auto* titleLabel = new QLabel(QStringLiteral("创建荷载"), dialog_);
+    auto* titleLabel = new QLabel(QCoreApplication::translate("CGCS", "创建荷载"), dialog_);
     QFont titleFont = titleLabel->font();
     titleFont.setPointSizeF(13.0 * gt::ui::UiScale::instance().fontScale());
     titleFont.setBold(true);
     titleLabel->setFont(titleFont);
     rootLayout->addWidget(titleLabel);
 
-    auto* typeGroup = new QGroupBox(QStringLiteral("荷载类型"), dialog_);
+    auto* typeGroup = new QGroupBox(QCoreApplication::translate("CGCS", "荷载类型"), dialog_);
     auto* typeLayout = new QFormLayout(typeGroup);
     modeCombo_ = new QComboBox(typeGroup);
-    modeCombo_->addItem(QStringLiteral("节点荷载"), static_cast<int>(LoadMode::Point));
-    modeCombo_->addItem(QStringLiteral("线荷载"), static_cast<int>(LoadMode::Line));
-    modeCombo_->addItem(QStringLiteral("拟合面荷载"), static_cast<int>(LoadMode::FittedSurface));
-    typeLayout->addRow(QStringLiteral("荷载类型"), modeCombo_);
-    modeCombo_->addItem(QStringLiteral("温度荷载"), static_cast<int>(LoadMode::Temperature));
-    modeCombo_->addItem(QStringLiteral("充气压力荷载"), static_cast<int>(LoadMode::Inflation));
+    modeCombo_->addItem(QCoreApplication::translate("CGCS", "节点荷载"), static_cast<int>(LoadMode::Point));
+    modeCombo_->addItem(QCoreApplication::translate("CGCS", "线荷载"), static_cast<int>(LoadMode::Line));
+    modeCombo_->addItem(QCoreApplication::translate("CGCS", "拟合面荷载"), static_cast<int>(LoadMode::FittedSurface));
+    typeLayout->addRow(QCoreApplication::translate("CGCS", "荷载类型"), modeCombo_);
+    modeCombo_->addItem(QCoreApplication::translate("CGCS", "温度荷载"), static_cast<int>(LoadMode::Temperature));
+    modeCombo_->addItem(QCoreApplication::translate("CGCS", "充气压力荷载"), static_cast<int>(LoadMode::Inflation));
     rootLayout->addWidget(typeGroup);
 
-    auto* targetGroup = new QGroupBox(QStringLiteral("目标"), dialog_);
+    auto* targetGroup = new QGroupBox(QCoreApplication::translate("CGCS", "目标"), dialog_);
     auto* targetLayout = new QVBoxLayout(targetGroup);
-    targetLabel_ = new QLabel(QStringLiteral("目标：未选择"), targetGroup);
+    targetLabel_ = new QLabel(QCoreApplication::translate("CGCS", "目标：未选择"), targetGroup);
     targetLayout->addWidget(targetLabel_);
-    fittedSurfaceInfoLabel_ = new QLabel(QStringLiteral("拟合面：至少选择 3 个非共线节点。"), targetGroup);
+    fittedSurfaceInfoLabel_ = new QLabel(QCoreApplication::translate("CGCS", "拟合面：至少选择 3 个非共线节点。"), targetGroup);
     fittedSurfaceInfoLabel_->setWordWrap(true);
     targetLayout->addWidget(fittedSurfaceInfoLabel_);
-    pickButton_ = new QPushButton(QStringLiteral("选择目标"), targetGroup);
+    pickButton_ = new QPushButton(QCoreApplication::translate("CGCS", "选择目标"), targetGroup);
     targetLayout->addWidget(pickButton_, 0, Qt::AlignLeft);
     rootLayout->addWidget(targetGroup);
 
-    auto* groupBox = new QGroupBox(QStringLiteral("荷载组"), dialog_);
+    auto* groupBox = new QGroupBox(QCoreApplication::translate("CGCS", "荷载组"), dialog_);
     auto* groupLayout = new QFormLayout(groupBox);
     groupCombo_ = new QComboBox(groupBox);
     newGroupNameEdit_ = new QLineEdit(groupBox);
-    newGroupNameEdit_->setPlaceholderText(QStringLiteral("荷载组 1"));
-    groupLayout->addRow(QStringLiteral("荷载组"), groupCombo_);
-    groupLayout->addRow(QStringLiteral("新组名称"), newGroupNameEdit_);
+    newGroupNameEdit_->setPlaceholderText(QCoreApplication::translate("CGCS", "荷载组 1"));
+    groupLayout->addRow(QCoreApplication::translate("CGCS", "荷载组"), groupCombo_);
+    groupLayout->addRow(QCoreApplication::translate("CGCS", "新组名称"), newGroupNameEdit_);
     rootLayout->addWidget(groupBox);
 
-    auto* forceGroup = new QGroupBox(QStringLiteral("荷载分量"), dialog_);
+    auto* forceGroup = new QGroupBox(QCoreApplication::translate("CGCS", "荷载分量"), dialog_);
     auto* forceLayout = new QFormLayout(forceGroup);
     fxSpin_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Force, forceGroup);
     fySpin_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Force, forceGroup);
@@ -456,7 +457,7 @@ void LoadCreationManager::buildDialog() {
     rootLayout->addWidget(forceGroup);
     forceGroup_ = forceGroup;
 
-    temperatureGroup_ = new QGroupBox(QStringLiteral("温度参数"), dialog_);
+    temperatureGroup_ = new QGroupBox(QCoreApplication::translate("CGCS", "温度参数"), dialog_);
     auto* temperatureLayout = new QFormLayout(temperatureGroup_);
     deltaTemperatureSpin_ = new QDoubleSpinBox(temperatureGroup_);
     deltaTemperatureSpin_->setRange(-1.0e9, 1.0e9);
@@ -471,11 +472,11 @@ void LoadCreationManager::buildDialog() {
     temperatureLayout->addRow(QStringLiteral("alpha"), thermalExpansionSpin_);
     rootLayout->addWidget(temperatureGroup_);
 
-    inflationGroup_ = new QGroupBox(QStringLiteral("充气参数"), dialog_);
+    inflationGroup_ = new QGroupBox(QCoreApplication::translate("CGCS", "充气参数"), dialog_);
     auto* inflationLayout = new QFormLayout(inflationGroup_);
     inflationPressureModeCombo_ = new QComboBox(inflationGroup_);
-    inflationPressureModeCombo_->addItem(QStringLiteral("恒定压差"), static_cast<int>(gt::model::InflationPressureMode::ConstantPressure));
-    inflationPressureModeCombo_->addItem(QStringLiteral("封闭气体"), static_cast<int>(gt::model::InflationPressureMode::SealedGas));
+    inflationPressureModeCombo_->addItem(QCoreApplication::translate("CGCS", "恒定压差"), static_cast<int>(gt::model::InflationPressureMode::ConstantPressure));
+    inflationPressureModeCombo_->addItem(QCoreApplication::translate("CGCS", "封闭气体"), static_cast<int>(gt::model::InflationPressureMode::SealedGas));
     inflationPressureSpin_ = new gt::ui::UnitValueWidget(gt::units::Quantity::SurfaceLoad, inflationGroup_);
     inflationPressureSpin_->setRange(-1.0e9, 1.0e9);
     inflationPressureSpin_->setDecimals(6);
@@ -498,24 +499,24 @@ void LoadCreationManager::buildDialog() {
     inflationVolumeRegularizationSpin_->setDecimals(12);
     inflationVolumeRegularizationSpin_->setValue(0.0);
     inflationClosureModeCombo_ = new QComboBox(inflationGroup_);
-    inflationClosureModeCombo_->addItem(QStringLiteral("闭合膜壳"), static_cast<int>(gt::model::InflationClosureMode::ClosedSurface));
-    inflationClosureModeCombo_->addItem(QStringLiteral("自动平面封底"), static_cast<int>(gt::model::InflationClosureMode::AutoPlanarCap));
-    inflationReverseDirectionCheck_ = new QCheckBox(QStringLiteral("反向"), inflationGroup_);
-    inflationInfoLabel_ = new QLabel(QStringLiteral("充气：请选择气室（点选或框选气室膜面）。"), inflationGroup_);
+    inflationClosureModeCombo_->addItem(QCoreApplication::translate("CGCS", "闭合膜壳"), static_cast<int>(gt::model::InflationClosureMode::ClosedSurface));
+    inflationClosureModeCombo_->addItem(QCoreApplication::translate("CGCS", "自动平面封底"), static_cast<int>(gt::model::InflationClosureMode::AutoPlanarCap));
+    inflationReverseDirectionCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "反向"), inflationGroup_);
+    inflationInfoLabel_ = new QLabel(QCoreApplication::translate("CGCS", "充气：请选择气室（点选或框选气室膜面）。"), inflationGroup_);
     inflationInfoLabel_->setWordWrap(true);
-    inflationLayout->addRow(QStringLiteral("模式"), inflationPressureModeCombo_);
-    inflationLayout->addRow(QStringLiteral("初始压差"), inflationPressureSpin_);
-    inflationLayout->addRow(QStringLiteral("外界压力 Pa"), inflationExternalPressureSpin_);
-    inflationLayout->addRow(QStringLiteral("体积差 ΔV m3"), inflationReferenceVolumeDeltaSpin_);
-    inflationLayout->addRow(QStringLiteral("温度 K"), inflationGasTemperatureSpin_);
-    inflationLayout->addRow(QStringLiteral("体积正则 m3"), inflationVolumeRegularizationSpin_);
-    inflationLayout->addRow(QStringLiteral("封闭方式"), inflationClosureModeCombo_);
-    inflationLayout->addRow(QStringLiteral("方向"), inflationReverseDirectionCheck_);
+    inflationLayout->addRow(QCoreApplication::translate("CGCS", "模式"), inflationPressureModeCombo_);
+    inflationLayout->addRow(QCoreApplication::translate("CGCS", "初始压差"), inflationPressureSpin_);
+    inflationLayout->addRow(QCoreApplication::translate("CGCS", "外界压力 Pa"), inflationExternalPressureSpin_);
+    inflationLayout->addRow(QCoreApplication::translate("CGCS", "体积差 ΔV m3"), inflationReferenceVolumeDeltaSpin_);
+    inflationLayout->addRow(QCoreApplication::translate("CGCS", "温度 K"), inflationGasTemperatureSpin_);
+    inflationLayout->addRow(QCoreApplication::translate("CGCS", "体积正则 m3"), inflationVolumeRegularizationSpin_);
+    inflationLayout->addRow(QCoreApplication::translate("CGCS", "封闭方式"), inflationClosureModeCombo_);
+    inflationLayout->addRow(QCoreApplication::translate("CGCS", "方向"), inflationReverseDirectionCheck_);
     inflationLayout->addRow(inflationInfoLabel_);
     rootLayout->addWidget(inflationGroup_);
 
     auto* buttonRow = new QHBoxLayout();
-    applyButton_ = new QPushButton(QStringLiteral("创建荷载"), dialog_);
+    applyButton_ = new QPushButton(QCoreApplication::translate("CGCS", "创建荷载"), dialog_);
     buttonRow->addWidget(applyButton_);
     buttonRow->addStretch(1);
     rootLayout->addLayout(buttonRow);
@@ -566,7 +567,7 @@ void LoadCreationManager::resetState() {
             }
             groupCombo_->addItem(group.name, group.id);
         }
-        groupCombo_->addItem(QStringLiteral("新建荷载组..."), -1);
+        groupCombo_->addItem(QCoreApplication::translate("CGCS", "新建荷载组..."), -1);
         if (groupCombo_->count() > 1) {
             groupCombo_->setCurrentIndex(0);
         }
@@ -587,7 +588,7 @@ void LoadCreationManager::refreshLabels() {
                 : (isElementTargetMode()
                        ? lineTargetSummaryText(currentLineTargets_)
                        : targetSummaryText(currentTargets_));
-        targetLabel_->setText(QStringLiteral("目标：%1").arg(targetText));
+        targetLabel_->setText(QCoreApplication::translate("CGCS", "目标：%1").arg(targetText));
     }
     refreshFittedSurfaceInfo();
     refreshInflationInfo();
@@ -701,11 +702,11 @@ void LoadCreationManager::setHint(const QString& text) {
 
 void LoadCreationManager::showInflationError(const QString& text) {
     const QString message = text.trimmed().isEmpty()
-                                ? QStringLiteral("充气荷载创建失败。")
+                                ? QCoreApplication::translate("CGCS", "充气荷载创建失败。")
                                 : text.trimmed();
     setHint(message);
     QWidget* parent = dialog_ != nullptr ? dialog_.data() : ownerWidget_.data();
-    QMessageBox::warning(parent, QStringLiteral("充气荷载"), message);
+    QMessageBox::warning(parent, QCoreApplication::translate("CGCS", "充气荷载"), message);
 }
 
 void LoadCreationManager::startPick() {
@@ -714,17 +715,17 @@ void LoadCreationManager::startPick() {
     if (viewport_ != nullptr) {
         if (isElementTargetMode()) {
             viewport_->beginElementPick(mode_ == LoadMode::Inflation
-                                            ? QStringLiteral("充气荷载：点选或框选气室。")
-                                            : QStringLiteral("线荷载：框选或点选索/杆/梁单元。"));
+                                            ? QCoreApplication::translate("CGCS", "充气荷载：点选或框选气室。")
+                                            : QCoreApplication::translate("CGCS", "线荷载：框选或点选索/杆/梁单元。"));
         } else {
-            viewport_->beginSubnodePick(QStringLiteral("荷载：点选或框选目标节点。"));
+            viewport_->beginSubnodePick(QCoreApplication::translate("CGCS", "荷载：点选或框选目标节点。"));
         }
     }
     setHint(isElementTargetMode()
                 ? (mode_ == LoadMode::Inflation
-                       ? QStringLiteral("充气荷载：点选或框选气室。")
-                       : QStringLiteral("线荷载：框选或点选索/杆/梁单元。"))
-                : QStringLiteral("荷载：点选或框选目标节点。"));
+                       ? QCoreApplication::translate("CGCS", "充气荷载：点选或框选气室。")
+                       : QCoreApplication::translate("CGCS", "线荷载：框选或点选索/杆/梁单元。"))
+                : QCoreApplication::translate("CGCS", "荷载：点选或框选目标节点。"));
 }
 
 LoadCreationManager::TargetInfo LoadCreationManager::resolveTarget(int subnodeId) const {
@@ -737,7 +738,7 @@ LoadCreationManager::TargetInfo LoadCreationManager::resolveTarget(int subnodeId
     target.ownerId = guiModel_.ownerNodeIdForSubnode(subnodeId);
     target.subnodeLabel = subnode->name;
     const gt::model::GeneralizedNode* owner = guiModel_.findGeneralizedNode(target.ownerId);
-    target.ownerLabel = owner == nullptr ? QStringLiteral("未知节点") : owner->name;
+    target.ownerLabel = owner == nullptr ? QCoreApplication::translate("CGCS", "未知节点") : owner->name;
     return target;
 }
 
@@ -784,7 +785,7 @@ void LoadCreationManager::setLineTargetsFromIds(const QVector<int>& elementIds,
         currentLineTargets_.push_back(LineTargetInfo{
             gt::model::LineLoadTargetKind::LineElement,
             elementId,
-            QStringLiteral("索/杆单元 %1").arg(elementId)
+            QCoreApplication::translate("CGCS", "索/杆单元 %1").arg(elementId)
         });
     }
     for (int beamElementId : beamElementIds) {
@@ -800,7 +801,7 @@ void LoadCreationManager::setLineTargetsFromIds(const QVector<int>& elementIds,
         currentLineTargets_.push_back(LineTargetInfo{
             gt::model::LineLoadTargetKind::BeamElement,
             beamElementId,
-            QStringLiteral("梁 %1").arg(beamElementId)
+            QCoreApplication::translate("CGCS", "梁 %1").arg(beamElementId)
         });
     }
     refreshLabels();
@@ -820,13 +821,13 @@ void LoadCreationManager::setMembraneTargetsFromBoxSelection(const QVector<int>&
         seen.insert(elementId);
         currentMembraneTargets_.push_back(MembraneTargetInfo{
             elementId,
-            QStringLiteral("气室膜单元 %1").arg(elementId)
+            QCoreApplication::translate("CGCS", "气室膜单元 %1").arg(elementId)
         });
     }
     refreshLabels();
     refreshPreview();
     if (!currentMembraneTargets_.isEmpty()) {
-        setHint(QStringLiteral("气室已选择，包含 %1 个膜单元。").arg(currentMembraneTargets_.size()));
+        setHint(QCoreApplication::translate("CGCS", "气室已选择，包含 %1 个膜单元。").arg(currentMembraneTargets_.size()));
     }
 }
 
@@ -890,10 +891,10 @@ void LoadCreationManager::updateModeState() {
     if (pickingTarget_ && previousMode != mode_ && viewport_ != nullptr) {
         if (isElementTargetMode()) {
             viewport_->beginElementPick(mode_ == LoadMode::Inflation
-                                             ? QStringLiteral("充气荷载：点选或框选气室。")
-                                             : QStringLiteral("请选择一个或多个索/杆/梁单元。"));
+                                             ? QCoreApplication::translate("CGCS", "充气荷载：点选或框选气室。")
+                                             : QCoreApplication::translate("CGCS", "请选择一个或多个索/杆/梁单元。"));
         } else {
-            viewport_->beginSubnodePick(QStringLiteral("请选择一个或多个目标节点。"));
+            viewport_->beginSubnodePick(QCoreApplication::translate("CGCS", "请选择一个或多个目标节点。"));
         }
     }
 }
@@ -908,11 +909,11 @@ void LoadCreationManager::refreshFittedSurfaceInfo() {
     }
     const SurfaceInfo info = computeSurfaceInfo(guiModel_, currentTargets_);
     if (!info.valid) {
-        fittedSurfaceInfoLabel_->setText(QStringLiteral("拟合面：至少选择 3 个非共线节点。当前选择 %1 个。")
+        fittedSurfaceInfoLabel_->setText(QCoreApplication::translate("CGCS", "拟合面：至少选择 3 个非共线节点。当前选择 %1 个。")
                                              .arg(info.selectedCount));
         return;
     }
-    fittedSurfaceInfoLabel_->setText(QStringLiteral("拟合面：选择 %1 个点，凸包 %2 个点，面积 %3 m2，RMS 偏差 %4 m。")
+    fittedSurfaceInfoLabel_->setText(QCoreApplication::translate("CGCS", "拟合面：选择 %1 个点，凸包 %2 个点，面积 %3 m2，RMS 偏差 %4 m。")
                                          .arg(info.selectedCount)
                                          .arg(info.hullCount)
                                          .arg(info.area, 0, 'g', 6)
@@ -935,7 +936,7 @@ void LoadCreationManager::refreshInflationInfo() {
         }
     }
     if (validCount <= 0) {
-        inflationInfoLabel_->setText(QStringLiteral("充气：请选择气室（点选或框选气室膜面）。"));
+        inflationInfoLabel_->setText(QCoreApplication::translate("CGCS", "充气：请选择气室（点选或框选气室膜面）。"));
         return;
     }
     const auto closureMode =
@@ -953,7 +954,7 @@ void LoadCreationManager::refreshInflationInfo() {
     QString errorMessage;
     if (!guiModel_.inflationCavityVolume(elementIds, closureMode, &currentVolume, &errorMessage)) {
         inflationInfoLabel_->setText(
-            QStringLiteral("气室：包含 %1 个 type1 膜单元。\n当前体积：无法计算（%2）")
+            QCoreApplication::translate("CGCS", "气室：包含 %1 个 type1 膜单元。\n当前体积：无法计算（%2）")
                 .arg(validCount)
                 .arg(errorMessage));
         return;
@@ -964,7 +965,7 @@ void LoadCreationManager::refreshInflationInfo() {
             : gt::model::InflationPressureMode::ConstantPressure;
     if (pressureMode == gt::model::InflationPressureMode::ConstantPressure) {
         inflationInfoLabel_->setText(
-            QStringLiteral("气室：包含 %1 个 type1 膜单元。\n当前体积：%2 m3")
+            QCoreApplication::translate("CGCS", "气室：包含 %1 个 type1 膜单元。\n当前体积：%2 m3")
                 .arg(validCount)
                 .arg(currentVolume, 0, 'g', 9));
         return;
@@ -972,7 +973,7 @@ void LoadCreationManager::refreshInflationInfo() {
     const double volumeDelta =
         inflationReferenceVolumeDeltaSpin_ != nullptr ? inflationReferenceVolumeDeltaSpin_->value() : 0.0;
     inflationInfoLabel_->setText(
-        QStringLiteral("气室：包含 %1 个 type1 膜单元。\n当前体积：%2 m3\n体积差 ΔV：%3 m3\n参考体积：%4 m3")
+        QCoreApplication::translate("CGCS", "气室：包含 %1 个 type1 膜单元。\n当前体积：%2 m3\n体积差 ΔV：%3 m3\n参考体积：%4 m3")
             .arg(validCount)
             .arg(currentVolume, 0, 'g', 9)
             .arg(volumeDelta, 0, 'g', 9)
@@ -986,7 +987,7 @@ void LoadCreationManager::handleSubnodePicked(int subnodeId) {
 
     const TargetInfo target = resolveTarget(subnodeId);
     if (!target.isValid()) {
-        setHint(QStringLiteral("请选择有效节点。"));
+        setHint(QCoreApplication::translate("CGCS", "请选择有效节点。"));
         return;
     }
 
@@ -997,7 +998,7 @@ void LoadCreationManager::handleSubnodePicked(int subnodeId) {
     if (viewport_ != nullptr) {
         viewport_->endPickMode();
     }
-    setHint(QStringLiteral("目标已选择，输入荷载分量后创建。"));
+    setHint(QCoreApplication::translate("CGCS", "目标已选择，输入荷载分量后创建。"));
 }
 
 void LoadCreationManager::handleElementPicked(int elementId) {
@@ -1007,26 +1008,26 @@ void LoadCreationManager::handleElementPicked(int elementId) {
     if (mode_ == LoadMode::Inflation) {
         setMembraneTargetsFromBoxSelection(QVector<int>{elementId});
         if (currentMembraneTargets_.isEmpty()) {
-            setHint(QStringLiteral("请选择有效气室。"));
+            setHint(QCoreApplication::translate("CGCS", "请选择有效气室。"));
             return;
         }
         pickingTarget_ = false;
         if (viewport_ != nullptr) {
             viewport_->endPickMode();
         }
-        setHint(QStringLiteral("气室已选择，输入压力后创建。"));
+        setHint(QCoreApplication::translate("CGCS", "气室已选择，输入压力后创建。"));
         return;
     }
     setLineTargetsFromIds(QVector<int>{elementId}, {});
     if (currentLineTargets_.isEmpty()) {
-        setHint(QStringLiteral("请选择有效索/杆单元，梁单元请用框选。"));
+        setHint(QCoreApplication::translate("CGCS", "请选择有效索/杆单元，梁单元请用框选。"));
         return;
     }
     pickingTarget_ = false;
     if (viewport_ != nullptr) {
         viewport_->endPickMode();
     }
-    setHint(QStringLiteral("线荷载目标已选择，输入线荷载分量后创建。"));
+    setHint(QCoreApplication::translate("CGCS", "线荷载目标已选择，输入线荷载分量后创建。"));
 }
 
 void LoadCreationManager::handleBeamElementPicked(int beamElementId) {
@@ -1034,36 +1035,36 @@ void LoadCreationManager::handleBeamElementPicked(int beamElementId) {
         return;
     }
     if (mode_ == LoadMode::Inflation) {
-        setHint(QStringLiteral("充气荷载请选择气室，不支持梁单元。"));
+        setHint(QCoreApplication::translate("CGCS", "充气荷载请选择气室，不支持梁单元。"));
         return;
     }
     setLineTargetsFromIds({}, QVector<int>{beamElementId});
     if (currentLineTargets_.isEmpty()) {
-        setHint(QStringLiteral("请选择有效梁单元。"));
+        setHint(QCoreApplication::translate("CGCS", "请选择有效梁单元。"));
         return;
     }
     pickingTarget_ = false;
     if (viewport_ != nullptr) {
         viewport_->endPickMode();
     }
-    setHint(QStringLiteral("线荷载目标已选择，输入线荷载分量后创建。"));
+    setHint(QCoreApplication::translate("CGCS", "线荷载目标已选择，输入线荷载分量后创建。"));
 }
 
 void LoadCreationManager::applyLoad() {
     if (mode_ == LoadMode::Inflation && currentMembraneTargets_.isEmpty()) {
-        showInflationError(QStringLiteral("请先选择一个气室。"));
+        showInflationError(QCoreApplication::translate("CGCS", "请先选择一个气室。"));
         return;
     }
     if (isElementTargetMode() && mode_ != LoadMode::Inflation && currentLineTargets_.isEmpty()) {
-        setHint(QStringLiteral("请先选择一个或多个索/杆/梁单元。"));
+        setHint(QCoreApplication::translate("CGCS", "请先选择一个或多个索/杆/梁单元。"));
         return;
     }
     if (!isElementTargetMode() && currentTargets_.isEmpty()) {
-        setHint(QStringLiteral("请先选择一个或多个目标节点。"));
+        setHint(QCoreApplication::translate("CGCS", "请先选择一个或多个目标节点。"));
         return;
     }
     if (mode_ == LoadMode::FittedSurface && currentTargets_.size() < 3) {
-        setHint(QStringLiteral("拟合面荷载至少需要 3 个目标节点。"));
+        setHint(QCoreApplication::translate("CGCS", "拟合面荷载至少需要 3 个目标节点。"));
         return;
     }
 
@@ -1071,7 +1072,7 @@ void LoadCreationManager::applyLoad() {
     if (groupId <= 0) {
         QString groupName = newGroupNameEdit_ != nullptr ? newGroupNameEdit_->text().trimmed() : QString();
         if (groupName.isEmpty()) {
-            groupName = QStringLiteral("荷载组 %1").arg(static_cast<int>(guiModel_.loadGroups().size()) + 1);
+            groupName = QCoreApplication::translate("CGCS", "荷载组 %1").arg(static_cast<int>(guiModel_.loadGroups().size()) + 1);
         }
         if (callbacks_.captureUndoSnapshot) {
             if (!callbacks_.captureUndoSnapshot()) {
@@ -1096,7 +1097,7 @@ void LoadCreationManager::applyLoad() {
                 continue;
             }
             QString errorMessage;
-            const int loadId = guiModel_.addLineLoad(QStringLiteral("线荷载 %1").arg(firstLoadIndex + createdCount),
+            const int loadId = guiModel_.addLineLoad(QCoreApplication::translate("CGCS", "线荷载 %1").arg(firstLoadIndex + createdCount),
                                                      target.kind,
                                                      target.elementId,
                                                      groupId,
@@ -1115,7 +1116,7 @@ void LoadCreationManager::applyLoad() {
             if (callbacks_.discardUndoSnapshot) {
                 callbacks_.discardUndoSnapshot();
             }
-            setHint(QStringLiteral("温度荷载参数无效：需要 1 + alpha*dT > 0。"));
+            setHint(QCoreApplication::translate("CGCS", "温度荷载参数无效：需要 1 + alpha*dT > 0。"));
             return;
         }
         std::vector<gt::model::TemperatureLoadTarget> targets;
@@ -1133,7 +1134,7 @@ void LoadCreationManager::applyLoad() {
         }
         QString errorMessage;
         const int loadId = guiModel_.addTemperatureLoad(
-            QStringLiteral("温度荷载 %1").arg(static_cast<int>(guiModel_.temperatureLoads().size()) + 1),
+            QCoreApplication::translate("CGCS", "温度荷载 %1").arg(static_cast<int>(guiModel_.temperatureLoads().size()) + 1),
             targets,
             groupId,
             dT,
@@ -1145,7 +1146,7 @@ void LoadCreationManager::applyLoad() {
             if (callbacks_.discardUndoSnapshot) {
                 callbacks_.discardUndoSnapshot();
             }
-            setHint(errorMessage.isEmpty() ? QStringLiteral("温度荷载创建失败。") : errorMessage);
+            setHint(errorMessage.isEmpty() ? QCoreApplication::translate("CGCS", "温度荷载创建失败。") : errorMessage);
             return;
         }
     } else if (mode_ == LoadMode::Inflation) {
@@ -1177,7 +1178,7 @@ void LoadCreationManager::applyLoad() {
                 if (callbacks_.discardUndoSnapshot) {
                     callbacks_.discardUndoSnapshot();
                 }
-                showInflationError(volumeError.isEmpty() ? QStringLiteral("无法计算当前气室体积。") : volumeError);
+                showInflationError(volumeError.isEmpty() ? QCoreApplication::translate("CGCS", "无法计算当前气室体积。") : volumeError);
                 return;
             }
             referenceVolume = currentVolume + volumeDelta;
@@ -1185,7 +1186,7 @@ void LoadCreationManager::applyLoad() {
                 if (callbacks_.discardUndoSnapshot) {
                     callbacks_.discardUndoSnapshot();
                 }
-                showInflationError(QStringLiteral("封闭气体荷载要求 当前体积 + 体积差 > 0。"));
+                showInflationError(QCoreApplication::translate("CGCS", "封闭气体荷载要求 当前体积 + 体积差 > 0。"));
                 return;
             }
         }
@@ -1197,7 +1198,7 @@ void LoadCreationManager::applyLoad() {
             inflationReverseDirectionCheck_ != nullptr && inflationReverseDirectionCheck_->isChecked();
         QString errorMessage;
         const int loadId = guiModel_.addInflationLoad(
-            QStringLiteral("充气荷载 %1").arg(static_cast<int>(guiModel_.inflationLoads().size()) + 1),
+            QCoreApplication::translate("CGCS", "充气荷载 %1").arg(static_cast<int>(guiModel_.inflationLoads().size()) + 1),
             elementIds,
             groupId,
             pressureMode,
@@ -1215,7 +1216,7 @@ void LoadCreationManager::applyLoad() {
             if (callbacks_.discardUndoSnapshot) {
                 callbacks_.discardUndoSnapshot();
             }
-            showInflationError(errorMessage.isEmpty() ? QStringLiteral("充气荷载创建失败。") : errorMessage);
+            showInflationError(errorMessage.isEmpty() ? QCoreApplication::translate("CGCS", "充气荷载创建失败。") : errorMessage);
             return;
         }
     } else if (mode_ == LoadMode::FittedSurface) {
@@ -1228,7 +1229,7 @@ void LoadCreationManager::applyLoad() {
         }
         QString errorMessage;
         const int loadId = guiModel_.addFittedSurfaceLoad(
-            QStringLiteral("拟合面荷载 %1").arg(static_cast<int>(guiModel_.surfaceLoads().size()) + 1),
+            QCoreApplication::translate("CGCS", "拟合面荷载 %1").arg(static_cast<int>(guiModel_.surfaceLoads().size()) + 1),
             subnodeIds,
             groupId,
             force,
@@ -1239,7 +1240,7 @@ void LoadCreationManager::applyLoad() {
             if (callbacks_.discardUndoSnapshot) {
                 callbacks_.discardUndoSnapshot();
             }
-            setHint(errorMessage.isEmpty() ? QStringLiteral("拟合面荷载创建失败。") : errorMessage);
+            setHint(errorMessage.isEmpty() ? QCoreApplication::translate("CGCS", "拟合面荷载创建失败。") : errorMessage);
             return;
         }
     } else {
@@ -1248,7 +1249,7 @@ void LoadCreationManager::applyLoad() {
             if (!target.isValid()) {
                 continue;
             }
-            const int loadId = guiModel_.addPointLoad(QStringLiteral("节点荷载 %1").arg(firstLoadIndex + createdCount),
+            const int loadId = guiModel_.addPointLoad(QCoreApplication::translate("CGCS", "节点荷载 %1").arg(firstLoadIndex + createdCount),
                                                       target.subnodeId,
                                                       groupId,
                                                       force);
@@ -1261,7 +1262,7 @@ void LoadCreationManager::applyLoad() {
     if (callbacks_.refreshModelView) {
         callbacks_.refreshModelView();
     }
-    setHint(QStringLiteral("已创建 %1 个荷载。").arg(createdCount));
+    setHint(QCoreApplication::translate("CGCS", "已创建 %1 个荷载。").arg(createdCount));
     resetState();
     startPick();
 }

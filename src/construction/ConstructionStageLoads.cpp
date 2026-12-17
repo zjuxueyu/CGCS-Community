@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "construction/ConstructionStageLoads.h"
 
 #include <QJsonArray>
@@ -19,26 +20,26 @@ using gt::math::Vector3;
 double number(const QJsonObject& object, const QString& key, double fallback, bool required = false) {
     if (!object.contains(key) && !required) return fallback;
     const auto value = object.value(key);
-    if (!value.isDouble() || !std::isfinite(value.toDouble())) invalid(QStringLiteral("荷载参数 %1 必须为有限数值。").arg(key));
+    if (!value.isDouble() || !std::isfinite(value.toDouble())) invalid(QCoreApplication::translate("CGCS", "荷载参数 %1 必须为有限数值。").arg(key));
     return value.toDouble();
 }
 
 int positiveId(const QJsonValue& value, const QString& label) {
     if (!value.isDouble() || !std::isfinite(value.toDouble()) || value.toDouble() <= 0
         || value.toDouble() > std::numeric_limits<int>::max() || std::floor(value.toDouble()) != value.toDouble())
-        invalid(QStringLiteral("%1 必须为正整数 ID。").arg(label));
+        invalid(QCoreApplication::translate("CGCS", "%1 必须为正整数 ID。").arg(label));
     return value.toInt();
 }
 
 bool boolean(const QJsonObject& object, const QString& key, bool fallback = false) {
     if (!object.contains(key)) return fallback;
-    if (!object.value(key).isBool()) invalid(QStringLiteral("荷载参数 %1 必须为布尔值。").arg(key));
+    if (!object.value(key).isBool()) invalid(QCoreApplication::translate("CGCS", "荷载参数 %1 必须为布尔值。").arg(key));
     return object.value(key).toBool();
 }
 
 QJsonArray array(const QJsonObject& object, const QString& key) {
     if (!object.contains(key)) return {};
-    if (!object.value(key).isArray()) invalid(QStringLiteral("荷载参数 %1 必须为列表。").arg(key));
+    if (!object.value(key).isArray()) invalid(QCoreApplication::translate("CGCS", "荷载参数 %1 必须为列表。").arg(key));
     return object.value(key).toArray();
 }
 
@@ -53,10 +54,10 @@ Member member(const QString& key, const GuiModel& baseline) {
     bool ok = false;
     const int id = parts.size() == 2 ? parts[1].toInt(&ok) : 0;
     if (!ok || id <= 0 || (parts[0] != QStringLiteral("element") && parts[0] != QStringLiteral("beam")))
-        invalid(QStringLiteral("荷载构件标识无效：%1。").arg(key));
+        invalid(QCoreApplication::translate("CGCS", "荷载构件标识无效：%1。").arg(key));
     const bool beam = parts[0] == QStringLiteral("beam");
     if ((beam && !baseline.findBeamElement(id)) || (!beam && !baseline.findElement(id)))
-        invalid(QStringLiteral("荷载目标构件不存在：%1。").arg(key));
+        invalid(QCoreApplication::translate("CGCS", "荷载目标构件不存在：%1。").arg(key));
     return {beam, id};
 }
 
@@ -64,10 +65,10 @@ QJsonArray nodeIds(const QJsonObject& custom, const GuiModel& baseline, int mini
     QSet<int> unique;
     for (const auto& value : array(custom, QStringLiteral("subnodeIds"))) {
         const int id = positiveId(value, QStringLiteral("荷载节点"));
-        if (!baseline.findSubnode(id)) invalid(QStringLiteral("荷载目标节点 %1 不存在。").arg(id));
+        if (!baseline.findSubnode(id)) invalid(QCoreApplication::translate("CGCS", "荷载目标节点 %1 不存在。").arg(id));
         unique.insert(id);
     }
-    if (unique.size() < minimum) invalid(QStringLiteral("该荷载至少需要 %1 个不同节点。").arg(minimum));
+    if (unique.size() < minimum) invalid(QCoreApplication::translate("CGCS", "该荷载至少需要 %1 个不同节点。").arg(minimum));
     QList<int> ordered = unique.values();
     std::sort(ordered.begin(), ordered.end());
     QJsonArray result;
@@ -83,9 +84,9 @@ QJsonArray memberKeys(const QJsonObject& custom, const GuiModel& baseline, const
         const Element* element = target.beam ? nullptr : baseline.findElement(target.id);
         if (type == QStringLiteral("pressure")) {
             if (target.beam || !isMembraneElement(*element) || element->analysisType != 1 || element->subnodeIds.size() != 3)
-                invalid(QStringLiteral("膜压力只支持弹性三角膜：%1。").arg(value.toString()));
+                invalid(QCoreApplication::translate("CGCS", "膜压力只支持弹性三角膜：%1。").arg(value.toString()));
         } else if (!target.beam && (!isLineElement(*element) || (type == QStringLiteral("temperature") && element->analysisType != 1))) {
-            invalid(QStringLiteral("%1荷载的目标必须为%2索杆或梁：%3。")
+            invalid(QCoreApplication::translate("CGCS", "%1荷载的目标必须为%2索杆或梁：%3。")
                         .arg(type == QStringLiteral("temperature") ? QStringLiteral("温度") : QStringLiteral("线"))
                         .arg(type == QStringLiteral("temperature") ? QStringLiteral("弹性") : QString())
                         .arg(value.toString()));
@@ -142,9 +143,9 @@ QJsonObject ConstructionStageLoads::normalizedState(const GuiModel& baseline, co
         const auto object = item.toObject();
         const int id = positiveId(object.value(QStringLiteral("groupId")), QStringLiteral("荷载组"));
         const auto* group = baseline.findLoadGroup(id);
-        if (!group) invalid(QStringLiteral("荷载组 %1 不存在。").arg(id));
+        if (!group) invalid(QCoreApplication::translate("CGCS", "荷载组 %1 不存在。").arg(id));
         if (selfWeightGroup(*group)) invalid(QStringLiteral("自重请通过“考虑自重”开关设置，不能作为普通荷载组缩放。"));
-        if (factors.contains(id)) invalid(QStringLiteral("荷载组 %1 重复选择。").arg(id));
+        if (factors.contains(id)) invalid(QCoreApplication::translate("CGCS", "荷载组 %1 重复选择。").arg(id));
         factors.insert(id, number(object, QStringLiteral("factor"), 1.0));
     }
     QJsonArray normalizedGroups;
@@ -177,7 +178,7 @@ QJsonObject ConstructionStageLoads::normalizedState(const GuiModel& baseline, co
             if (closure != QStringLiteral("closed") && closure != QStringLiteral("planar_cap")) invalid(QStringLiteral("膜压力 closure 必须为 closed 或 planar_cap。"));
             normalized.insert(QStringLiteral("closure"), closure);
             normalized.insert(QStringLiteral("reverseDirection"), boolean(custom, QStringLiteral("reverseDirection")));
-        } else invalid(QStringLiteral("不支持的 APP 局部荷载类型：%1。").arg(type));
+        } else invalid(QCoreApplication::translate("CGCS", "不支持的 APP 局部荷载类型：%1。").arg(type));
         normalizedCustom.insert(id, normalized);
     }
     QJsonArray customArray;
@@ -244,7 +245,7 @@ QJsonObject ConstructionStageLoads::interpolate(const QJsonObject& start, const 
     QJsonArray customs;
     for (const auto& id : orderedCustom) {
         if (firstCustom.contains(id) && lastCustom.contains(id) && definition(firstCustom[id]) != definition(lastCustom[id]))
-            invalid(QStringLiteral("局部荷载 %1 的同一 id 改变了类型、目标或基础数值。请为新定义生成新 id，使旧荷载逐步卸载、新荷载逐步加载。").arg(id));
+            invalid(QCoreApplication::translate("CGCS", "局部荷载 %1 的同一 id 改变了类型、目标或基础数值。请为新定义生成新 id，使旧荷载逐步卸载、新荷载逐步加载。").arg(id));
         QJsonObject load = lastCustom.contains(id) ? lastCustom[id] : firstCustom[id];
         const double first = firstCustom.contains(id) ? firstCustom[id].value(QStringLiteral("factor")).toDouble() : 0.0;
         const double last = lastCustom.contains(id) ? lastCustom[id].value(QStringLiteral("factor")).toDouble() : 0.0;
@@ -306,7 +307,7 @@ GuiModel ConstructionStageLoads::modelWithLoads(const GuiModel& baseline, const 
         const double factor = factors.value(load.groupId, 0.0);
         if (factor == 0.0) continue;
         if (load.pressureMode == InflationPressureMode::SealedGas && factor != 1.0)
-            invalid(QStringLiteral("荷载组 %1 的封闭气体荷载 %2 不能按系数 %3 缩放：缩放表压不能等同缩放气体状态。请使用系数 1，或改用 APP 恒定膜压力荷载；启停该组请用单子步。")
+            invalid(QCoreApplication::translate("CGCS", "荷载组 %1 的封闭气体荷载 %2 不能按系数 %3 缩放：缩放表压不能等同缩放气体状态。请使用系数 1，或改用 APP 恒定膜压力荷载；启停该组请用单子步。")
                         .arg(load.groupId).arg(load.id).arg(factor, 0, 'g', 12));
         load.initialGaugePressure *= factor;
         if (!std::isfinite(load.initialGaugePressure)) invalid(QStringLiteral("膜压力缩放后溢出。"));
@@ -349,7 +350,7 @@ GuiModel ConstructionStageLoads::modelWithLoads(const GuiModel& baseline, const 
             const Vector3 force = scaledVector(custom, factor);
             QString error;
             const int id = result.addFittedSurfaceLoad(name, nodes, customGroup, displayVector(force), &error);
-            if (id <= 0) invalid(QStringLiteral("局部面荷载 %1 无效：%2").arg(name, error));
+            if (id <= 0) invalid(QCoreApplication::translate("CGCS", "局部面荷载 %1 无效：%2").arg(name, error));
             SurfaceLoad load = *result.findSurfaceLoad(id);
             load.id = surfaceId++; load.preciseLoad = force; surfaces.push_back(std::move(load));
         } else if (type == QStringLiteral("temperature")) {
@@ -373,7 +374,7 @@ GuiModel ConstructionStageLoads::modelWithLoads(const GuiModel& baseline, const 
             const int id = result.addInflationLoad(name, membranes, customGroup, InflationPressureMode::ConstantPressure,
                                                   pressure, 101325.0, 0.0, 293.15, 0.0, closure,
                                                   custom.value(QStringLiteral("reverseDirection")).toBool(), &error);
-            if (id <= 0) invalid(QStringLiteral("局部膜压力 %1 无效：%2").arg(name, error));
+            if (id <= 0) invalid(QCoreApplication::translate("CGCS", "局部膜压力 %1 无效：%2").arg(name, error));
             InflationLoad load = *result.findInflationLoad(id);
             load.id = pressureId++; pressures.push_back(std::move(load));
         }

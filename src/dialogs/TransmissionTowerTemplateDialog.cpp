@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/TransmissionTowerTemplateDialog.h"
 
 #include "dialogs/SectionSelectionDialog.h"
@@ -77,7 +78,7 @@ QFormLayout* makeForm(QGroupBox* group) {
 
 TransmissionTowerTemplateDialog::TransmissionTowerTemplateDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("输电塔线模板"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "输电塔线模板"));
     setModal(true);
     resize(gt::ui::dp(1180), gt::ui::dp(760));
     setMinimumSize(gt::ui::dps(920, 580));
@@ -105,106 +106,106 @@ void TransmissionTowerTemplateDialog::buildUi() {
     parameterLayout->setContentsMargins(0, 0, gt::ui::dp(8), 0);
     parameterLayout->setSpacing(gt::ui::dp(10));
 
-    auto* lineGroup = new QGroupBox(QStringLiteral("线路"), parameterPanel);
+    auto* lineGroup = new QGroupBox(QCoreApplication::translate("CGCS", "线路"), parameterPanel);
     auto* lineForm = makeForm(lineGroup);
     nameEdit_ = new QLineEdit(lineGroup);
     towerTypeCombo_ = new QComboBox(lineGroup);
-    towerTypeCombo_->addItem(QStringLiteral("酒杯型（单回路 · 三相水平排列）"), QStringLiteral("cup"));
-    towerTypeCombo_->addItem(QStringLiteral("猫头型（单回路 · 三角排列）"), QStringLiteral("cat_head"));
-    towerTypeCombo_->addItem(QStringLiteral("鼓型（双回路 · 每侧三相垂直排列）"), QStringLiteral("drum"));
+    towerTypeCombo_->addItem(QCoreApplication::translate("CGCS", "酒杯型（单回路 · 三相水平排列）"), QStringLiteral("cup"));
+    towerTypeCombo_->addItem(QCoreApplication::translate("CGCS", "猫头型（单回路 · 三角排列）"), QStringLiteral("cat_head"));
+    towerTypeCombo_->addItem(QCoreApplication::translate("CGCS", "鼓型（双回路 · 每侧三相垂直排列）"), QStringLiteral("drum"));
     towerCountSpin_ = new QSpinBox(lineGroup);
     towerCountSpin_->setRange(1, 30);
     spanLengthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, lineGroup);
     elevationStepEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, lineGroup);
-    elevationStepEdit_->setToolTip(QStringLiteral("后一基塔基础相对前一基的高差，用于模拟山地档距。"));
+    elevationStepEdit_->setToolTip(QCoreApplication::translate("CGCS", "后一基塔基础相对前一基的高差，用于模拟山地档距。"));
     supportModeCombo_ = new QComboBox(lineGroup);
-    supportModeCombo_->addItem(QStringLiteral("塔腿固定铰支（约束平动）"), QStringLiteral("pinned"));
-    supportModeCombo_->addItem(QStringLiteral("塔腿固结（平动 + 转动）"), QStringLiteral("fixed"));
-    supportModeCombo_->addItem(QStringLiteral("不生成"), QStringLiteral("none"));
-    lineForm->addRow(QStringLiteral("名称"), nameEdit_);
-    lineForm->addRow(QStringLiteral("塔型"), towerTypeCombo_);
-    lineForm->addRow(QStringLiteral("塔数"), towerCountSpin_);
-    lineForm->addRow(QStringLiteral("档距"), spanLengthEdit_);
-    lineForm->addRow(QStringLiteral("相邻塔基高差"), elevationStepEdit_);
-    lineForm->addRow(QStringLiteral("支座"), supportModeCombo_);
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "塔腿固定铰支（约束平动）"), QStringLiteral("pinned"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "塔腿固结（平动 + 转动）"), QStringLiteral("fixed"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "不生成"), QStringLiteral("none"));
+    lineForm->addRow(QCoreApplication::translate("CGCS", "名称"), nameEdit_);
+    lineForm->addRow(QCoreApplication::translate("CGCS", "塔型"), towerTypeCombo_);
+    lineForm->addRow(QCoreApplication::translate("CGCS", "塔数"), towerCountSpin_);
+    lineForm->addRow(QCoreApplication::translate("CGCS", "档距"), spanLengthEdit_);
+    lineForm->addRow(QCoreApplication::translate("CGCS", "相邻塔基高差"), elevationStepEdit_);
+    lineForm->addRow(QCoreApplication::translate("CGCS", "支座"), supportModeCombo_);
     parameterLayout->addWidget(lineGroup);
 
-    auto* towerGroup = new QGroupBox(QStringLiteral("塔身与塔头"), parameterPanel);
+    auto* towerGroup = new QGroupBox(QCoreApplication::translate("CGCS", "塔身与塔头"), parameterPanel);
     auto* towerForm = makeForm(towerGroup);
     nominalHeightEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, towerGroup);
-    nominalHeightEdit_->setToolTip(QStringLiteral("塔基到最下层导线横担下平面的高度。"));
+    nominalHeightEdit_->setToolTip(QCoreApplication::translate("CGCS", "塔基到最下层导线横担下平面的高度。"));
     baseWidthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, towerGroup);
     waistWidthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, towerGroup);
     panelHeightEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, towerGroup);
     bracingCombo_ = new QComboBox(towerGroup);
-    bracingCombo_->addItem(QStringLiteral("交叉斜材（交点设节点）"), QStringLiteral("x"));
-    bracingCombo_->addItem(QStringLiteral("单斜材（Z 形交替）"), QStringLiteral("single"));
+    bracingCombo_->addItem(QCoreApplication::translate("CGCS", "交叉斜材（交点设节点）"), QStringLiteral("x"));
+    bracingCombo_->addItem(QCoreApplication::translate("CGCS", "单斜材（Z 形交替）"), QStringLiteral("single"));
     crossarmLengthLabel_ = new QLabel(towerGroup);
     crossarmLengthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, towerGroup);
     headHeightLabel_ = new QLabel(towerGroup);
     headHeightEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, towerGroup);
     crossarmDepthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, towerGroup);
     groundWireHeightEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, towerGroup);
-    resetTypeDefaultsButton_ = new QPushButton(QStringLiteral("恢复该塔型推荐尺寸"), towerGroup);
-    towerForm->addRow(QStringLiteral("呼高"), nominalHeightEdit_);
-    towerForm->addRow(QStringLiteral("根开"), baseWidthEdit_);
-    towerForm->addRow(QStringLiteral("塔身上口宽度"), waistWidthEdit_);
-    towerForm->addRow(QStringLiteral("节间高度"), panelHeightEdit_);
-    towerForm->addRow(QStringLiteral("斜材形式"), bracingCombo_);
+    resetTypeDefaultsButton_ = new QPushButton(QCoreApplication::translate("CGCS", "恢复该塔型推荐尺寸"), towerGroup);
+    towerForm->addRow(QCoreApplication::translate("CGCS", "呼高"), nominalHeightEdit_);
+    towerForm->addRow(QCoreApplication::translate("CGCS", "根开"), baseWidthEdit_);
+    towerForm->addRow(QCoreApplication::translate("CGCS", "塔身上口宽度"), waistWidthEdit_);
+    towerForm->addRow(QCoreApplication::translate("CGCS", "节间高度"), panelHeightEdit_);
+    towerForm->addRow(QCoreApplication::translate("CGCS", "斜材形式"), bracingCombo_);
     towerForm->addRow(crossarmLengthLabel_, crossarmLengthEdit_);
     towerForm->addRow(headHeightLabel_, headHeightEdit_);
-    towerForm->addRow(QStringLiteral("横担高度"), crossarmDepthEdit_);
-    towerForm->addRow(QStringLiteral("地线支架高度"), groundWireHeightEdit_);
+    towerForm->addRow(QCoreApplication::translate("CGCS", "横担高度"), crossarmDepthEdit_);
+    towerForm->addRow(QCoreApplication::translate("CGCS", "地线支架高度"), groundWireHeightEdit_);
     towerForm->addRow(QString(), resetTypeDefaultsButton_);
     parameterLayout->addWidget(towerGroup);
 
-    auto* cableGroup = new QGroupBox(QStringLiteral("导线与地线"), parameterPanel);
+    auto* cableGroup = new QGroupBox(QCoreApplication::translate("CGCS", "导线与地线"), parameterPanel);
     auto* cableForm = makeForm(cableGroup);
-    includeConductorsCheck_ = new QCheckBox(QStringLiteral("生成导线（含绝缘子串）"), cableGroup);
-    includeGroundWiresCheck_ = new QCheckBox(QStringLiteral("生成地线"), cableGroup);
+    includeConductorsCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成导线（含绝缘子串）"), cableGroup);
+    includeGroundWiresCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成地线"), cableGroup);
     cableSegmentLengthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, cableGroup);
-    cableSegmentLengthEdit_->setToolTip(QStringLiteral("导线/地线单元的目标长度；每档分段数 = ceil(档内弦长 / 该长度)。"));
+    cableSegmentLengthEdit_->setToolTip(QCoreApplication::translate("CGCS", "导线/地线单元的目标长度；每档分段数 = ceil(档内弦长 / 该长度)。"));
     cableAnalysisTypeCombo_ = new QComboBox(cableGroup);
-    cableAnalysisTypeCombo_->addItem(QStringLiteral("type1 · 弹性原长（按张力反算，可直接分析）"), 1);
-    cableAnalysisTypeCombo_->addItem(QStringLiteral("type0 · 初始力（恒力，用于找形）"), 0);
+    cableAnalysisTypeCombo_->addItem(QCoreApplication::translate("CGCS", "type1 · 弹性原长（按张力反算，可直接分析）"), 1);
+    cableAnalysisTypeCombo_->addItem(QCoreApplication::translate("CGCS", "type0 · 初始力（恒力，用于找形）"), 0);
     conductorSagEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, cableGroup);
     conductorTensionEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Force, cableGroup);
-    conductorTensionEdit_->setToolTip(QStringLiteral("导线水平张力；0 表示按标准档悬链线弧垂与自重自动计算。导线初始形状为悬链线。"));
+    conductorTensionEdit_->setToolTip(QCoreApplication::translate("CGCS", "导线水平张力；0 表示按标准档悬链线弧垂与自重自动计算。导线初始形状为悬链线。"));
     conductorElasticModulusEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::ElasticModulus, cableGroup);
     conductorAreaEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Area, cableGroup);
     conductorDensityEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Density, cableGroup);
     groundWireSagEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, cableGroup);
     groundWireTensionEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Force, cableGroup);
-    groundWireTensionEdit_->setToolTip(QStringLiteral("地线水平张力；0 表示按弧垂与自重自动计算。"));
+    groundWireTensionEdit_->setToolTip(QCoreApplication::translate("CGCS", "地线水平张力；0 表示按弧垂与自重自动计算。"));
     groundWireElasticModulusEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::ElasticModulus, cableGroup);
     groundWireAreaEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Area, cableGroup);
     groundWireDensityEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Density, cableGroup);
     cableForm->addRow(QString(), includeConductorsCheck_);
     cableForm->addRow(QString(), includeGroundWiresCheck_);
-    cableForm->addRow(QStringLiteral("索单元长度"), cableSegmentLengthEdit_);
-    cableForm->addRow(QStringLiteral("索单元类型"), cableAnalysisTypeCombo_);
-    cableForm->addRow(QStringLiteral("导线弧垂"), conductorSagEdit_);
-    cableForm->addRow(QStringLiteral("导线水平张力"), conductorTensionEdit_);
-    cableForm->addRow(QStringLiteral("导线 E"), conductorElasticModulusEdit_);
-    cableForm->addRow(QStringLiteral("导线截面积"), conductorAreaEdit_);
-    cableForm->addRow(QStringLiteral("导线密度"), conductorDensityEdit_);
-    cableForm->addRow(QStringLiteral("地线弧垂"), groundWireSagEdit_);
-    cableForm->addRow(QStringLiteral("地线水平张力"), groundWireTensionEdit_);
-    cableForm->addRow(QStringLiteral("地线 E"), groundWireElasticModulusEdit_);
-    cableForm->addRow(QStringLiteral("地线截面积"), groundWireAreaEdit_);
-    cableForm->addRow(QStringLiteral("地线密度"), groundWireDensityEdit_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "索单元长度"), cableSegmentLengthEdit_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "索单元类型"), cableAnalysisTypeCombo_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "导线弧垂"), conductorSagEdit_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "导线水平张力"), conductorTensionEdit_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "导线 E"), conductorElasticModulusEdit_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "导线截面积"), conductorAreaEdit_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "导线密度"), conductorDensityEdit_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "地线弧垂"), groundWireSagEdit_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "地线水平张力"), groundWireTensionEdit_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "地线 E"), groundWireElasticModulusEdit_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "地线截面积"), groundWireAreaEdit_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "地线密度"), groundWireDensityEdit_);
     parameterLayout->addWidget(cableGroup);
 
-    auto* insulatorGroup = new QGroupBox(QStringLiteral("绝缘子串（中间塔 V 串 / 首末塔耐张串）"), parameterPanel);
+    auto* insulatorGroup = new QGroupBox(QCoreApplication::translate("CGCS", "绝缘子串（中间塔 V 串 / 首末塔耐张串）"), parameterPanel);
     auto* insulatorForm = makeForm(insulatorGroup);
     insulatorLengthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, insulatorGroup);
     insulatorElasticModulusEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::ElasticModulus, insulatorGroup);
     insulatorAreaEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Area, insulatorGroup);
     insulatorDensityEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Density, insulatorGroup);
-    insulatorForm->addRow(QStringLiteral("串长"), insulatorLengthEdit_);
+    insulatorForm->addRow(QCoreApplication::translate("CGCS", "串长"), insulatorLengthEdit_);
     insulatorForm->addRow(QStringLiteral("E"), insulatorElasticModulusEdit_);
-    insulatorForm->addRow(QStringLiteral("截面积"), insulatorAreaEdit_);
-    insulatorForm->addRow(QStringLiteral("密度"), insulatorDensityEdit_);
+    insulatorForm->addRow(QCoreApplication::translate("CGCS", "截面积"), insulatorAreaEdit_);
+    insulatorForm->addRow(QCoreApplication::translate("CGCS", "密度"), insulatorDensityEdit_);
     parameterLayout->addWidget(insulatorGroup);
 
     parameterLayout->addWidget(buildBeamMaterialGroup(QStringLiteral("主材（塔腿、曲臂与横担弦杆）"), parameterPanel, &legEditors_));
@@ -218,7 +219,7 @@ void TransmissionTowerTemplateDialog::buildUi() {
     auto* previewLayout = new QVBoxLayout(previewPanel);
     previewLayout->setContentsMargins(gt::ui::dp(10), 0, 0, 0);
     previewLayout->setSpacing(gt::ui::dp(8));
-    auto* previewTitle = new QLabel(QStringLiteral("预览"), previewPanel);
+    auto* previewTitle = new QLabel(QCoreApplication::translate("CGCS", "预览"), previewPanel);
     QFont titleFont = previewTitle->font();
     titleFont.setBold(true);
     previewTitle->setFont(titleFont);
@@ -247,10 +248,10 @@ void TransmissionTowerTemplateDialog::buildUi() {
 
     buttonBox_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     if (QPushButton* okButton = buttonBox_->button(QDialogButtonBox::Ok)) {
-        okButton->setText(QStringLiteral("创建"));
+        okButton->setText(QCoreApplication::translate("CGCS", "创建"));
     }
     if (QPushButton* cancelButton = buttonBox_->button(QDialogButtonBox::Cancel)) {
-        cancelButton->setText(QStringLiteral("取消"));
+        cancelButton->setText(QCoreApplication::translate("CGCS", "取消"));
     }
     connect(buttonBox_, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttonBox_, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -277,18 +278,18 @@ QWidget* TransmissionTowerTemplateDialog::buildBeamMaterialGroup(const QString& 
     auto* sectionLayout = new QHBoxLayout(sectionRow);
     sectionLayout->setContentsMargins(0, 0, 0, 0);
     sectionLayout->setSpacing(gt::ui::dp(8));
-    editors->sectionButton = new QPushButton(QStringLiteral("选择截面"), sectionRow);
-    editors->sectionLabel = new QLabel(QStringLiteral("未选择截面"), sectionRow);
+    editors->sectionButton = new QPushButton(QCoreApplication::translate("CGCS", "选择截面"), sectionRow);
+    editors->sectionLabel = new QLabel(QCoreApplication::translate("CGCS", "未选择截面"), sectionRow);
     editors->sectionLabel->setWordWrap(true);
     sectionLayout->addWidget(editors->sectionButton);
     sectionLayout->addWidget(editors->sectionLabel, 1);
-    form->addRow(QStringLiteral("截面"), sectionRow);
+    form->addRow(QCoreApplication::translate("CGCS", "截面"), sectionRow);
     form->addRow(QStringLiteral("E"), editors->elasticModulus);
     form->addRow(QStringLiteral("A"), editors->area);
     form->addRow(QStringLiteral("Iy"), editors->inertiaY);
     form->addRow(QStringLiteral("Iz"), editors->inertiaZ);
     form->addRow(QStringLiteral("J"), editors->torsionConstant);
-    form->addRow(QStringLiteral("密度"), editors->density);
+    form->addRow(QCoreApplication::translate("CGCS", "密度"), editors->density);
     return group;
 }
 
@@ -498,20 +499,20 @@ void TransmissionTowerTemplateDialog::applyTowerTypeDefaults() {
 void TransmissionTowerTemplateDialog::updateTowerTypeLabels() {
     const QString type = towerTypeCombo_ != nullptr ? towerTypeCombo_->currentData().toString() : QStringLiteral("cup");
     if (type == QStringLiteral("drum")) {
-        crossarmLengthLabel_->setText(QStringLiteral("中横担半长"));
-        crossarmLengthEdit_->setToolTip(QStringLiteral("塔中心线到中相挂点的距离；上、下横担分别取 0.75、0.85 倍，地线横担取 0.85 倍。"));
-        headHeightLabel_->setText(QStringLiteral("导线层间距"));
-        headHeightEdit_->setToolTip(QStringLiteral("上、中、下三层导线横担之间的竖向距离。"));
+        crossarmLengthLabel_->setText(QCoreApplication::translate("CGCS", "中横担半长"));
+        crossarmLengthEdit_->setToolTip(QCoreApplication::translate("CGCS", "塔中心线到中相挂点的距离；上、下横担分别取 0.75、0.85 倍，地线横担取 0.85 倍。"));
+        headHeightLabel_->setText(QCoreApplication::translate("CGCS", "导线层间距"));
+        headHeightEdit_->setToolTip(QCoreApplication::translate("CGCS", "上、中、下三层导线横担之间的竖向距离。"));
     } else if (type == QStringLiteral("cat_head")) {
-        crossarmLengthLabel_->setText(QStringLiteral("下横担半长"));
-        crossarmLengthEdit_->setToolTip(QStringLiteral("塔中心线到两边相挂点的距离；中相挂在塔头窗口顶横担中部。"));
-        headHeightLabel_->setText(QStringLiteral("塔头高度"));
-        headHeightEdit_->setToolTip(QStringLiteral("下横担上平面（腰部）到顶横担下平面的高度。"));
+        crossarmLengthLabel_->setText(QCoreApplication::translate("CGCS", "下横担半长"));
+        crossarmLengthEdit_->setToolTip(QCoreApplication::translate("CGCS", "塔中心线到两边相挂点的距离；中相挂在塔头窗口顶横担中部。"));
+        headHeightLabel_->setText(QCoreApplication::translate("CGCS", "塔头高度"));
+        headHeightEdit_->setToolTip(QCoreApplication::translate("CGCS", "下横担上平面（腰部）到顶横担下平面的高度。"));
     } else {
-        crossarmLengthLabel_->setText(QStringLiteral("横担半长"));
-        crossarmLengthEdit_->setToolTip(QStringLiteral("塔中心线到边相挂点的距离；中相挂在两曲臂之间的横担中部。"));
-        headHeightLabel_->setText(QStringLiteral("曲臂高度"));
-        headHeightEdit_->setToolTip(QStringLiteral("腰部到横担下平面的高度；呼高即横担下平面标高。"));
+        crossarmLengthLabel_->setText(QCoreApplication::translate("CGCS", "横担半长"));
+        crossarmLengthEdit_->setToolTip(QCoreApplication::translate("CGCS", "塔中心线到边相挂点的距离；中相挂在两曲臂之间的横担中部。"));
+        headHeightLabel_->setText(QCoreApplication::translate("CGCS", "曲臂高度"));
+        headHeightEdit_->setToolTip(QCoreApplication::translate("CGCS", "腰部到横担下平面的高度；呼高即横担下平面标高。"));
     }
 }
 
@@ -576,12 +577,12 @@ void TransmissionTowerTemplateDialog::updateSectionLabel(BeamMaterialEditors* ed
     }
     const QString kindLabel = gt::sections::sectionShapeLabel(editors->sectionLibraryKind);
     if (kindLabel.isEmpty() && editors->sectionName.trimmed().isEmpty()) {
-        editors->sectionLabel->setText(QStringLiteral("未选择截面（按下方参数）"));
+        editors->sectionLabel->setText(QCoreApplication::translate("CGCS", "未选择截面（按下方参数）"));
         return;
     }
     editors->sectionLabel->setText(editors->sectionName.trimmed().isEmpty()
                                        ? kindLabel
-                                       : QStringLiteral("%1 · %2").arg(kindLabel.isEmpty() ? QStringLiteral("截面") : kindLabel,
+                                       : QStringLiteral("%1 · %2").arg(kindLabel.isEmpty() ? QCoreApplication::translate("CGCS", "截面") : kindLabel,
                                                                        editors->sectionName.trimmed()));
 }
 
@@ -602,7 +603,7 @@ void TransmissionTowerTemplateDialog::refreshPreview() {
     if (estimate > kPreviewNodeLimit) {
         previewModel_.reset();
         previewViewport_->setGuiModel(nullptr);
-        previewInfoLabel_->setText(QStringLiteral("当前规模约 %1 个节点，预览已暂停；创建时仍会按当前参数生成。").arg(estimate));
+        previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "当前规模约 %1 个节点，预览已暂停；创建时仍会按当前参数生成。").arg(estimate));
         return;
     }
 
@@ -627,7 +628,7 @@ void TransmissionTowerTemplateDialog::refreshPreview() {
     previewViewport_->setGuiModel(previewModel_.get());
     previewViewport_->fitView();
     const QJsonObject data = result.data;
-    QString text = QStringLiteral("塔 %1 基（塔高 %2 m）| 节点 %3 | 塔材 %4（主材 %5 / 辅材 %6）| 支座 %7")
+    QString text = QCoreApplication::translate("CGCS", "塔 %1 基（塔高 %2 m）| 节点 %3 | 塔材 %4（主材 %5 / 辅材 %6）| 支座 %7")
                        .arg(data.value(QStringLiteral("towerCount")).toInt())
                        .arg(data.value(QStringLiteral("towerHeight")).toDouble(), 0, 'f', 1)
                        .arg(data.value(QStringLiteral("nodeCount")).toInt())
@@ -638,7 +639,7 @@ void TransmissionTowerTemplateDialog::refreshPreview() {
     const int conductorCount = data.value(QStringLiteral("conductorElementCount")).toInt();
     const int groundWireCount = data.value(QStringLiteral("groundWireElementCount")).toInt();
     if (conductorCount > 0) {
-        text += QStringLiteral("\n导线 %1 相 · %2 段（每档 %5 段），水平张力 %3 kN | 绝缘子串 %4")
+        text += QCoreApplication::translate("CGCS", "\n导线 %1 相 · %2 段（每档 %5 段），水平张力 %3 kN | 绝缘子串 %4")
                     .arg(data.value(QStringLiteral("phaseCount")).toInt())
                     .arg(conductorCount)
                     .arg(data.value(QStringLiteral("conductorHorizontalTension")).toDouble() / 1000.0, 0, 'f', 2)
@@ -646,7 +647,7 @@ void TransmissionTowerTemplateDialog::refreshPreview() {
                     .arg(data.value(QStringLiteral("cableSegmentsPerSpan")).toInt());
     }
     if (groundWireCount > 0) {
-        text += QStringLiteral("\n地线 %1 根 · %2 段，水平张力 %3 kN")
+        text += QCoreApplication::translate("CGCS", "\n地线 %1 根 · %2 段，水平张力 %3 kN")
                     .arg(data.value(QStringLiteral("groundWireCount")).toInt())
                     .arg(groundWireCount)
                     .arg(data.value(QStringLiteral("groundWireHorizontalTension")).toDouble() / 1000.0, 0, 'f', 2);

@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/DrivenResponseCurveDialog.h"
 
 #include <QComboBox>
@@ -528,7 +529,7 @@ void DrivenResponseCurveDialog::refreshCurve() {
     QString xLabel = QStringLiteral("Response");
     QString yLabel = QStringLiteral("Response");
     if (responseKind_ == ResponseKind::Driven && result_ != nullptr) {
-        xLabel = QStringLiteral("驱动步骤");
+        xLabel = QCoreApplication::translate("CGCS", "驱动步骤");
         const int stepCount = static_cast<int>(result_->steps.size());
         points.reserve(stepCount);
         for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex) {

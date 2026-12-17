@@ -58,7 +58,7 @@ def files(crt):
             tree(binary / name, name)
     for name in ("sections", "docs/ai", "docs/images", "examples", "licenses"):
         tree(root / name, name)
-    for name in ("START.html", "README.md", "BUILDING.md", "LICENSE.md", "THIRD_PARTY_NOTICES.md",
+    for name in ("CGCS-English.cmd", "START.html", "README.md", "BUILDING.md", "LICENSE.md", "THIRD_PARTY_NOTICES.md",
                  "docs/README.en.md", "docs/CONTRIBUTING.md", "docs/SECURITY.md",
                  "docs/QUICKSTART.md", "docs/SOURCE.md"):
         add(root / name, name)
@@ -104,6 +104,8 @@ def make(dist, crt):
         app = stage / "CGCS"
         subprocess.run([str(app / "cgcs.exe"), "--verify-backends"], cwd=app, env=env, check=True, timeout=180)
         subprocess.run([str(app / "cgcs.exe"), "--verify-examples"], cwd=app, env=env, check=True, timeout=90)
+        subprocess.run([str(app / "cgcs.exe"), "--lang=en", "--verify-examples"],
+                       cwd=app, env=env, check=True, timeout=90)
         sample = stage / "test.docx"
         with zipfile.ZipFile(sample, "w") as z:
             z.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>CGCS</w:t></w:r></w:p></w:body></w:document>')

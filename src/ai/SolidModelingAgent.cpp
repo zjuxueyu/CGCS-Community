@@ -1,3 +1,4 @@
+#include "ui/UiLanguage.h"
 #include "ai/SolidModelingAgent.h"
 
 #include "ai/AiAgentTask.h"
@@ -553,7 +554,7 @@ QString SolidModelingAgent::systemPrompt(bool nativeTools) const {
             "字符串中的换行和引号必须转义。\n可用工具：\n");
         prompt += tools_.promptText();
     }
-    return prompt;
+    return gt::ui::agentInstructions(prompt);
 }
 
 qsizetype SolidModelingAgent::historyBudget(const ConnectionConfig& config, bool nativeTools) const {
@@ -573,7 +574,7 @@ QJsonObject SolidModelingAgent::buildPayload(const ConnectionConfig& config, boo
         if (!context.isEmpty()) tail << context;
     }
     if (!programNote_.isEmpty()) tail << QStringLiteral("程序提示：") + programNote_;
-    tail << QStringLiteral("所有面向用户的文字使用简体中文。");
+    tail << (gt::ui::isEnglish() ? gt::ui::responseLanguage() : QStringLiteral("所有面向用户的文字使用简体中文。"));
     Message dynamicMessage;
     dynamicMessage.role = QStringLiteral("user");
     dynamicMessage.content = tail.join(QStringLiteral("\n\n"));

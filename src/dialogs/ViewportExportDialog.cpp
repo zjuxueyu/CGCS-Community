@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/ViewportExportDialog.h"
 
 #include <algorithm>
@@ -30,8 +31,8 @@ ViewportExportDialog::ViewportExportDialog(
       realtimePaced_(realtimePaced),
       settings_{currentStyle},
       previewProvider_(previewProvider) {
-    setWindowTitle(gifMode_ ? QStringLiteral("导出 MP4 动画")
-                            : QStringLiteral("导出云图图片"));
+    setWindowTitle(gifMode_ ? QCoreApplication::translate("CGCS", "导出 MP4 动画")
+                            : QCoreApplication::translate("CGCS", "导出云图图片"));
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(gt::ui::dp(14), gt::ui::dp(12), gt::ui::dp(14), gt::ui::dp(12));
     layout->setSpacing(gt::ui::dp(10));
@@ -54,32 +55,32 @@ ViewportExportDialog::ViewportExportDialog(
     leftLayout->addLayout(form);
 
     sizeCombo_ = new QComboBox(this);
-    sizeCombo_->addItem(QStringLiteral("当前窗口尺寸"), QSize());
+    sizeCombo_->addItem(QCoreApplication::translate("CGCS", "当前窗口尺寸"), QSize());
     sizeCombo_->addItem(QStringLiteral("1280 × 720"), QSize(1280, 720));
     sizeCombo_->addItem(QStringLiteral("1600 × 900"), QSize(1600, 900));
     sizeCombo_->addItem(QStringLiteral("1920 × 1080"), QSize(1920, 1080));
-    form->addRow(QStringLiteral("输出尺寸"), sizeCombo_);
+    form->addRow(QCoreApplication::translate("CGCS", "输出尺寸"), sizeCombo_);
 
     widthScaleSpin_ = new QDoubleSpinBox(this);
     widthScaleSpin_->setRange(0.25, 4.0);
     widthScaleSpin_->setSingleStep(0.1);
     widthScaleSpin_->setDecimals(2);
     widthScaleSpin_->setValue(1.0);
-    form->addRow(QStringLiteral("单元粗细倍率"), widthScaleSpin_);
+    form->addRow(QCoreApplication::translate("CGCS", "单元粗细倍率"), widthScaleSpin_);
 
     auto* backgroundRow = new QWidget(this);
     auto* backgroundLayout = new QHBoxLayout(backgroundRow);
     backgroundLayout->setContentsMargins(0, 0, 0, 0);
     backgroundLayout->setSpacing(gt::ui::dp(8));
-    gradientRadio_ = new QRadioButton(QStringLiteral("默认渐变"), backgroundRow);
-    solidRadio_ = new QRadioButton(QStringLiteral("纯色"), backgroundRow);
-    colorButton_ = new QPushButton(QStringLiteral("选择颜色"), backgroundRow);
+    gradientRadio_ = new QRadioButton(QCoreApplication::translate("CGCS", "默认渐变"), backgroundRow);
+    solidRadio_ = new QRadioButton(QCoreApplication::translate("CGCS", "纯色"), backgroundRow);
+    colorButton_ = new QPushButton(QCoreApplication::translate("CGCS", "选择颜色"), backgroundRow);
     colorButton_->setFixedWidth(gt::ui::dp(88));
     backgroundLayout->addWidget(gradientRadio_);
     backgroundLayout->addWidget(solidRadio_);
     backgroundLayout->addWidget(colorButton_);
     backgroundLayout->addStretch(1);
-    form->addRow(QStringLiteral("背景"), backgroundRow);
+    form->addRow(QCoreApplication::translate("CGCS", "背景"), backgroundRow);
 
     gradientRadio_->setChecked(currentStyle.backgroundMode
                                == SceneViewportWidget::BackgroundMode::DefaultGradient);
@@ -88,7 +89,7 @@ ViewportExportDialog::ViewportExportDialog(
     selectedColor_ = currentStyle.backgroundColor;
     updateColorButton();
     connect(colorButton_, &QPushButton::clicked, this, [this]() {
-        const QColor color = QColorDialog::getColor(selectedColor_, this, QStringLiteral("选择导出背景颜色"));
+        const QColor color = QColorDialog::getColor(selectedColor_, this, QCoreApplication::translate("CGCS", "选择导出背景颜色"));
         if (!color.isValid()) {
             return;
         }
@@ -105,9 +106,9 @@ ViewportExportDialog::ViewportExportDialog(
             // 动力时程按真实物理时间自动定帧率（封顶 30fps），手动帧率不生效，置灰提示。
             fpsSpin_->setEnabled(false);
             fpsSpin_->setToolTip(
-                QStringLiteral("动力时程按真实时间自动定帧率（封顶 30fps），此处设置不生效。"));
+                QCoreApplication::translate("CGCS", "动力时程按真实时间自动定帧率（封顶 30fps），此处设置不生效。"));
         }
-        form->addRow(QStringLiteral("MP4 帧率"), fpsSpin_);
+        form->addRow(QCoreApplication::translate("CGCS", "MP4 帧率"), fpsSpin_);
     }
 
     const QString noteText =
@@ -156,7 +157,7 @@ ViewportExportDialog::ViewportExportDialog(
     auto* previewLayout = new QVBoxLayout(previewPanel);
     previewLayout->setContentsMargins(gt::ui::dp(10), gt::ui::dp(10), gt::ui::dp(10), gt::ui::dp(10));
     previewLayout->setSpacing(gt::ui::dp(8));
-    auto* previewTitle = new QLabel(QStringLiteral("预览"), previewPanel);
+    auto* previewTitle = new QLabel(QCoreApplication::translate("CGCS", "预览"), previewPanel);
     previewTitle->setObjectName(QStringLiteral("viewportExportPreviewTitle"));
     previewLayout->addWidget(previewTitle);
     previewLabel_ = new QLabel(previewPanel);
@@ -172,8 +173,8 @@ ViewportExportDialog::ViewportExportDialog(
     contentLayout->addWidget(previewPanel, 1);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("导出"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+    buttons->button(QDialogButtonBox::Ok)->setText(QCoreApplication::translate("CGCS", "导出"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("CGCS", "取消"));
     connect(buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     layout->addWidget(buttons);
@@ -238,7 +239,7 @@ void ViewportExportDialog::updatePreview() {
     if (image.isNull()) {
         previewLabel_->clear();
         if (previewInfoLabel_ != nullptr) {
-            previewInfoLabel_->setText(QStringLiteral("无法生成预览"));
+            previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "无法生成预览"));
         }
         return;
     }
@@ -247,7 +248,7 @@ void ViewportExportDialog::updatePreview() {
                                               Qt::SmoothTransformation);
     previewLabel_->setPixmap(QPixmap::fromImage(scaledPreview));
     if (previewInfoLabel_ != nullptr) {
-        previewInfoLabel_->setText(QStringLiteral("%1 × %2 | 粗细 %3x")
+        previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "%1 × %2 | 粗细 %3x")
                                        .arg(current.outputSize.width())
                                        .arg(current.outputSize.height())
                                        .arg(widthScaleSpin_ != nullptr ? widthScaleSpin_->value() : 1.0,

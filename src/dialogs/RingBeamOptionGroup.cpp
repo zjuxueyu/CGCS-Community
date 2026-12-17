@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/RingBeamOptionGroup.h"
 
 #include "dialogs/SectionSelectionDialog.h"
@@ -34,37 +35,37 @@ RingBeamOptionGroup::RingBeamOptionGroup(QObject* parent)
 
 QGroupBox* RingBeamOptionGroup::build(QWidget* parent) {
     parentWidget_ = parent;
-    groupBox_ = new QGroupBox(QStringLiteral("边界环梁"), parent);
+    groupBox_ = new QGroupBox(QCoreApplication::translate("CGCS", "边界环梁"), parent);
     auto* form = new QFormLayout(groupBox_);
     form->setHorizontalSpacing(gt::ui::dp(12));
     form->setVerticalSpacing(gt::ui::dp(8));
 
-    enableCheck_ = new QCheckBox(QStringLiteral("生成边界环梁（替代边界支座）"), groupBox_);
+    enableCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成边界环梁（替代边界支座）"), groupBox_);
     shapeCombo_ = new QComboBox(groupBox_);
-    shapeCombo_->addItem(QStringLiteral("三角形截面（尖朝内）"), QStringLiteral("triangle"));
-    shapeCombo_->addItem(QStringLiteral("菱形截面"), QStringLiteral("rhombus"));
+    shapeCombo_->addItem(QCoreApplication::translate("CGCS", "三角形截面（尖朝内）"), QStringLiteral("triangle"));
+    shapeCombo_->addItem(QCoreApplication::translate("CGCS", "菱形截面"), QStringLiteral("rhombus"));
     widthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, groupBox_);
     heightEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, groupBox_);
     spacingEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, groupBox_);
-    diagonalsCheck_ = new QCheckBox(QStringLiteral("生成 Warren 斜腹杆"), groupBox_);
+    diagonalsCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成 Warren 斜腹杆"), groupBox_);
 
     auto* sectionRow = new QWidget(groupBox_);
     auto* sectionLayout = new QHBoxLayout(sectionRow);
     sectionLayout->setContentsMargins(0, 0, 0, 0);
     sectionLayout->setSpacing(gt::ui::dp(8));
-    sectionButton_ = new QPushButton(QStringLiteral("选择截面"), sectionRow);
-    sectionLabel_ = new QLabel(QStringLiteral("未选择截面"), sectionRow);
+    sectionButton_ = new QPushButton(QCoreApplication::translate("CGCS", "选择截面"), sectionRow);
+    sectionLabel_ = new QLabel(QCoreApplication::translate("CGCS", "未选择截面"), sectionRow);
     sectionLabel_->setWordWrap(true);
     sectionLayout->addWidget(sectionButton_);
     sectionLayout->addWidget(sectionLabel_, 1);
 
     form->addRow(QString(), enableCheck_);
-    form->addRow(QStringLiteral("截面形式"), shapeCombo_);
-    form->addRow(QStringLiteral("径向宽度"), widthEdit_);
-    form->addRow(QStringLiteral("竖向高度"), heightEdit_);
-    form->addRow(QStringLiteral("平面间距(0=每索节点一道)"), spacingEdit_);
+    form->addRow(QCoreApplication::translate("CGCS", "截面形式"), shapeCombo_);
+    form->addRow(QCoreApplication::translate("CGCS", "径向宽度"), widthEdit_);
+    form->addRow(QCoreApplication::translate("CGCS", "竖向高度"), heightEdit_);
+    form->addRow(QCoreApplication::translate("CGCS", "平面间距(0=每索节点一道)"), spacingEdit_);
     form->addRow(QString(), diagonalsCheck_);
-    form->addRow(QStringLiteral("截面"), sectionRow);
+    form->addRow(QCoreApplication::translate("CGCS", "截面"), sectionRow);
 
     connect(enableCheck_, &QCheckBox::toggled, this, [this] {
         updateControlState();
@@ -171,12 +172,12 @@ void RingBeamOptionGroup::updateSectionLabel() {
     }
     const QString kindLabel = gt::sections::sectionShapeLabel(sectionLibraryKind_);
     if (kindLabel.isEmpty() && sectionName_.trimmed().isEmpty()) {
-        sectionLabel_->setText(QStringLiteral("未选择截面（默认钢材占位）"));
+        sectionLabel_->setText(QCoreApplication::translate("CGCS", "未选择截面（默认钢材占位）"));
         return;
     }
     sectionLabel_->setText(sectionName_.trimmed().isEmpty()
                                ? kindLabel
-                               : QStringLiteral("%1 · %2").arg(kindLabel.isEmpty() ? QStringLiteral("截面") : kindLabel,
+                               : QStringLiteral("%1 · %2").arg(kindLabel.isEmpty() ? QCoreApplication::translate("CGCS", "截面") : kindLabel,
                                                                sectionName_.trimmed()));
 }
 

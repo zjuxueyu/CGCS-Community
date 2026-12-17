@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "construction/ConstructionPlanEditor.h"
 
 #include <QHash>
@@ -84,7 +85,7 @@ QStringList ordered(const Universe& universe, const QSet<QString>& keys) {
 
 QString stageLabel(int index, const QJsonObject& stage) {
     // 绘图窗口列表里初始状态是第 1 步，阶段 k 显示为第 k+1 步。
-    return QStringLiteral("阶段 %1「%2」（列表第 %3 步）")
+    return QCoreApplication::translate("CGCS", "阶段 %1「%2」（列表第 %3 步）")
         .arg(index + 1)
         .arg(stage.value(QStringLiteral("name")).toString())
         .arg(index + 2);
@@ -167,7 +168,7 @@ double numberOr(const QJsonObject& object, const QString& key, double fallback, 
     }
     const std::optional<double> number = numberValue(object.value(key));
     if (!number || !std::isfinite(*number)) {
-        fail(QStringLiteral("%1：%2 必须是有限数值。").arg(what, key));
+        fail(QCoreApplication::translate("CGCS", "%1：%2 必须是有限数值。").arg(what, key));
     }
     return *number;
 }
@@ -186,7 +187,7 @@ QString joinLimited(const QStringList& items, int limit = 12) {
     QStringList shown = items.mid(0, limit);
     QString text = shown.join(QStringLiteral("、"));
     if (items.size() > limit) {
-        text += QStringLiteral(" 等 %1 个").arg(items.size());
+        text += QCoreApplication::translate("CGCS", " 等 %1 个").arg(items.size());
     }
     return text;
 }
@@ -240,7 +241,7 @@ void addGroups(const SelectorContext& context, const QJsonValue& value, int filt
         }
         if (found.empty()) {
             const QStringList available = groupNames(context.groupModel, filter);
-            fail(QStringLiteral("%1：找不到分组 %2。现有分组：%3。")
+            fail(QCoreApplication::translate("CGCS", "%1：找不到分组 %2。现有分组：%3。")
                      .arg(what,
                           item.isDouble() ? QStringLiteral("#%1").arg(item.toInt()) : name,
                           available.isEmpty() ? QStringLiteral("（模型中没有分组）") : joinLimited(available, 30)));
@@ -272,11 +273,11 @@ QSet<QString> resolveSelector(const SelectorContext& context, const QJsonValue& 
         }
         if (text == QStringLiteral("remaining")) {
             if (!context.remainingAllowed) {
-                fail(QStringLiteral("%1：这里不能使用 remaining。").arg(what));
+                fail(QCoreApplication::translate("CGCS", "%1：这里不能使用 remaining。").arg(what));
             }
             return context.remaining;
         }
-        fail(QStringLiteral("%1：构件选择应为对象、构件键数组、\"all\" 或 \"remaining\"，收到 \"%2\"。").arg(what, text));
+        fail(QCoreApplication::translate("CGCS", "%1：构件选择应为对象、构件键数组、\"all\" 或 \"remaining\"，收到 \"%2\"。").arg(what, text));
     }
     QStringList missing;
     const auto requireKey = [&](const QString& key) {
@@ -299,7 +300,7 @@ QSet<QString> resolveSelector(const SelectorContext& context, const QJsonValue& 
             QStringLiteral("all"),        QStringLiteral("remaining"),     QStringLiteral("exclude")};
         for (const QString& field : object.keys()) {
             if (!kFields.contains(field)) {
-                fail(QStringLiteral("%1：构件选择含未知字段 %2；可用字段：%3。").arg(what, field, kFields.join(QStringLiteral(", "))));
+                fail(QCoreApplication::translate("CGCS", "%1：构件选择含未知字段 %2；可用字段：%3。").arg(what, field, kFields.join(QStringLiteral(", "))));
             }
         }
         for (const auto& item : object.value(QStringLiteral("keys")).toArray()) {
@@ -309,7 +310,7 @@ QSet<QString> resolveSelector(const SelectorContext& context, const QJsonValue& 
             for (const auto& item : object.value(field).toArray()) {
                 const std::optional<int> id = integerValue(item);
                 if (!id) {
-                    fail(QStringLiteral("%1：%2 必须是整数数组。").arg(what, field));
+                    fail(QCoreApplication::translate("CGCS", "%1：%2 必须是整数数组。").arg(what, field));
                 }
                 const QString key = kind == QStringLiteral("beam") ? beamKey(*id) : elementKey(*id);
                 if (!context.universe.kind.contains(key)) {
@@ -317,7 +318,7 @@ QSet<QString> resolveSelector(const SelectorContext& context, const QJsonValue& 
                     continue;
                 }
                 if (!kind.isEmpty() && kind != QStringLiteral("beam") && context.universe.kind.value(key) != kind) {
-                    fail(QStringLiteral("%1：%2 中的单元 %3 不是%4。")
+                    fail(QCoreApplication::translate("CGCS", "%1：%2 中的单元 %3 不是%4。")
                              .arg(what, field)
                              .arg(*id)
                              .arg(kind == QStringLiteral("line") ? QStringLiteral("索杆单元") : QStringLiteral("膜单元")));
@@ -340,7 +341,7 @@ QSet<QString> resolveSelector(const SelectorContext& context, const QJsonValue& 
         }
         if (object.value(QStringLiteral("remaining")).toBool()) {
             if (!context.remainingAllowed) {
-                fail(QStringLiteral("%1：这里不能使用 remaining。").arg(what));
+                fail(QCoreApplication::translate("CGCS", "%1：这里不能使用 remaining。").arg(what));
             }
             out.unite(context.remaining);
         }
@@ -349,10 +350,10 @@ QSet<QString> resolveSelector(const SelectorContext& context, const QJsonValue& 
             out.subtract(resolveSelector(excludeContext, object.value(QStringLiteral("exclude")), what));
         }
     } else {
-        fail(QStringLiteral("%1：构件选择格式无效。").arg(what));
+        fail(QCoreApplication::translate("CGCS", "%1：构件选择格式无效。").arg(what));
     }
     if (!missing.isEmpty()) {
-        fail(QStringLiteral("%1：施工基准模型中没有这些构件：%2。").arg(what, joinLimited(missing)));
+        fail(QCoreApplication::translate("CGCS", "%1：施工基准模型中没有这些构件：%2。").arg(what, joinLimited(missing)));
     }
     return out;
 }
@@ -374,7 +375,7 @@ const QStringList& tensionModes() {
 int resolveStageIndex(const QJsonArray& stages, const QJsonValue& reference) {
     if (const std::optional<int> number = integerValue(reference); number && reference.isDouble()) {
         if (*number < 1 || *number > stages.size()) {
-            fail(QStringLiteral("阶段编号 %1 超出范围（现有 %2 个阶段，编号从 1 开始，不含初始状态）。").arg(*number).arg(stages.size()));
+            fail(QCoreApplication::translate("CGCS", "阶段编号 %1 超出范围（现有 %2 个阶段，编号从 1 开始，不含初始状态）。").arg(*number).arg(stages.size()));
         }
         return *number - 1;
     }
@@ -386,7 +387,7 @@ int resolveStageIndex(const QJsonArray& stages, const QJsonValue& reference) {
     for (int index = 0; index < stages.size(); ++index) {
         if (stages[index].toObject().value(QStringLiteral("name")).toString().trimmed() == name) {
             if (found >= 0) {
-                fail(QStringLiteral("有多个阶段叫「%1」，请改用阶段编号。").arg(name));
+                fail(QCoreApplication::translate("CGCS", "有多个阶段叫「%1」，请改用阶段编号。").arg(name));
             }
             found = index;
         }
@@ -395,7 +396,7 @@ int resolveStageIndex(const QJsonArray& stages, const QJsonValue& reference) {
         if (const std::optional<int> number = integerValue(reference)) {
             return resolveStageIndex(stages, QJsonValue(*number));
         }
-        fail(QStringLiteral("找不到名为「%1」的阶段。").arg(name));
+        fail(QCoreApplication::translate("CGCS", "找不到名为「%1」的阶段。").arg(name));
     }
     return found;
 }
@@ -404,7 +405,7 @@ int resolveLoadGroup(const GuiModel& model, const QJsonValue& reference, const Q
     if (reference.isDouble()) {
         const int id = reference.toInt();
         if (model.findLoadGroup(id) == nullptr) {
-            fail(QStringLiteral("%1：荷载组 #%2 不存在。").arg(what).arg(id));
+            fail(QCoreApplication::translate("CGCS", "%1：荷载组 #%2 不存在。").arg(what).arg(id));
         }
         return id;
     }
@@ -418,7 +419,7 @@ int resolveLoadGroup(const GuiModel& model, const QJsonValue& reference, const Q
     for (const auto& group : model.loadGroups()) {
         names.push_back(QStringLiteral("%1(#%2)").arg(group.name).arg(group.id));
     }
-    fail(QStringLiteral("%1：找不到荷载组「%2」。现有荷载组：%3。")
+    fail(QCoreApplication::translate("CGCS", "%1：找不到荷载组「%2」。现有荷载组：%3。")
              .arg(what, name, names.isEmpty() ? QStringLiteral("（无）") : names.join(QStringLiteral("、"))));
 }
 
@@ -426,7 +427,7 @@ int resolveLoadGroup(const GuiModel& model, const QJsonValue& reference, const Q
 QJsonObject buildLoads(const GuiModel& model, const QJsonObject& settingsBefore, int stageIndex,
                        const QJsonValue& spec, const QString& what) {
     if (!spec.isObject()) {
-        fail(QStringLiteral("%1：loads 应为对象 {groupFactors:[{group,factor}], considerSelfWeight}，或字符串 \"inherit\"。").arg(what));
+        fail(QCoreApplication::translate("CGCS", "%1：loads 应为对象 {groupFactors:[{group,factor}], considerSelfWeight}，或字符串 \"inherit\"。").arg(what));
     }
     const QJsonObject object = spec.toObject();
     QJsonObject state;
@@ -468,20 +469,20 @@ QJsonObject buildStage(const GuiModel& model, const GuiModel& groupModel, const 
         QStringLiteral("lift"),        QStringLiteral("loads"),          QStringLiteral("substeps")};
     for (const QString& field : spec.keys()) {
         if (!kFields.contains(field)) {
-            fail(QStringLiteral("阶段设置含未知字段 %1；可用字段：%2。").arg(field, kFields.join(QStringLiteral(", "))));
+            fail(QCoreApplication::translate("CGCS", "阶段设置含未知字段 %1；可用字段：%2。").arg(field, kFields.join(QStringLiteral(", "))));
         }
     }
     if (spec.contains(QStringLiteral("name"))) {
         stage[QStringLiteral("name")] = spec.value(QStringLiteral("name")).toString().trimmed();
     }
     if (stage.value(QStringLiteral("name")).toString().isEmpty()) {
-        stage[QStringLiteral("name")] = QStringLiteral("阶段 %1").arg(index + 1);
+        stage[QStringLiteral("name")] = QCoreApplication::translate("CGCS", "阶段 %1").arg(index + 1);
     }
     const QString what = stageLabel(index, stage);
     if (spec.contains(QStringLiteral("substeps"))) {
         const std::optional<int> substeps = integerValue(spec.value(QStringLiteral("substeps")));
         if (!substeps || *substeps < 1 || *substeps > 10000) {
-            fail(QStringLiteral("%1：substeps 必须是 1–10000 的整数。").arg(what));
+            fail(QCoreApplication::translate("CGCS", "%1：substeps 必须是 1–10000 的整数。").arg(what));
         }
         stage[QStringLiteral("substeps")] = *substeps;
     }
@@ -501,15 +502,15 @@ QJsonObject buildStage(const GuiModel& model, const GuiModel& groupModel, const 
 
     QString mode = spec.value(QStringLiteral("installMode")).toString(QStringLiteral("preserve")).trimmed();
     if (!installModes().contains(mode)) {
-        fail(QStringLiteral("%1：installMode 必须为 %2。").arg(what, installModes().join(QStringLiteral("|"))));
+        fail(QCoreApplication::translate("CGCS", "%1：installMode 必须为 %2。").arg(what, installModes().join(QStringLiteral("|"))));
     }
     const bool customLength = mode == QStringLiteral("custom_length");
     const double lengthDelta = numberOr(spec, QStringLiteral("installLengthDelta"), 0.0, what);
     if (customLength && !spec.contains(QStringLiteral("installLengthDelta"))) {
-        fail(QStringLiteral("%1：installMode=custom_length 需要 installLengthDelta（相对无应力安装长度的增量，m）。").arg(what));
+        fail(QCoreApplication::translate("CGCS", "%1：installMode=custom_length 需要 installLengthDelta（相对无应力安装长度的增量，m）。").arg(what));
     }
     if (!std::isfinite(lengthDelta)) {
-        fail(QStringLiteral("%1：installLengthDelta 必须是有限数。").arg(what));
+        fail(QCoreApplication::translate("CGCS", "%1：installLengthDelta 必须是有限数。").arg(what));
     }
     const auto installOperation = [&](const QString& key) {
         QJsonObject operation{{QStringLiteral("key"), key}, {QStringLiteral("active"), true},
@@ -517,7 +518,7 @@ QJsonObject buildStage(const GuiModel& model, const GuiModel& groupModel, const 
         if (customLength) {
             const int id = key.section(QLatin1Char(':'), 1).toInt();
             if (!key.startsWith(QStringLiteral("element:")) || !universe.elasticLineIds.contains(id)) {
-                fail(QStringLiteral("%1：自定义安装长度只适用于弹性索杆，%2 不是。").arg(what, key));
+                fail(QCoreApplication::translate("CGCS", "%1：自定义安装长度只适用于弹性索杆，%2 不是。").arg(what, key));
             }
             operation[QStringLiteral("installationLengthDelta")] = lengthDelta;
         }
@@ -533,13 +534,13 @@ QJsonObject buildStage(const GuiModel& model, const GuiModel& groupModel, const 
         installKeys = requested;
         installKeys.subtract(installed);
         if (!skipped.isEmpty()) {
-            notes->push_back(QStringLiteral("%1：%2 个构件此时已安装，未重复安装（%3）。")
+            notes->push_back(QCoreApplication::translate("CGCS", "%1：%2 个构件此时已安装，未重复安装（%3）。")
                                  .arg(what)
                                  .arg(skipped.size())
                                  .arg(joinLimited(ordered(universe, skipped), 8)));
         }
         if (installKeys.isEmpty() && !requested.isEmpty()) {
-            notes->push_back(QStringLiteral("%1：所选构件都已安装，本阶段没有安装操作。").arg(what));
+            notes->push_back(QCoreApplication::translate("CGCS", "%1：所选构件都已安装，本阶段没有安装操作。").arg(what));
         }
     }
     QSet<QString> removeKeys;
@@ -551,7 +552,7 @@ QJsonObject buildStage(const GuiModel& model, const GuiModel& groupModel, const 
         removeKeys = requested;
         removeKeys.subtract(inactive);
         if (!skipped.isEmpty()) {
-            notes->push_back(QStringLiteral("%1：%2 个构件此时尚未安装，未做拆除（%3）。")
+            notes->push_back(QCoreApplication::translate("CGCS", "%1：%2 个构件此时尚未安装，未做拆除（%3）。")
                                  .arg(what)
                                  .arg(skipped.size())
                                  .arg(joinLimited(ordered(universe, skipped), 8)));
@@ -560,7 +561,7 @@ QJsonObject buildStage(const GuiModel& model, const GuiModel& groupModel, const 
     QSet<QString> overlap = installKeys;
     overlap.intersect(removeKeys);
     if (!overlap.isEmpty()) {
-        fail(QStringLiteral("%1：同一阶段不能既安装又拆除 %2。").arg(what, joinLimited(ordered(universe, overlap))));
+        fail(QCoreApplication::translate("CGCS", "%1：同一阶段不能既安装又拆除 %2。").arg(what, joinLimited(ordered(universe, overlap))));
     }
     for (const auto& value : previous) {
         const QJsonObject operation = value.toObject();
@@ -591,22 +592,22 @@ QJsonObject buildStage(const GuiModel& model, const GuiModel& groupModel, const 
         QSet<int> seen;
         for (const auto& value : asArray(spec.value(QStringLiteral("tension")))) {
             if (!value.isObject()) {
-                fail(QStringLiteral("%1：tension 的每一项应为对象 {members|lineElementIds, mode, value}。").arg(what));
+                fail(QCoreApplication::translate("CGCS", "%1：tension 的每一项应为对象 {members|lineElementIds, mode, value}。").arg(what));
             }
             QJsonObject item = value.toObject();
             const QString tensionMode = item.value(QStringLiteral("mode")).toString().trimmed();
             if (!tensionModes().contains(tensionMode)) {
-                fail(QStringLiteral("%1：张拉 mode 必须为 %2。").arg(what, tensionModes().join(QStringLiteral("|"))));
+                fail(QCoreApplication::translate("CGCS", "%1：张拉 mode 必须为 %2。").arg(what, tensionModes().join(QStringLiteral("|"))));
             }
             if (!item.contains(QStringLiteral("value"))) {
-                fail(QStringLiteral("%1：张拉需要 value。").arg(what));
+                fail(QCoreApplication::translate("CGCS", "%1：张拉需要 value。").arg(what));
             }
             const double amount = numberOr(item, QStringLiteral("value"), 0.0, what + QStringLiteral(" 张拉"));
             if (tensionMode == QStringLiteral("initial_strain") && amount <= -1.0) {
-                fail(QStringLiteral("%1：初应变必须大于 -1。").arg(what));
+                fail(QCoreApplication::translate("CGCS", "%1：初应变必须大于 -1。").arg(what));
             }
             if (tensionMode == QStringLiteral("rest_length") && amount <= 0.0) {
-                fail(QStringLiteral("%1：目标原长必须大于零。").arg(what));
+                fail(QCoreApplication::translate("CGCS", "%1：目标原长必须大于零。").arg(what));
             }
             QJsonValue selector;
             if (item.contains(QStringLiteral("members"))) {
@@ -619,7 +620,7 @@ QJsonObject buildStage(const GuiModel& model, const GuiModel& groupModel, const 
             SelectorContext context{model, groupModel, universe, {}, false};
             const QSet<QString> members = resolveSelector(context, selector, what + QStringLiteral(" 张拉"));
             if (members.isEmpty()) {
-                fail(QStringLiteral("%1：张拉没有选中任何构件。").arg(what));
+                fail(QCoreApplication::translate("CGCS", "%1：张拉没有选中任何构件。").arg(what));
             }
             QStringList invalid;
             QStringList uninstalled;
@@ -634,7 +635,7 @@ QJsonObject buildStage(const GuiModel& model, const GuiModel& groupModel, const 
                     continue;
                 }
                 if (seen.contains(id)) {
-                    fail(QStringLiteral("%1：索杆 %2 在本阶段重复张拉。").arg(what).arg(id));
+                    fail(QCoreApplication::translate("CGCS", "%1：索杆 %2 在本阶段重复张拉。").arg(what).arg(id));
                 }
                 seen.insert(id);
                 changes.append(QJsonObject{{QStringLiteral("elementId"), id},
@@ -642,10 +643,10 @@ QJsonObject buildStage(const GuiModel& model, const GuiModel& groupModel, const 
                                            {QStringLiteral("value"), amount}});
             }
             if (!invalid.isEmpty()) {
-                fail(QStringLiteral("%1：张拉只适用于弹性索杆（analysisType=1），这些不是：%2。").arg(what, joinLimited(invalid)));
+                fail(QCoreApplication::translate("CGCS", "%1：张拉只适用于弹性索杆（analysisType=1），这些不是：%2。").arg(what, joinLimited(invalid)));
             }
             if (!uninstalled.isEmpty()) {
-                fail(QStringLiteral("%1：这些索杆在本阶段结束时未安装，不能张拉：%2。").arg(what, joinLimited(uninstalled)));
+                fail(QCoreApplication::translate("CGCS", "%1：这些索杆在本阶段结束时未安装，不能张拉：%2。").arg(what, joinLimited(uninstalled)));
             }
         }
         stage[QStringLiteral("lineChanges")] = changes;
@@ -661,16 +662,16 @@ QJsonObject buildStage(const GuiModel& model, const GuiModel& groupModel, const 
                 ids.append(item.value(QStringLiteral("constraintId")));
             }
             if (ids.isEmpty()) {
-                fail(QStringLiteral("%1：提升需要 constraintIds（支座编号）。").arg(what));
+                fail(QCoreApplication::translate("CGCS", "%1：提升需要 constraintIds（支座编号）。").arg(what));
             }
             for (const auto& idValue : ids) {
                 const std::optional<int> id = integerValue(idValue);
                 const gt::model::Constraint* constraint = id ? model.findConstraint(*id) : nullptr;
                 if (constraint == nullptr || !isSupport(*constraint)) {
-                    fail(QStringLiteral("%1：支座 %2 不存在。").arg(what, idValue.toVariant().toString()));
+                    fail(QCoreApplication::translate("CGCS", "%1：支座 %2 不存在。").arg(what, idValue.toVariant().toString()));
                 }
                 if (seen.contains(*id)) {
-                    fail(QStringLiteral("%1：支座 %2 在本阶段重复设置。").arg(what).arg(*id));
+                    fail(QCoreApplication::translate("CGCS", "%1：支座 %2 在本阶段重复设置。").arg(what).arg(*id));
                 }
                 seen.insert(*id);
                 QJsonObject lift{{QStringLiteral("constraintId"), *id}};
@@ -678,7 +679,7 @@ QJsonObject buildStage(const GuiModel& model, const GuiModel& groupModel, const 
                 for (int axis = 0; axis < 3; ++axis) {
                     const double increment = numberOr(item, axes[axis], 0.0, what + QStringLiteral(" 提升"));
                     if (increment != 0.0 && !constraint->fixedTranslations[static_cast<std::size_t>(axis)]) {
-                        fail(QStringLiteral("%1：支座 %2 的 %3 方向未约束，不能提升。").arg(what).arg(*id).arg(axes[axis]));
+                        fail(QCoreApplication::translate("CGCS", "%1：支座 %2 的 %3 方向未约束，不能提升。").arg(what).arg(*id).arg(axes[axis]));
                     }
                     lift[axes[axis]] = increment;
                 }
@@ -716,7 +717,7 @@ QString validateImpl(const GuiModel& model, const QJsonObject& settings) {
         }
         for (const auto& value : settings.value(QStringLiteral("initialInactive")).toArray()) {
             if (!universe.kind.contains(value.toString())) {
-                fail(QStringLiteral("初始状态：施工构件 %1 不存在。").arg(value.toString()));
+                fail(QCoreApplication::translate("CGCS", "初始状态：施工构件 %1 不存在。").arg(value.toString()));
             }
         }
     }
@@ -724,14 +725,14 @@ QString validateImpl(const GuiModel& model, const QJsonObject& settings) {
         try {
             ConstructionStageLoads::initialState(model, settings);
         } catch (const std::exception& error) {
-            fail(QStringLiteral("初始荷载：%1").arg(QString::fromUtf8(error.what())));
+            fail(QCoreApplication::translate("CGCS", "初始荷载：%1").arg(QString::fromUtf8(error.what())));
         }
     }
     QSet<QString> inactive = initialInactive(model, settings);
     const QJsonArray stages = settings.value(QStringLiteral("stages")).toArray();
     for (int index = 0; index < stages.size(); ++index) {
         if (!stages[index].isObject()) {
-            fail(QStringLiteral("阶段 %1 不是对象。").arg(index + 1));
+            fail(QCoreApplication::translate("CGCS", "阶段 %1 不是对象。").arg(index + 1));
         }
         const QJsonObject stage = stages[index].toObject();
         const QString what = stageLabel(index, stage);
@@ -740,27 +741,27 @@ QString validateImpl(const GuiModel& model, const QJsonObject& settings) {
             const QJsonObject operation = value.toObject();
             const QString key = operation.value(QStringLiteral("key")).toString();
             if (!universe.kind.contains(key)) {
-                fail(QStringLiteral("%1：施工构件 %2 不存在。").arg(what, key));
+                fail(QCoreApplication::translate("CGCS", "%1：施工构件 %2 不存在。").arg(what, key));
             }
             if (changed.contains(key)) {
-                fail(QStringLiteral("%1：同一阶段重复设置构件 %2。").arg(what, key));
+                fail(QCoreApplication::translate("CGCS", "%1：同一阶段重复设置构件 %2。").arg(what, key));
             }
             changed.insert(key);
             const bool active = operation.value(QStringLiteral("active")).toBool();
             if (active && !inactive.contains(key)) {
-                fail(QStringLiteral("%1：构件 %2 此时已安装，不能重复安装。").arg(what, key));
+                fail(QCoreApplication::translate("CGCS", "%1：构件 %2 此时已安装，不能重复安装。").arg(what, key));
             }
             if (!active && inactive.contains(key)) {
-                fail(QStringLiteral("%1：构件 %2 此时尚未安装或已拆除，不能拆除。").arg(what, key));
+                fail(QCoreApplication::translate("CGCS", "%1：构件 %2 此时尚未安装或已拆除，不能拆除。").arg(what, key));
             }
             const QString installation = operation.value(QStringLiteral("installation")).toString(QStringLiteral("preserve"));
             if (!installModes().contains(installation)) {
-                fail(QStringLiteral("%1：构件 %2 的安装方式 %3 无效。").arg(what, key, installation));
+                fail(QCoreApplication::translate("CGCS", "%1：构件 %2 的安装方式 %3 无效。").arg(what, key, installation));
             }
             if (active && installation == QStringLiteral("custom_length")) {
                 const int id = key.section(QLatin1Char(':'), 1).toInt();
                 if (!key.startsWith(QStringLiteral("element:")) || !universe.elasticLineIds.contains(id)) {
-                    fail(QStringLiteral("%1：自定义安装长度只适用于弹性索杆，%2 不是。").arg(what, key));
+                    fail(QCoreApplication::translate("CGCS", "%1：自定义安装长度只适用于弹性索杆，%2 不是。").arg(what, key));
                 }
             }
             if (active) {
@@ -774,20 +775,20 @@ QString validateImpl(const GuiModel& model, const QJsonObject& settings) {
             const QJsonObject change = value.toObject();
             const int id = change.value(QStringLiteral("elementId")).toInt();
             if (!universe.elasticLineIds.contains(id) || inactive.contains(elementKey(id))) {
-                fail(QStringLiteral("%1：张拉只适用于本阶段已安装的弹性索杆（构件 %2）。").arg(what).arg(id));
+                fail(QCoreApplication::translate("CGCS", "%1：张拉只适用于本阶段已安装的弹性索杆（构件 %2）。").arg(what).arg(id));
             }
             if (lines.contains(id)) {
-                fail(QStringLiteral("%1：同一阶段重复张拉索杆 %2。").arg(what).arg(id));
+                fail(QCoreApplication::translate("CGCS", "%1：同一阶段重复张拉索杆 %2。").arg(what).arg(id));
             }
             lines.insert(id);
             const QString mode = change.value(QStringLiteral("mode")).toString();
             if (!tensionModes().contains(mode)) {
-                fail(QStringLiteral("%1：张拉方式 %2 无效。").arg(what, mode));
+                fail(QCoreApplication::translate("CGCS", "%1：张拉方式 %2 无效。").arg(what, mode));
             }
             const double amount = change.value(QStringLiteral("value")).toDouble();
             if (!std::isfinite(amount) || (mode == QStringLiteral("initial_strain") && amount <= -1.0)
                 || (mode == QStringLiteral("rest_length") && amount <= 0.0)) {
-                fail(QStringLiteral("%1：索杆 %2 的张拉数值无效。").arg(what).arg(id));
+                fail(QCoreApplication::translate("CGCS", "%1：索杆 %2 的张拉数值无效。").arg(what).arg(id));
             }
         }
         QSet<int> supports;
@@ -796,24 +797,24 @@ QString validateImpl(const GuiModel& model, const QJsonObject& settings) {
             const int id = change.value(QStringLiteral("constraintId")).toInt();
             const gt::model::Constraint* constraint = model.findConstraint(id);
             if (constraint == nullptr || !isSupport(*constraint)) {
-                fail(QStringLiteral("%1：支座 %2 不存在。").arg(what).arg(id));
+                fail(QCoreApplication::translate("CGCS", "%1：支座 %2 不存在。").arg(what).arg(id));
             }
             if (supports.contains(id)) {
-                fail(QStringLiteral("%1：同一阶段重复调整支座 %2。").arg(what).arg(id));
+                fail(QCoreApplication::translate("CGCS", "%1：同一阶段重复调整支座 %2。").arg(what).arg(id));
             }
             supports.insert(id);
             const QString axes[] = {QStringLiteral("dx"), QStringLiteral("dy"), QStringLiteral("dz")};
             for (int axis = 0; axis < 3; ++axis) {
                 const double increment = change.value(axes[axis]).toDouble(0.0);
                 if (increment != 0.0 && !constraint->fixedTranslations[static_cast<std::size_t>(axis)]) {
-                    fail(QStringLiteral("%1：支座 %2 的 %3 方向未约束，不能提升。").arg(what).arg(id).arg(axes[axis]));
+                    fail(QCoreApplication::translate("CGCS", "%1：支座 %2 的 %3 方向未约束，不能提升。").arg(what).arg(id).arg(axes[axis]));
                 }
             }
         }
         if (stage.contains(QStringLiteral("substeps"))) {
             const std::optional<int> substeps = integerValue(stage.value(QStringLiteral("substeps")));
             if (!substeps || *substeps < 1) {
-                fail(QStringLiteral("%1：substeps 必须是正整数。").arg(what));
+                fail(QCoreApplication::translate("CGCS", "%1：substeps 必须是正整数。").arg(what));
             }
         }
         if (stage.contains(QStringLiteral("loads"))) {
@@ -828,7 +829,7 @@ QString validateImpl(const GuiModel& model, const QJsonObject& settings) {
         // 荷载状态逐阶段继承时同一定义不能改类型/目标，借用现有检查。
         ConstructionStageLoads::stateBeforeStage(model, settings, static_cast<int>(stages.size()));
     } catch (const std::exception& error) {
-        fail(QStringLiteral("阶段荷载：%1").arg(QString::fromUtf8(error.what())));
+        fail(QCoreApplication::translate("CGCS", "阶段荷载：%1").arg(QString::fromUtf8(error.what())));
     }
     return {};
 }
@@ -922,7 +923,7 @@ ConstructionPlanEditResult ConstructionPlanEditor::apply(const GuiModel& baselin
         }
         for (int opIndex = 0; opIndex < operations.size(); ++opIndex) {
             if (!operations[opIndex].isObject()) {
-                fail(QStringLiteral("第 %1 个操作不是对象。").arg(opIndex + 1));
+                fail(QCoreApplication::translate("CGCS", "第 %1 个操作不是对象。").arg(opIndex + 1));
             }
             const QJsonObject operation = operations[opIndex].toObject();
             const QString op = operation.value(QStringLiteral("op")).toString().trimmed();
@@ -958,7 +959,7 @@ ConstructionPlanEditResult ConstructionPlanEditor::apply(const GuiModel& baselin
                 if (operation.contains(QStringLiteral("position"))) {
                     const std::optional<int> requested = integerValue(operation.value(QStringLiteral("position")));
                     if (!requested || *requested < 1 || *requested > stages.size() + 1) {
-                        fail(QStringLiteral("add_stage 的 position 必须在 1–%1 之间（插入后的阶段编号）。").arg(stages.size() + 1));
+                        fail(QCoreApplication::translate("CGCS", "add_stage 的 position 必须在 1–%1 之间（插入后的阶段编号）。").arg(stages.size() + 1));
                     }
                     position = *requested - 1;
                 }
@@ -987,7 +988,7 @@ ConstructionPlanEditResult ConstructionPlanEditor::apply(const GuiModel& baselin
                 const int index = resolveStageIndex(stages, operation.value(QStringLiteral("stage")));
                 const std::optional<int> to = integerValue(operation.value(QStringLiteral("to")));
                 if (!to || *to < 1 || *to > stages.size()) {
-                    fail(QStringLiteral("move_stage 的 to 必须在 1–%1 之间。").arg(stages.size()));
+                    fail(QCoreApplication::translate("CGCS", "move_stage 的 to 必须在 1–%1 之间。").arg(stages.size()));
                 }
                 const QJsonValue moved = stages[index];
                 stages.removeAt(index);

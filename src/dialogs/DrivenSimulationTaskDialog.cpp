@@ -1,4 +1,5 @@
-﻿#include "dialogs/DrivenSimulationTaskDialog.h"
+﻿#include <QCoreApplication>
+#include "dialogs/DrivenSimulationTaskDialog.h"
 
 #include <QAbstractItemView>
 #include <QApplication>
@@ -131,18 +132,18 @@ QWidget* createFrictionRow(QWidget* parent,
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(6);
 
-    groundContactCheck = new QCheckBox(QStringLiteral("\u8003\u8651\u5730\u9762"), row);
+    groundContactCheck = new QCheckBox(QCoreApplication::translate("CGCS", "\u8003\u8651\u5730\u9762"), row);
     layout->addWidget(groundContactCheck);
 
-    frictionEnabledCheck = new QCheckBox(QStringLiteral("\u8003\u8651\u6469\u64e6"), row);
+    frictionEnabledCheck = new QCheckBox(QCoreApplication::translate("CGCS", "\u8003\u8651\u6469\u64e6"), row);
     layout->addWidget(frictionEnabledCheck);
 
     frictionModeCombo = new QComboBox(row);
-    frictionModeCombo->addItem(QStringLiteral("\u4e0d\u8003\u8651\u6469\u64e6"), QStringLiteral("disabled"));
-    frictionModeCombo->addItem(QStringLiteral("\u8003\u8651\u6469\u64e6"), QStringLiteral("enabled"));
+    frictionModeCombo->addItem(QCoreApplication::translate("CGCS", "\u4e0d\u8003\u8651\u6469\u64e6"), QStringLiteral("disabled"));
+    frictionModeCombo->addItem(QCoreApplication::translate("CGCS", "\u8003\u8651\u6469\u64e6"), QStringLiteral("enabled"));
     frictionModeCombo->setVisible(false);
 
-    frictionMuLabel = new QLabel(QStringLiteral("\u6469\u64e6\u7cfb\u6570 \u03bc"), row);
+    frictionMuLabel = new QLabel(QCoreApplication::translate("CGCS", "\u6469\u64e6\u7cfb\u6570 \u03bc"), row);
     layout->addWidget(frictionMuLabel);
 
     frictionMuSpin = new QDoubleSpinBox(row);
@@ -162,7 +163,7 @@ QWidget* createFrictionRow(QWidget* parent,
 
 DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("\u9a71\u52a8\u6a21\u62df"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "\u9a71\u52a8\u6a21\u62df"));
     setModal(false);
     setWindowModality(Qt::NonModal);
     setSizeGripEnabled(false);
@@ -171,7 +172,7 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     rootLayout->setContentsMargins(6, 6, 6, 6);
     rootLayout->setSpacing(3);
 
-    auto* titleLabel = new QLabel(QStringLiteral("\u9a71\u52a8\u6a21\u62df\u4efb\u52a1"), this);
+    auto* titleLabel = new QLabel(QCoreApplication::translate("CGCS", "\u9a71\u52a8\u6a21\u62df\u4efb\u52a1"), this);
     QFont titleFont = titleLabel->font();
     titleFont.setPointSizeF(13.0 * gt::ui::UiScale::instance().fontScale());
     titleFont.setBold(true);
@@ -183,7 +184,7 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     modeLayout->setContentsMargins(0, 0, 0, 0);
     modeLayout->setSpacing(2);
 
-    auto* modeTitle = new QLabel(QStringLiteral("分析模式"), modeGroup);
+    auto* modeTitle = new QLabel(QCoreApplication::translate("CGCS", "分析模式"), modeGroup);
     modeTitle->hide();
     QFont sectionFont = font();
     sectionFont.setBold(true);
@@ -196,13 +197,13 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
 
     nameEdit_ = new QLineEdit(this);
     nameEdit_->setMinimumWidth(gt::ui::dp(160));
-    modeForm->addRow(QStringLiteral("\u4efb\u52a1\u540d\u79f0"), nameEdit_);
+    modeForm->addRow(QCoreApplication::translate("CGCS", "\u4efb\u52a1\u540d\u79f0"), nameEdit_);
 
     driverModeCombo_ = new QComboBox(this);
-    driverModeCombo_->addItem(QStringLiteral("线驱动"), QStringLiteral("line"));
-    driverModeCombo_->addItem(QStringLiteral("空气驱动"), QStringLiteral("air"));
-    driverModeCombo_->addItem(QStringLiteral("关节驱动"), QStringLiteral("joint"));
-    driverModeCombo_->addItem(QStringLiteral("位移加载"), QStringLiteral("support"));
+    driverModeCombo_->addItem(QCoreApplication::translate("CGCS", "线驱动"), QStringLiteral("line"));
+    driverModeCombo_->addItem(QCoreApplication::translate("CGCS", "空气驱动"), QStringLiteral("air"));
+    driverModeCombo_->addItem(QCoreApplication::translate("CGCS", "关节驱动"), QStringLiteral("joint"));
+    driverModeCombo_->addItem(QCoreApplication::translate("CGCS", "位移加载"), QStringLiteral("support"));
     driverModeCombo_->setMinimumWidth(gt::ui::dp(120));
 
     auto* driverModeRow = new QWidget(this);
@@ -214,14 +215,14 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     auto* airDriveModeLayout = new QHBoxLayout(airDriveModeWidget_);
     airDriveModeLayout->setContentsMargins(0, 0, 0, 0);
     airDriveModeLayout->setSpacing(gt::ui::dp(6));
-    volumeDriveCheck_ = new QCheckBox(QStringLiteral("气量"), airDriveModeWidget_);
-    pressureDriveCheck_ = new QCheckBox(QStringLiteral("压强"), airDriveModeWidget_);
+    volumeDriveCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "气量"), airDriveModeWidget_);
+    pressureDriveCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "压强"), airDriveModeWidget_);
     airDriveModeLayout->addWidget(volumeDriveCheck_);
     airDriveModeLayout->addWidget(pressureDriveCheck_);
     airDriveModeLayout->addStretch(1);
     driverModeRowLayout->addWidget(airDriveModeWidget_, 0, Qt::AlignLeft | Qt::AlignVCenter);
     driverModeRowLayout->addStretch(1);
-    modeForm->addRow(QStringLiteral("驱动类型"), driverModeRow);
+    modeForm->addRow(QCoreApplication::translate("CGCS", "驱动类型"), driverModeRow);
 
     auto* frictionRow = createFrictionRow(this,
                                           groundContactCheck_,
@@ -246,21 +247,21 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     driveHeaderLayout->setContentsMargins(0, 0, 0, 0);
     driveHeaderLayout->setSpacing(6);
 
-    auto* driveTitle = new QLabel(QStringLiteral("\u9a71\u52a8\u5bf9\u8c61"), driveHeaderRow);
+    auto* driveTitle = new QLabel(QCoreApplication::translate("CGCS", "\u9a71\u52a8\u5bf9\u8c61"), driveHeaderRow);
     driveTitle->setFont(sectionFont);
     driveHeaderLayout->addWidget(driveTitle);
     driveHeaderLayout->addStretch(1);
 
-    addGroupButton_ = new QPushButton(QStringLiteral("\u65b0\u5efa"), driveHeaderRow);
+    addGroupButton_ = new QPushButton(QCoreApplication::translate("CGCS", "\u65b0\u5efa"), driveHeaderRow);
     addGroupButton_->setObjectName(QStringLiteral("drivenAddGroupButton"));
-    addGroupButton_->setToolTip(QStringLiteral("\u65b0\u5efa\u9a71\u52a8\u7ec4"));
+    addGroupButton_->setToolTip(QCoreApplication::translate("CGCS", "\u65b0\u5efa\u9a71\u52a8\u7ec4"));
     driveHeaderLayout->addWidget(addGroupButton_);
 
-    pickButton_ = new QPushButton(QStringLiteral("\u62fe\u53d6"), driveHeaderRow);
+    pickButton_ = new QPushButton(QCoreApplication::translate("CGCS", "\u62fe\u53d6"), driveHeaderRow);
     pickButton_->setObjectName(QStringLiteral("drivenPickButton"));
     driveHeaderLayout->addWidget(pickButton_);
 
-    removeButton_ = new QPushButton(QStringLiteral("\u79fb\u9664"), driveHeaderRow);
+    removeButton_ = new QPushButton(QCoreApplication::translate("CGCS", "\u79fb\u9664"), driveHeaderRow);
     removeButton_->setObjectName(QStringLiteral("drivenRemoveButton"));
     driveHeaderLayout->addWidget(removeButton_);
 
@@ -291,15 +292,15 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     auto* memberHeaderLayout = new QHBoxLayout(memberHeaderRow);
     memberHeaderLayout->setContentsMargins(0, 0, 0, 0);
     memberHeaderLayout->setSpacing(6);
-    memberTitleLabel_ = new QLabel(QStringLiteral("单元"), memberHeaderRow);
+    memberTitleLabel_ = new QLabel(QCoreApplication::translate("CGCS", "单元"), memberHeaderRow);
     memberTitleLabel_->setFont(sectionFont);
     memberHeaderLayout->addWidget(memberTitleLabel_);
     memberHeaderLayout->addStretch(1);
-    memberPickButton_ = new QPushButton(QStringLiteral("拾取"), memberHeaderRow);
+    memberPickButton_ = new QPushButton(QCoreApplication::translate("CGCS", "拾取"), memberHeaderRow);
     memberPickButton_->setObjectName(QStringLiteral("drivenMemberPickButton"));
-    memberPickButton_->setToolTip(QStringLiteral("在视口中点选或框选单元，加入当前驱动组"));
+    memberPickButton_->setToolTip(QCoreApplication::translate("CGCS", "在视口中点选或框选单元，加入当前驱动组"));
     memberHeaderLayout->addWidget(memberPickButton_);
-    memberRemoveButton_ = new QPushButton(QStringLiteral("移除"), memberHeaderRow);
+    memberRemoveButton_ = new QPushButton(QCoreApplication::translate("CGCS", "移除"), memberHeaderRow);
     memberRemoveButton_->setObjectName(QStringLiteral("drivenMemberRemoveButton"));
     memberHeaderLayout->addWidget(memberRemoveButton_);
     memberLayout->addWidget(memberHeaderRow);
@@ -330,14 +331,14 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     maxIterationsSpin_->setValue(gt::analysis::defaultDrivenSimulationOptions().maxIterations);
     maxIterationsSpin_->setButtonSymbols(QAbstractSpinBox::NoButtons);
     maxIterationsSpin_->setMaximumWidth(gt::ui::dp(100));
-    modeForm->addRow(QStringLiteral("\u6700\u5927\u8fed\u4ee3\u6b21\u6570"), maxIterationsSpin_);
+    modeForm->addRow(QCoreApplication::translate("CGCS", "\u6700\u5927\u8fed\u4ee3\u6b21\u6570"), maxIterationsSpin_);
 
     loadGroupList_ = new QListWidget(this);
     loadGroupList_->setSelectionMode(QAbstractItemView::NoSelection);
     loadGroupList_->setMinimumHeight(gt::ui::dp(72));
     loadGroupList_->setMaximumHeight(gt::ui::dp(92));
     loadGroupList_->setMinimumWidth(gt::ui::dp(320));
-    modeForm->addRow(QStringLiteral("\u8377\u8f7d\u7ec4"), loadGroupList_);
+    modeForm->addRow(QCoreApplication::translate("CGCS", "\u8377\u8f7d\u7ec4"), loadGroupList_);
 
     useCasadiCheck_ = new QCheckBox(QStringLiteral("Use CasADi AD"), this);
     useCasadiCheck_->setChecked(true);
@@ -684,14 +685,14 @@ QString DrivenSimulationTaskDialog::lineDriveSelectionError() const {
     }
     return wholeCables.isEmpty()
                ? QString()
-               : QStringLiteral("考虑摩擦时连续索要驱动具体的索段，请把 %1 改选为具体段。")
+               : QCoreApplication::translate("CGCS", "考虑摩擦时连续索要驱动具体的索段，请把 %1 改选为具体段。")
                      .arg(wholeCables.join(QStringLiteral("、")));
 }
 
 void DrivenSimulationTaskDialog::tryAccept() {
     const QString error = lineDriveSelectionError();
     if (!error.isEmpty()) {
-        QMessageBox::warning(this, QStringLiteral("驱动模拟"), error);
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "驱动模拟"), error);
         return;
     }
     accept();
@@ -1221,10 +1222,10 @@ void DrivenSimulationTaskDialog::rebuildElementTable() {
                 if (auto* edit = qobject_cast<QLineEdit*>(
                         elementTable_->cellWidget(row, SupportDispXColumn + dof))) {
                     if (fixedBySupport) {
-                        edit->setToolTip(QStringLiteral("支座约束了该方向，填该方向的目标位移。"));
+                        edit->setToolTip(QCoreApplication::translate("CGCS", "支座约束了该方向，填该方向的目标位移。"));
                     } else {
                         edit->setEnabled(false);
-                        edit->setToolTip(QStringLiteral("支座未约束该方向，该方向保持自由，不能施加位移。"));
+                        edit->setToolTip(QCoreApplication::translate("CGCS", "支座未约束该方向，该方向保持自由，不能施加位移。"));
                     }
                 }
             }
@@ -1408,8 +1409,8 @@ void DrivenSimulationTaskDialog::rebuildMemberList() {
     }
     memberList_->blockSignals(false);
     if (memberTitleLabel_ != nullptr) {
-        memberTitleLabel_->setText(validGroup ? QStringLiteral("D%1 单元").arg(currentLineGroup_ + 1)
-                                              : QStringLiteral("单元"));
+        memberTitleLabel_->setText(validGroup ? QCoreApplication::translate("CGCS", "D%1 单元").arg(currentLineGroup_ + 1)
+                                              : QCoreApplication::translate("CGCS", "单元"));
     }
 }
 
@@ -1486,9 +1487,9 @@ void DrivenSimulationTaskDialog::syncElementHint() {
 
     if (elementTable_->rowCount() <= 0) {
         elementHintLabel_->setText(drivenOptions_.driverMode == QStringLiteral("air")
-                                       ? QStringLiteral("0 个气室")
+                                       ? QCoreApplication::translate("CGCS", "0 个气室")
                                        : (drivenOptions_.driverMode == QStringLiteral("joint")
-                                              ? QStringLiteral("0 个关节")
+                                              ? QCoreApplication::translate("CGCS", "0 个关节")
                                               : (drivenOptions_.driverMode == QStringLiteral("support")
                                                      ? QStringLiteral("0 个支座")
                                                      : QStringLiteral("0 elements selected"))));
@@ -1501,10 +1502,10 @@ void DrivenSimulationTaskDialog::syncElementHint() {
             elementTable_->selectionModel() != nullptr
                 ? elementTable_->selectionModel()->selectedRows().size()
                 : 0;
-        elementHintLabel_->setText(QStringLiteral("%1 个气室%2")
+        elementHintLabel_->setText(QCoreApplication::translate("CGCS", "%1 个气室%2")
                                        .arg(elementTable_->rowCount())
                                        .arg(selectedCount > 0
-                                                ? QStringLiteral(" | 已选择 %1 个").arg(selectedCount)
+                                                ? QCoreApplication::translate("CGCS", " | 已选择 %1 个").arg(selectedCount)
                                                 : QString()));
         QVector<PreviewTarget> chamberTargets;
         QSet<int> rows;
@@ -1544,10 +1545,10 @@ void DrivenSimulationTaskDialog::syncElementHint() {
             elementTable_->selectionModel() != nullptr
                 ? elementTable_->selectionModel()->selectedRows().size()
                 : 0;
-        elementHintLabel_->setText(QStringLiteral("%1 个关节%2")
+        elementHintLabel_->setText(QCoreApplication::translate("CGCS", "%1 个关节%2")
                                        .arg(elementTable_->rowCount())
                                        .arg(selectedCount > 0
-                                                ? QStringLiteral(" | 已选择 %1 个").arg(selectedCount)
+                                                ? QCoreApplication::translate("CGCS", " | 已选择 %1 个").arg(selectedCount)
                                                 : QString()));
         QSet<int> rows;
         if (elementTable_->selectionModel() != nullptr) {
@@ -1589,10 +1590,10 @@ void DrivenSimulationTaskDialog::syncElementHint() {
             elementTable_->selectionModel() != nullptr
                 ? elementTable_->selectionModel()->selectedRows().size()
                 : 0;
-        elementHintLabel_->setText(QStringLiteral("%1 个支座%2")
+        elementHintLabel_->setText(QCoreApplication::translate("CGCS", "%1 个支座%2")
                                        .arg(elementTable_->rowCount())
                                        .arg(selectedCount > 0
-                                                ? QStringLiteral(" | 已选择 %1 个").arg(selectedCount)
+                                                ? QCoreApplication::translate("CGCS", " | 已选择 %1 个").arg(selectedCount)
                                                 : QString()));
         QSet<int> rows;
         if (elementTable_->selectionModel() != nullptr) {
@@ -1798,8 +1799,8 @@ void DrivenSimulationTaskDialog::rebuildLoadGroupList() {
             group.name.trimmed().compare(QStringLiteral("self-weight"), Qt::CaseInsensitive) == 0;
         auto* item = new QListWidgetItem(
             selfWeight
-                ? QStringLiteral("自重（自动）")
-                : (group.autoGenerated ? QStringLiteral("%1（自动）").arg(group.name) : group.name),
+                ? QCoreApplication::translate("CGCS", "自重（自动）")
+                : (group.autoGenerated ? QCoreApplication::translate("CGCS", "%1（自动）").arg(group.name) : group.name),
             loadGroupList_);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
         item->setData(Qt::UserRole, group.id);
@@ -1947,8 +1948,8 @@ void DrivenSimulationTaskDialog::syncDriverModeUi() {
         pickButton_->setVisible(!lineMode);
     }
     if (removeButton_ != nullptr) {
-        removeButton_->setText(lineMode ? QStringLiteral("删除") : QStringLiteral("移除"));
-        removeButton_->setToolTip(lineMode ? QStringLiteral("删除选中的驱动组") : QString());
+        removeButton_->setText(lineMode ? QCoreApplication::translate("CGCS", "删除") : QCoreApplication::translate("CGCS", "移除"));
+        removeButton_->setToolTip(lineMode ? QCoreApplication::translate("CGCS", "删除选中的驱动组") : QString());
     }
     if (elementTable_ != nullptr) {
         elementTable_->setMinimumHeight(gt::ui::dp(lineMode ? 110 : 170));
@@ -1959,11 +1960,11 @@ void DrivenSimulationTaskDialog::syncDriverModeUi() {
     if (pickButton_ != nullptr) {
         pickButton_->setEnabled(!airMode);
         pickButton_->setToolTip(airMode
-                                    ? QStringLiteral("空气驱动按气室选择，不需要拾取线单元。")
+                                    ? QCoreApplication::translate("CGCS", "空气驱动按气室选择，不需要拾取线单元。")
                                     : (jointMode
-                                           ? QStringLiteral("在视口中拾取转动副或棱柱副。")
+                                           ? QCoreApplication::translate("CGCS", "在视口中拾取转动副或棱柱副。")
                                            : (supportMode
-                                                  ? QStringLiteral("在视口中拾取要施加位移的支座。")
+                                                  ? QCoreApplication::translate("CGCS", "在视口中拾取要施加位移的支座。")
                                                   : QString())));
     }
     if (frictionEnabledCheck_ != nullptr) {
@@ -2340,7 +2341,7 @@ void DrivenSimulationTaskDialog::setSpinValueInCell(int row, int column, double 
     edit->setValidator(validator);
     edit->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     edit->setText(QString::number(std::isfinite(value) ? value : 0.0, 'g', 8));
-    edit->setToolTip(QStringLiteral("驱动目标值"));
+    edit->setToolTip(QCoreApplication::translate("CGCS", "驱动目标值"));
     elementTable_->setCellWidget(row, column, edit);
     if (drivenOptions_.driverMode == QStringLiteral("line") || drivenOptions_.driverMode == QStringLiteral("joint")) {
         connect(edit, &QLineEdit::textChanged, this, [this, edit]() {
@@ -2372,7 +2373,7 @@ void DrivenSimulationTaskDialog::setStepValueInCell(int row, int column, int val
     spin->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
     spin->setValue(std::clamp(value, 1, kMaxDrivenStep));
-    spin->setToolTip(QStringLiteral("驱动生效步范围"));
+    spin->setToolTip(QCoreApplication::translate("CGCS", "驱动生效步范围"));
     elementTable_->setCellWidget(row, column, spin);
 
     const bool isStartStepColumn =

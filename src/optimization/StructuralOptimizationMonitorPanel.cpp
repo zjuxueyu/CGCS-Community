@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "optimization/StructuralOptimizationMonitorPanel.h"
 
 #include <QAbstractItemView>
@@ -38,13 +39,13 @@ QString metricSummary(const gt::analysis::StructuralOptimizationService::Objecti
     const auto include = [&used](const QString& name) { return used.isEmpty() || used.contains(name); };
     QStringList parts;
     if (include(QStringLiteral("整体变形"))) {
-        parts << QStringLiteral("整体变形 %1 m").arg(formatNumber(objectives.displacementNorm));
+        parts << QCoreApplication::translate("CGCS", "整体变形 %1 m").arg(formatNumber(objectives.displacementNorm));
     }
     if (include(QStringLiteral("最大位移"))) {
-        parts << QStringLiteral("最大位移 %1 m").arg(formatNumber(objectives.maxDisplacement));
+        parts << QCoreApplication::translate("CGCS", "最大位移 %1 m").arg(formatNumber(objectives.maxDisplacement));
     }
     if (include(QStringLiteral("索力均匀性"))) {
-        parts << QStringLiteral("索力均匀性 %1 %").arg(formatNumber(100.0 * objectives.forceUniformity));
+        parts << QCoreApplication::translate("CGCS", "索力均匀性 %1 %").arg(formatNumber(100.0 * objectives.forceUniformity));
     }
     return parts.join(QStringLiteral("，"));
 }
@@ -145,8 +146,8 @@ protected:
             painter.setPen(QColor(138, 151, 164));
             painter.drawText(plotRect,
                              Qt::AlignCenter,
-                             points_.isEmpty() ? QStringLiteral("暂无数据")
-                                               : QStringLiteral("暂无有效数据"));
+                             points_.isEmpty() ? QCoreApplication::translate("CGCS", "暂无数据")
+                                               : QCoreApplication::translate("CGCS", "暂无有效数据"));
             return;
         }
 
@@ -209,9 +210,9 @@ protected:
     }
 
 private:
-    QString title_ = QStringLiteral("曲线");
-    QString xLabel_ = QStringLiteral("迭代");
-    QString yLabel_ = QStringLiteral("值");
+    QString title_ = QCoreApplication::translate("CGCS", "曲线");
+    QString xLabel_ = QCoreApplication::translate("CGCS", "迭代");
+    QString yLabel_ = QCoreApplication::translate("CGCS", "值");
     bool logScale_ = false;
     QVector<QPointF> points_;
     QVector<QPointF> secondaryPoints_;
@@ -240,12 +241,12 @@ StructuralOptimizationMonitorPanel::StructuralOptimizationMonitorPanel(QWidget* 
     chartRow->setSpacing(gt::ui::dp(8));
     objectiveCanvas_ = new StructuralOptimizationCurveCanvas(this);
     objectiveCanvas_->setMinimumSize(gt::ui::dps(240, 160));
-    objectiveCanvas_->setTitle(QStringLiteral("优化目标-轮次曲线"));
-    objectiveCanvas_->setAxisLabels(QStringLiteral("优化轮次"), QStringLiteral("总目标"), false);
+    objectiveCanvas_->setTitle(QCoreApplication::translate("CGCS", "优化目标-轮次曲线"));
+    objectiveCanvas_->setAxisLabels(QCoreApplication::translate("CGCS", "优化轮次"), QCoreApplication::translate("CGCS", "总目标"), false);
     convergenceCanvas_ = new StructuralOptimizationCurveCanvas(this);
     convergenceCanvas_->setMinimumSize(gt::ui::dps(240, 160));
-    convergenceCanvas_->setTitle(QStringLiteral("当前步骤收敛曲线"));
-    convergenceCanvas_->setAxisLabels(QStringLiteral("求解迭代"), QStringLiteral("残差"), true);
+    convergenceCanvas_->setTitle(QCoreApplication::translate("CGCS", "当前步骤收敛曲线"));
+    convergenceCanvas_->setAxisLabels(QCoreApplication::translate("CGCS", "求解迭代"), QCoreApplication::translate("CGCS", "残差"), true);
     chartRow->addWidget(objectiveCanvas_, 1);
     chartRow->addWidget(convergenceCanvas_, 1);
     root->addLayout(chartRow, 1);
@@ -261,7 +262,7 @@ void StructuralOptimizationMonitorPanel::resetMonitor() {
     variablesTable_->setColumnCount(0);
     objectiveCanvas_->setPoints({});
     objectiveCanvas_->setSecondaryPoints({});
-    convergenceCanvas_->setTitle(QStringLiteral("当前步骤收敛曲线"));
+    convergenceCanvas_->setTitle(QCoreApplication::translate("CGCS", "当前步骤收敛曲线"));
     convergenceCanvas_->setPoints({});
 }
 
@@ -320,7 +321,7 @@ void StructuralOptimizationMonitorPanel::applySnapshot(
             used << objective.name;
         }
         const QString metrics = metricSummary(last.objectives, used);
-        summaryLabel_->setText(QStringLiteral("第 %1 轮：总目标 %2%3")
+        summaryLabel_->setText(QCoreApplication::translate("CGCS", "第 %1 轮：总目标 %2%3")
                                    .arg(last.index)
                                    .arg(formatNumber(last.score))
                                    .arg(metrics.isEmpty() ? QString() : QStringLiteral("，") + metrics));
@@ -331,8 +332,8 @@ void StructuralOptimizationMonitorPanel::applySnapshot(
             points.push_back(QPointF(iteration.iteration, iteration.residualNorm));
         }
         convergenceCanvas_->setTitle(snapshot.solveName.trimmed().isEmpty()
-                                         ? QStringLiteral("当前步骤收敛曲线")
-                                         : QStringLiteral("%1 收敛曲线").arg(snapshot.solveName));
+                                         ? QCoreApplication::translate("CGCS", "当前步骤收敛曲线")
+                                         : QCoreApplication::translate("CGCS", "%1 收敛曲线").arg(snapshot.solveName));
         convergenceCanvas_->setPoints(points);
     }
 }
@@ -346,7 +347,7 @@ void StructuralOptimizationMonitorPanel::appendVariablesStep(
         variablesTable_->setRowCount(0);
         variablesTable_->setColumnCount(variableCount + 1);
         QStringList headers;
-        headers << QStringLiteral("步骤");
+        headers << QCoreApplication::translate("CGCS", "步骤");
         for (const auto& variable : variables) {
             headers << QStringLiteral("%1 (%2)").arg(variable.name, variable.prestress ? QStringLiteral("kN") : QStringLiteral("m"));
         }
@@ -375,25 +376,25 @@ void StructuralOptimizationMonitorPanel::appendVariablesStep(
 QString StructuralOptimizationMonitorPanel::snapshotStepLabel(
     const gt::analysis::StructuralOptimizationService::MonitorSnapshot& snapshot) const {
     if (snapshot.phase == QStringLiteral("iteration_start")) {
-        return QStringLiteral("第%1轮开始").arg(snapshot.iteration);
+        return QCoreApplication::translate("CGCS", "第%1轮开始").arg(snapshot.iteration);
     }
     if (snapshot.phase == QStringLiteral("iteration_evaluated")) {
-        return QStringLiteral("初始");
+        return QCoreApplication::translate("CGCS", "初始");
     }
     if (snapshot.phase == QStringLiteral("trial_evaluated")) {
-        return QStringLiteral("第%1轮试探").arg(snapshot.iteration);
+        return QCoreApplication::translate("CGCS", "第%1轮试探").arg(snapshot.iteration);
     }
     if (snapshot.phase == QStringLiteral("iteration_complete")) {
-        return QStringLiteral("第%1轮接受").arg(snapshot.iteration);
+        return QCoreApplication::translate("CGCS", "第%1轮接受").arg(snapshot.iteration);
     }
     if (snapshot.phase == QStringLiteral("iteration_rejected")) {
-        return QStringLiteral("第%1轮结束").arg(snapshot.iteration);
+        return QCoreApplication::translate("CGCS", "第%1轮结束").arg(snapshot.iteration);
     }
     if (snapshot.phase == QStringLiteral("finished")) {
-        return QStringLiteral("最终");
+        return QCoreApplication::translate("CGCS", "最终");
     }
     if (snapshot.phase == QStringLiteral("failed")) {
-        return QStringLiteral("失败");
+        return QCoreApplication::translate("CGCS", "失败");
     }
-    return QStringLiteral("第%1轮").arg(snapshot.iteration);
+    return QCoreApplication::translate("CGCS", "第%1轮").arg(snapshot.iteration);
 }

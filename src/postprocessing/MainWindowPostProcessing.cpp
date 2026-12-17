@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "MainWindow.h"
 
 #include <unordered_set>
@@ -279,7 +280,7 @@ bool MainWindow::openStaticFrictionTableDialog(gt::analysis::AnalysisTask& task)
 
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(QStringLiteral("摩擦状态表"));
+    dialog->setWindowTitle(QCoreApplication::translate("CGCS", "摩擦状态表"));
     dialog->resize(gt::ui::dp(980), gt::ui::dp(620));
 
     auto* rootLayout = new QVBoxLayout(dialog);
@@ -287,7 +288,7 @@ bool MainWindow::openStaticFrictionTableDialog(gt::analysis::AnalysisTask& task)
     rootLayout->setSpacing(gt::ui::dp(8));
 
     auto* topRow = new QHBoxLayout();
-    auto* stepLabel = new QLabel(QStringLiteral("步"), dialog);
+    auto* stepLabel = new QLabel(QCoreApplication::translate("CGCS", "步"), dialog);
     auto* stepCombo = new QComboBox(dialog);
     auto* summaryLabel = new QLabel(dialog);
     summaryLabel->setWordWrap(true);
@@ -300,19 +301,19 @@ bool MainWindow::openStaticFrictionTableDialog(gt::analysis::AnalysisTask& task)
     auto* table = new QTableWidget(dialog);
     table->setColumnCount(10);
     table->setHorizontalHeaderLabels({
-        QStringLiteral("索单元"),
-        QStringLiteral("接触点子节点"),
-        QStringLiteral("序号"),
-        QStringLiteral("利用率"),
-        QStringLiteral("状态"),
-        QStringLiteral("左侧索力"),
-        QStringLiteral("右侧索力"),
+        QCoreApplication::translate("CGCS", "索单元"),
+        QCoreApplication::translate("CGCS", "接触点子节点"),
+        QCoreApplication::translate("CGCS", "序号"),
+        QCoreApplication::translate("CGCS", "利用率"),
+        QCoreApplication::translate("CGCS", "状态"),
+        QCoreApplication::translate("CGCS", "左侧索力"),
+        QCoreApplication::translate("CGCS", "右侧索力"),
         QStringLiteral("ln(T2/T1)"),
-        QStringLiteral("利用率"),
-        QStringLiteral("滑移量")
+        QCoreApplication::translate("CGCS", "利用率"),
+        QCoreApplication::translate("CGCS", "滑移量")
     });
     if (table->horizontalHeaderItem(9) != nullptr) {
-        table->horizontalHeaderItem(9)->setText(QStringLiteral("\u603B\u6ED1\u52A8\u91CF"));
+        table->horizontalHeaderItem(9)->setText(QCoreApplication::translate("CGCS", "\u603B\u6ED1\u52A8\u91CF"));
     }
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -325,14 +326,14 @@ bool MainWindow::openStaticFrictionTableDialog(gt::analysis::AnalysisTask& task)
 
     auto* buttonRow = new QHBoxLayout();
     buttonRow->addStretch(1);
-    auto* closeButton = new QPushButton(QStringLiteral("鍏抽棴"), dialog);
+    auto* closeButton = new QPushButton(QCoreApplication::translate("CGCS", "鍏抽棴"), dialog);
     buttonRow->addWidget(closeButton);
     rootLayout->addLayout(buttonRow);
     connect(closeButton, &QPushButton::clicked, dialog, &QDialog::accept);
 
     for (std::size_t idx = 0; idx < task.staticResult.frictionSteps.size(); ++idx) {
         const auto& step = task.staticResult.frictionSteps[idx];
-        stepCombo->addItem(QStringLiteral("步 %1 | %2 -> %3")
+        stepCombo->addItem(QCoreApplication::translate("CGCS", "步 %1 | %2 -> %3")
                                .arg(static_cast<int>(idx) + 1)
                                .arg(step.stepStartFactor, 0, 'g', 6)
                                .arg(step.stepEndFactor, 0, 'g', 6),
@@ -355,7 +356,7 @@ bool MainWindow::openStaticFrictionTableDialog(gt::analysis::AnalysisTask& task)
                     .arg(step.acceptedSubstepIndex)
                     .arg(step.stepStartFactor, 0, 'g', 6)
                     .arg(step.stepEndFactor, 0, 'g', 6)
-                    .arg(step.autoSubdivided ? QStringLiteral("自动细分") : QStringLiteral("原始步")));
+                    .arg(step.autoSubdivided ? QCoreApplication::translate("CGCS", "自动细分") : QCoreApplication::translate("CGCS", "原始步")));
 
             table->setRowCount(static_cast<int>(step.contacts.size()));
             for (int row = 0; row < static_cast<int>(step.contacts.size()); ++row) {
@@ -413,13 +414,12 @@ MainWindow::AnalysisNodalScalarStyle MainWindow::buildDisplacementScalarStyle(
     const QString& component,
     double maxOverride) const {
     AnalysisNodalScalarStyle style;
-    style.label = QStringLiteral("位移");
     const QString normalizedComponent = component.trimmed().toLower();
     style.label =
-        normalizedComponent == QStringLiteral("x") ? QStringLiteral("X位移")
-        : normalizedComponent == QStringLiteral("z") ? QStringLiteral("Z位移")
-        : normalizedComponent == QStringLiteral("z") ? QStringLiteral("Z位移")
-                                                     : QStringLiteral("位移");
+        normalizedComponent == QStringLiteral("x") ? QCoreApplication::translate("CGCS", "X位移")
+        : normalizedComponent == QStringLiteral("y") ? QCoreApplication::translate("CGCS", "Y位移")
+        : normalizedComponent == QStringLiteral("z") ? QCoreApplication::translate("CGCS", "Z位移")
+                                                     : QCoreApplication::translate("CGCS", "位移");
     style.signedValues = normalizedComponent == QStringLiteral("x")
                          || normalizedComponent == QStringLiteral("y")
                          || normalizedComponent == QStringLiteral("z");
@@ -515,7 +515,7 @@ void MainWindow::appendStressPreview(const gt::model::GuiModel& sceneModel,
     const MembraneContourComponent membraneComponent =
         membraneContourComponentFromKey(viewportMembraneContourComponentKey_);
     config->scalarStyle.enabled = true;
-    config->scalarStyle.label = QStringLiteral("应力 MPa");
+    config->scalarStyle.label = QCoreApplication::translate("CGCS", "应力 MPa");
     config->scalarStyle.valuesByElementId.clear();
     config->scalarStyle.valuesByElementSegmentKey.clear();
     config->scalarStyle.beamStressById.clear();
@@ -1119,7 +1119,7 @@ MainWindow::AnalysisPreviewConfig MainWindow::buildAnalysisPreviewConfig() const
             const int modeIndex = previewKind.mid(QStringLiteral("forcefinding_mode_").size()).toInt(&ok);
             if (ok && modeIndex >= 1 && modeIndex <= task->forceFindingResult.forceModes.cols()) {
                 config.scalarStyle.enabled = true;
-                config.scalarStyle.label = QStringLiteral("内力模态");
+                config.scalarStyle.label = QCoreApplication::translate("CGCS", "内力模态");
                 const auto& result = task->forceFindingResult;
                 const int columnIndex = modeIndex - 1;
                 for (std::size_t idx = 0; idx < result.memberElementIds.size(); ++idx) {
@@ -1163,7 +1163,7 @@ MainWindow::AnalysisPreviewConfig MainWindow::buildAnalysisPreviewConfig() const
         } else if (previewKind == QStringLiteral("applyprestress_force")
                    && task->hasSelfStressOptimizationResult) {
             config.scalarStyle.enabled = true;
-            config.scalarStyle.label = QStringLiteral("内力");
+            config.scalarStyle.label = QCoreApplication::translate("CGCS", "内力");
             const auto& result = task->selfStressOptimizationResult;
             for (int idx = 0; idx < result.memberForceVector.size()
                               && idx < static_cast<int>(result.memberElementIds.size()); ++idx) {
@@ -1249,7 +1249,7 @@ MainWindow::AnalysisPreviewConfig MainWindow::buildAnalysisPreviewConfig() const
                 && task->selfStressOptimizationResult.memberElementIds.size()
                        == static_cast<std::size_t>(task->selfStressOptimizationResult.memberForceVector.size());
             if (useOptimizedForces) {
-                config.scalarStyle.label = QStringLiteral("内力");
+                config.scalarStyle.label = QCoreApplication::translate("CGCS", "内力");
                 const auto& optimized = task->selfStressOptimizationResult;
                 for (int idx = 0; idx < optimized.memberForceVector.size()
                                   && idx < static_cast<int>(optimized.memberElementIds.size());
@@ -1266,7 +1266,7 @@ MainWindow::AnalysisPreviewConfig MainWindow::buildAnalysisPreviewConfig() const
                     });
                 }
             } else {
-                config.scalarStyle.label = QStringLiteral("内力");
+                config.scalarStyle.label = QCoreApplication::translate("CGCS", "内力");
                 for (std::size_t idx = 0; idx < config.sceneModel->elements().size(); ++idx) {
                     const auto& element = config.sceneModel->elements()[idx];
                     appendLineElementForcePreview(*config.sceneModel,
@@ -1402,7 +1402,7 @@ MainWindow::AnalysisPreviewConfig MainWindow::buildAnalysisPreviewConfig() const
             if (previewKind == QStringLiteral("driven_animation")) {
                 config.referenceModel = savedOrCurrentDesignedBaseline(task->drivenResult.baseModel);
                 config.scalarStyle.enabled = true;
-                config.scalarStyle.label = QStringLiteral("内力");
+                config.scalarStyle.label = QCoreApplication::translate("CGCS", "内力");
                 config.scalarStyle.maxAbsValue =
                     cachedMaxAbsElementForceForDrivenSteps(*task);
                 for (std::size_t idx = 0; idx < stepModel->elements().size(); ++idx) {
@@ -1479,7 +1479,7 @@ MainWindow::AnalysisPreviewConfig MainWindow::buildAnalysisPreviewConfig() const
                                            cachedMaxAbsBeamMomentForDrivenSteps(*task, forceComponent));
                 } else {
                 config.scalarStyle.enabled = true;
-                config.scalarStyle.label = QStringLiteral("内力");
+                config.scalarStyle.label = QCoreApplication::translate("CGCS", "内力");
                 for (std::size_t idx = 0; idx < stepModel->elements().size(); ++idx) {
                     appendLineElementForcePreview(*stepModel,
                                                   stepModel->elements()[idx],
@@ -1552,7 +1552,7 @@ MainWindow::AnalysisPreviewConfig MainWindow::buildAnalysisPreviewConfig() const
                                == QStringLiteral("force");
                     if (showInternalForce) {
                         config.scalarStyle.enabled = true;
-                        config.scalarStyle.label = QStringLiteral("内力");
+                        config.scalarStyle.label = QCoreApplication::translate("CGCS", "内力");
                         config.scalarStyle.maxAbsValue =
                             maxAbsElementForceForStaticSteps(task->staticResult);
                         for (std::size_t idx = 0; idx < stepModel->elements().size(); ++idx) {
@@ -1586,7 +1586,7 @@ MainWindow::AnalysisPreviewConfig MainWindow::buildAnalysisPreviewConfig() const
                         const gt::model::GuiModel* refModel = config.referenceModel;
                         config.nodalScalarStyle.enabled = true;
                         config.nodalScalarStyle.signedValues = false;
-                        config.nodalScalarStyle.label = QStringLiteral("位移 (m)");
+                        config.nodalScalarStyle.label = QCoreApplication::translate("CGCS", "位移 (m)");
                         const double maxDisp =
                             maxDisplacementForStaticSteps(task->staticResult, refModel);
                         config.nodalScalarStyle.maxValue = maxDisp;
@@ -1607,7 +1607,7 @@ MainWindow::AnalysisPreviewConfig MainWindow::buildAnalysisPreviewConfig() const
                     }
                 } else {
                     config.scalarStyle.enabled = true;
-                    config.scalarStyle.label = QStringLiteral("内力");
+                    config.scalarStyle.label = QCoreApplication::translate("CGCS", "内力");
                     config.scalarStyle.maxAbsValue =
                         maxAbsElementForceForStaticSteps(task->staticResult);
                     for (std::size_t idx = 0; idx < stepModel->elements().size(); ++idx) {
@@ -1666,7 +1666,7 @@ MainWindow::AnalysisPreviewConfig MainWindow::buildAnalysisPreviewConfig() const
                                            maxAbsBeamMomentForStaticSteps(task->staticResult, forceComponent));
                 } else {
                 config.scalarStyle.enabled = true;
-                config.scalarStyle.label = QStringLiteral("内力");
+                config.scalarStyle.label = QCoreApplication::translate("CGCS", "内力");
                 for (std::size_t idx = 0; idx < stepModel->elements().size(); ++idx) {
                     appendLineElementForcePreview(*stepModel,
                                                   stepModel->elements()[idx],
@@ -1719,10 +1719,10 @@ MainWindow::AnalysisPreviewConfig MainWindow::buildAnalysisPreviewConfig() const
         config.nodalScalarStyle.enabled = true;
         config.nodalScalarStyle.signedValues = signedComponent;
         config.nodalScalarStyle.label =
-            component == QStringLiteral("x") ? QStringLiteral("X 位移包络 (m)")
-            : component == QStringLiteral("y") ? QStringLiteral("Y 位移包络 (m)")
-            : component == QStringLiteral("z") ? QStringLiteral("Z 位移包络 (m)")
-                                                : QStringLiteral("位移包络 (m)");
+            component == QStringLiteral("x") ? QCoreApplication::translate("CGCS", "X 位移包络 (m)")
+            : component == QStringLiteral("y") ? QCoreApplication::translate("CGCS", "Y 位移包络 (m)")
+            : component == QStringLiteral("z") ? QCoreApplication::translate("CGCS", "Z 位移包络 (m)")
+                                                : QCoreApplication::translate("CGCS", "位移包络 (m)");
         if (!task->staticResult.steps.empty()) {
             // 以首帧(t=0)为参考；分量取全程绝对值最大值并保留该时刻正负号。
             const auto& refCoords =
@@ -1760,7 +1760,7 @@ MainWindow::AnalysisPreviewConfig MainWindow::buildAnalysisPreviewConfig() const
     }
     if (previewKind == QStringLiteral("dynamic_envelope_force")) {
         config.scalarStyle.enabled = true;
-        config.scalarStyle.label = QStringLiteral("内力包络");
+        config.scalarStyle.label = QCoreApplication::translate("CGCS", "内力包络");
         // 断索动力：内力包络跳过已断索——其断索后的"内力"是 buildResultFrame 用完整 EA 在已分离
         // 的两端算出的巨大假张力，会撑爆色标、把正常索全挤成 0。已断索不画、不计入包络。
         std::unordered_set<int> cutCableIds;
@@ -1814,10 +1814,10 @@ MainWindow::AnalysisPreviewConfig MainWindow::buildAnalysisPreviewConfig() const
         config.nodalScalarStyle.enabled = true;
         config.nodalScalarStyle.signedValues = signedComponent;
         config.nodalScalarStyle.label =
-            component == QStringLiteral("x") ? QStringLiteral("最终 X 位移 (m)")
-            : component == QStringLiteral("y") ? QStringLiteral("最终 Y 位移 (m)")
-            : component == QStringLiteral("z") ? QStringLiteral("最终 Z 位移 (m)")
-                                                : QStringLiteral("最终变形 (m)");
+            component == QStringLiteral("x") ? QCoreApplication::translate("CGCS", "最终 X 位移 (m)")
+            : component == QStringLiteral("y") ? QCoreApplication::translate("CGCS", "最终 Y 位移 (m)")
+            : component == QStringLiteral("z") ? QCoreApplication::translate("CGCS", "最终 Z 位移 (m)")
+                                                : QCoreApplication::translate("CGCS", "最终变形 (m)");
         if (task->staticResult.steps.size() >= 2) {
             // 以首帧(t=0)为参考，显示末帧位移或有符号分量。
             const auto& refCoords =
@@ -1847,7 +1847,7 @@ MainWindow::AnalysisPreviewConfig MainWindow::buildAnalysisPreviewConfig() const
     }
     if (previewKind == QStringLiteral("dynamic_final_force")) {
         config.scalarStyle.enabled = true;
-        config.scalarStyle.label = QStringLiteral("最终内力");
+        config.scalarStyle.label = QCoreApplication::translate("CGCS", "最终内力");
         // 断索动力：已断索末帧的"内力"是假张力，跳过（同内力包络）。
         std::unordered_set<int> cutCableIds;
         for (const gt::analysis::CableRuptureEvent& ev : task->dynamicOptions.cableRuptures) {
@@ -1910,7 +1910,7 @@ MainWindow::AnalysisPreviewConfig MainWindow::buildAnalysisPreviewConfig() const
                                    &config);
         } else {
         config.scalarStyle.enabled = true;
-        config.scalarStyle.label = QStringLiteral("内力");
+        config.scalarStyle.label = QCoreApplication::translate("CGCS", "内力");
         for (std::size_t idx = 0; idx < task->resultModel.elements().size(); ++idx) {
             appendLineElementForcePreview(task->resultModel,
                                           task->resultModel.elements()[idx],
@@ -2687,7 +2687,7 @@ bool MainWindow::exportViewportAnimationMp4(const QString& filePath,
 
     if (viewport_ == nullptr || viewportAnimationSlider_ == nullptr) {
         if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("视图区或动画控件不可用。");
+            *errorMessage = QCoreApplication::translate("CGCS", "视图区或动画控件不可用。");
         }
         return false;
     }
@@ -2696,7 +2696,7 @@ bool MainWindow::exportViewportAnimationMp4(const QString& filePath,
     const int maximum = viewportAnimationSlider_->maximum();
     if (maximum <= minimum) {
         if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("当前结果只有一帧，不能导出 MP4。");
+            *errorMessage = QCoreApplication::translate("CGCS", "当前结果只有一帧，不能导出 MP4。");
         }
         return false;
     }
@@ -2744,8 +2744,8 @@ bool MainWindow::exportViewportAnimationMp4(const QString& filePath,
     QVector<QImage> frames;
     frames.reserve(sampleValues.size());
 
-    QProgressDialog progress(QStringLiteral("正在导出 MP4..."),
-                             QStringLiteral("取消"),
+    QProgressDialog progress(QCoreApplication::translate("CGCS", "正在导出 MP4..."),
+                             QCoreApplication::translate("CGCS", "取消"),
                              0,
                              sampleValues.size(),
                              this);
@@ -2759,7 +2759,7 @@ bool MainWindow::exportViewportAnimationMp4(const QString& filePath,
             viewportAnimationSlider_->setValue(previousValue);
             restoreExportUiState();
             if (errorMessage != nullptr) {
-                *errorMessage = QStringLiteral("导出已取消。");
+                *errorMessage = QCoreApplication::translate("CGCS", "导出已取消。");
             }
             return false;
         }
@@ -2771,7 +2771,7 @@ bool MainWindow::exportViewportAnimationMp4(const QString& filePath,
             viewportAnimationSlider_->setValue(previousValue);
             restoreExportUiState();
             if (errorMessage != nullptr) {
-                *errorMessage = QStringLiteral("无法捕获当前视图。");
+                *errorMessage = QCoreApplication::translate("CGCS", "无法捕获当前视图。");
             }
             return false;
         }
@@ -2814,7 +2814,7 @@ void MainWindow::handleExportContourImage() {
     }
     const ViewportExportSettings settings = dialog.settings(viewport_->size());
     QString filePath = QFileDialog::getSaveFileName(this,
-                                                    QStringLiteral("导出云图图片"),
+                                                    QCoreApplication::translate("CGCS", "导出云图图片"),
                                                     QStringLiteral("contour.png"),
                                                     QStringLiteral("PNG Image (*.png);;JPEG Image (*.jpg *.jpeg)"));
     if (filePath.trimmed().isEmpty()) {
@@ -2828,11 +2828,11 @@ void MainWindow::handleExportContourImage() {
     const QImage image = captureViewportImageForExport(settings.displayStyle, settings.outputSize);
     if (image.isNull() || !image.save(filePath)) {
         QMessageBox::warning(this,
-                             QStringLiteral("导出云图图片"),
-                             QStringLiteral("图片导出失败。"));
+                             QCoreApplication::translate("CGCS", "导出云图图片"),
+                             QCoreApplication::translate("CGCS", "图片导出失败。"));
         return;
     }
-    setStatusOverrideText(QStringLiteral("已导出 MP4 动画: %1").arg(QFileInfo(filePath).fileName()));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "已导出 MP4 动画: %1").arg(QFileInfo(filePath).fileName()));
 }
 
 void MainWindow::handleExportContourMp4() {
@@ -2841,8 +2841,8 @@ void MainWindow::handleExportContourMp4() {
     }
     if (viewportAnimationSlider_->maximum() <= viewportAnimationSlider_->minimum()) {
         QMessageBox::information(this,
-                                 QStringLiteral("导出 MP4 动画"),
-                                 QStringLiteral("当前结果没有多帧动画，请先选择静力分步或驱动模拟结果。"));
+                                 QCoreApplication::translate("CGCS", "导出 MP4 动画"),
+                                 QCoreApplication::translate("CGCS", "当前结果没有多帧动画，请先选择静力分步或驱动模拟结果。"));
         return;
     }
     const gt::analysis::AnalysisTask* selectedTask =
@@ -2862,7 +2862,7 @@ void MainWindow::handleExportContourMp4() {
     }
     const ViewportExportSettings settings = dialog.settings(viewport_->size());
     QString filePath = QFileDialog::getSaveFileName(this,
-                                                    QStringLiteral("导出 MP4 动画"),
+                                                    QCoreApplication::translate("CGCS", "导出 MP4 动画"),
                                                     QStringLiteral("contour.mp4"),
                                                     QStringLiteral("MP4 Video (*.mp4)"));
     if (filePath.trimmed().isEmpty()) {
@@ -2878,11 +2878,11 @@ void MainWindow::handleExportContourMp4() {
                                     settings.fps,
                                     &errorMessage)) {
         QMessageBox::warning(this,
-                             QStringLiteral("导出 MP4 动画"),
-                             errorMessage.isEmpty() ? QStringLiteral("MP4 导出失败。") : errorMessage);
+                             QCoreApplication::translate("CGCS", "导出 MP4 动画"),
+                             errorMessage.isEmpty() ? QCoreApplication::translate("CGCS", "MP4 导出失败。") : errorMessage);
         return;
     }
-    setStatusOverrideText(QStringLiteral("已导出 MP4 动画: %1").arg(QFileInfo(filePath).fileName()));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "已导出 MP4 动画: %1").arg(QFileInfo(filePath).fileName()));
 }
 
 void MainWindow::stopDrivenAnimation() {

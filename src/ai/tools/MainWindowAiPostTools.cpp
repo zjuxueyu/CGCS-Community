@@ -1,3 +1,4 @@
+#include "ui/UiLanguage.h"
 #include "MainWindow.h"
 
 #include "ai/AiToolHelpers.h"
@@ -1611,6 +1612,8 @@ void MainWindow::registerAiPostTools() {
             return gt::ai::ToolResult{true, QStringLiteral("Result steps returned."), data};
         });
 
+    // The calculation report template is currently available only in Chinese.
+    if (gt::ui::isEnglish()) return;
     aiToolRegistry_.registerTool(
         gt::ai::ToolSpec{
             QStringLiteral("post.export_calculation_report"),

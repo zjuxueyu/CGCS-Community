@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/SubnodeEditorDialog.h"
 
 #include <QAbstractItemView>
@@ -33,7 +34,7 @@ QString formatNumber(double value) {
 
 SubnodeEditorDialog::SubnodeEditorDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("编辑刚体子节点"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "编辑刚体子节点"));
     setModal(false);
     setWindowModality(Qt::NonModal);
 
@@ -42,11 +43,11 @@ SubnodeEditorDialog::SubnodeEditorDialog(QWidget* parent)
     root->setSpacing(gt::ui::dp(8));
 
     auto* bodyRow = new QHBoxLayout();
-    bodyRow->addWidget(new QLabel(QStringLiteral("刚体"), this));
+    bodyRow->addWidget(new QLabel(QCoreApplication::translate("CGCS", "刚体"), this));
     bodyCombo_ = new gt::ui::SmartComboBox(this);
     bodyCombo_->setMinimumWidth(gt::ui::dp(220));
     bodyRow->addWidget(bodyCombo_, 1);
-    pickBodyButton_ = new QPushButton(QStringLiteral("绘图区点选"), this);
+    pickBodyButton_ = new QPushButton(QCoreApplication::translate("CGCS", "绘图区点选"), this);
     pickBodyButton_->setAutoDefault(false);
     bodyRow->addWidget(pickBodyButton_);
     root->addLayout(bodyRow);
@@ -64,7 +65,7 @@ SubnodeEditorDialog::SubnodeEditorDialog(QWidget* parent)
 
     table_ = new QTableWidget(this);
     table_->setColumnCount(7);
-    table_->setHorizontalHeaderLabels({QStringLiteral("ID"), QStringLiteral("名称"), QStringLiteral("X"), QStringLiteral("Y"),
+    table_->setHorizontalHeaderLabels({QStringLiteral("ID"), QCoreApplication::translate("CGCS", "名称"), QStringLiteral("X"), QStringLiteral("Y"),
                                        QStringLiteral("Z"), QStringLiteral("状态"), QStringLiteral("连接")});
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -82,12 +83,12 @@ SubnodeEditorDialog::SubnodeEditorDialog(QWidget* parent)
     });
 
     auto* actionRow = new QHBoxLayout();
-    deactivateButton_ = new QPushButton(QStringLiteral("停用（删除）"), this);
-    deactivateButton_->setToolTip(QStringLiteral("停用的子节点不能连接单元、不参加拓扑优化；引用它的单元、约束、荷载会一并删除"));
-    activateButton_ = new QPushButton(QStringLiteral("启用"), this);
-    removeButton_ = new QPushButton(QStringLiteral("彻底移除"), this);
-    removeButton_->setToolTip(QStringLiteral("从刚体上永久移除所选子节点（仅网格实体刚体可用）"));
-    auto* selectAllButton = new QPushButton(QStringLiteral("全选"), this);
+    deactivateButton_ = new QPushButton(QCoreApplication::translate("CGCS", "停用（删除）"), this);
+    deactivateButton_->setToolTip(QCoreApplication::translate("CGCS", "停用的子节点不能连接单元、不参加拓扑优化；引用它的单元、约束、荷载会一并删除"));
+    activateButton_ = new QPushButton(QCoreApplication::translate("CGCS", "启用"), this);
+    removeButton_ = new QPushButton(QCoreApplication::translate("CGCS", "彻底移除"), this);
+    removeButton_->setToolTip(QCoreApplication::translate("CGCS", "从刚体上永久移除所选子节点（仅网格实体刚体可用）"));
+    auto* selectAllButton = new QPushButton(QCoreApplication::translate("CGCS", "全选"), this);
     for (QPushButton* button : {deactivateButton_, activateButton_, removeButton_, selectAllButton}) {
         button->setAutoDefault(false);
         actionRow->addWidget(button);
@@ -99,11 +100,11 @@ SubnodeEditorDialog::SubnodeEditorDialog(QWidget* parent)
     connect(removeButton_, &QPushButton::clicked, this, &SubnodeEditorDialog::removeRequested);
     connect(selectAllButton, &QPushButton::clicked, table_, &QTableWidget::selectAll);
 
-    auto* viewportBox = new QGroupBox(QStringLiteral("绘图区操作"), this);
+    auto* viewportBox = new QGroupBox(QCoreApplication::translate("CGCS", "绘图区操作"), this);
     auto* viewportLayout = new QVBoxLayout(viewportBox);
     auto* modeRow = new QHBoxLayout();
-    selectModeRadio_ = new QRadioButton(QStringLiteral("单击选择子节点（Ctrl 多选）"), viewportBox);
-    addModeRadio_ = new QRadioButton(QStringLiteral("单击刚体添加子节点"), viewportBox);
+    selectModeRadio_ = new QRadioButton(QCoreApplication::translate("CGCS", "单击选择子节点（Ctrl 多选）"), viewportBox);
+    addModeRadio_ = new QRadioButton(QCoreApplication::translate("CGCS", "单击刚体添加子节点"), viewportBox);
     selectModeRadio_->setChecked(true);
     auto* modeGroup = new QButtonGroup(this);
     modeGroup->addButton(selectModeRadio_);
@@ -137,11 +138,11 @@ SubnodeEditorDialog::SubnodeEditorDialog(QWidget* parent)
     snapMeshVertexCheck_ = makeSnapCheck(gt::modelling::SnapKind::MeshVertex, false, 1, 1);
     snapSurfaceCheck_ = makeSnapCheck(gt::modelling::SnapKind::SurfacePoint, true, 1, 2);
     auto* snapForm = new QFormLayout();
-    snapForm->addRow(QStringLiteral("添加时捕捉"), snapPanel);
+    snapForm->addRow(QCoreApplication::translate("CGCS", "添加时捕捉"), snapPanel);
     viewportLayout->addLayout(snapForm);
     root->addWidget(viewportBox);
 
-    auto* addBox = new QGroupBox(QStringLiteral("按坐标添加"), this);
+    auto* addBox = new QGroupBox(QCoreApplication::translate("CGCS", "按坐标添加"), this);
     auto* addLayout = new QHBoxLayout(addBox);
     for (std::size_t axis = 0; axis < 3; ++axis) {
         auto* spin = new gt::ui::SmartDoubleSpinBox(addBox);
@@ -153,10 +154,10 @@ SubnodeEditorDialog::SubnodeEditorDialog(QWidget* parent)
         addLayout->addWidget(spin, 1);
     }
     nameEdit_ = new QLineEdit(addBox);
-    nameEdit_->setPlaceholderText(QStringLiteral("名称（可空）"));
+    nameEdit_->setPlaceholderText(QCoreApplication::translate("CGCS", "名称（可空）"));
     nameEdit_->setMaximumWidth(gt::ui::dp(110));
     addLayout->addWidget(nameEdit_);
-    auto* addButton = new QPushButton(QStringLiteral("添加"), addBox);
+    auto* addButton = new QPushButton(QCoreApplication::translate("CGCS", "添加"), addBox);
     addButton->setAutoDefault(false);
     addLayout->addWidget(addButton);
     connect(addButton, &QPushButton::clicked, this, &SubnodeEditorDialog::addAtCoordinateRequested);
@@ -171,7 +172,7 @@ SubnodeEditorDialog::SubnodeEditorDialog(QWidget* parent)
 
     auto* closeRow = new QHBoxLayout();
     closeRow->addStretch(1);
-    auto* closeButton = new QPushButton(QStringLiteral("关闭"), this);
+    auto* closeButton = new QPushButton(QCoreApplication::translate("CGCS", "关闭"), this);
     closeButton->setAutoDefault(false);
     connect(closeButton, &QPushButton::clicked, this, &QDialog::reject);
     closeRow->addWidget(closeButton);

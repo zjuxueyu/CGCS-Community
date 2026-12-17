@@ -2202,7 +2202,7 @@ bool SceneViewportWidget::beginMeasurement() {
     if (pickMode_ != PickMode::None || guiModel_ == nullptr) return false;
     clearMeasurement();
     pickMode_ = PickMode::Measurement;
-    operationHint_ = QStringLiteral("尺寸测量（m）：点击线/梁单元，或依次点击两个节点；Esc 退出。");
+    operationHint_ = QCoreApplication::translate("CGCS", "尺寸测量（m）：点击线/梁单元，或依次点击两个节点；Esc 退出。");
     mousePressed_ = false;
     dragSelecting_ = false;
     invalidateBeamLineCache();
@@ -2309,15 +2309,15 @@ void SceneViewportWidget::measureSubnode(int subnodeId) {
     const auto* node = guiModel_->findSubnode(subnodeId);
     if (node == nullptr) return;
     if (measurementStartSubnodeId_ == subnodeId) {
-        operationHint_ = QStringLiteral("已选择节点 %1，请选择另一个节点；Esc 退出。").arg(subnodeId);
+        operationHint_ = QCoreApplication::translate("CGCS", "已选择节点 %1，请选择另一个节点；Esc 退出。").arg(subnodeId);
     } else if (measurementStartSubnodeId_ > 0) {
         showMeasuredPath({measurementStartSubnodeId_, subnodeId},
-                         QStringLiteral("节点 %1 → %2 · 距离").arg(measurementStartSubnodeId_).arg(subnodeId));
+                         QCoreApplication::translate("CGCS", "节点 %1 → %2 · 距离").arg(measurementStartSubnodeId_).arg(subnodeId));
     } else {
         clearMeasurement();
         measurementStartSubnodeId_ = subnodeId;
         measurementMarkers_.append({subnodeId, {}, kMeasurementColor});
-        operationHint_ = QStringLiteral("起点：节点 %1。请点击第二个节点，或点击线/梁单元测长；Esc 退出。").arg(subnodeId);
+        operationHint_ = QCoreApplication::translate("CGCS", "起点：节点 %1。请点击第二个节点，或点击线/梁单元测长；Esc 退出。").arg(subnodeId);
     }
     update();
 }
@@ -2328,18 +2328,18 @@ void SceneViewportWidget::measureElement(int elementId, bool beam) {
         const auto* element = guiModel_->findBeamElement(elementId);
         if (element == nullptr || !element->enabled) return;
         showMeasuredPath({element->startSubnodeId, element->endSubnodeId},
-                         QStringLiteral("梁单元 %1 · 长度").arg(elementId));
+                         QCoreApplication::translate("CGCS", "梁单元 %1 · 长度").arg(elementId));
     } else {
         const auto* element = guiModel_->findElement(elementId);
         if (element == nullptr) return;
         if (gt::model::isMembraneElement(*element)) {
-            operationHint_ = QStringLiteral("膜单元请选两个节点测量边长或距离；Esc 退出。");
+            operationHint_ = QCoreApplication::translate("CGCS", "膜单元请选两个节点测量边长或距离；Esc 退出。");
             update();
             return;
         }
         showMeasuredPath(QVector<int>(element->subnodeIds.begin(), element->subnodeIds.end()),
-                         QStringLiteral("单元 %1 · %2").arg(elementId).arg(
-                             element->subnodeIds.size() > 2 ? QStringLiteral("各段总长") : QStringLiteral("长度")));
+                         QCoreApplication::translate("CGCS", "单元 %1 · %2").arg(elementId).arg(
+                             element->subnodeIds.size() > 2 ? QCoreApplication::translate("CGCS", "各段总长") : QCoreApplication::translate("CGCS", "长度")));
     }
 }
 
@@ -2352,7 +2352,7 @@ void SceneViewportWidget::showMeasuredPath(const QVector<int>& ids, const QStrin
     for (int id : ids) {
         const auto* node = guiModel_->findSubnode(id);
         if (node == nullptr || !node->preciseLocalCoord.allFinite()) {
-            operationHint_ = QStringLiteral("测量失败：节点不存在或坐标无效，请重新选择。");
+            operationHint_ = QCoreApplication::translate("CGCS", "测量失败：节点不存在或坐标无效，请重新选择。");
             update();
             return;
         }
@@ -2361,7 +2361,7 @@ void SceneViewportWidget::showMeasuredPath(const QVector<int>& ids, const QStrin
         previous = node;
     }
     if (!std::isfinite(length)) {
-        operationHint_ = QStringLiteral("测量失败：长度超出有效数值范围。");
+        operationHint_ = QCoreApplication::translate("CGCS", "测量失败：长度超出有效数值范围。");
         update();
         return;
     }
@@ -2377,7 +2377,7 @@ void SceneViewportWidget::showMeasuredPath(const QVector<int>& ids, const QStrin
     dimension.dimensionEndPoint = points.back();
     if (!dimension.isDimension) dimension.modelPoint = points[points.size()/2];
     measurementAnnotations_.append(dimension);
-    operationHint_ = QStringLiteral("测量当前显示几何（m）。可继续点击单元或选择两个节点；Esc 退出。");
+    operationHint_ = QCoreApplication::translate("CGCS", "测量当前显示几何（m）。可继续点击单元或选择两个节点；Esc 退出。");
     update();
 }
 
@@ -2936,13 +2936,13 @@ void SceneViewportWidget::editScalarColorRange() {
 
     QDialog dialog(this);
     dialog.setObjectName(QStringLiteral("scalarColorRangeDialog"));
-    dialog.setWindowTitle(QStringLiteral("云图色标范围"));
+    dialog.setWindowTitle(QCoreApplication::translate("CGCS", "云图色标范围"));
     auto* layout = new QVBoxLayout(&dialog);
     auto* form = new QFormLayout;
-    form->addRow(QStringLiteral("云图"), new QLabel(nodalScalarStyle_.enabled
+    form->addRow(QCoreApplication::translate("CGCS", "云图"), new QLabel(nodalScalarStyle_.enabled
                                                       ? nodalScalarStyle_.label : elementScalarStyle_.label, &dialog));
     if (hasDataRange) {
-        form->addRow(QStringLiteral("数据范围"),
+        form->addRow(QCoreApplication::translate("CGCS", "数据范围"),
                      new QLabel(QStringLiteral("%1 ~ %2").arg(formatValue(dataMin), formatValue(dataMax)), &dialog));
     }
     const auto makeEdit = [&](double value, const QString& name) {
@@ -2973,10 +2973,10 @@ void SceneViewportWidget::editScalarColorRange() {
     auto* maxEdit = makeEdit(range[1], QStringLiteral("scalarMaximum"));
     auto* minSlider = makeSlider(range[0], QStringLiteral("scalarMinimumSlider"));
     auto* maxSlider = makeSlider(range[1], QStringLiteral("scalarMaximumSlider"));
-    form->addRow(QStringLiteral("最小值"), makeRow(minSlider, minEdit));
-    form->addRow(QStringLiteral("最大值"), makeRow(maxSlider, maxEdit));
+    form->addRow(QCoreApplication::translate("CGCS", "最小值"), makeRow(minSlider, minEdit));
+    form->addRow(QCoreApplication::translate("CGCS", "最大值"), makeRow(maxSlider, maxEdit));
     layout->addLayout(form);
-    auto* hint = new QLabel(QStringLiteral("拖动滑块或输入数值即时预览云图；取消将恢复原范围。"), &dialog);
+    auto* hint = new QLabel(QCoreApplication::translate("CGCS", "拖动滑块或输入数值即时预览云图；取消将恢复原范围。"), &dialog);
     hint->setForegroundRole(QPalette::PlaceholderText);
     hint->setWordWrap(true);
     layout->addWidget(hint);
@@ -2985,9 +2985,9 @@ void SceneViewportWidget::editScalarColorRange() {
     error->hide();
     layout->addWidget(error);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("确定"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
-    auto* automatic = buttons->addButton(QStringLiteral("恢复自动"), QDialogButtonBox::ResetRole);
+    buttons->button(QDialogButtonBox::Ok)->setText(QCoreApplication::translate("CGCS", "确定"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("CGCS", "取消"));
+    auto* automatic = buttons->addButton(QCoreApplication::translate("CGCS", "恢复自动"), QDialogButtonBox::ResetRole);
     automatic->setObjectName(QStringLiteral("scalarAutomatic"));
     layout->addWidget(buttons);
 
@@ -3057,7 +3057,7 @@ void SceneViewportWidget::editScalarColorRange() {
         const double maximum = QLocale::c().toDouble(maxEdit->text().trimmed(), &maxOk);
         if (!minOk || !maxOk || !std::isfinite(minimum) || !std::isfinite(maximum)
             || !(minimum < maximum) || !std::isfinite(maximum - minimum)) {
-            error->setText(QStringLiteral("请输入有效数值，且最小值小于最大值。"));
+            error->setText(QCoreApplication::translate("CGCS", "请输入有效数值，且最小值小于最大值。"));
             error->show();
             return;
         }
@@ -9681,7 +9681,7 @@ void SceneViewportWidget::renderForegroundOverlay(QPainter& painter,
         painter.setFont(versionFont);
         painter.drawText(QRectF(safeRect.left() + sp(49.0), safeRect.top() + sp(22.0), sp(180.0), sp(14.0)),
                          Qt::AlignLeft | Qt::AlignVCenter,
-                         QStringLiteral("%1 内测版").arg(QString::fromLatin1(gt::app::kDisplayVersion)));
+                         QCoreApplication::translate("CGCS", "%1 内测版").arg(QString::fromLatin1(gt::app::kDisplayVersion)));
     }
 
     if (displayOptions_.showAxis && !galleryCell) {
@@ -9915,7 +9915,7 @@ void SceneViewportWidget::renderForegroundOverlay(QPainter& painter,
 
                 QStringList lines;
                 if (load.pressureMode == gt::model::InflationPressureMode::SealedGas) {
-                    lines << QStringLiteral("封闭气体");
+                    lines << QCoreApplication::translate("CGCS", "封闭气体");
                     lines << QStringLiteral("Δp0=%1 kPa").arg(load.initialGaugePressure / 1000.0, 0, 'g', 4);
                     if (hasVolume) {
                         lines << QStringLiteral("ΔV=%1 m3").arg(load.referenceVolume - currentVolume, 0, 'g', 4);
@@ -9923,7 +9923,7 @@ void SceneViewportWidget::renderForegroundOverlay(QPainter& painter,
                         lines << QStringLiteral("ΔV=--");
                     }
                 } else {
-                    lines << QStringLiteral("恒定压差");
+                    lines << QCoreApplication::translate("CGCS", "恒定压差");
                     lines << QStringLiteral("Δp=%1 kPa").arg(load.initialGaugePressure / 1000.0, 0, 'g', 4);
                 }
                 const QString label = lines.join(QLatin1Char('\n'));
@@ -14549,7 +14549,7 @@ void SceneViewportWidget::renderPlacementOverlay(QPainter& painter,
         const double clean = std::abs(static_cast<double>(value)) < 5.0e-7 ? 0.0 : static_cast<double>(value);
         return QString::number(clean, 'g', 7);
     };
-    const QString planeNames[3] = {QStringLiteral("YZ 平面"), QStringLiteral("XZ 平面"), QStringLiteral("XY 平面")};
+    const QString planeNames[3] = {QCoreApplication::translate("CGCS", "YZ 平面"), QCoreApplication::translate("CGCS", "XZ 平面"), QCoreApplication::translate("CGCS", "XY 平面")};
     const QString title = snapped ? gt::modelling::snapKindLabel(placementHover_.snapKind)
                                   : planeNames[std::clamp(placementHover_.planeAxis, 0, 2)];
     const QString text = QStringLiteral("%1  (%2, %3, %4)")
@@ -14625,7 +14625,7 @@ void SceneViewportWidget::renderSubnodePickOverlay(QPainter& painter,
                        ? QStringLiteral("%1 / %2").arg(owner->name, subnode->name)
                        : owner->name;
         }
-        lines.push_back(name.isEmpty() ? QStringLiteral("节点") : QStringLiteral("节点 %1").arg(name));
+        lines.push_back(name.isEmpty() ? QCoreApplication::translate("CGCS", "节点") : QCoreApplication::translate("CGCS", "节点 %1").arg(name));
     }
     Layer::paintCursorBox(painter, pickCursorPos_, lines, QRectF(rect()));
 }
@@ -14665,14 +14665,14 @@ void SceneViewportWidget::renderPlacementInputOverlay(QPainter& painter,
         const double clean = std::abs(static_cast<double>(value)) < 5.0e-7 ? 0.0 : static_cast<double>(value);
         return QString::number(clean, 'g', 7);
     };
-    const QString inputLine = QStringLiteral("键入坐标: %1").arg(placementInputText_);
+    const QString inputLine = QCoreApplication::translate("CGCS", "键入坐标: %1").arg(placementInputText_);
     QString detailLine;
     QColor detailColor;
     if (!placementInputError_.isEmpty()) {
         detailLine = placementInputError_;
         detailColor = QColor(255, 128, 112);
     } else if (resolved) {
-        detailLine = QStringLiteral("回车确定 (%1, %2, %3)")
+        detailLine = QCoreApplication::translate("CGCS", "回车确定 (%1, %2, %3)")
                          .arg(formatCoordinate(target.x()), formatCoordinate(target.y()), formatCoordinate(target.z()));
         detailColor = accent;
     } else {

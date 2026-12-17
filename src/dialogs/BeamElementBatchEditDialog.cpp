@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/BeamElementBatchEditDialog.h"
 
 #include <QCheckBox>
@@ -35,21 +36,21 @@ BeamElementBatchEditDialog::BeamElementBatchEditDialog(const Result& initialValu
                                                        int beamCount,
                                                        QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("批量编辑梁单元"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "批量编辑梁单元"));
     setModal(true);
 
     auto* rootLayout = new QVBoxLayout(this);
     rootLayout->setContentsMargins(gt::ui::dp(16), gt::ui::dp(16), gt::ui::dp(16), gt::ui::dp(16));
     rootLayout->setSpacing(gt::ui::dp(10));
 
-    titleLabel_ = new QLabel(QStringLiteral("批量编辑梁单元 (%1 个)").arg(std::max(0, beamCount)), this);
+    titleLabel_ = new QLabel(QCoreApplication::translate("CGCS", "批量编辑梁单元 (%1 个)").arg(std::max(0, beamCount)), this);
     QFont titleFont = titleLabel_->font();
     titleFont.setPointSizeF(13.0 * gt::ui::UiScale::instance().fontScale());
     titleFont.setBold(true);
     titleLabel_->setFont(titleFont);
     rootLayout->addWidget(titleLabel_);
 
-    auto* paramGroup = new QGroupBox(QStringLiteral("参数"), this);
+    auto* paramGroup = new QGroupBox(QCoreApplication::translate("CGCS", "参数"), this);
     auto* formLayout = new QFormLayout(paramGroup);
     formLayout->setHorizontalSpacing(gt::ui::dp(12));
     formLayout->setVerticalSpacing(gt::ui::dp(8));
@@ -89,8 +90,8 @@ BeamElementBatchEditDialog::BeamElementBatchEditDialog(const Result& initialValu
     formLayout->addRow(makeLabelWidget(QStringLiteral("Iy"), &inertiaYCheck_), inertiaYSpin_);
     formLayout->addRow(makeLabelWidget(QStringLiteral("Iz"), &inertiaZCheck_), inertiaZSpin_);
     formLayout->addRow(makeLabelWidget(QStringLiteral("J"), &torsionCheck_), torsionSpin_);
-    formLayout->addRow(makeLabelWidget(QStringLiteral("密度"), &densityCheck_), densitySpin_);
-    formLayout->addRow(makeLabelWidget(QStringLiteral("泊松比"), &poissonRatioCheck_), poissonRatioSpin_);
+    formLayout->addRow(makeLabelWidget(QCoreApplication::translate("CGCS", "密度"), &densityCheck_), densitySpin_);
+    formLayout->addRow(makeLabelWidget(QCoreApplication::translate("CGCS", "泊松比"), &poissonRatioCheck_), poissonRatioSpin_);
     sectionLibraryKind_ = initialValue.sectionLibraryKind.trimmed().toLower();
     sectionName_ = initialValue.sectionName.trimmed();
     sectionParameters_ = initialValue.sectionParameters;
@@ -98,12 +99,12 @@ BeamElementBatchEditDialog::BeamElementBatchEditDialog(const Result& initialValu
     auto* sectionLayout = new QHBoxLayout(sectionRow);
     sectionLayout->setContentsMargins(0, 0, 0, 0);
     sectionLayout->setSpacing(gt::ui::dp(8));
-    sectionButton_ = new QPushButton(QStringLiteral("选择截面"), sectionRow);
+    sectionButton_ = new QPushButton(QCoreApplication::translate("CGCS", "选择截面"), sectionRow);
     sectionLabel_ = new QLabel(sectionRow);
     sectionLabel_->setWordWrap(true);
     sectionLayout->addWidget(sectionButton_);
     sectionLayout->addWidget(sectionLabel_, 1);
-    formLayout->addRow(makeLabelWidget(QStringLiteral("截面"), &sectionCheck_), sectionRow);
+    formLayout->addRow(makeLabelWidget(QCoreApplication::translate("CGCS", "截面"), &sectionCheck_), sectionRow);
     updateSectionLabel();
     rootLayout->addWidget(paramGroup);
 
@@ -235,5 +236,5 @@ void BeamElementBatchEditDialog::updateSectionLabel() {
         return;
     }
     const QString label = gt::sections::sectionShapeLabel(sectionLibraryKind_);
-    sectionLabel_->setText(label.isEmpty() ? QStringLiteral("未选择截面") : label);
+    sectionLabel_->setText(label.isEmpty() ? QCoreApplication::translate("CGCS", "未选择截面") : label);
 }

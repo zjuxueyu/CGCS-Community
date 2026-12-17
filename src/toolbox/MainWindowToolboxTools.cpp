@@ -1,6 +1,7 @@
 // MainWindow 工具箱工具卡（结构模板生成、梯度分析、满应力截面优化、断索/驱动
 // 动力工具、模型健康检查）。从 MainWindow.cpp 拆出的编译单元：
 // 同一 MainWindow 类，仅定义分文件；灵敏度 JSON 序列化助手随块搬入匿名命名空间。
+#include "ui/UiLanguage.h"
 #include "MainWindow.h"
 
 #include "util/ExceptionText.h"
@@ -392,8 +393,8 @@ QString cableEquilibriumStatusText(const gt::templates::CableTemplateEquilibrium
                              ? QStringLiteral("找力")
                              : QStringLiteral("找形");
     return equilibrium.ok
-               ? QStringLiteral(" | 已%1平衡，type1 杆件 %2").arg(mode).arg(equilibrium.convertedElementCount)
-               : QStringLiteral(" | 未平衡，需%1").arg(mode);
+               ? QCoreApplication::translate("CGCS", " | 已%1平衡，type1 杆件 %2").arg(mode).arg(equilibrium.convertedElementCount)
+               : QCoreApplication::translate("CGCS", " | 未平衡，需%1").arg(mode);
 }
 
 } // namespace
@@ -413,7 +414,7 @@ void MainWindow::openSpaceFrameTemplateTool() {
         gt::templates::createSpaceFrame(guiModel_, dialog.options());
     if (!result.ok) {
         discardLatestModellingUndoSnapshot();
-        QMessageBox::warning(this, QStringLiteral("网架模板"), result.message);
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "网架模板"), result.message);
         return;
     }
 
@@ -432,7 +433,7 @@ void MainWindow::openSpaceFrameTemplateTool() {
     }
 
     const QJsonObject data = result.data;
-    setStatusOverrideText(QStringLiteral("网架模板已创建：节点 %1 | 梁单元 %2 | 腹杆 %3 | 支座 %4")
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "网架模板已创建：节点 %1 | 梁单元 %2 | 腹杆 %3 | 支座 %4")
                               .arg(data.value(QStringLiteral("nodeCount")).toInt())
                               .arg(data.value(QStringLiteral("beamElementCount")).toInt())
                               .arg(data.value(QStringLiteral("webMemberCount")).toInt())
@@ -454,7 +455,7 @@ void MainWindow::openCurveGridFrameTemplateTool() {
         gt::templates::createCurveGridFrame(guiModel_, dialog.options());
     if (!result.ok) {
         discardLatestModellingUndoSnapshot();
-        QMessageBox::warning(this, QStringLiteral("曲面网架"), result.message);
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "曲面网架"), result.message);
         return;
     }
 
@@ -473,7 +474,7 @@ void MainWindow::openCurveGridFrameTemplateTool() {
     }
 
     const QJsonObject data = result.data;
-    setStatusOverrideText(QStringLiteral("曲面网架已创建：节点 %1 | 梁单元 %2 | 腹杆 %3 | 支座 %4")
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "曲面网架已创建：节点 %1 | 梁单元 %2 | 腹杆 %3 | 支座 %4")
                               .arg(data.value(QStringLiteral("nodeCount")).toInt())
                               .arg(data.value(QStringLiteral("beamElementCount")).toInt())
                               .arg(data.value(QStringLiteral("webMemberCount")).toInt())
@@ -495,7 +496,7 @@ void MainWindow::openSphericalShellTemplateTool() {
         gt::templates::createSphericalShell(guiModel_, dialog.options());
     if (!result.ok) {
         discardLatestModellingUndoSnapshot();
-        QMessageBox::warning(this, QStringLiteral("球面网壳"), result.message);
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "球面网壳"), result.message);
         return;
     }
 
@@ -514,7 +515,7 @@ void MainWindow::openSphericalShellTemplateTool() {
     }
 
     const QJsonObject data = result.data;
-    setStatusOverrideText(QStringLiteral("球面网壳已创建：节点 %1 | 梁单元 %2 | 支座 %3")
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "球面网壳已创建：节点 %1 | 梁单元 %2 | 支座 %3")
                               .arg(data.value(QStringLiteral("nodeCount")).toInt())
                               .arg(data.value(QStringLiteral("beamElementCount")).toInt())
                               .arg(data.value(QStringLiteral("supportCount")).toInt()));
@@ -538,7 +539,7 @@ void MainWindow::openCableNetTemplateTool() {
     }
     if (!result.ok) {
         discardLatestModellingUndoSnapshot();
-        QMessageBox::warning(this, QStringLiteral("索网模板"), result.message);
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "索网模板"), result.message);
         return;
     }
 
@@ -557,7 +558,7 @@ void MainWindow::openCableNetTemplateTool() {
     }
 
     const QJsonObject data = result.data;
-    setStatusOverrideText(QStringLiteral("索网模板已创建：节点 %1 | 承重索 %2 | 稳定索 %3 | 环梁杆件 %4 | 支座 %5")
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "索网模板已创建：节点 %1 | 承重索 %2 | 稳定索 %3 | 环梁杆件 %4 | 支座 %5")
                               .arg(data.value(QStringLiteral("nodeCount")).toInt())
                               .arg(data.value(QStringLiteral("carryingCableCount")).toInt())
                               .arg(data.value(QStringLiteral("stabilizingCableCount")).toInt())
@@ -566,7 +567,7 @@ void MainWindow::openCableNetTemplateTool() {
                           + cableEquilibriumStatusText(result.equilibrium));
     const QString notice = gt::templates::cableEquilibriumFallbackNotice(result.equilibrium);
     if (!notice.isEmpty()) {
-        QMessageBox::information(this, QStringLiteral("索网模板"), notice);
+        QMessageBox::information(this, QCoreApplication::translate("CGCS", "索网模板"), notice);
     }
 }
 
@@ -587,12 +588,12 @@ void MainWindow::openCableDomeTemplateTool() {
         result = gt::templates::createCableDome(guiModel_, dialog.options());
     } catch (const std::exception& ex) {
         discardLatestModellingUndoSnapshot();
-        QMessageBox::warning(this, QStringLiteral("索穹顶模板"), QString::fromUtf8(ex.what()));
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "索穹顶模板"), QString::fromUtf8(ex.what()));
         return;
     }
     if (!result.ok) {
         discardLatestModellingUndoSnapshot();
-        QMessageBox::warning(this, QStringLiteral("索穹顶模板"), result.message);
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "索穹顶模板"), result.message);
         return;
     }
 
@@ -611,7 +612,7 @@ void MainWindow::openCableDomeTemplateTool() {
     }
 
     const QJsonObject data = result.data;
-    setStatusOverrideText(QStringLiteral("索穹顶模板已创建：节点 %1 | 索 %2 | 撑杆 %3 | 环梁杆件 %4 | 支座 %5")
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "索穹顶模板已创建：节点 %1 | 索 %2 | 撑杆 %3 | 环梁杆件 %4 | 支座 %5")
                               .arg(data.value(QStringLiteral("nodeCount")).toInt())
                               .arg(data.value(QStringLiteral("cableElementCount")).toInt())
                               .arg(data.value(QStringLiteral("strutElementCount")).toInt())
@@ -620,7 +621,7 @@ void MainWindow::openCableDomeTemplateTool() {
                           + cableEquilibriumStatusText(result.equilibrium));
     const QString notice = gt::templates::cableEquilibriumFallbackNotice(result.equilibrium);
     if (!notice.isEmpty()) {
-        QMessageBox::information(this, QStringLiteral("索穹顶模板"), notice);
+        QMessageBox::information(this, QCoreApplication::translate("CGCS", "索穹顶模板"), notice);
     }
 }
 
@@ -641,12 +642,12 @@ void MainWindow::openCableTrussTemplateTool() {
         result = gt::templates::createCableTruss(guiModel_, dialog.options());
     } catch (const std::exception& ex) {
         discardLatestModellingUndoSnapshot();
-        QMessageBox::warning(this, QStringLiteral("轮辐式索桁架模板"), QString::fromUtf8(ex.what()));
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "轮辐式索桁架模板"), QString::fromUtf8(ex.what()));
         return;
     }
     if (!result.ok) {
         discardLatestModellingUndoSnapshot();
-        QMessageBox::warning(this, QStringLiteral("轮辐式索桁架模板"), result.message);
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "轮辐式索桁架模板"), result.message);
         return;
     }
 
@@ -665,7 +666,7 @@ void MainWindow::openCableTrussTemplateTool() {
     }
 
     const QJsonObject data = result.data;
-    setStatusOverrideText(QStringLiteral("轮辐式索桁架已创建：节点 %1 | 索 %2 | 撑杆 %3 | 环梁杆件 %4 | 支座 %5")
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "轮辐式索桁架已创建：节点 %1 | 索 %2 | 撑杆 %3 | 环梁杆件 %4 | 支座 %5")
                               .arg(data.value(QStringLiteral("nodeCount")).toInt())
                               .arg(data.value(QStringLiteral("cableElementCount")).toInt())
                               .arg(data.value(QStringLiteral("strutElementCount")).toInt())
@@ -674,7 +675,7 @@ void MainWindow::openCableTrussTemplateTool() {
                           + cableEquilibriumStatusText(result.equilibrium));
     const QString notice = gt::templates::cableEquilibriumFallbackNotice(result.equilibrium);
     if (!notice.isEmpty()) {
-        QMessageBox::information(this, QStringLiteral("轮辐式索桁架模板"), notice);
+        QMessageBox::information(this, QCoreApplication::translate("CGCS", "轮辐式索桁架模板"), notice);
     }
 }
 
@@ -694,12 +695,12 @@ void MainWindow::openRingTrussTemplateTool() {
         result = gt::templates::createRingTruss(guiModel_, dialog.options());
     } catch (const std::exception& ex) {
         discardLatestModellingUndoSnapshot();
-        QMessageBox::warning(this, QStringLiteral("环桁架模板"), QString::fromUtf8(ex.what()));
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "环桁架模板"), QString::fromUtf8(ex.what()));
         return;
     }
     if (!result.ok) {
         discardLatestModellingUndoSnapshot();
-        QMessageBox::warning(this, QStringLiteral("环桁架模板"), result.message);
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "环桁架模板"), result.message);
         return;
     }
 
@@ -718,7 +719,7 @@ void MainWindow::openRingTrussTemplateTool() {
     }
 
     const QJsonObject data = result.data;
-    setStatusOverrideText(QStringLiteral("环桁架已创建：节点 %1 | 主梁 %2 | 横隔框 %3 | 腹杆 %4 | 支座 %5")
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "环桁架已创建：节点 %1 | 主梁 %2 | 横隔框 %3 | 腹杆 %4 | 支座 %5")
                               .arg(data.value(QStringLiteral("nodeCount")).toInt())
                               .arg(data.value(QStringLiteral("chordBeamCount")).toInt())
                               .arg(data.value(QStringLiteral("frameBeamCount")).toInt())
@@ -743,12 +744,12 @@ void MainWindow::openStringTrussTemplateTool() {
         result = gt::templates::createStringTruss(guiModel_, dialog.options());
     } catch (const std::exception& ex) {
         discardLatestModellingUndoSnapshot();
-        QMessageBox::warning(this, QStringLiteral("张弦桁架模板"), QString::fromUtf8(ex.what()));
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "张弦桁架模板"), QString::fromUtf8(ex.what()));
         return;
     }
     if (!result.ok) {
         discardLatestModellingUndoSnapshot();
-        QMessageBox::warning(this, QStringLiteral("张弦桁架模板"), result.message);
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "张弦桁架模板"), result.message);
         return;
     }
 
@@ -767,7 +768,7 @@ void MainWindow::openStringTrussTemplateTool() {
     }
 
     const QJsonObject data = result.data;
-    setStatusOverrideText(QStringLiteral("张弦桁架已创建：%1 榀 | 节点 %2 | 桁架梁 %3 | 下弦索 %4 | 撑杆 %5 | 支座 %6")
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "张弦桁架已创建：%1 榀 | 节点 %2 | 桁架梁 %3 | 下弦索 %4 | 撑杆 %5 | 支座 %6")
                               .arg(data.value(QStringLiteral("trussCount")).toInt())
                               .arg(data.value(QStringLiteral("nodeCount")).toInt())
                               .arg(data.value(QStringLiteral("beamElementCount")).toInt())
@@ -792,12 +793,12 @@ void MainWindow::openTransmissionTowerTemplateTool() {
         result = gt::templates::createTransmissionLine(guiModel_, dialog.options());
     } catch (const std::exception& ex) {
         discardLatestModellingUndoSnapshot();
-        QMessageBox::warning(this, QStringLiteral("输电塔线模板"), QString::fromUtf8(ex.what()));
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "输电塔线模板"), QString::fromUtf8(ex.what()));
         return;
     }
     if (!result.ok) {
         discardLatestModellingUndoSnapshot();
-        QMessageBox::warning(this, QStringLiteral("输电塔线模板"), result.message);
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "输电塔线模板"), result.message);
         return;
     }
 
@@ -816,7 +817,7 @@ void MainWindow::openTransmissionTowerTemplateTool() {
     }
 
     const QJsonObject data = result.data;
-    setStatusOverrideText(QStringLiteral("输电塔线已创建：塔 %1 基 | 节点 %2 | 塔材 %3 | 导线 %4 | 地线 %5 | 绝缘子串 %6 | 支座 %7。分析时求解算法建议选“快速”。")
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "输电塔线已创建：塔 %1 基 | 节点 %2 | 塔材 %3 | 导线 %4 | 地线 %5 | 绝缘子串 %6 | 支座 %7。分析时求解算法建议选“快速”。")
                               .arg(data.value(QStringLiteral("towerCount")).toInt())
                               .arg(data.value(QStringLiteral("nodeCount")).toInt())
                               .arg(data.value(QStringLiteral("beamElementCount")).toInt())
@@ -842,12 +843,12 @@ void MainWindow::openInflatableCapsuleTemplateTool() {
         result = gt::templates::createInflatableCapsule(guiModel_, dialog.options());
     } catch (const std::exception& ex) {
         discardLatestModellingUndoSnapshot();
-        QMessageBox::warning(this, QStringLiteral("充气膜模板"), QString::fromUtf8(ex.what()));
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "充气膜模板"), QString::fromUtf8(ex.what()));
         return;
     }
     if (!result.ok) {
         discardLatestModellingUndoSnapshot();
-        QMessageBox::warning(this, QStringLiteral("充气膜模板"), result.message);
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "充气膜模板"), result.message);
         return;
     }
 
@@ -866,7 +867,7 @@ void MainWindow::openInflatableCapsuleTemplateTool() {
     }
 
     const QJsonObject data = result.data;
-    setStatusOverrideText(QStringLiteral("充气膜模板已创建：节点 %1 | 膜单元 %2 | 索 %3 | 支座 %4 | 充气荷载 %5")
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "充气膜模板已创建：节点 %1 | 膜单元 %2 | 索 %3 | 支座 %4 | 充气荷载 %5")
                               .arg(data.value(QStringLiteral("nodeCount")).toInt())
                               .arg(data.value(QStringLiteral("membraneElementCount")).toInt())
                               .arg(data.value(QStringLiteral("hoopCableCount")).toInt()
@@ -885,14 +886,14 @@ void MainWindow::openGradientAnalysisTool() {
     QString baseResultError;
     if (!resolveStaticBaseResult(&baseResult, &baselineModel, &baseResultError)) {
         QMessageBox::warning(this,
-                             QStringLiteral("灵敏度分析"),
+                             QCoreApplication::translate("CGCS", "灵敏度分析"),
                              baseResultError.isEmpty()
-                                 ? QStringLiteral("需要可用的分析基准模型。")
+                                 ? QCoreApplication::translate("CGCS", "需要可用的分析基准模型。")
                                  : baseResultError);
         return;
     }
     if (baselineModel.generalizedNodes().empty()) {
-        QMessageBox::warning(this, QStringLiteral("灵敏度分析"), QStringLiteral("当前模型为空，无法进行灵敏度分析。"));
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "灵敏度分析"), QCoreApplication::translate("CGCS", "当前模型为空，无法进行灵敏度分析。"));
         return;
     }
 
@@ -983,7 +984,7 @@ void MainWindow::openGradientAnalysisTool() {
         gradientPickComponent = component;
         const bool nodeTarget = gradientPickUsesNodes();
         if (viewport_ != nullptr) {
-            const QString prompt = QStringLiteral("拾取%1：单击或框选%2，Esc 结束。")
+            const QString prompt = QCoreApplication::translate("CGCS", "拾取%1：单击或框选%2，Esc 结束。")
                                        .arg(parameter ? QStringLiteral("变化参数") : QStringLiteral("目标响应"))
                                        .arg(nodeTarget ? QStringLiteral("节点") : QStringLiteral("单元"));
             if (nodeTarget) {
@@ -994,9 +995,9 @@ void MainWindow::openGradientAnalysisTool() {
         }
         // 开始拾取可能先结束测量模式并发出 pickModeEnded，故拾取标志最后再置位。
         gradientPickActive = true;
-        setStatusOverrideText(QStringLiteral("正在拾取%1：在绘图区单击或框选%2，Esc 结束。")
-                                  .arg(parameter ? QStringLiteral("变化参数") : QStringLiteral("目标响应"))
-                                  .arg(nodeTarget ? QStringLiteral("节点") : QStringLiteral("单元")));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "正在拾取%1：在绘图区单击或框选%2，Esc 结束。")
+                                  .arg(parameter ? QCoreApplication::translate("CGCS", "变化参数") : QCoreApplication::translate("CGCS", "目标响应"))
+                                  .arg(nodeTarget ? QCoreApplication::translate("CGCS", "节点") : QCoreApplication::translate("CGCS", "单元")));
         refreshGradientPickPreview();
     };
     // 统一处理单击和框选拾取到的对象；返回实际加入的对象数。
@@ -1007,8 +1008,8 @@ void MainWindow::openGradientAnalysisTool() {
         const bool nodeTarget = gradientPickUsesNodes();
         if (!nodeTarget && beamTargets != gradientPickExpectsBeam()) {
             setStatusOverrideText(gradientPickExpectsBeam()
-                                      ? QStringLiteral("未加入：当前类型需要拾取梁单元。")
-                                      : QStringLiteral("未加入：当前类型需要拾取线单元（索/杆）。"));
+                                      ? QCoreApplication::translate("CGCS", "未加入：当前类型需要拾取梁单元。")
+                                      : QCoreApplication::translate("CGCS", "未加入：当前类型需要拾取线单元（索/杆）。"));
             return 0;
         }
         const int accepted = gradientPickParameter
@@ -1016,9 +1017,9 @@ void MainWindow::openGradientAnalysisTool() {
                                  : dialog.addPickedResponses(gradientPickKind, ids, gradientPickComponent);
         if (accepted <= 0) {
             setStatusOverrideText(ids.size() == 1
-                                      ? QStringLiteral("未加入：%1 不适用于所选类型（初应变只适用于索/杆单元，支座坐标只适用于支座节点）。")
+                                      ? QCoreApplication::translate("CGCS", "未加入：%1 不适用于所选类型（初应变只适用于索/杆单元，支座坐标只适用于支座节点）。")
                                             .arg(gradientPickTargetLabel(ids.front()))
-                                      : QStringLiteral("框选范围内没有符合所选类型的对象。"));
+                                      : QCoreApplication::translate("CGCS", "框选范围内没有符合所选类型的对象。"));
             return 0;
         }
         if (viewport_ != nullptr) {
@@ -1038,8 +1039,8 @@ void MainWindow::openGradientAnalysisTool() {
             }
         }
         setStatusOverrideText(ids.size() == 1
-                                  ? QStringLiteral("已加入：%1").arg(gradientPickTargetLabel(ids.front()))
-                                  : QStringLiteral("已加入 %1 个对象（框选到 %2 个）。").arg(accepted).arg(ids.size()));
+                                  ? QCoreApplication::translate("CGCS", "已加入：%1").arg(gradientPickTargetLabel(ids.front()))
+                                  : QCoreApplication::translate("CGCS", "已加入 %1 个对象（框选到 %2 个）。").arg(accepted).arg(ids.size()));
         return accepted;
     };
     auto showGradientCloud = [&]() {
@@ -1283,7 +1284,7 @@ void MainWindow::openGradientAnalysisTool() {
                             return;
                         }
                         if (ids.isEmpty()) {
-                            setStatusOverrideText(QStringLiteral("框选范围内没有可加入的对象。"));
+                            setStatusOverrideText(QCoreApplication::translate("CGCS", "框选范围内没有可加入的对象。"));
                             return;
                         }
                         addGradientTargets(ids, beamTargets);
@@ -1316,15 +1317,15 @@ void MainWindow::openGradientAnalysisTool() {
         std::vector<gt::analysis::SensitivityParameter> parameters = dialog.selectedParameters();
         std::vector<gt::analysis::SensitivityResponse> responses = dialog.selectedResponses();
         if (loadFactors.empty()) {
-            QMessageBox::warning(&dialog, QStringLiteral("灵敏度分析"), QStringLiteral("请至少选择一个荷载组。"));
+            QMessageBox::warning(&dialog, QCoreApplication::translate("CGCS", "灵敏度分析"), QCoreApplication::translate("CGCS", "请至少选择一个荷载组。"));
             return;
         }
         if (parameters.empty()) {
-            QMessageBox::warning(&dialog, QStringLiteral("灵敏度分析"), QStringLiteral("请至少选择一个变化参数。"));
+            QMessageBox::warning(&dialog, QCoreApplication::translate("CGCS", "灵敏度分析"), QCoreApplication::translate("CGCS", "请至少选择一个变化参数。"));
             return;
         }
         if (responses.empty()) {
-            QMessageBox::warning(&dialog, QStringLiteral("灵敏度分析"), QStringLiteral("请至少选择一个目标响应。"));
+            QMessageBox::warning(&dialog, QCoreApplication::translate("CGCS", "灵敏度分析"), QCoreApplication::translate("CGCS", "请至少选择一个目标响应。"));
             return;
         }
 
@@ -1335,19 +1336,19 @@ void MainWindow::openGradientAnalysisTool() {
             activeLoadGroupIds.push_back(factor.loadGroupId);
             const gt::model::LoadGroup* group = baselineModel.findLoadGroup(factor.loadGroupId);
             loadParts.push_back(QStringLiteral("%1 x %2")
-                                    .arg(group != nullptr ? group->name : QStringLiteral("荷载组 %1").arg(factor.loadGroupId))
+                                    .arg(group != nullptr ? group->name : QCoreApplication::translate("CGCS", "荷载组 %1").arg(factor.loadGroupId))
                                     .arg(factor.factor, 0, 'g', 4));
         }
         const QString loadCaseName = loadParts.join(QStringLiteral(" + "));
 
         solveStopRequested_.store(false);
-        dialog.setRunning(true, QStringLiteral("正在求解静力工况：%1").arg(loadCaseName));
+        dialog.setRunning(true, QCoreApplication::translate("CGCS", "正在求解静力工况：%1").arg(loadCaseName));
         QProgressDialog progress(QStringLiteral("正在求解静力工况..."),
                                  QStringLiteral("停止"),
                                  0,
                                  0,
                                  &dialog);
-        progress.setWindowTitle(QStringLiteral("灵敏度分析"));
+        progress.setWindowTitle(QCoreApplication::translate("CGCS", "灵敏度分析"));
         progress.setWindowModality(Qt::ApplicationModal);
         progress.setMinimumDuration(0);
         progress.setAutoClose(false);
@@ -1372,7 +1373,7 @@ void MainWindow::openGradientAnalysisTool() {
             const QString monitorSolverAlgorithm = options.solverAlgorithm;
             options.iterationCallback =
                 [this, &progress, monitorSolverAlgorithm](const gt::analysis::FormFindingIteration& iteration) {
-                    progress.setLabelText(QStringLiteral("正在求解静力工况 | iter %1\n%2")
+                    progress.setLabelText(QCoreApplication::translate("CGCS", "正在求解静力工况 | iter %1\n%2")
                                               .arg(iteration.iteration)
                                               .arg(formFindingIterationSummaryText(iteration, monitorSolverAlgorithm)));
                     QCoreApplication::processEvents();
@@ -1389,7 +1390,7 @@ void MainWindow::openGradientAnalysisTool() {
             if (staticResult.exitFlag <= 0) {
                 throw std::runtime_error("Static load case did not converge.");
             }
-            progress.setLabelText(QStringLiteral("静力工况已收敛，正在计算灵敏度矩阵..."));
+            progress.setLabelText(QCoreApplication::translate("CGCS", "静力工况已收敛，正在计算灵敏度矩阵..."));
             QCoreApplication::processEvents();
 
             QStringList selectionWarnings;
@@ -1497,7 +1498,7 @@ void MainWindow::openGradientAnalysisTool() {
                 } else {
                     ++skippedParameters;
                     if (selectionWarnings.size() < 24) {
-                        selectionWarnings.push_back(QStringLiteral("已跳过无效变化参数：%1").arg(parameterText(parameter)));
+                        selectionWarnings.push_back(QCoreApplication::translate("CGCS", "已跳过无效变化参数：%1").arg(parameterText(parameter)));
                     }
                 }
             }
@@ -1510,12 +1511,12 @@ void MainWindow::openGradientAnalysisTool() {
                 } else {
                     ++skippedResponses;
                     if (selectionWarnings.size() < 24) {
-                        selectionWarnings.push_back(QStringLiteral("已跳过无效目标响应：%1").arg(responseText(response)));
+                        selectionWarnings.push_back(QCoreApplication::translate("CGCS", "已跳过无效目标响应：%1").arg(responseText(response)));
                     }
                 }
             }
             if (skippedParameters > 0 || skippedResponses > 0) {
-                selectionWarnings.push_back(QStringLiteral("有效选择：参数 %1 / %2，响应 %3 / %4。")
+                selectionWarnings.push_back(QCoreApplication::translate("CGCS", "有效选择：参数 %1 / %2，响应 %3 / %4。")
                                                 .arg(static_cast<int>(validParameters.size()))
                                                 .arg(static_cast<int>(parameters.size()))
                                                 .arg(static_cast<int>(validResponses.size()))
@@ -1566,16 +1567,16 @@ void MainWindow::openGradientAnalysisTool() {
 
         if (canceled) {
             dialog.setFailure(QStringLiteral("灵敏度计算已停止。"));
-            setStatusOverrideText(QStringLiteral("灵敏度计算已停止。"));
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "灵敏度计算已停止。"));
             return;
         }
         if (!ok) {
             if (errorMessage == QStringLiteral("Static load case did not converge.")) {
                 errorMessage = QStringLiteral("静力工况未收敛，无法计算灵敏度。请先确认该荷载工况的静力分析能够收敛。");
             }
-            dialog.setFailure(QStringLiteral("灵敏度计算失败：%1").arg(errorMessage));
-            QMessageBox::warning(&dialog, QStringLiteral("灵敏度分析"), QStringLiteral("灵敏度计算失败：%1").arg(errorMessage));
-            setStatusOverrideText(QStringLiteral("灵敏度计算失败：%1").arg(errorMessage));
+            dialog.setFailure(QCoreApplication::translate("CGCS", "灵敏度计算失败：%1").arg(errorMessage));
+            QMessageBox::warning(&dialog, QCoreApplication::translate("CGCS", "灵敏度分析"), QCoreApplication::translate("CGCS", "灵敏度计算失败：%1").arg(errorMessage));
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "灵敏度计算失败：%1").arg(errorMessage));
             return;
         }
 
@@ -1590,10 +1591,10 @@ void MainWindow::openGradientAnalysisTool() {
             markProjectDirty();
         }
         setStatusOverrideText(sensitivity.success
-                                  ? QStringLiteral("灵敏度计算完成：%1 个响应 × %2 个参数，点击结果页条目可切换云图。")
+                                  ? QCoreApplication::translate("CGCS", "灵敏度计算完成：%1 个响应 × %2 个参数，点击结果页条目可切换云图。")
                                         .arg(sensitivity.responseSensitivity.rows())
                                         .arg(sensitivity.responseSensitivity.cols())
-                                  : QStringLiteral("灵敏度计算未成功，请查看结果页提示。"));
+                                  : QCoreApplication::translate("CGCS", "灵敏度计算未成功，请查看结果页提示。"));
     });
 
     QEventLoop gradientDialogLoop;
@@ -1620,15 +1621,15 @@ void MainWindow::openFullStressSectionOptimizationTool() {
         return;
     }
     if (sectionOptimizationRunning_) {
-        setStatusOverrideText(QStringLiteral("满应力截面选配已经在后台运行中。"));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "满应力截面选配已经在后台运行中。"));
         return;
     }
     if (guiModel_.generalizedNodes().empty()) {
-        QMessageBox::warning(this, QStringLiteral("截面选配"), QStringLiteral("当前模型为空，无法进行截面选配。"));
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "截面选配"), QCoreApplication::translate("CGCS", "当前模型为空，无法进行截面选配。"));
         return;
     }
     if (guiModel_.beamElements().empty() && guiModel_.elements().empty()) {
-        QMessageBox::warning(this, QStringLiteral("截面选配"), QStringLiteral("当前模型没有梁或线单元。"));
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "截面选配"), QCoreApplication::translate("CGCS", "当前模型没有梁或线单元。"));
         return;
     }
 
@@ -1667,11 +1668,11 @@ void MainWindow::openFullStressSectionOptimizationTool() {
 
     gt::analysis::SectionOptimizationService::Options options = dialog.options();
     if (options.loadCases.empty()) {
-        QMessageBox::warning(this, QStringLiteral("截面选配"), QStringLiteral("请至少添加一个荷载工况。"));
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "截面选配"), QCoreApplication::translate("CGCS", "请至少添加一个荷载工况。"));
         return;
     }
     if (!options.optimizeBeams && !options.optimizeLineElements) {
-        QMessageBox::warning(this, QStringLiteral("截面选配"), QStringLiteral("请至少选择一种选配目标。"));
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "截面选配"), QCoreApplication::translate("CGCS", "请至少选择一种选配目标。"));
         return;
     }
 
@@ -1702,8 +1703,8 @@ void MainWindow::openFullStressSectionOptimizationTool() {
     options.optimizeLineElements = (includeCables || includeStruts) && !options.lineElementIds.empty();
     if (!options.optimizeBeams && !options.optimizeLineElements) {
         QMessageBox::warning(this,
-                             QStringLiteral("截面选配"),
-                             QStringLiteral("当前模型中没有匹配所选类别的索、杆或梁。"));
+                             QCoreApplication::translate("CGCS", "截面选配"),
+                             QCoreApplication::translate("CGCS", "当前模型中没有匹配所选类别的索、杆或梁。"));
         return;
     }
 
@@ -1801,7 +1802,7 @@ void MainWindow::openFullStressSectionOptimizationTool() {
         return stopFlag->load();
     };
 
-    setStatusOverrideText(QStringLiteral("截面选配已转入后台运行。"));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "截面选配已转入后台运行。"));
     updateBackgroundSolveStatusButton();
     std::thread([window,
                  monitor,
@@ -1851,14 +1852,14 @@ void MainWindow::openFullStressSectionOptimizationTool() {
                                               window->updateBackgroundSolveStatusButton();
                                           }
                                           if (stopped) {
-                                              window->setStatusOverrideText(QStringLiteral("截面选配已停止。"));
+                                              window->setStatusOverrideText(QCoreApplication::translate("CGCS", "截面选配已停止。"));
                                               return;
                                           }
                                           if (!resultPtr->ok) {
                                               QMessageBox::warning(window.data(),
-                                                                   QStringLiteral("截面选配"),
+                                                                   QCoreApplication::translate("CGCS", "截面选配"),
                                                                    resultPtr->message);
-                                              window->setStatusOverrideText(QStringLiteral("截面选配未完成：%1")
+                                              window->setStatusOverrideText(QCoreApplication::translate("CGCS", "截面选配未完成：%1")
                                                                                 .arg(resultPtr->message));
                                               return;
                                           }
@@ -1903,8 +1904,8 @@ void MainWindow::openFullStressSectionOptimizationTool() {
                                               if (window->modellingModelVersion_ != sourceModelVersion) {
                                                   writebackText = QStringLiteral("模型已变更，未写回");
                                                   QMessageBox::warning(window.data(),
-                                                                       QStringLiteral("截面选配"),
-                                                                       QStringLiteral("后台运行期间模型已被修改，截面选配结果未自动写回。"));
+                                                                       QCoreApplication::translate("CGCS", "截面选配"),
+                                                                       QCoreApplication::translate("CGCS", "后台运行期间模型已被修改，截面选配结果未自动写回。"));
                                               } else if (window->prepareModellingMutation(ModellingMutationImpact::StructuralInvalidating,
                                                                                          QStringLiteral("满应力截面选配"))) {
                                                   window->guiModel_ = *optimizedModelPtr;
@@ -1927,13 +1928,13 @@ void MainWindow::openFullStressSectionOptimizationTool() {
                                               resultPtr->designChecks.empty()
                                                   ? QString()
                                                   : (resultPtr->designSatisfied
-                                                         ? QStringLiteral("验算全部满足（最大利用率 %1）。")
+                                                         ? QCoreApplication::translate("CGCS", "验算全部满足（最大利用率 %1）。")
                                                                .arg(resultPtr->maxDesignUtilization, 0, 'f', 3)
-                                                         : QStringLiteral("验算 %1 根不满足（最大利用率 %2）。")
+                                                         : QCoreApplication::translate("CGCS", "验算 %1 根不满足（最大利用率 %2）。")
                                                                .arg(resultPtr->failedMemberCount)
                                                                .arg(resultPtr->maxDesignUtilization, 0, 'f', 3));
                                           window->setStatusOverrideText(
-                                              QStringLiteral("截面选配完成：迭代 %1 轮，更换 %2 个截面（梁 %3，线单元 %4；增大 %5，减小 %6）。%7%8")
+                                              QCoreApplication::translate("CGCS", "截面选配完成：迭代 %1 轮，更换 %2 个截面（梁 %3，线单元 %4；增大 %5，减小 %6）。%7%8")
                                                   .arg(static_cast<int>(resultPtr->iterations.size()))
                                                   .arg(summary.changed)
                                                   .arg(summary.beamChanged)
@@ -1944,11 +1945,11 @@ void MainWindow::openFullStressSectionOptimizationTool() {
                                           if (!resultPtr->designChecks.empty() && !resultPtr->designSatisfied) {
                                               QStringList reasons;
                                               if (resultPtr->capacityExceededCount > 0) {
-                                                  reasons.push_back(QStringLiteral("%1 根构件在截面库内找不到满足要求的截面，需扩充截面库、放宽筛选条件或调整结构布置")
+                                                  reasons.push_back(QCoreApplication::translate("CGCS", "%1 根构件在截面库内找不到满足要求的截面，需扩充截面库、放宽筛选条件或调整结构布置")
                                                                         .arg(resultPtr->capacityExceededCount));
                                               }
                                               if (resultPtr->slackCableCount > 0) {
-                                                  reasons.push_back(QStringLiteral("%1 根索在部分工况下松弛（JGJ 257 要求索不得松弛），需提高预应力")
+                                                  reasons.push_back(QCoreApplication::translate("CGCS", "%1 根索在部分工况下松弛（JGJ 257 要求索不得松弛），需提高预应力")
                                                                         .arg(resultPtr->slackCableCount));
                                               }
                                               const int otherCount = resultPtr->failedMemberCount
@@ -1958,8 +1959,10 @@ void MainWindow::openFullStressSectionOptimizationTool() {
                                                   reasons.push_back(QStringLiteral("其余不满足构件可增加迭代轮数或降低目标利用率后重新选配"));
                                               }
                                               QMessageBox::warning(window.data(),
-                                                                   QStringLiteral("截面选配"),
-                                                                   QStringLiteral("最终截面验算有 %1 根构件不满足规范要求（最大利用率 %2）：\n%3\n\n可在监控窗口点击“验算报告”查看逐构件明细。")
+                                                                   QCoreApplication::translate("CGCS", "截面选配"),
+                                                                   (gt::ui::isEnglish()
+                                                                        ? QStringLiteral("%1 member(s) failed the design check (maximum utilization %2).\n%3")
+                                                                        : QStringLiteral("最终截面验算有 %1 根构件不满足规范要求（最大利用率 %2）：\n%3\n\n可在监控窗口点击“验算报告”查看逐构件明细。"))
                                                                        .arg(resultPtr->failedMemberCount)
                                                                        .arg(resultPtr->maxDesignUtilization, 0, 'f', 3)
                                                                        .arg(reasons.join(QLatin1Char('\n'))));
@@ -2190,8 +2193,8 @@ void MainWindow::updateGlobalStabilityProgress() {
 void MainWindow::openCableRuptureDynamicTool() {
     if (currentWorkspaceTab_ != AnalysisTab) {
         QMessageBox::information(this,
-                                 QStringLiteral("断索动力分析"),
-                                 QStringLiteral("请切换到分析工作区后再使用断索动力分析。"));
+                                 QCoreApplication::translate("CGCS", "断索动力分析"),
+                                 QCoreApplication::translate("CGCS", "请切换到分析工作区后再使用断索动力分析。"));
         return;
     }
     if (!ensureAnalysisPrerequisite(QStringLiteral("断索动力分析"))) {
@@ -2199,8 +2202,8 @@ void MainWindow::openCableRuptureDynamicTool() {
     }
     if (analysisBaselineModel() == nullptr) {
         QMessageBox::warning(this,
-                             QStringLiteral("断索动力分析"),
-                             QStringLiteral("没有可用于分析的设计模型。"));
+                             QCoreApplication::translate("CGCS", "断索动力分析"),
+                             QCoreApplication::translate("CGCS", "没有可用于分析的设计模型。"));
         return;
     }
 
@@ -2208,7 +2211,7 @@ void MainWindow::openCableRuptureDynamicTool() {
     const int newTaskId = gt::analysis::nextTaskId(analysisTaskState_);
     gt::analysis::AnalysisTask newTask = gt::analysis::makeDynamicTask(
         newTaskId,
-        QStringLiteral("断索动力 %1").arg(analysisTaskState_.tasks.size() + 1));
+        QCoreApplication::translate("CGCS", "断索动力 %1").arg(analysisTaskState_.tasks.size() + 1));
     gt::analysis::DynamicAnalysisOptions& opt = newTask.dynamicOptions;
     opt.analysisType = QStringLiteral("cable_rupture");
     opt.integrator = gt::analysis::DynamicIntegrator::HHTAlpha; // 断索阶跃→默认数值阻尼
@@ -2224,14 +2227,14 @@ void MainWindow::openCableRuptureDynamicTool() {
         taskTree_->setCurrentItem(taskItem);
     }
     markProjectDirty();
-    setStatusOverrideText(QStringLiteral("已创建断索动力任务，在任务上右键运行分析。"));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "已创建断索动力任务，在任务上右键运行分析。"));
 }
 
 void MainWindow::openDrivenDynamicTool() {
     if (currentWorkspaceTab_ != AnalysisTab) {
         QMessageBox::information(this,
-                                 QStringLiteral("驱动动力分析"),
-                                 QStringLiteral("请切换到分析工作区后再使用驱动动力分析。"));
+                                 QCoreApplication::translate("CGCS", "驱动动力分析"),
+                                 QCoreApplication::translate("CGCS", "请切换到分析工作区后再使用驱动动力分析。"));
         return;
     }
     if (!ensureAnalysisPrerequisite(QStringLiteral("驱动动力分析"))) {
@@ -2239,8 +2242,8 @@ void MainWindow::openDrivenDynamicTool() {
     }
     if (analysisBaselineModel() == nullptr) {
         QMessageBox::warning(this,
-                             QStringLiteral("驱动动力分析"),
-                             QStringLiteral("没有可用于分析的设计模型。"));
+                             QCoreApplication::translate("CGCS", "驱动动力分析"),
+                             QCoreApplication::translate("CGCS", "没有可用于分析的设计模型。"));
         return;
     }
 
@@ -2248,7 +2251,7 @@ void MainWindow::openDrivenDynamicTool() {
     const int newTaskId = gt::analysis::nextTaskId(analysisTaskState_);
     gt::analysis::AnalysisTask newTask = gt::analysis::makeDynamicTask(
         newTaskId,
-        QStringLiteral("驱动动力 %1").arg(analysisTaskState_.tasks.size() + 1));
+        QCoreApplication::translate("CGCS", "驱动动力 %1").arg(analysisTaskState_.tasks.size() + 1));
     gt::analysis::DynamicAnalysisOptions& opt = newTask.dynamicOptions;
     opt.analysisType = QStringLiteral("driven");
     opt.integrator = gt::analysis::DynamicIntegrator::HHTAlpha; // 驱动起停有加速度阶跃→默认数值阻尼
@@ -2264,7 +2267,7 @@ void MainWindow::openDrivenDynamicTool() {
         taskTree_->setCurrentItem(taskItem);
     }
     markProjectDirty();
-    setStatusOverrideText(QStringLiteral("已创建驱动动力任务，在任务上右键运行分析。"));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "已创建驱动动力任务，在任务上右键运行分析。"));
 }
 
 void MainWindow::openModelHealthCheckTool() {
@@ -2335,7 +2338,7 @@ void MainWindow::openModelHealthCheckTool() {
                          QStringLiteral("missing_subnode"),
                          objectType,
                          element.id,
-                         QStringLiteral("构件引用了不存在的子节点 %1。").arg(subnodeId));
+                         QCoreApplication::translate("CGCS", "构件引用了不存在的子节点 %1。").arg(subnodeId));
             }
         }
         if (membrane) {
@@ -2472,7 +2475,7 @@ void MainWindow::openModelHealthCheckTool() {
                          QStringLiteral("missing_constraint_subnode"),
                          QStringLiteral("constraint"),
                          constraint.id,
-                         QStringLiteral("约束引用了不存在的子节点 %1。").arg(subnodeId));
+                         QCoreApplication::translate("CGCS", "约束引用了不存在的子节点 %1。").arg(subnodeId));
             }
         }
     }
@@ -2560,7 +2563,7 @@ void MainWindow::openModelHealthCheckTool() {
                      QStringLiteral("orphan_subnode"),
                      QStringLiteral("model"),
                      0,
-                     QStringLiteral("共 %1 个未引用子节点，仅列出前 %2 个。")
+                     QCoreApplication::translate("CGCS", "共 %1 个未引用子节点，仅列出前 %2 个。")
                          .arg(orphanCount)
                          .arg(kMaxListedIssuesPerKind));
         }
@@ -2579,7 +2582,7 @@ void MainWindow::openModelHealthCheckTool() {
                      QStringLiteral("duplicate_line_element"),
                      QStringLiteral("lineElement"),
                      element.id,
-                     QStringLiteral("与单元 %1 端点完全相同，疑似重复建模。")
+                     QCoreApplication::translate("CGCS", "与单元 %1 端点完全相同，疑似重复建模。")
                          .arg(inserted.first->second));
         }
     }
@@ -2601,7 +2604,7 @@ void MainWindow::openModelHealthCheckTool() {
                              QStringLiteral("coincident_subnodes"),
                              QStringLiteral("subnode"),
                              subnode.id,
-                             QStringLiteral("与子节点 %1 坐标重合（<1e-6 m）；如属同一位置请使用“合点”。")
+                             QCoreApplication::translate("CGCS", "与子节点 %1 坐标重合（<1e-6 m）；如属同一位置请使用“合点”。")
                                  .arg(inserted.first->second));
                 }
             }
@@ -2612,7 +2615,7 @@ void MainWindow::openModelHealthCheckTool() {
                  QStringLiteral("coincident_subnodes"),
                  QStringLiteral("model"),
                  0,
-                 QStringLiteral("共 %1 组重合子节点，仅列出前 %2 组。")
+                 QCoreApplication::translate("CGCS", "共 %1 组重合子节点，仅列出前 %2 组。")
                      .arg(coincidentCount)
                      .arg(kMaxListedIssuesPerKind));
     }
@@ -2639,7 +2642,7 @@ void MainWindow::openModelHealthCheckTool() {
     }
 
     QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("模型健康检查"));
+    dialog.setWindowTitle(QCoreApplication::translate("CGCS", "模型健康检查"));
     dialog.resize(gt::ui::dps(760, 560));
     dialog.setMinimumSize(gt::ui::dps(620, 420));
     auto* rootLayout = new QVBoxLayout(&dialog);
@@ -2647,11 +2650,11 @@ void MainWindow::openModelHealthCheckTool() {
     rootLayout->setSpacing(gt::ui::dp(8));
 
     const QString statusText = errorCount > 0
-                                   ? QStringLiteral("发现 %1 个错误、%2 个警告").arg(errorCount).arg(warningCount)
+                                   ? QCoreApplication::translate("CGCS", "发现 %1 个错误、%2 个警告").arg(errorCount).arg(warningCount)
                                    : (warningCount > 0
-                                          ? QStringLiteral("发现 %1 个警告").arg(warningCount)
+                                          ? QCoreApplication::translate("CGCS", "发现 %1 个警告").arg(warningCount)
                                           : QStringLiteral("未发现明显错误"));
-    auto* summaryLabel = new QLabel(QStringLiteral("%1\n节点 %2，子节点 %3，索/杆 %4，膜 %5，梁 %6，荷载组 %7。")
+    auto* summaryLabel = new QLabel(QCoreApplication::translate("CGCS", "%1\n节点 %2，子节点 %3，索/杆 %4，膜 %5，梁 %6，荷载组 %7。")
                                         .arg(statusText)
                                         .arg(guiModel_.generalizedNodes().size())
                                         .arg(subnodeCount)
@@ -2682,8 +2685,8 @@ void MainWindow::openModelHealthCheckTool() {
     for (int row = 0; row < static_cast<int>(issues.size()); ++row) {
         const HealthIssue& issue = issues[static_cast<size_t>(row)];
         issueTable->setItem(row, 0, new QTableWidgetItem(issue.severity == QStringLiteral("error")
-                                                             ? QStringLiteral("错误")
-                                                             : QStringLiteral("警告")));
+                                                             ? QCoreApplication::translate("CGCS", "错误")
+                                                             : QCoreApplication::translate("CGCS", "警告")));
         issueTable->setItem(row, 1, new QTableWidgetItem(issue.kind));
         issueTable->setItem(row, 2, new QTableWidgetItem(issue.objectType));
         issueTable->setItem(row, 3, new QTableWidgetItem(issue.objectId > 0 ? QString::number(issue.objectId) : QString()));
@@ -2698,11 +2701,11 @@ void MainWindow::openModelHealthCheckTool() {
 
     auto* buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok, &dialog);
     if (QPushButton* okButton = buttonBox->button(QDialogButtonBox::Ok)) {
-        okButton->setText(QStringLiteral("关闭"));
+        okButton->setText(QCoreApplication::translate("CGCS", "关闭"));
     }
     connect(buttonBox, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     rootLayout->addWidget(buttonBox);
 
-    setStatusOverrideText(QStringLiteral("模型健康检查完成：%1").arg(statusText));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "模型健康检查完成：%1").arg(statusText));
     dialog.exec();
 }

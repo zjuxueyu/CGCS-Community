@@ -1,6 +1,8 @@
 // AI 与绘图区互动的主窗口部分：绘图区右键“问 AI”插入对象引用，聊天里的 cgcs: 链接
 // （点对象引用定位并闪烁、点“还原此时视图”回到那条回复时 AI 摆出的画面），以及记录
 // AI 改变显示的工具调用供还原重放。视图描述与每轮上下文见 MainWindowAiViewTools.cpp。
+#include "ui/UiLanguage.h"
+#include <QCoreApplication>
 #include "MainWindow.h"
 
 #include "ai/AiToolHelpers.h"
@@ -371,7 +373,7 @@ void MainWindow::handleViewportContextClick(const QPoint& globalPosition, const 
     QMenu menu(this);
     if (!hit.kind.isEmpty()) {
         const QString label = gt::ai::referenceLabel(*model, hit.kind, hit.id);
-        QAction* action = menu.addAction(QStringLiteral("问 AI：%1").arg(label));
+        QAction* action = menu.addAction(QCoreApplication::translate("CGCS", "问 AI：%1").arg(label));
         action->setObjectName(QStringLiteral("askAiAboutItem"));
         connect(action, &QAction::triggered, this, [this, label, hit]() {
             insertAiReference(QStringLiteral("「%1」").arg(label));
@@ -407,21 +409,21 @@ void MainWindow::handleViewportContextClick(const QPoint& globalPosition, const 
     if (ownerCount == 0 && lineIds.isEmpty() && beamIds.isEmpty()) {
         ownerCount = selectedOwnerNodeIds().size();
     }
-    if (!lineIds.isEmpty()) selectionParts << QStringLiteral("线单元 %1 根").arg(lineIds.size());
-    if (!beamIds.isEmpty()) selectionParts << QStringLiteral("梁 %1 根").arg(beamIds.size());
-    if (ownerCount > 0) selectionParts << QStringLiteral("节点 %1 个").arg(ownerCount);
-    if (constraintCount > 0) selectionParts << QStringLiteral("约束 %1 个").arg(constraintCount);
-    if (loadCount > 0) selectionParts << QStringLiteral("荷载 %1 个").arg(loadCount);
+    if (!lineIds.isEmpty()) selectionParts << QCoreApplication::translate("CGCS", "线单元 %1 根").arg(lineIds.size());
+    if (!beamIds.isEmpty()) selectionParts << QCoreApplication::translate("CGCS", "梁 %1 根").arg(beamIds.size());
+    if (ownerCount > 0) selectionParts << QCoreApplication::translate("CGCS", "节点 %1 个").arg(ownerCount);
+    if (constraintCount > 0) selectionParts << QCoreApplication::translate("CGCS", "约束 %1 个").arg(constraintCount);
+    if (loadCount > 0) selectionParts << QCoreApplication::translate("CGCS", "荷载 %1 个").arg(loadCount);
     if (!selectionParts.isEmpty()) {
-        const QString summary = selectionParts.join(QStringLiteral("、"));
-        QAction* action = menu.addAction(QStringLiteral("问 AI：当前选择（%1）").arg(summary));
+        const QString summary = selectionParts.join(gt::ui::isEnglish() ? QStringLiteral(", ") : QStringLiteral("、"));
+        QAction* action = menu.addAction(QCoreApplication::translate("CGCS", "问 AI：当前选择（%1）").arg(summary));
         action->setObjectName(QStringLiteral("askAiAboutSelection"));
         connect(action, &QAction::triggered, this, [this, summary]() {
-            insertAiReference(QStringLiteral("「当前选择：%1」").arg(summary));
+            insertAiReference(QCoreApplication::translate("CGCS", "「当前选择：%1」").arg(summary));
         });
     }
-    QAction* viewAction = menu.addAction(QStringLiteral("问 AI：当前视图"));
+    QAction* viewAction = menu.addAction(QCoreApplication::translate("CGCS", "问 AI：当前视图"));
     viewAction->setObjectName(QStringLiteral("askAiAboutView"));
-    connect(viewAction, &QAction::triggered, this, [this]() { insertAiReference(QStringLiteral("「当前视图」")); });
+    connect(viewAction, &QAction::triggered, this, [this]() { insertAiReference(QCoreApplication::translate("CGCS", "「当前视图」")); });
     menu.exec(globalPosition);
 }

@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/RingTrussTemplateDialog.h"
 
 #include "dialogs/SectionSelectionDialog.h"
@@ -70,7 +71,7 @@ void setupSignedEdit(gt::ui::UnitValueWidget* edit, double value, const QString&
 
 RingTrussTemplateDialog::RingTrussTemplateDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("环桁架模板"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "环桁架模板"));
     setModal(true);
     resize(gt::ui::dp(1120), gt::ui::dp(720));
     setMinimumSize(gt::ui::dps(900, 560));
@@ -98,14 +99,14 @@ void RingTrussTemplateDialog::buildUi() {
     parameterLayout->setContentsMargins(0, 0, gt::ui::dp(8), 0);
     parameterLayout->setSpacing(gt::ui::dp(10));
 
-    auto* basicGroup = new QGroupBox(QStringLiteral("几何与分段"), parameterPanel);
+    auto* basicGroup = new QGroupBox(QCoreApplication::translate("CGCS", "几何与分段"), parameterPanel);
     auto* basicForm = new QFormLayout(basicGroup);
     basicForm->setHorizontalSpacing(gt::ui::dp(12));
     basicForm->setVerticalSpacing(gt::ui::dp(8));
     nameEdit_ = new QLineEdit(basicGroup);
     sectionShapeCombo_ = new QComboBox(basicGroup);
-    sectionShapeCombo_->addItem(QStringLiteral("三角形截面（3 根主梁，尖朝内）"), QStringLiteral("triangle"));
-    sectionShapeCombo_->addItem(QStringLiteral("菱形截面（4 根主梁）"), QStringLiteral("rhombus"));
+    sectionShapeCombo_->addItem(QCoreApplication::translate("CGCS", "三角形截面（3 根主梁，尖朝内）"), QStringLiteral("triangle"));
+    sectionShapeCombo_->addItem(QCoreApplication::translate("CGCS", "菱形截面（4 根主梁）"), QStringLiteral("rhombus"));
     semiAxisXEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, basicGroup);
     semiAxisYEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, basicGroup);
     segmentCountSpin_ = new QSpinBox(basicGroup);
@@ -114,22 +115,22 @@ void RingTrussTemplateDialog::buildUi() {
     heightEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, basicGroup);
     centerHeightEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, basicGroup);
     saddleHeightEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, basicGroup);
-    includeFramesCheck_ = new QCheckBox(QStringLiteral("生成横隔框"), basicGroup);
-    includeDiagonalsCheck_ = new QCheckBox(QStringLiteral("生成 Warren 斜腹杆"), basicGroup);
-    basicForm->addRow(QStringLiteral("名称"), nameEdit_);
-    basicForm->addRow(QStringLiteral("截面形式"), sectionShapeCombo_);
-    basicForm->addRow(QStringLiteral("内圈长半轴"), semiAxisXEdit_);
-    basicForm->addRow(QStringLiteral("内圈短半轴"), semiAxisYEdit_);
-    basicForm->addRow(QStringLiteral("环向分段数"), segmentCountSpin_);
-    basicForm->addRow(QStringLiteral("截面径向宽度"), widthEdit_);
-    basicForm->addRow(QStringLiteral("截面竖向高度"), heightEdit_);
-    basicForm->addRow(QStringLiteral("内圈标高"), centerHeightEdit_);
-    basicForm->addRow(QStringLiteral("马鞍起伏幅值"), saddleHeightEdit_);
+    includeFramesCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成横隔框"), basicGroup);
+    includeDiagonalsCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成 Warren 斜腹杆"), basicGroup);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "名称"), nameEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "截面形式"), sectionShapeCombo_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "内圈长半轴"), semiAxisXEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "内圈短半轴"), semiAxisYEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "环向分段数"), segmentCountSpin_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "截面径向宽度"), widthEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "截面竖向高度"), heightEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "内圈标高"), centerHeightEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "马鞍起伏幅值"), saddleHeightEdit_);
     basicForm->addRow(QString(), includeFramesCheck_);
     basicForm->addRow(QString(), includeDiagonalsCheck_);
     parameterLayout->addWidget(basicGroup);
 
-    auto* materialGroup = new QGroupBox(QStringLiteral("主梁与腹杆材料"), parameterPanel);
+    auto* materialGroup = new QGroupBox(QCoreApplication::translate("CGCS", "主梁与腹杆材料"), parameterPanel);
     auto* materialForm = new QFormLayout(materialGroup);
     elasticModulusEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::ElasticModulus, materialGroup);
     areaEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Area, materialGroup);
@@ -141,29 +142,29 @@ void RingTrussTemplateDialog::buildUi() {
     auto* sectionLayout = new QHBoxLayout(sectionRow);
     sectionLayout->setContentsMargins(0, 0, 0, 0);
     sectionLayout->setSpacing(gt::ui::dp(8));
-    sectionButton_ = new QPushButton(QStringLiteral("选择截面"), sectionRow);
-    sectionLabel_ = new QLabel(QStringLiteral("未选择截面"), sectionRow);
+    sectionButton_ = new QPushButton(QCoreApplication::translate("CGCS", "选择截面"), sectionRow);
+    sectionLabel_ = new QLabel(QCoreApplication::translate("CGCS", "未选择截面"), sectionRow);
     sectionLabel_->setWordWrap(true);
     sectionLayout->addWidget(sectionButton_);
     sectionLayout->addWidget(sectionLabel_, 1);
-    materialForm->addRow(QStringLiteral("截面"), sectionRow);
+    materialForm->addRow(QCoreApplication::translate("CGCS", "截面"), sectionRow);
     materialForm->addRow(QStringLiteral("E"), elasticModulusEdit_);
     materialForm->addRow(QStringLiteral("A"), areaEdit_);
     materialForm->addRow(QStringLiteral("Iy"), inertiaYEdit_);
     materialForm->addRow(QStringLiteral("Iz"), inertiaZEdit_);
     materialForm->addRow(QStringLiteral("J"), torsionConstantEdit_);
-    materialForm->addRow(QStringLiteral("密度"), densityEdit_);
+    materialForm->addRow(QCoreApplication::translate("CGCS", "密度"), densityEdit_);
     parameterLayout->addWidget(materialGroup);
 
-    auto* supportGroup = new QGroupBox(QStringLiteral("支座"), parameterPanel);
+    auto* supportGroup = new QGroupBox(QCoreApplication::translate("CGCS", "支座"), parameterPanel);
     auto* supportForm = new QFormLayout(supportGroup);
-    includeSupportsCheck_ = new QCheckBox(QStringLiteral("生成支座约束"), supportGroup);
+    includeSupportsCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成支座约束"), supportGroup);
     supportModeCombo_ = new QComboBox(supportGroup);
-    supportModeCombo_->addItem(QStringLiteral("下弦节点"), QStringLiteral("bottom_chord"));
-    supportModeCombo_->addItem(QStringLiteral("内弦节点"), QStringLiteral("inner_chord"));
-    supportModeCombo_->addItem(QStringLiteral("不生成"), QStringLiteral("none"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "下弦节点"), QStringLiteral("bottom_chord"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "内弦节点"), QStringLiteral("inner_chord"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "不生成"), QStringLiteral("none"));
     supportForm->addRow(QString(), includeSupportsCheck_);
-    supportForm->addRow(QStringLiteral("支座位置"), supportModeCombo_);
+    supportForm->addRow(QCoreApplication::translate("CGCS", "支座位置"), supportModeCombo_);
     parameterLayout->addWidget(supportGroup);
     parameterLayout->addStretch(1);
 
@@ -174,7 +175,7 @@ void RingTrussTemplateDialog::buildUi() {
     auto* previewLayout = new QVBoxLayout(previewPanel);
     previewLayout->setContentsMargins(gt::ui::dp(10), 0, 0, 0);
     previewLayout->setSpacing(gt::ui::dp(8));
-    auto* previewTitle = new QLabel(QStringLiteral("预览"), previewPanel);
+    auto* previewTitle = new QLabel(QCoreApplication::translate("CGCS", "预览"), previewPanel);
     QFont titleFont = previewTitle->font();
     titleFont.setBold(true);
     previewTitle->setFont(titleFont);
@@ -202,10 +203,10 @@ void RingTrussTemplateDialog::buildUi() {
 
     buttonBox_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     if (QPushButton* okButton = buttonBox_->button(QDialogButtonBox::Ok)) {
-        okButton->setText(QStringLiteral("创建"));
+        okButton->setText(QCoreApplication::translate("CGCS", "创建"));
     }
     if (QPushButton* cancelButton = buttonBox_->button(QDialogButtonBox::Cancel)) {
-        cancelButton->setText(QStringLiteral("取消"));
+        cancelButton->setText(QCoreApplication::translate("CGCS", "取消"));
     }
     connect(buttonBox_, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttonBox_, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -366,12 +367,12 @@ void RingTrussTemplateDialog::updateSectionLabel() {
     }
     const QString kindLabel = gt::sections::sectionShapeLabel(sectionLibraryKind_);
     if (kindLabel.isEmpty() && sectionName_.trimmed().isEmpty()) {
-        sectionLabel_->setText(QStringLiteral("未选择截面"));
+        sectionLabel_->setText(QCoreApplication::translate("CGCS", "未选择截面"));
         return;
     }
     sectionLabel_->setText(sectionName_.trimmed().isEmpty()
                                ? kindLabel
-                               : QStringLiteral("%1 · %2").arg(kindLabel.isEmpty() ? QStringLiteral("截面") : kindLabel,
+                               : QStringLiteral("%1 · %2").arg(kindLabel.isEmpty() ? QCoreApplication::translate("CGCS", "截面") : kindLabel,
                                                                sectionName_.trimmed()));
 }
 
@@ -389,7 +390,7 @@ void RingTrussTemplateDialog::refreshPreview() {
     if (estimate > kPreviewNodeLimit) {
         previewModel_.reset();
         previewViewport_->setGuiModel(nullptr);
-        previewInfoLabel_->setText(QStringLiteral("当前规模约 %1 个节点，预览已暂停；创建时仍会按当前参数生成。").arg(estimate));
+        previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "当前规模约 %1 个节点，预览已暂停；创建时仍会按当前参数生成。").arg(estimate));
         return;
     }
 
@@ -414,7 +415,7 @@ void RingTrussTemplateDialog::refreshPreview() {
     previewViewport_->setGuiModel(previewModel_.get());
     previewViewport_->fitView();
     const QJsonObject data = result.data;
-    previewInfoLabel_->setText(QStringLiteral("节点 %1 | 主梁 %2 | 横隔框 %3 | 腹杆 %4 | 支座 %5")
+    previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "节点 %1 | 主梁 %2 | 横隔框 %3 | 腹杆 %4 | 支座 %5")
                                    .arg(data.value(QStringLiteral("nodeCount")).toInt())
                                    .arg(data.value(QStringLiteral("chordBeamCount")).toInt())
                                    .arg(data.value(QStringLiteral("frameBeamCount")).toInt())

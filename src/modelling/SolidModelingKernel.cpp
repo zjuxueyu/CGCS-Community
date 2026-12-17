@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "modelling/SolidModelingKernel.h"
 
 #include <QHash>
@@ -295,11 +296,11 @@ Result guarded(const QString& operation, Function&& function) {
     try {
         return function();
     } catch (const Standard_Failure& error) {
-        return failure(QStringLiteral("%1失败：%2").arg(operation, failureText(error)));
+        return failure(QCoreApplication::translate("CGCS", "%1失败：%2").arg(operation, failureText(error)));
     } catch (const std::exception& error) {
-        return failure(QStringLiteral("%1失败：%2").arg(operation, QString::fromLocal8Bit(error.what())));
+        return failure(QCoreApplication::translate("CGCS", "%1失败：%2").arg(operation, QString::fromLocal8Bit(error.what())));
     } catch (...) {
-        return failure(QStringLiteral("%1失败：几何内核异常。").arg(operation));
+        return failure(QCoreApplication::translate("CGCS", "%1失败：几何内核异常。").arg(operation));
     }
 }
 
@@ -909,7 +910,7 @@ Result makeLinePath(const QVector3D& start, const QVector3D& end) {
 
 Result makePolylinePath(const std::vector<QVector3D>& points, bool closed) {
     if (points.size() < (closed ? 3u : 2u)) {
-        return failure(QStringLiteral("多段线路径至少需要 %1 个点。").arg(closed ? 3 : 2));
+        return failure(QCoreApplication::translate("CGCS", "多段线路径至少需要 %1 个点。").arg(closed ? 3 : 2));
     }
     return guarded(QStringLiteral("多段线路径"), [&]() {
         std::vector<gp_Pnt> occPoints;
@@ -1428,7 +1429,7 @@ Result shell(const Shape& solid, double thickness, int openFace) {
         if (openFace == 1 || openFace == 2) {
             const TopoDS_Face face = extremePlanarFace(shape, openFace == 1 ? gp_Dir(0.0, 0.0, 1.0) : gp_Dir(0.0, 0.0, -1.0));
             if (face.IsNull()) {
-                return failure(QStringLiteral("找不到朝%1的平面可以去掉。").arg(openFace == 1 ? QStringLiteral("上") : QStringLiteral("下")));
+                return failure(QCoreApplication::translate("CGCS", "找不到朝%1的平面可以去掉。").arg(openFace == 1 ? QStringLiteral("上") : QStringLiteral("下")));
             }
             TopTools_ListOfShape removed;
             removed.Append(face);
@@ -1800,10 +1801,10 @@ SliceParts slice(const Shape& solid, const SliceTool& tool) {
         collect(negative, negativeCount, &parts.negative);
     } catch (const Standard_Failure& error) {
         parts = SliceParts{};
-        parts.error = QStringLiteral("剖切失败：%1").arg(failureText(error));
+        parts.error = QCoreApplication::translate("CGCS", "剖切失败：%1").arg(failureText(error));
     } catch (const std::exception& error) {
         parts = SliceParts{};
-        parts.error = QStringLiteral("剖切失败：%1").arg(QString::fromLocal8Bit(error.what()));
+        parts.error = QCoreApplication::translate("CGCS", "剖切失败：%1").arg(QString::fromLocal8Bit(error.what()));
     } catch (...) {
         parts = SliceParts{};
         parts.error = QStringLiteral("剖切失败：几何内核异常。");
@@ -2235,7 +2236,7 @@ PathPieces splitPath(const Shape& path, const std::vector<Shape>& cutters, const
     } catch (const Standard_Failure& error) {
         result.pieces.clear();
         result.ranges.clear();
-        result.error = QStringLiteral("求交点失败：%1").arg(failureText(error));
+        result.error = QCoreApplication::translate("CGCS", "求交点失败：%1").arg(failureText(error));
     } catch (...) {
         result.pieces.clear();
         result.ranges.clear();
@@ -2708,7 +2709,7 @@ RegionResult makeRegions(const std::vector<Shape>& paths, const QVector3D& prefe
     } catch (const Standard_Failure& error) {
         result.regions.clear();
         result.sources.clear();
-        result.error = QStringLiteral("面域失败：%1").arg(failureText(error));
+        result.error = QCoreApplication::translate("CGCS", "面域失败：%1").arg(failureText(error));
     } catch (...) {
         result.regions.clear();
         result.sources.clear();
@@ -2721,7 +2722,7 @@ namespace {
 
 Result transformedShape(const Shape& shape, const gp_Trsf& transform, const QString& operation) {
     if (shape.isNull()) {
-        return failure(QStringLiteral("没有可%1的对象。").arg(operation));
+        return failure(QCoreApplication::translate("CGCS", "没有可%1的对象。").arg(operation));
     }
     return guarded(operation, [&]() {
         TopoDS_Shape result = transformed(occShape(shape), transform);

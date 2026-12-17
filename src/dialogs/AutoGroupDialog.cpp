@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/AutoGroupDialog.h"
 
 #include <QApplication>
@@ -17,7 +18,7 @@
 
 AutoGroupDialog::AutoGroupDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("自动分组"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "自动分组"));
     setModal(true);
     resize(gt::ui::dps(460, 320));
 
@@ -25,7 +26,7 @@ AutoGroupDialog::AutoGroupDialog(QWidget* parent)
     rootLayout->setContentsMargins(gt::ui::dp(16), gt::ui::dp(16), gt::ui::dp(16), gt::ui::dp(16));
     rootLayout->setSpacing(gt::ui::dp(10));
 
-    auto* titleLabel = new QLabel(QStringLiteral("自动分组"), this);
+    auto* titleLabel = new QLabel(QCoreApplication::translate("CGCS", "自动分组"), this);
     QFont titleFont = titleLabel->font();
     titleFont.setPointSizeF(13.0 * gt::ui::UiScale::instance().fontScale());
     titleFont.setBold(true);
@@ -37,18 +38,18 @@ AutoGroupDialog::AutoGroupDialog(QWidget* parent)
     formLayout->setVerticalSpacing(8);
 
     targetCombo_ = new QComboBox(this);
-    targetCombo_->addItem(QStringLiteral("节点分组"), QStringLiteral("nodes"));
-    targetCombo_->addItem(QStringLiteral("单元分组"), QStringLiteral("elements"));
-    targetCombo_->addItem(QStringLiteral("梁单元分组"), QStringLiteral("beams"));
-    formLayout->addRow(QStringLiteral("对象"), targetCombo_);
+    targetCombo_->addItem(QCoreApplication::translate("CGCS", "节点分组"), QStringLiteral("nodes"));
+    targetCombo_->addItem(QCoreApplication::translate("CGCS", "单元分组"), QStringLiteral("elements"));
+    targetCombo_->addItem(QCoreApplication::translate("CGCS", "梁单元分组"), QStringLiteral("beams"));
+    formLayout->addRow(QCoreApplication::translate("CGCS", "对象"), targetCombo_);
 
     candidateCombo_ = new QComboBox(this);
-    formLayout->addRow(QStringLiteral("方案"), candidateCombo_);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "方案"), candidateCombo_);
     nameEdit_ = new QLineEdit(this);
     nameEdit_->setObjectName(QStringLiteral("autoGroupName"));
-    nameEdit_->setPlaceholderText(QStringLiteral("如：柱、网架；留空自动命名，多个分组依次编号"));
+    nameEdit_->setPlaceholderText(QCoreApplication::translate("CGCS", "如：柱、网架；留空自动命名，多个分组依次编号"));
     nameEdit_->setClearButtonEnabled(true);
-    formLayout->addRow(QStringLiteral("分组名称"), nameEdit_);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "分组名称"), nameEdit_);
     rootLayout->addLayout(formLayout);
 
     previewEdit_ = new QPlainTextEdit(this);
@@ -86,7 +87,7 @@ void AutoGroupDialog::setAvailableTargets(const QStringList& targetTypes) {
     addTarget(QStringLiteral("beams"), QStringLiteral("梁单元分组"));
 
     if (targetCombo_->count() <= 0) {
-        targetCombo_->addItem(QStringLiteral("单元分组"), QStringLiteral("elements"));
+        targetCombo_->addItem(QCoreApplication::translate("CGCS", "单元分组"), QStringLiteral("elements"));
     }
 
     const int restoredIndex = targetCombo_->findData(currentTarget);
@@ -170,7 +171,7 @@ void AutoGroupDialog::refreshUi() {
     }
 
     if (candidateCombo_->count() <= 0) {
-        previewEdit_->setPlainText(QStringLiteral("没有可用分组方案"));
+        previewEdit_->setPlainText(QCoreApplication::translate("CGCS", "没有可用分组方案"));
         emit previewCleared();
         return;
     }
@@ -187,9 +188,9 @@ void AutoGroupDialog::refreshUi() {
     QStringList lines;
     lines << candidate.previewText
           << QString()
-          << QStringLiteral("生成分组数：%1").arg(candidate.groups.size());
+          << QCoreApplication::translate("CGCS", "生成分组数：%1").arg(candidate.groups.size());
     for (const auto& group : candidate.groups) {
-        lines << QStringLiteral("%1：%2 个对象").arg(group.name).arg(group.memberIds.size());
+        lines << QCoreApplication::translate("CGCS", "%1：%2 个对象").arg(group.name).arg(group.memberIds.size());
     }
     previewEdit_->setPlainText(lines.join(QChar::LineFeed));
     emit previewCandidateChanged(targetType, true, candidate);

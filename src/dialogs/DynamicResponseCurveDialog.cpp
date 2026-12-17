@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/DynamicResponseCurveDialog.h"
 
 #include <algorithm>
@@ -79,7 +80,7 @@ protected:
 
         if (!hasData) {
             painter.setPen(QColor(138, 151, 164));
-            painter.drawText(plotRect, Qt::AlignCenter, QStringLiteral("无响应数据"));
+            painter.drawText(plotRect, Qt::AlignCenter, QCoreApplication::translate("CGCS", "无响应数据"));
             return;
         }
 
@@ -137,27 +138,27 @@ private:
 
 DynamicResponseCurveDialog::DynamicResponseCurveDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("动力时程响应曲线"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "动力时程响应曲线"));
     resize(gt::ui::dp(760), gt::ui::dp(520));
 
     auto* rootLayout = new QVBoxLayout(this);
 
     auto* controlRow = new QHBoxLayout();
     quantityCombo_ = new QComboBox(this);
-    quantityCombo_->addItem(QStringLiteral("位移"), QStringLiteral("displacement"));
-    quantityCombo_->addItem(QStringLiteral("速度"), QStringLiteral("velocity"));
-    quantityCombo_->addItem(QStringLiteral("加速度"), QStringLiteral("acceleration"));
-    quantityCombo_->addItem(QStringLiteral("动能(整体)"), QStringLiteral("kinetic_energy"));
+    quantityCombo_->addItem(QCoreApplication::translate("CGCS", "位移"), QStringLiteral("displacement"));
+    quantityCombo_->addItem(QCoreApplication::translate("CGCS", "速度"), QStringLiteral("velocity"));
+    quantityCombo_->addItem(QCoreApplication::translate("CGCS", "加速度"), QStringLiteral("acceleration"));
+    quantityCombo_->addItem(QCoreApplication::translate("CGCS", "动能(整体)"), QStringLiteral("kinetic_energy"));
     componentCombo_ = new QComboBox(this);
-    componentCombo_->addItem(QStringLiteral("X 分量"), 0);
-    componentCombo_->addItem(QStringLiteral("Y 分量"), 1);
-    componentCombo_->addItem(QStringLiteral("Z 分量"), 2);
-    componentCombo_->addItem(QStringLiteral("合量"), 3);
+    componentCombo_->addItem(QCoreApplication::translate("CGCS", "X 分量"), 0);
+    componentCombo_->addItem(QCoreApplication::translate("CGCS", "Y 分量"), 1);
+    componentCombo_->addItem(QCoreApplication::translate("CGCS", "Z 分量"), 2);
+    componentCombo_->addItem(QCoreApplication::translate("CGCS", "合量"), 3);
     nodeCombo_ = new QComboBox(this);
 
-    auto* quantityLabel = new QLabel(QStringLiteral("响应量"), this);
-    auto* componentLabel = new QLabel(QStringLiteral("方向"), this);
-    auto* nodeLabel = new QLabel(QStringLiteral("子节点"), this);
+    auto* quantityLabel = new QLabel(QCoreApplication::translate("CGCS", "响应量"), this);
+    auto* componentLabel = new QLabel(QCoreApplication::translate("CGCS", "方向"), this);
+    auto* nodeLabel = new QLabel(QCoreApplication::translate("CGCS", "子节点"), this);
     controlRow->addWidget(quantityLabel);
     controlRow->addWidget(quantityCombo_);
     controlRow->addSpacing(gt::ui::dp(8));
@@ -185,7 +186,7 @@ DynamicResponseCurveDialog::DynamicResponseCurveDialog(QWidget* parent)
 
 void DynamicResponseCurveDialog::setTaskName(const QString& taskName) {
     taskName_ = taskName;
-    setWindowTitle(QStringLiteral("动力时程响应曲线 - %1").arg(taskName));
+    setWindowTitle(QCoreApplication::translate("CGCS", "动力时程响应曲线 - %1").arg(taskName));
 }
 
 void DynamicResponseCurveDialog::setResult(const gt::analysis::DynamicAnalysisResult* result) {
@@ -218,7 +219,7 @@ void DynamicResponseCurveDialog::rebuildNodeCombo() {
     }
     std::sort(subnodeIds.begin(), subnodeIds.end());
     for (int subnodeId : subnodeIds) {
-        nodeCombo_->addItem(QStringLiteral("子节点 %1").arg(subnodeId), subnodeId);
+        nodeCombo_->addItem(QCoreApplication::translate("CGCS", "子节点 %1").arg(subnodeId), subnodeId);
     }
     if (previous >= 0) {
         const int idx = nodeCombo_->findData(previous);
@@ -246,7 +247,7 @@ void DynamicResponseCurveDialog::refreshCurve() {
         if (result_ == nullptr || result_->steps.empty()) {
             canvas_->setCurve(points, QStringLiteral("时间 (s)"), QStringLiteral("动能 (J)"));
             if (infoLabel_ != nullptr) {
-                infoLabel_->setText(QStringLiteral("无可用的动力时程数据。"));
+                infoLabel_->setText(QCoreApplication::translate("CGCS", "无可用的动力时程数据。"));
             }
             return;
         }
@@ -261,7 +262,7 @@ void DynamicResponseCurveDialog::refreshCurve() {
         }
         canvas_->setCurve(points, QStringLiteral("时间 (s)"), QStringLiteral("动能 (J)"));
         if (infoLabel_ != nullptr) {
-            infoLabel_->setText(QStringLiteral("整体动能 | 峰值 %1 J | 帧数 %2")
+            infoLabel_->setText(QCoreApplication::translate("CGCS", "整体动能 | 峰值 %1 J | 帧数 %2")
                                     .arg(peak, 0, 'g', 6)
                                     .arg(points.size()));
         }
@@ -271,7 +272,7 @@ void DynamicResponseCurveDialog::refreshCurve() {
     if (result_ == nullptr || result_->steps.empty() || nodeCombo_->count() == 0) {
         canvas_->setCurve(points, QStringLiteral("时间 (s)"), QStringLiteral("响应"));
         if (infoLabel_ != nullptr) {
-            infoLabel_->setText(QStringLiteral("无可用的动力时程数据。"));
+            infoLabel_->setText(QCoreApplication::translate("CGCS", "无可用的动力时程数据。"));
         }
         return;
     }
@@ -349,7 +350,7 @@ void DynamicResponseCurveDialog::refreshCurve() {
         for (const auto& p : points) {
             peak = std::max(peak, std::abs(p.y));
         }
-        infoLabel_->setText(QStringLiteral("子节点 %1 | %2 %3 | 峰值 %4 %5 | 帧数 %6")
+        infoLabel_->setText(QCoreApplication::translate("CGCS", "子节点 %1 | %2 %3 | 峰值 %4 %5 | 帧数 %6")
                                 .arg(subnodeId)
                                 .arg(quantityLabel, compNames.value(component))
                                 .arg(peak, 0, 'g', 6)

@@ -773,6 +773,17 @@ endif()
 
 set_target_properties(general_tensegrity_native PROPERTIES OUTPUT_NAME cgcs)
 
+# Compile the editable Qt Linguist catalog and embed it in the executable.
+find_program(CGCS_LRELEASE NAMES lrelease HINTS "${Qt6_DIR}/../../../bin" REQUIRED)
+set(cgcs_catalog "${CMAKE_CURRENT_SOURCE_DIR}/translations/cgcs_en.ts")
+set(cgcs_qm "${CMAKE_CURRENT_BINARY_DIR}/cgcs_en.qm")
+add_custom_command(OUTPUT "${cgcs_qm}"
+    COMMAND "${CGCS_LRELEASE}" -silent -nounfinished "${cgcs_catalog}" -qm "${cgcs_qm}"
+    DEPENDS "${cgcs_catalog}" VERBATIM)
+set_source_files_properties("${cgcs_qm}" PROPERTIES GENERATED TRUE QT_RESOURCE_ALIAS "cgcs_en.qm")
+qt_add_resources(general_tensegrity_native cgcs_i18n PREFIX "/i18n" FILES "${cgcs_qm}")
+
+
 if(MSVC)
     set_source_files_properties(
         src/model/GuiModel.cpp

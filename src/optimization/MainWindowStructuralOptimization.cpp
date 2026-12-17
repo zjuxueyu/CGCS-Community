@@ -1,5 +1,6 @@
 // MainWindow 的工程结构优化模块：与施工过程模拟一样是独立 APP 窗口，自带基准、
 // 设置、结果和视图；只有“应用到模型”才写入工程模型。存档随工程保存。
+#include <QCoreApplication>
 #include "MainWindow.h"
 #include "SceneViewportWidget.h"
 #include "io/ProjectFileService.h"
@@ -27,11 +28,11 @@ QString optimizationInputMismatch(const gt::model::GuiModel& baseline,
         const gt::model::Subnode* before = baseline.findSubnode(subnodeId);
         const gt::model::Subnode* now = current.findSubnode(subnodeId);
         if (before == nullptr || now == nullptr) {
-            return QStringLiteral("节点 %1 已删除").arg(subnodeId);
+            return QCoreApplication::translate("CGCS", "节点 %1 已删除").arg(subnodeId);
         }
         if ((before->preciseLocalCoord - now->preciseLocalCoord).norm()
             > 1.0e-9 * std::max(1.0, before->preciseLocalCoord.norm())) {
-            return QStringLiteral("节点 %1 的坐标已修改").arg(subnodeId);
+            return QCoreApplication::translate("CGCS", "节点 %1 的坐标已修改").arg(subnodeId);
         }
         return QString();
     };
@@ -48,14 +49,14 @@ QString optimizationInputMismatch(const gt::model::GuiModel& baseline,
             const gt::model::GeneralizedNode* before = baseline.findGeneralizedNode(term.nodeId);
             const gt::model::GeneralizedNode* now = current.findGeneralizedNode(term.nodeId);
             if (before == nullptr || now == nullptr) {
-                return QStringLiteral("刚体 %1 已删除").arg(term.nodeId);
+                return QCoreApplication::translate("CGCS", "刚体 %1 已删除").arg(term.nodeId);
             }
             if (now->subnodes.size() != before->subnodes.size()) {
-                return QStringLiteral("刚体 %1 的子节点已修改").arg(term.nodeId);
+                return QCoreApplication::translate("CGCS", "刚体 %1 的子节点已修改").arg(term.nodeId);
             }
             for (const gt::model::Subnode& subnode : before->subnodes) {
                 if (!subnodeChanged(subnode.id).isEmpty()) {
-                    return QStringLiteral("刚体 %1 已移动或修改").arg(term.nodeId);
+                    return QCoreApplication::translate("CGCS", "刚体 %1 已移动或修改").arg(term.nodeId);
                 }
             }
         }
@@ -65,11 +66,11 @@ QString optimizationInputMismatch(const gt::model::GuiModel& baseline,
             const gt::model::Element* before = baseline.findElement(id);
             const gt::model::Element* now = current.findElement(id);
             if (before == nullptr || now == nullptr || !gt::model::isLineElement(*now)) {
-                return QStringLiteral("线单元 %1 已删除").arg(id);
+                return QCoreApplication::translate("CGCS", "线单元 %1 已删除").arg(id);
             }
             if (std::abs(before->restLength - now->restLength) > 1.0e-12 * std::max(1.0, std::abs(before->restLength))
                 || std::abs(before->stiffness - now->stiffness) > 1.0e-12 * std::max(1.0, std::abs(before->stiffness))) {
-                return QStringLiteral("线单元 %1 的原长或刚度已修改").arg(id);
+                return QCoreApplication::translate("CGCS", "线单元 %1 的原长或刚度已修改").arg(id);
             }
         }
     }
@@ -78,14 +79,14 @@ QString optimizationInputMismatch(const gt::model::GuiModel& baseline,
 
 QString structuralBaselineName(const QString& projectPath) {
     return projectPath.isEmpty() ? QStringLiteral("未命名工程 · 建模模型")
-                                 : QStringLiteral("%1 · 建模模型").arg(QFileInfo(projectPath).fileName());
+                                 : QCoreApplication::translate("CGCS", "%1 · 建模模型").arg(QFileInfo(projectPath).fileName());
 }
 
 } // namespace
 
 void MainWindow::openStructuralOptimizationTool() {
     if (guiModel_.generalizedNodes().empty() && structuralOptimizationState_.isEmpty()) {
-        QMessageBox::information(this, QStringLiteral("工程结构优化"), QStringLiteral("请先建立模型，再进行工程结构优化。"));
+        QMessageBox::information(this, QCoreApplication::translate("CGCS", "工程结构优化"), QCoreApplication::translate("CGCS", "请先建立模型，再进行工程结构优化。"));
         return;
     }
     showStructuralOptimizationWindow();
@@ -149,8 +150,8 @@ StructuralOptimizationWindow* MainWindow::showStructuralOptimizationWindow() {
             updateProjectFileLabel();
         });
         connect(window, &StructuralOptimizationWindow::runningChanged, this, [this](bool running) {
-            setStatusOverrideText(running ? QStringLiteral("工程结构优化正在计算；期间主窗口暂不运行求解。")
-                                          : QStringLiteral("工程结构优化计算已结束。"));
+            setStatusOverrideText(running ? QCoreApplication::translate("CGCS", "工程结构优化正在计算；期间主窗口暂不运行求解。")
+                                          : QCoreApplication::translate("CGCS", "工程结构优化计算已结束。"));
             updateTopSolverControls();
         });
     }
@@ -260,12 +261,12 @@ bool MainWindow::applyStructuralOptimization(const gt::model::GuiModel& baseline
     }
     const QString mismatch = optimizationInputMismatch(baseline, guiModel_, options);
     if (!mismatch.isEmpty()) {
-        return refuse(QStringLiteral("当前模型中%1，与优化基准不同。请以当前模型重建基准后重新优化。").arg(mismatch));
+        return refuse(QCoreApplication::translate("CGCS", "当前模型中%1，与优化基准不同。请以当前模型重建基准后重新优化。").arg(mismatch));
     }
     if (gt::io::ProjectFileService::modelObject(baseline) != gt::io::ProjectFileService::modelObject(guiModel_)
         && QMessageBox::question(this,
-                                 QStringLiteral("工程结构优化"),
-                                 QStringLiteral("当前模型在建立优化基准后有其他修改，优化结果是在原基准上得到的。仍要应用吗？"),
+                                 QCoreApplication::translate("CGCS", "工程结构优化"),
+                                 QCoreApplication::translate("CGCS", "当前模型在建立优化基准后有其他修改，优化结果是在原基准上得到的。仍要应用吗？"),
                                  QMessageBox::Yes | QMessageBox::No,
                                  QMessageBox::No)
                != QMessageBox::Yes) {
@@ -280,7 +281,7 @@ bool MainWindow::applyStructuralOptimization(const gt::model::GuiModel& baseline
     QString error;
     if (!Service::applyOptimizedModel(optimized, options, &updated, &error)) {
         discardLatestModellingUndoSnapshot();
-        return refuse(QStringLiteral("写回失败：%1").arg(error));
+        return refuse(QCoreApplication::translate("CGCS", "写回失败：%1").arg(error));
     }
     guiModel_ = std::move(updated);
     clearViewportSelection();
@@ -294,7 +295,7 @@ bool MainWindow::applyStructuralOptimization(const gt::model::GuiModel& baseline
     refreshSceneModelBindings();
     markProjectDirty();
     // The before/after results are shown in the optimization window; no analysis tasks are made here.
-    setStatusOverrideText(QStringLiteral("工程结构优化：已应用到模型。"));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "工程结构优化：已应用到模型。"));
     if (message != nullptr) {
         *message = QStringLiteral("已应用到模型。");
     }

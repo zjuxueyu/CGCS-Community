@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "templates/GeometryKitService.h"
 
 #include <QJsonArray>
@@ -620,11 +621,11 @@ GeometryKitResult buildGeometry(gt::model::GuiModel& model, const QJsonObject& p
         BakedPrimitive item;
         item.spec = spec;
         if (!buildPrimitiveMesh(shape, spec, &item.mesh)) {
-            result.message = QStringLiteral("未知图元 shape：%1。").arg(shape);
+            result.message = QCoreApplication::translate("CGCS", "未知图元 shape：%1。").arg(shape);
             return result;
         }
         if (item.mesh.vertices.empty()) {
-            result.message = QStringLiteral("图元 %1 未生成任何顶点，请检查参数。").arg(shape);
+            result.message = QCoreApplication::translate("CGCS", "图元 %1 未生成任何顶点，请检查参数。").arg(shape);
             return result;
         }
         for (const QVector3D& v : item.mesh.vertices) {
@@ -637,7 +638,7 @@ GeometryKitResult buildGeometry(gt::model::GuiModel& model, const QJsonObject& p
         baked.push_back(std::move(item));
     }
     if (totalVertices > kMaxVertices || (totalTriangles + totalSegments) > kMaxElements) {
-        result.message = QStringLiteral("几何规模超出上限（顶点 %1，单元 %2）。请减小网格密度。")
+        result.message = QCoreApplication::translate("CGCS", "几何规模超出上限（顶点 %1，单元 %2）。请减小网格密度。")
                              .arg(totalVertices)
                              .arg(totalTriangles + totalSegments);
         return result;
@@ -686,7 +687,7 @@ GeometryKitResult buildGeometry(gt::model::GuiModel& model, const QJsonObject& p
                     }
                     QString error;
                     const int id = model.addMembraneElement(
-                        QStringLiteral("%1 膜%2").arg(namePrefix).arg(result.membraneElementIds.size() + 1),
+                        QCoreApplication::translate("CGCS", "%1 膜%2").arg(namePrefix).arg(result.membraneElementIds.size() + 1),
                         ids, analysisType, E * thickness, forceValue, poisson, {0.0, 0.0, 0.0},
                         membraneRhoOverE(density, E), E, thickness, density, &error);
                     if (id > 0) {
@@ -724,7 +725,7 @@ GeometryKitResult buildGeometry(gt::model::GuiModel& model, const QJsonObject& p
                             continue;
                         }
                         const int id = model.addBeamElement(
-                            QStringLiteral("%1 梁%2").arg(namePrefix).arg(result.beamElementIds.size() + 1),
+                            QCoreApplication::translate("CGCS", "%1 梁%2").arg(namePrefix).arg(result.beamElementIds.size() + 1),
                             subnodeIds[e[0]], subnodeIds[e[1]], E, A, Iy, Iz, J, density, poisson, true);
                         if (id > 0) {
                             result.beamElementIds.push_back(id);
@@ -781,7 +782,7 @@ GeometryKitResult buildGeometry(gt::model::GuiModel& model, const QJsonObject& p
     }
 
     result.ok = true;
-    result.message = QStringLiteral("几何已创建：节点 %1，膜 %2，索/杆 %3，梁 %4。")
+    result.message = QCoreApplication::translate("CGCS", "几何已创建：节点 %1，膜 %2，索/杆 %3，梁 %4。")
                          .arg(result.subnodeIds.size())
                          .arg(result.membraneElementIds.size())
                          .arg(result.lineElementIds.size())

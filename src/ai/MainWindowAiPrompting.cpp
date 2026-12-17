@@ -1,3 +1,4 @@
+#include "ui/UiLanguage.h"
 #include "MainWindow.h"
 
 #include "ai/AiNativeTools.h"
@@ -893,8 +894,14 @@ QString MainWindow::currentWorkspaceContextText() const {
     if (!viewText.isEmpty()) {
         lines << viewText;
     }
-    lines << QStringLiteral("- 指代: 用户消息里的「索 #12」「梁 #3」「节点 #5」等是用户在绘图区右键指向的对象（「当前选择」指上面的选择集，「当前视图」指上面的视图）；"
-                            "“这里/左边/上面那几根”等说法结合屏幕方向用 view.describe(region) 找对象。回复中提到对象写成“索 #12”这类形式，用户可点击定位。");
+    if (gt::ui::isEnglish()) {
+        lines << QStringLiteral("Object references such as Cable #12, Beam #3 or Node #5 identify picked objects by ID. "
+                                "Current selection and Current view refer to the live selection and viewport above. "
+                                "Use the IDs provided by CGCS, preserve user-defined names, and do not invent IDs.");
+    } else {
+        lines << QStringLiteral("- 指代: 用户消息里的「索 #12」「梁 #3」「节点 #5」等是用户在绘图区右键指向的对象（「当前选择」指上面的选择集，「当前视图」指上面的视图）；"
+                                "“这里/左边/上面那几根”等说法结合屏幕方向用 view.describe(region) 找对象。回复中提到对象写成“索 #12”这类形式，用户可点击定位。");
+    }
 
     if (currentWorkspaceTab_ == DesignTab) {
         if (const gt::design::ParameterDesignTask* task = selectedParameterDesignTask()) {
@@ -1061,6 +1068,11 @@ QJsonObject MainWindow::buildAiRequestPayload(const QString& userMessage,
         }
     }
 
+    if (gt::ui::isEnglish()) {
+        const auto content = QStringLiteral("content");
+        system.insert(content, gt::ui::agentInstructions(system.value(content).toString()));
+    }
+
     const auto insertSamplingParameters = [this, chatEndpoint](QJsonObject* payload, int maxOutputTokens) {
         if (!aiOmitTemperature_) payload->insert(QStringLiteral("temperature"), 0.2);
         if (chatEndpoint) {
@@ -1107,7 +1119,7 @@ QJsonObject MainWindow::buildAiRequestPayload(const QString& userMessage,
         if (!alreadyInTranscript && !userMessage.trimmed().isEmpty()) {
             tail << QStringLiteral("程序提示: ") + userMessage.trimmed();
         }
-        tail << QStringLiteral("输出语言约束：所有面向用户的文字必须使用简体中文，工具名、JSON key、枚举值、文件路径、模型名和单位除外。");
+        tail << (gt::ui::isEnglish() ? gt::ui::responseLanguage() : QStringLiteral("输出语言约束：所有面向用户的文字必须使用简体中文，工具名、JSON key、枚举值、文件路径、模型名和单位除外。"));
         NativeMessage dynamicMessage;
         dynamicMessage.role = QStringLiteral("user");
         dynamicMessage.content = tail.join(QStringLiteral("\n\n"));
@@ -1181,7 +1193,7 @@ QJsonObject MainWindow::buildAiRequestPayload(const QString& userMessage,
         // as prose, which are never executed and cost a repair round.
         const QString textProtocol = readTextFileTrimmed(aiGuideDirectory().filePath(QStringLiteral("01_text_protocol.md")));
         if (!progressiveGuide.isEmpty() && !textProtocol.isEmpty()) {
-            progressiveGuide += QStringLiteral("\n\n---\n\n<!-- 01_text_protocol.md -->\n") + textProtocol;
+            progressiveGuide += QStringLiteral("\n\n---\n\n<!-- 01_text_protocol.md -->\n") + (gt::ui::isEnglish() ? gt::ui::agentInstructions(textProtocol) : textProtocol);
         }
         if (!progressiveGuide.isEmpty()) {
             pendingMessages.push_back({QStringLiteral("user"),
@@ -1240,7 +1252,7 @@ QJsonObject MainWindow::buildAiRequestPayload(const QString& userMessage,
     if (!currentRequestImages.empty()) {
         dynamicContent += QStringLiteral("\n（随本次请求附 %1 张图片。）").arg(currentRequestImages.size());
     }
-    dynamicContent += QStringLiteral("\n\n输出语言约束：除工具名、JSON key、枚举值、文件路径、模型名和单位外，所有面向用户的 reply、thinking、final、确认问题和解释必须使用简体中文，禁止英文句子、英文标题和英文规划说明。");
+    dynamicContent += gt::ui::isEnglish() ? QStringLiteral("\n\n") + gt::ui::responseLanguage() : QStringLiteral("\n\n输出语言约束：除工具名、JSON key、枚举值、文件路径、模型名和单位外，所有面向用户的 reply、thinking、final、确认问题和解释必须使用简体中文，禁止英文句子、英文标题和英文规划说明。");
     pendingMessages.push_back({QStringLiteral("user"), dynamicContent, std::move(currentRequestImages)});
 
     // 合并相邻同角色消息，兼容要求 user/assistant 严格交替的服务。

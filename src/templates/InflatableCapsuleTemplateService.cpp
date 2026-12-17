@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "templates/InflatableCapsuleTemplateService.h"
 
 #include "templates/TemplateMemberGroups.h"
@@ -601,7 +602,7 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
         addRing(leftCenterX - options.radius * std::cos(phi),
                 options.radius * std::sin(phi),
                 options.radius * phi,
-                QStringLiteral("左帽环%1").arg(i),
+                QCoreApplication::translate("CGCS", "左帽环%1").arg(i),
                 capRingSegments(options, i));
     }
     for (int i = 1; i < options.axialDivisions; ++i) {
@@ -609,7 +610,7 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
         addRing(leftCenterX + options.cylinderLength * t,
                 options.radius,
                 0.5 * kPi * options.radius + options.cylinderLength * t,
-                QStringLiteral("筒身环%1").arg(i),
+                QCoreApplication::translate("CGCS", "筒身环%1").arg(i),
                 options.circumferentialDivisions);
     }
     if (options.cylinderLength > kMinPositive) {
@@ -624,7 +625,7 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
         addRing(rightCenterX + options.radius * std::cos(phi),
                 options.radius * std::sin(phi),
                 0.5 * kPi * options.radius + options.cylinderLength + options.radius * (0.5 * kPi - phi),
-                QStringLiteral("右帽环%1").arg(options.capDivisions - i),
+                QCoreApplication::translate("CGCS", "右帽环%1").arg(options.capDivisions - i),
                 capRingSegments(options, i));
     }
     const double totalMeridianLength = kPi * options.radius + options.cylinderLength;
@@ -667,7 +668,7 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
                 addMembrane({a.subnodeIds.back(),
                              b.subnodeIds[static_cast<std::size_t>(j + 1)],
                              b.subnodeIds[static_cast<std::size_t>(j)]},
-                            QStringLiteral("%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
+                            QCoreApplication::translate("CGCS", "%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
                 ++j;
                 continue;
             }
@@ -675,7 +676,7 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
                 addMembrane({a.subnodeIds[static_cast<std::size_t>(i)],
                              a.subnodeIds[static_cast<std::size_t>(i + 1)],
                              b.subnodeIds.back()},
-                            QStringLiteral("%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
+                            QCoreApplication::translate("CGCS", "%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
                 ++i;
                 continue;
             }
@@ -687,21 +688,21 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
                 const int a1 = a.subnodeIds[static_cast<std::size_t>(i + 1)];
                 const int b0 = b.subnodeIds[static_cast<std::size_t>(j)];
                 const int b1 = b.subnodeIds[static_cast<std::size_t>(j + 1)];
-                addMembrane({a0, a1, b0}, QStringLiteral("%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
-                addMembrane({a1, b1, b0}, QStringLiteral("%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
+                addMembrane({a0, a1, b0}, QCoreApplication::translate("CGCS", "%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
+                addMembrane({a1, b1, b0}, QCoreApplication::translate("CGCS", "%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
                 ++i;
                 ++j;
             } else if (nextA < nextB) {
                 addMembrane({a.subnodeIds[static_cast<std::size_t>(i)],
                              a.subnodeIds[static_cast<std::size_t>(i + 1)],
                              b.subnodeIds[static_cast<std::size_t>(j)]},
-                            QStringLiteral("%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
+                            QCoreApplication::translate("CGCS", "%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
                 ++i;
             } else {
                 addMembrane({a.subnodeIds[static_cast<std::size_t>(i)],
                              b.subnodeIds[static_cast<std::size_t>(j + 1)],
                              b.subnodeIds[static_cast<std::size_t>(j)]},
-                            QStringLiteral("%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
+                            QCoreApplication::translate("CGCS", "%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
                 ++j;
             }
         }
@@ -716,7 +717,7 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
             for (int j = 0; j < segmentCount; ++j) {
                 const int next = options.halfCapsule ? j + 1 : (j + 1) % b.segments;
                 addMembrane({pole, b.subnodeIds[static_cast<std::size_t>(next)], b.subnodeIds[static_cast<std::size_t>(j)]},
-                            QStringLiteral("%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
+                            QCoreApplication::translate("CGCS", "%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
             }
         } else if (!isPoleRing(a) && isPoleRing(b)) {
             const int pole = b.subnodeIds.front();
@@ -724,7 +725,7 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
             for (int j = 0; j < segmentCount; ++j) {
                 const int next = options.halfCapsule ? j + 1 : (j + 1) % a.segments;
                 addMembrane({a.subnodeIds[static_cast<std::size_t>(j)], a.subnodeIds[static_cast<std::size_t>(next)], pole},
-                            QStringLiteral("%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
+                            QCoreApplication::translate("CGCS", "%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
             }
         } else if (!isPoleRing(a) && !isPoleRing(b)) {
             if (options.halfCapsule) {
@@ -738,8 +739,8 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
                 const int a1 = a.subnodeIds[static_cast<std::size_t>(next)];
                 const int b0 = b.subnodeIds[static_cast<std::size_t>(j)];
                 const int b1 = b.subnodeIds[static_cast<std::size_t>(next)];
-                addMembrane({a0, a1, b0}, QStringLiteral("%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
-                addMembrane({a1, b1, b0}, QStringLiteral("%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
+                addMembrane({a0, a1, b0}, QCoreApplication::translate("CGCS", "%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
+                addMembrane({a1, b1, b0}, QCoreApplication::translate("CGCS", "%1 膜%2").arg(options.name).arg(result.membraneElementIds.size() + 1));
             }
         }
     }
@@ -780,7 +781,7 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
             if (path[i] == path[i + 1]) {
                 continue;
             }
-            const int elementId = model.addElement(QStringLiteral("%1 段%2").arg(name).arg(i + 1),
+            const int elementId = model.addElement(QCoreApplication::translate("CGCS", "%1 段%2").arg(name).arg(i + 1),
                                                    path[i],
                                                    path[i + 1],
                                                    1,
@@ -837,7 +838,7 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
                 path.push_back(rings[static_cast<std::size_t>(ringIndex)].subnodeIds[static_cast<std::size_t>(j)]);
             }
             path.push_back(rings.back().subnodeIds.front());
-            addCoverCable(QStringLiteral("%1 纵向覆盖索%2").arg(options.name).arg(result.longitudinalCableElementIds.size() + 1),
+            addCoverCable(QCoreApplication::translate("CGCS", "%1 纵向覆盖索%2").arg(options.name).arg(result.longitudinalCableElementIds.size() + 1),
                           path,
                           options.longitudinalCableForce,
                           &result.longitudinalCableElementIds);
@@ -868,7 +869,7 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
                     path.push_back(ring.subnodeIds[static_cast<std::size_t>(j)]);
                 }
                 path.push_back(rings.back().subnodeIds.front());
-                addCoverCable(QStringLiteral("%1 %2螺旋覆盖索%3")
+                addCoverCable(QCoreApplication::translate("CGCS", "%1 %2螺旋覆盖索%3")
                                   .arg(options.name,
                                        direction > 0 ? QStringLiteral("右旋") : QStringLiteral("左旋"))
                                   .arg(result.helicalCableElementIds.size() + 1),
@@ -908,7 +909,7 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
                 }
             }
             for (int id : boundarySubnodes) {
-                const int supportId = model.addSupportConstraint(QStringLiteral("%1 边界锚固%2").arg(options.name).arg(result.supportConstraintIds.size() + 1),
+                const int supportId = model.addSupportConstraint(QCoreApplication::translate("CGCS", "%1 边界锚固%2").arg(options.name).arg(result.supportConstraintIds.size() + 1),
                                                                  id,
                                                                  {true, true, true},
                                                                  QVector3D());
@@ -917,12 +918,12 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
         } else {
         const int leftPole = rings.front().subnodeIds.front();
         const int rightPole = rings.back().subnodeIds.front();
-        const int c0 = model.addSupportConstraint(QStringLiteral("%1 左端支座").arg(options.name),
+        const int c0 = model.addSupportConstraint(QCoreApplication::translate("CGCS", "%1 左端支座").arg(options.name),
                                                   leftPole,
                                                   {true, true, true},
                                                   QVector3D(static_cast<float>(leftCenterX - options.radius), 0.0f, 0.0f));
         appendUnique(&result.supportConstraintIds, c0);
-        const int c1 = model.addSupportConstraint(QStringLiteral("%1 右端轴向稳定").arg(options.name),
+        const int c1 = model.addSupportConstraint(QCoreApplication::translate("CGCS", "%1 右端轴向稳定").arg(options.name),
                                                   rightPole,
                                                   {false, true, true},
                                                   QVector3D(static_cast<float>(rightCenterX + options.radius), 0.0f, 0.0f));
@@ -933,7 +934,7 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
                     continue;
                 }
                 for (int id : rings[idx].subnodeIds) {
-                    const int supportId = model.addSupportConstraint(QStringLiteral("%1 端环支座%2").arg(options.name).arg(result.supportConstraintIds.size() + 1),
+                    const int supportId = model.addSupportConstraint(QCoreApplication::translate("CGCS", "%1 端环支座%2").arg(options.name).arg(result.supportConstraintIds.size() + 1),
                                                                      id,
                                                                      {false, true, true},
                                                                      QVector3D());
@@ -956,7 +957,7 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
     elementGroups.apply(model, &groupSummary);
 
     if (options.createInflationLoad) {
-        const int groupId = model.addLoadGroup(QStringLiteral("%1 内压").arg(options.name), false);
+        const int groupId = model.addLoadGroup(QCoreApplication::translate("CGCS", "%1 内压").arg(options.name), false);
         result.loadGroupId = groupId;
         QString error;
         const gt::model::InflationPressureMode pressureMode =
@@ -967,7 +968,7 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
                                            ? (options.halfCapsule ? halfCapsuleVolume(options.cylinderLength, options.radius)
                                                                   : capsuleVolume(options.cylinderLength, options.radius))
                                            : 0.0;
-        const int loadId = model.addInflationLoad(QStringLiteral("%1 充气内压").arg(options.name),
+        const int loadId = model.addInflationLoad(QCoreApplication::translate("CGCS", "%1 充气内压").arg(options.name),
                                                   result.membraneElementIds,
                                                   groupId,
                                                   pressureMode,

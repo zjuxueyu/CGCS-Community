@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "templates/CableTemplateEquilibrium.h"
 
 #include "analysis/FormFindingService.h"
@@ -84,7 +85,7 @@ bool buildScratch(const GuiModel& source,
             const Element* element = source.findElement(elementId);
             if (element == nullptr || !gt::model::isLineElement(*element) || element->subnodeIds.size() != 2
                 || (element->analysisType != 0 && element->analysisType != 1)) {
-                *error = QStringLiteral("模板杆件 %1 无效。").arg(elementId);
+                *error = QCoreApplication::translate("CGCS", "模板杆件 %1 无效。").arg(elementId);
                 return false;
             }
             elements.push_back(*element);
@@ -207,7 +208,7 @@ bool runFormFinding(Scratch& scratch,
             break;
         }
         if (!solveScratch(scratch.model, QStringLiteral("lm_membrane"), kFormFindingMaxIterations, result)) {
-            *error = QStringLiteral("找形未收敛（残差 %1）：给定索力下找不到平衡形状，可调整索力或改用找力。")
+            *error = QCoreApplication::translate("CGCS", "找形未收敛（残差 %1）：给定索力下找不到平衡形状，可调整索力或改用找力。")
                          .arg(result->residualNorm, 0, 'e', 2);
             return false;
         }
@@ -225,7 +226,7 @@ bool runFormFinding(Scratch& scratch,
             const double restLength =
                 restLengthForForce(scratch.model.sequenceLengthPrecise(element.subnodeIds), element.stiffness, force);
             if (!std::isfinite(restLength)) {
-                *error = QStringLiteral("单元 %1 无法按平衡索力反算初始长度。").arg(element.name);
+                *error = QCoreApplication::translate("CGCS", "单元 %1 无法按平衡索力反算初始长度。").arg(element.name);
                 return false;
             }
             element.analysisType = 1;
@@ -293,7 +294,7 @@ bool runForceFinding(Scratch& scratch,
     const std::vector<std::vector<int>> groups = symmetryOrbits(scratch, request.symmetry);
     const int groupCount = static_cast<int>(groups.size());
     if (groupCount > kMaxSymmetryGroups) {
-        *error = QStringLiteral("对称分组后仍有 %1 组杆件，找力规模过大，可减少分格或改用找形。").arg(groupCount);
+        *error = QCoreApplication::translate("CGCS", "对称分组后仍有 %1 组杆件，找力规模过大，可减少分格或改用找形。").arg(groupCount);
         return false;
     }
 
@@ -380,7 +381,7 @@ bool runForceFinding(Scratch& scratch,
             const double restLength =
                 restLengthForForce(scratch.model.sequenceLengthPrecise(element.subnodeIds), element.stiffness, force);
             if (!std::isfinite(restLength)) {
-                *error = QStringLiteral("单元 %1 的轴压力超过其轴向刚度 EA，无法反算初始长度。").arg(element.name);
+                *error = QCoreApplication::translate("CGCS", "单元 %1 的轴压力超过其轴向刚度 EA，无法反算初始长度。").arg(element.name);
                 return false;
             }
             element.analysisType = 1;
@@ -462,16 +463,16 @@ CableTemplateEquilibriumResult solveCableTemplateEquilibrium(GuiModel& model,
         }
         // 换成 type1 后再解一次：找形时消去索力链迭代的剩余偏差，找力时消去 float 几何的对称误差。
         if (solved && !solveScratch(scratch.model, QStringLiteral("improved_lm"), kConfirmMaxIterations, &result)) {
-            error = QStringLiteral("type1 平衡校核未收敛（残差 %1）。").arg(result.residualNorm, 0, 'e', 2);
+            error = QCoreApplication::translate("CGCS", "type1 平衡校核未收敛（残差 %1）。").arg(result.residualNorm, 0, 'e', 2);
             solved = false;
         }
         if (!solved) {
-            result.message = QStringLiteral("%1失败：%2模板中的索保持 type0。")
+            result.message = QCoreApplication::translate("CGCS", "%1失败：%2模板中的索保持 type0。")
                                  .arg(modeLabel(request.mode), error.isEmpty() ? QString() : error);
             return result;
         }
     } catch (const std::exception& exception) {
-        result.message = QStringLiteral("%1失败：%2。模板中的索保持 type0。")
+        result.message = QCoreApplication::translate("CGCS", "%1失败：%2。模板中的索保持 type0。")
                              .arg(modeLabel(request.mode), gt::util::decodeExceptionText(exception.what()));
         return result;
     }
@@ -526,11 +527,11 @@ CableTemplateEquilibriumResult solveCableTemplateEquilibrium(GuiModel& model,
     result.convertedElementCount = static_cast<int>(updates.size());
     result.message =
         request.mode == CableEquilibriumMode::FormFinding
-            ? QStringLiteral("找形收敛（迭代 %1 次，节点最大位移 %2 m），%3 根杆件已按平衡索力转为 type1。")
+            ? QCoreApplication::translate("CGCS", "找形收敛（迭代 %1 次，节点最大位移 %2 m），%3 根杆件已按平衡索力转为 type1。")
                   .arg(result.iterations)
                   .arg(result.maxNodeMove, 0, 'g', 4)
                   .arg(result.convertedElementCount)
-            : QStringLiteral("找力完成（对称自应力模态 %1 个，索力 %2～%3 kN），%4 根杆件已转为 type1。")
+            : QCoreApplication::translate("CGCS", "找力完成（对称自应力模态 %1 个，索力 %2～%3 kN），%4 根杆件已转为 type1。")
                   .arg(result.selfStressModeCount)
                   .arg(result.minCableForce / 1000.0, 0, 'g', 4)
                   .arg(result.maxCableForce / 1000.0, 0, 'g', 4)
@@ -542,7 +543,7 @@ QString cableEquilibriumFallbackNotice(const CableTemplateEquilibriumResult& res
     if (!result.attempted() || result.ok) {
         return {};
     }
-    return QStringLiteral("给定条件下未能求得平衡，已按原参数建立模型，还需要%1。").arg(modeLabel(result.mode));
+    return QCoreApplication::translate("CGCS", "给定条件下未能求得平衡，已按原参数建立模型，还需要%1。").arg(modeLabel(result.mode));
 }
 
 } // namespace gt::templates

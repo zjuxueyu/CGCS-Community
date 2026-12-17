@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/CableTrussTemplateDialog.h"
 
 #include "dialogs/RingBeamOptionGroup.h"
@@ -49,9 +50,9 @@ void setComboData(QComboBox* combo, const QString& value) {
 
 void addEquilibriumModes(QComboBox* combo) {
     using gt::templates::CableEquilibriumMode;
-    combo->addItem(QStringLiteral("找形"), gt::templates::cableEquilibriumModeKey(CableEquilibriumMode::FormFinding));
-    combo->addItem(QStringLiteral("找力"), gt::templates::cableEquilibriumModeKey(CableEquilibriumMode::ForceFinding));
-    combo->addItem(QStringLiteral("不求平衡"), gt::templates::cableEquilibriumModeKey(CableEquilibriumMode::None));
+    combo->addItem(QCoreApplication::translate("CGCS", "找形"), gt::templates::cableEquilibriumModeKey(CableEquilibriumMode::FormFinding));
+    combo->addItem(QCoreApplication::translate("CGCS", "找力"), gt::templates::cableEquilibriumModeKey(CableEquilibriumMode::ForceFinding));
+    combo->addItem(QCoreApplication::translate("CGCS", "不求平衡"), gt::templates::cableEquilibriumModeKey(CableEquilibriumMode::None));
     combo->setToolTip(QStringLiteral("找形：按各类索初始力求平衡形状（径向索各段水平分力相同）；找力：按给定形状求自应力，最大索力取给定值。"
                                      "求得平衡后模板杆件转为 type1，未能求得平衡时按原参数建立。"));
 }
@@ -80,7 +81,7 @@ void setupSignedEdit(gt::ui::UnitValueWidget* edit, double value, const QString&
 
 CableTrussTemplateDialog::CableTrussTemplateDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("轮辐式索桁架模板"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "轮辐式索桁架模板"));
     setModal(true);
     resize(gt::ui::dp(1120), gt::ui::dp(720));
     setMinimumSize(gt::ui::dps(900, 560));
@@ -108,7 +109,7 @@ void CableTrussTemplateDialog::buildUi() {
     parameterLayout->setContentsMargins(0, 0, gt::ui::dp(8), 0);
     parameterLayout->setSpacing(gt::ui::dp(10));
 
-    auto* basicGroup = new QGroupBox(QStringLiteral("几何与分格"), parameterPanel);
+    auto* basicGroup = new QGroupBox(QCoreApplication::translate("CGCS", "几何与分格"), parameterPanel);
     auto* basicForm = new QFormLayout(basicGroup);
     basicForm->setHorizontalSpacing(gt::ui::dp(12));
     basicForm->setVerticalSpacing(gt::ui::dp(8));
@@ -127,22 +128,22 @@ void CableTrussTemplateDialog::buildUi() {
     saddleHeightEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, basicGroup);
     upperSagEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, basicGroup);
     lowerSagEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, basicGroup);
-    basicForm->addRow(QStringLiteral("名称"), nameEdit_);
-    basicForm->addRow(QStringLiteral("外环长半轴"), outerSemiAxisXEdit_);
-    basicForm->addRow(QStringLiteral("外环短半轴"), outerSemiAxisYEdit_);
-    basicForm->addRow(QStringLiteral("内环长半轴"), innerSemiAxisXEdit_);
-    basicForm->addRow(QStringLiteral("内环短半轴"), innerSemiAxisYEdit_);
-    basicForm->addRow(QStringLiteral("径向榀数"), sectorCountSpin_);
-    basicForm->addRow(QStringLiteral("径向分段数"), radialDivisionsSpin_);
-    basicForm->addRow(QStringLiteral("内环上下环间距"), innerRingDepthEdit_);
-    basicForm->addRow(QStringLiteral("外环标高"), outerRingHeightEdit_);
-    basicForm->addRow(QStringLiteral("内环中面标高"), innerRingHeightEdit_);
-    basicForm->addRow(QStringLiteral("马鞍起伏幅值"), saddleHeightEdit_);
-    basicForm->addRow(QStringLiteral("上索拱高"), upperSagEdit_);
-    basicForm->addRow(QStringLiteral("下索垂度"), lowerSagEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "名称"), nameEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "外环长半轴"), outerSemiAxisXEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "外环短半轴"), outerSemiAxisYEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "内环长半轴"), innerSemiAxisXEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "内环短半轴"), innerSemiAxisYEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "径向榀数"), sectorCountSpin_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "径向分段数"), radialDivisionsSpin_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "内环上下环间距"), innerRingDepthEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "外环标高"), outerRingHeightEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "内环中面标高"), innerRingHeightEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "马鞍起伏幅值"), saddleHeightEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "上索拱高"), upperSagEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "下索垂度"), lowerSagEdit_);
     parameterLayout->addWidget(basicGroup);
 
-    auto* forceGroup = new QGroupBox(QStringLiteral("初始力"), parameterPanel);
+    auto* forceGroup = new QGroupBox(QCoreApplication::translate("CGCS", "初始力"), parameterPanel);
     auto* forceForm = new QFormLayout(forceGroup);
     equilibriumModeCombo_ = new QComboBox(forceGroup);
     addEquilibriumModes(equilibriumModeCombo_);
@@ -151,15 +152,15 @@ void CableTrussTemplateDialog::buildUi() {
     upperRadialForceEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Force, forceGroup);
     lowerRadialForceEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Force, forceGroup);
     ringCableForceEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Force, forceGroup);
-    forceForm->addRow(QStringLiteral("平衡方式"), equilibriumModeCombo_);
-    forceForm->addRow(QStringLiteral("最大索力"), maxCableForceEdit_);
-    forceForm->addRow(QStringLiteral("默认初始力"), initialForceEdit_);
-    forceForm->addRow(QStringLiteral("上径向索"), upperRadialForceEdit_);
-    forceForm->addRow(QStringLiteral("下径向索"), lowerRadialForceEdit_);
-    forceForm->addRow(QStringLiteral("内环索"), ringCableForceEdit_);
+    forceForm->addRow(QCoreApplication::translate("CGCS", "平衡方式"), equilibriumModeCombo_);
+    forceForm->addRow(QCoreApplication::translate("CGCS", "最大索力"), maxCableForceEdit_);
+    forceForm->addRow(QCoreApplication::translate("CGCS", "默认初始力"), initialForceEdit_);
+    forceForm->addRow(QCoreApplication::translate("CGCS", "上径向索"), upperRadialForceEdit_);
+    forceForm->addRow(QCoreApplication::translate("CGCS", "下径向索"), lowerRadialForceEdit_);
+    forceForm->addRow(QCoreApplication::translate("CGCS", "内环索"), ringCableForceEdit_);
     parameterLayout->addWidget(forceGroup);
 
-    auto* cableGroup = new QGroupBox(QStringLiteral("索材料"), parameterPanel);
+    auto* cableGroup = new QGroupBox(QCoreApplication::translate("CGCS", "索材料"), parameterPanel);
     auto* cableForm = new QFormLayout(cableGroup);
     cableElasticModulusEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::ElasticModulus, cableGroup);
     cableAreaEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Area, cableGroup);
@@ -168,18 +169,18 @@ void CableTrussTemplateDialog::buildUi() {
     auto* cableSectionLayout = new QHBoxLayout(cableSectionRow);
     cableSectionLayout->setContentsMargins(0, 0, 0, 0);
     cableSectionLayout->setSpacing(gt::ui::dp(8));
-    cableSectionButton_ = new QPushButton(QStringLiteral("选择截面"), cableSectionRow);
-    cableSectionLabel_ = new QLabel(QStringLiteral("未选择截面"), cableSectionRow);
+    cableSectionButton_ = new QPushButton(QCoreApplication::translate("CGCS", "选择截面"), cableSectionRow);
+    cableSectionLabel_ = new QLabel(QCoreApplication::translate("CGCS", "未选择截面"), cableSectionRow);
     cableSectionLabel_->setWordWrap(true);
     cableSectionLayout->addWidget(cableSectionButton_);
     cableSectionLayout->addWidget(cableSectionLabel_, 1);
-    cableForm->addRow(QStringLiteral("截面"), cableSectionRow);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "截面"), cableSectionRow);
     cableForm->addRow(QStringLiteral("E"), cableElasticModulusEdit_);
     cableForm->addRow(QStringLiteral("A"), cableAreaEdit_);
-    cableForm->addRow(QStringLiteral("密度"), cableDensityEdit_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "密度"), cableDensityEdit_);
     parameterLayout->addWidget(cableGroup);
 
-    auto* strutGroup = new QGroupBox(QStringLiteral("撑杆材料"), parameterPanel);
+    auto* strutGroup = new QGroupBox(QCoreApplication::translate("CGCS", "撑杆材料"), parameterPanel);
     auto* strutForm = new QFormLayout(strutGroup);
     strutElasticModulusEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::ElasticModulus, strutGroup);
     strutAreaEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Area, strutGroup);
@@ -188,25 +189,25 @@ void CableTrussTemplateDialog::buildUi() {
     auto* strutSectionLayout = new QHBoxLayout(strutSectionRow);
     strutSectionLayout->setContentsMargins(0, 0, 0, 0);
     strutSectionLayout->setSpacing(gt::ui::dp(8));
-    strutSectionButton_ = new QPushButton(QStringLiteral("选择截面"), strutSectionRow);
-    strutSectionLabel_ = new QLabel(QStringLiteral("未选择截面"), strutSectionRow);
+    strutSectionButton_ = new QPushButton(QCoreApplication::translate("CGCS", "选择截面"), strutSectionRow);
+    strutSectionLabel_ = new QLabel(QCoreApplication::translate("CGCS", "未选择截面"), strutSectionRow);
     strutSectionLabel_->setWordWrap(true);
     strutSectionLayout->addWidget(strutSectionButton_);
     strutSectionLayout->addWidget(strutSectionLabel_, 1);
-    strutForm->addRow(QStringLiteral("截面"), strutSectionRow);
+    strutForm->addRow(QCoreApplication::translate("CGCS", "截面"), strutSectionRow);
     strutForm->addRow(QStringLiteral("E"), strutElasticModulusEdit_);
     strutForm->addRow(QStringLiteral("A"), strutAreaEdit_);
-    strutForm->addRow(QStringLiteral("密度"), strutDensityEdit_);
+    strutForm->addRow(QCoreApplication::translate("CGCS", "密度"), strutDensityEdit_);
     parameterLayout->addWidget(strutGroup);
 
-    auto* supportGroup = new QGroupBox(QStringLiteral("支座"), parameterPanel);
+    auto* supportGroup = new QGroupBox(QCoreApplication::translate("CGCS", "支座"), parameterPanel);
     auto* supportForm = new QFormLayout(supportGroup);
-    includeSupportsCheck_ = new QCheckBox(QStringLiteral("生成支座约束"), supportGroup);
+    includeSupportsCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成支座约束"), supportGroup);
     supportModeCombo_ = new QComboBox(supportGroup);
-    supportModeCombo_->addItem(QStringLiteral("外环节点"), QStringLiteral("outer_ring"));
-    supportModeCombo_->addItem(QStringLiteral("不生成"), QStringLiteral("none"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "外环节点"), QStringLiteral("outer_ring"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "不生成"), QStringLiteral("none"));
     supportForm->addRow(QString(), includeSupportsCheck_);
-    supportForm->addRow(QStringLiteral("支座位置"), supportModeCombo_);
+    supportForm->addRow(QCoreApplication::translate("CGCS", "支座位置"), supportModeCombo_);
     parameterLayout->addWidget(supportGroup);
 
     ringBeamGroup_ = new RingBeamOptionGroup(this);
@@ -221,7 +222,7 @@ void CableTrussTemplateDialog::buildUi() {
     auto* previewLayout = new QVBoxLayout(previewPanel);
     previewLayout->setContentsMargins(gt::ui::dp(10), 0, 0, 0);
     previewLayout->setSpacing(gt::ui::dp(8));
-    auto* previewTitle = new QLabel(QStringLiteral("预览"), previewPanel);
+    auto* previewTitle = new QLabel(QCoreApplication::translate("CGCS", "预览"), previewPanel);
     QFont titleFont = previewTitle->font();
     titleFont.setBold(true);
     previewTitle->setFont(titleFont);
@@ -249,10 +250,10 @@ void CableTrussTemplateDialog::buildUi() {
 
     buttonBox_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     if (QPushButton* okButton = buttonBox_->button(QDialogButtonBox::Ok)) {
-        okButton->setText(QStringLiteral("创建"));
+        okButton->setText(QCoreApplication::translate("CGCS", "创建"));
     }
     if (QPushButton* cancelButton = buttonBox_->button(QDialogButtonBox::Cancel)) {
-        cancelButton->setText(QStringLiteral("取消"));
+        cancelButton->setText(QCoreApplication::translate("CGCS", "取消"));
     }
     connect(buttonBox_, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttonBox_, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -476,12 +477,12 @@ void CableTrussTemplateDialog::updateSectionLabels() {
         }
         const QString kindLabel = gt::sections::sectionShapeLabel(sectionLibraryKind);
         if (kindLabel.isEmpty() && sectionName.trimmed().isEmpty()) {
-            label->setText(QStringLiteral("未选择截面"));
+            label->setText(QCoreApplication::translate("CGCS", "未选择截面"));
             return;
         }
         label->setText(sectionName.trimmed().isEmpty()
                            ? kindLabel
-                           : QStringLiteral("%1 · %2").arg(kindLabel.isEmpty() ? QStringLiteral("截面") : kindLabel,
+                           : QStringLiteral("%1 · %2").arg(kindLabel.isEmpty() ? QCoreApplication::translate("CGCS", "截面") : kindLabel,
                                                            sectionName.trimmed()));
     };
     updateLabel(cableSectionLabel_, cableSectionLibraryKind_, cableSectionName_);
@@ -502,7 +503,7 @@ void CableTrussTemplateDialog::refreshPreview() {
     if (estimate > kPreviewNodeLimit) {
         previewModel_.reset();
         previewViewport_->setGuiModel(nullptr);
-        previewInfoLabel_->setText(QStringLiteral("当前规模约 %1 个节点，预览已暂停；创建时仍会按当前参数生成。").arg(estimate));
+        previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "当前规模约 %1 个节点，预览已暂停；创建时仍会按当前参数生成。").arg(estimate));
         return;
     }
 
@@ -530,7 +531,7 @@ void CableTrussTemplateDialog::refreshPreview() {
     previewViewport_->setGuiModel(previewModel_.get());
     previewViewport_->fitView();
     const QJsonObject data = result.data;
-    previewInfoLabel_->setText(QStringLiteral("节点 %1 | 索 %2 | 撑杆 %3 | 支座 %4")
+    previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "节点 %1 | 索 %2 | 撑杆 %3 | 支座 %4")
                                    .arg(data.value(QStringLiteral("nodeCount")).toInt())
                                    .arg(data.value(QStringLiteral("cableElementCount")).toInt())
                                    .arg(data.value(QStringLiteral("strutElementCount")).toInt())

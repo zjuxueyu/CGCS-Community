@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "MainWindow.h"
 #include "construction/ConstructionPlanEditor.h"
 #include "construction/ConstructionSimulationDialog.h"
@@ -16,8 +17,8 @@ QString MainWindow::constructionBaselineName() const {
 void MainWindow::openConstructionSimulationTool() {
     const auto* baseline = analysisBaselineModel();
     if (!baseline && constructionSimulationState_.isEmpty()) {
-        QMessageBox::information(this, QStringLiteral("施工过程模拟"),
-                                 QStringLiteral("请先建立模型，再以当前基准模型创建施工过程。"));
+        QMessageBox::information(this, QCoreApplication::translate("CGCS", "施工过程模拟"),
+                                 QCoreApplication::translate("CGCS", "请先建立模型，再以当前基准模型创建施工过程。"));
         return;
     }
     const QString name = constructionBaselineName();
@@ -58,8 +59,8 @@ void MainWindow::openConstructionSimulationTool() {
             updateProjectFileLabel();
         });
         connect(dialog, &ConstructionSimulationDialog::runningChanged, this, [this](bool running) {
-            setStatusOverrideText(running ? QStringLiteral("施工过程正在计算；期间主窗口暂不运行求解。")
-                                          : QStringLiteral("施工过程计算已结束。"));
+            setStatusOverrideText(running ? QCoreApplication::translate("CGCS", "施工过程正在计算；期间主窗口暂不运行求解。")
+                                          : QCoreApplication::translate("CGCS", "施工过程计算已结束。"));
             updateTopSolverControls();
         });
     } else if (baseline) {
@@ -78,11 +79,11 @@ bool MainWindow::constructionSimulationRunning() const {
 
 bool MainWindow::refuseSolveWhileConstructionRunning() {
     if (constructionSimulationRunning()) {
-        setStatusOverrideText(QStringLiteral("施工过程正在计算，请等待其结束或在施工窗口停止计算后再运行求解。"));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "施工过程正在计算，请等待其结束或在施工窗口停止计算后再运行求解。"));
         return true;
     }
     if (structuralOptimizationRunning()) {
-        setStatusOverrideText(QStringLiteral("工程结构优化正在计算，请等待其结束或在优化窗口停止计算后再运行求解。"));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "工程结构优化正在计算，请等待其结束或在优化窗口停止计算后再运行求解。"));
         return true;
     }
     return false;
@@ -134,7 +135,7 @@ bool MainWindow::constructionPlanContext(ConstructionPlanContext* context, QStri
         gt::construction::ConstructionSimulationState stored;
         QString error;
         if (!gt::construction::ConstructionSimulationStorage::decode(constructionSimulationState_, stored, &error)) {
-            return refuse(QStringLiteral("工程里保存的施工存档无法读取（%1）；请先打开施工窗口重建基准。").arg(error));
+            return refuse(QCoreApplication::translate("CGCS", "工程里保存的施工存档无法读取（%1）；请先打开施工窗口重建基准。").arg(error));
         }
         if (stored.hasBaseline) {
             context->baseline = std::move(stored.baseline);

@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/AiImportQuestionDialog.h"
 
 #include <QAbstractButton>
@@ -14,7 +15,7 @@
 
 AiImportQuestionDialog::AiImportQuestionDialog(const QJsonObject& confirmation, QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("智能导入 · 需要你确认"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "智能导入 · 需要你确认"));
     setObjectName(QStringLiteral("aiImportQuestionDialog"));
     resize(700, 650);
     setMinimumSize(540, 480);
@@ -28,7 +29,7 @@ AiImportQuestionDialog::AiImportQuestionDialog(const QJsonObject& confirmation, 
         {"elements",QStringLiteral("建立单元关系")},{"supports",QStringLiteral("提取支座")},
         {"load_cases",QStringLiteral("识别工况")},{"loads",QStringLiteral("提取荷载")},{"review",QStringLiteral("检查导入结果")}};
     const auto stage = stageNames.value(confirmation.value(QStringLiteral("stage")).toString(),QStringLiteral("检查资料"));
-    auto* step = new QLabel(QStringLiteral("正在%1 · 已提取的数据会保留").arg(stage),this);
+    auto* step = new QLabel(QCoreApplication::translate("CGCS", "正在%1 · 已提取的数据会保留").arg(stage),this);
     step->setTextFormat(Qt::PlainText);
     layout->addWidget(step);
     auto* scroll = new QScrollArea(this);
@@ -50,7 +51,7 @@ AiImportQuestionDialog::AiImportQuestionDialog(const QJsonObject& confirmation, 
     addText(request.value(QStringLiteral("reason")).toString(),false);
     const auto excerpts = confirmation.value(QStringLiteral("excerpts")).toString();
     if (!excerpts.isEmpty()) {
-        addText(QStringLiteral("相关原文"),true);
+        addText(QCoreApplication::translate("CGCS", "相关原文"),true);
         auto* source = new QPlainTextEdit(body);
         source->setObjectName(QStringLiteral("sourceExcerpt"));
         source->setReadOnly(true);
@@ -59,7 +60,7 @@ AiImportQuestionDialog::AiImportQuestionDialog(const QJsonObject& confirmation, 
         source->setMaximumHeight(160);
         bodyLayout->addWidget(source);
     }
-    addText(QStringLiteral("请选择解释，或填写你的判断"),true);
+    addText(QCoreApplication::translate("CGCS", "请选择解释，或填写你的判断"),true);
     choices_=new QButtonGroup(this);
     choices_->setExclusive(true);
     for (int i=0; i<optionValues_.size(); ++i) {
@@ -72,27 +73,27 @@ AiImportQuestionDialog::AiImportQuestionDialog(const QJsonObject& confirmation, 
         if (!explanation.isEmpty()) addText(explanation,false);
     }
     customId_=optionValues_.size();
-    auto* customChoice=new QRadioButton(QStringLiteral("我来补充"),body);
+    auto* customChoice=new QRadioButton(QCoreApplication::translate("CGCS", "我来补充"),body);
     customChoice->setObjectName(QStringLiteral("customChoice"));
     choices_->addButton(customChoice,customId_);
     bodyLayout->addWidget(customChoice);
     custom_=new QPlainTextEdit(body);
     custom_->setObjectName(QStringLiteral("customAnswer"));
-    custom_->setPlaceholderText(QStringLiteral("例如：这个表使用 mm，材料弹性模量使用 MPa。"));
+    custom_->setPlaceholderText(QCoreApplication::translate("CGCS", "例如：这个表使用 mm，材料弹性模量使用 MPa。"));
     custom_->setMaximumHeight(85);
     bodyLayout->addWidget(custom_);
     bodyLayout->addStretch();
     scroll->setWidget(body);
     layout->addWidget(scroll,1);
-    auto* note = new QLabel(QStringLiteral("确认内容会记入导入记录；选择“暂不确定”将暂停导入。"),this);
+    auto* note = new QLabel(QCoreApplication::translate("CGCS", "确认内容会记入导入记录；选择“暂不确定”将暂停导入。"),this);
     note->setTextFormat(Qt::PlainText); note->setWordWrap(true);
     layout->addWidget(note);
     auto* buttons = new QDialogButtonBox(this);
-    continue_=buttons->addButton(QStringLiteral("确认并继续"),QDialogButtonBox::AcceptRole);
+    continue_=buttons->addButton(QCoreApplication::translate("CGCS", "确认并继续"),QDialogButtonBox::AcceptRole);
     continue_->setObjectName(QStringLiteral("confirmAnswer"));
     continue_->setEnabled(false);
     continue_->setAutoDefault(false);
-    auto* pause=buttons->addButton(QStringLiteral("暂不确定"),QDialogButtonBox::RejectRole);
+    auto* pause=buttons->addButton(QCoreApplication::translate("CGCS", "暂不确定"),QDialogButtonBox::RejectRole);
     pause->setObjectName(QStringLiteral("deferAnswer"));
     pause->setAutoDefault(false);
     layout->addWidget(buttons);

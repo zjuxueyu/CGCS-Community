@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "modelling/TypedPointInput.h"
 
 #include <QRegularExpression>
@@ -107,7 +108,7 @@ bool parseTypedPoint(const QString& text, const TypedPointContext& context, QVec
     std::array<double, 3> numbers = {0.0, 0.0, 0.0};
     for (int index = 0; index < parts.size(); ++index) {
         if (!parseNumber(parts[index], &numbers[static_cast<std::size_t>(index)])) {
-            *error = QStringLiteral("无法识别的数值“%1”").arg(parts[index]);
+            *error = QCoreApplication::translate("CGCS", "无法识别的数值“%1”").arg(parts[index]);
             return false;
         }
     }

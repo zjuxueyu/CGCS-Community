@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/NodeImportDialog.h"
 
 #include <QCheckBox>
@@ -38,7 +39,7 @@ NodeImportDialog::NodeImportDialog(std::vector<std::array<double, 3>> existingPo
                                    QWidget* parent)
     : QDialog(parent)
     , existingPoints_(std::move(existingPoints)) {
-    setWindowTitle(QStringLiteral("批量导入节点"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "批量导入节点"));
     setModal(true);
     resize(gt::ui::dps(560, 560));
 
@@ -59,8 +60,8 @@ NodeImportDialog::NodeImportDialog(std::vector<std::array<double, 3>> existingPo
     fileLayout->setSpacing(gt::ui::dp(8));
     pathEdit_ = new QLineEdit(fileRow);
     pathEdit_->setReadOnly(true);
-    pathEdit_->setPlaceholderText(QStringLiteral("选择坐标文件（.txt / .csv / .dat）"));
-    auto* browseButton = new QPushButton(QStringLiteral("浏览…"), fileRow);
+    pathEdit_->setPlaceholderText(QCoreApplication::translate("CGCS", "选择坐标文件（.txt / .csv / .dat）"));
+    auto* browseButton = new QPushButton(QCoreApplication::translate("CGCS", "浏览…"), fileRow);
     browseButton->setAutoDefault(false);
     fileLayout->addWidget(pathEdit_, 1);
     fileLayout->addWidget(browseButton, 0);
@@ -70,31 +71,31 @@ NodeImportDialog::NodeImportDialog(std::vector<std::array<double, 3>> existingPo
     form->setHorizontalSpacing(gt::ui::dp(12));
     form->setVerticalSpacing(gt::ui::dp(6));
     layoutCombo_ = new QComboBox(this);
-    layoutCombo_->addItem(QStringLiteral("自动识别"), static_cast<int>(gt::io::NodeCoordinateLayout::Auto));
+    layoutCombo_->addItem(QCoreApplication::translate("CGCS", "自动识别"), static_cast<int>(gt::io::NodeCoordinateLayout::Auto));
     layoutCombo_->addItem(QStringLiteral("X Y Z"), static_cast<int>(gt::io::NodeCoordinateLayout::Xyz));
-    layoutCombo_->addItem(QStringLiteral("编号/名称 X Y Z"), static_cast<int>(gt::io::NodeCoordinateLayout::LabelXyz));
-    form->addRow(QStringLiteral("列格式"), layoutCombo_);
+    layoutCombo_->addItem(QCoreApplication::translate("CGCS", "编号/名称 X Y Z"), static_cast<int>(gt::io::NodeCoordinateLayout::LabelXyz));
+    form->addRow(QCoreApplication::translate("CGCS", "列格式"), layoutCombo_);
     unitCombo_ = new QComboBox(this);
     for (const gt::units::UnitDef& unit : gt::units::unitsFor(gt::units::Quantity::Length)) {
         unitCombo_->addItem(unit.label, unit.toSiFactor);
     }
-    form->addRow(QStringLiteral("文件坐标单位"), unitCombo_);
+    form->addRow(QCoreApplication::translate("CGCS", "文件坐标单位"), unitCombo_);
     massSpin_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Mass, this);
     massSpin_->setRange(0.0, 1.0e9);
     massSpin_->setDecimals(4);
     massSpin_->setSiValue(initialMass);
-    form->addRow(QStringLiteral("每个节点质量"), massSpin_);
-    useLabelsCheck_ = new QCheckBox(QStringLiteral("用文件中的编号/名称命名节点"), this);
+    form->addRow(QCoreApplication::translate("CGCS", "每个节点质量"), massSpin_);
+    useLabelsCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "用文件中的编号/名称命名节点"), this);
     useLabelsCheck_->setChecked(true);
     form->addRow(QString(), useLabelsCheck_);
-    skipCoincidentCheck_ = new QCheckBox(QStringLiteral("跳过与已有节点或前面行重合的点"), this);
+    skipCoincidentCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "跳过与已有节点或前面行重合的点"), this);
     skipCoincidentCheck_->setChecked(true);
     form->addRow(QString(), skipCoincidentCheck_);
     rootLayout->addLayout(form);
 
     previewTable_ = new QTableWidget(this);
     previewTable_->setColumnCount(5);
-    previewTable_->setHorizontalHeaderLabels({QStringLiteral("行"), QStringLiteral("编号/名称"),
+    previewTable_->setHorizontalHeaderLabels({QCoreApplication::translate("CGCS", "行"), QCoreApplication::translate("CGCS", "编号/名称"),
                                               QStringLiteral("X (m)"), QStringLiteral("Y (m)"),
                                               QStringLiteral("Z (m)")});
     previewTable_->verticalHeader()->setVisible(false);
@@ -104,15 +105,15 @@ NodeImportDialog::NodeImportDialog(std::vector<std::array<double, 3>> existingPo
     previewTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     rootLayout->addWidget(previewTable_, 1);
 
-    summaryLabel_ = new QLabel(QStringLiteral("尚未选择文件。"), this);
+    summaryLabel_ = new QLabel(QCoreApplication::translate("CGCS", "尚未选择文件。"), this);
     summaryLabel_->setWordWrap(true);
     rootLayout->addWidget(summaryLabel_);
 
     auto* buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     importButton_ = buttonBox->button(QDialogButtonBox::Ok);
-    importButton_->setText(QStringLiteral("导入"));
+    importButton_->setText(QCoreApplication::translate("CGCS", "导入"));
     importButton_->setEnabled(false);
-    buttonBox->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+    buttonBox->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("CGCS", "取消"));
     connect(buttonBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
     rootLayout->addWidget(buttonBox);
@@ -132,7 +133,7 @@ bool NodeImportDialog::loadFile(const QString& filePath) {
         fileText_.clear();
         pathEdit_->setText(filePath);
         reparse();
-        summaryLabel_->setText(QStringLiteral("无法读取文件：%1").arg(error));
+        summaryLabel_->setText(QCoreApplication::translate("CGCS", "无法读取文件：%1").arg(error));
         return false;
     }
     fileText_ = text;
@@ -144,9 +145,9 @@ bool NodeImportDialog::loadFile(const QString& filePath) {
 void NodeImportDialog::browse() {
     const QString start = pathEdit_->text().isEmpty() ? QString() : QFileInfo(pathEdit_->text()).absolutePath();
     const QString filePath = QFileDialog::getOpenFileName(this,
-                                                          QStringLiteral("选择节点坐标文件"),
+                                                          QCoreApplication::translate("CGCS", "选择节点坐标文件"),
                                                           start,
-                                                          QStringLiteral("坐标文件 (*.txt *.csv *.dat *.xyz);;所有文件 (*.*)"));
+                                                          QCoreApplication::translate("CGCS", "坐标文件 (*.txt *.csv *.dat *.xyz);;所有文件 (*.*)"));
     if (!filePath.isEmpty()) {
         loadFile(filePath);
     }
@@ -157,8 +158,8 @@ void NodeImportDialog::reparse() {
     previewTable_->setRowCount(0);
     if (fileText_.isEmpty()) {
         importButton_->setEnabled(false);
-        summaryLabel_->setText(pathEdit_->text().isEmpty() ? QStringLiteral("尚未选择文件。")
-                                                           : QStringLiteral("文件为空。"));
+        summaryLabel_->setText(pathEdit_->text().isEmpty() ? QCoreApplication::translate("CGCS", "尚未选择文件。")
+                                                           : QCoreApplication::translate("CGCS", "文件为空。"));
         return;
     }
     const auto layout = static_cast<gt::io::NodeCoordinateLayout>(layoutCombo_->currentData().toInt());
@@ -195,23 +196,23 @@ void NodeImportDialog::reparse() {
     }
 
     QStringList parts;
-    parts << QStringLiteral("列格式：%1").arg(labelled ? QStringLiteral("编号/名称 X Y Z") : QStringLiteral("X Y Z"));
-    parts << QStringLiteral("可导入 %1 个节点").arg(acceptedRows_.size());
+    parts << QCoreApplication::translate("CGCS", "列格式：%1").arg(labelled ? QCoreApplication::translate("CGCS", "编号/名称 X Y Z") : QStringLiteral("X Y Z"));
+    parts << QCoreApplication::translate("CGCS", "可导入 %1 个节点").arg(acceptedRows_.size());
     if (coincidentCount > 0) {
-        parts << QStringLiteral("跳过重合点 %1 个").arg(coincidentCount);
+        parts << QCoreApplication::translate("CGCS", "跳过重合点 %1 个").arg(coincidentCount);
     }
     if (!parsed.skipped.empty()) {
         QStringList details;
         for (std::size_t index = 0; index < parsed.skipped.size() && index < 4; ++index) {
-            details << QStringLiteral("第 %1 行%2").arg(parsed.skipped[index].lineNumber).arg(parsed.skipped[index].reason);
+            details << QCoreApplication::translate("CGCS", "第 %1 行%2").arg(parsed.skipped[index].lineNumber).arg(parsed.skipped[index].reason);
         }
         if (parsed.skipped.size() > 4) {
             details << QStringLiteral("…");
         }
-        parts << QStringLiteral("忽略 %1 行（%2）").arg(parsed.skipped.size()).arg(details.join(QStringLiteral("；")));
+        parts << QCoreApplication::translate("CGCS", "忽略 %1 行（%2）").arg(parsed.skipped.size()).arg(details.join(QStringLiteral("；")));
     }
     if (static_cast<int>(acceptedRows_.size()) > shown) {
-        parts << QStringLiteral("预览仅列出前 %1 行").arg(shown);
+        parts << QCoreApplication::translate("CGCS", "预览仅列出前 %1 行").arg(shown);
     }
     summaryLabel_->setText(parts.join(QStringLiteral("，")) + QStringLiteral("。"));
     importButton_->setEnabled(!acceptedRows_.empty());

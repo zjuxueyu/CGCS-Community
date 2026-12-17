@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "construction/ConstructionSimulationDialog.h"
 
 #include "construction/ConstructionPlanEditor.h"
@@ -94,7 +95,7 @@ QDoubleSpinBox* realSpin(double value, QWidget* parent, double minimum = -1e9) {
 }
 QJsonObject defaultStage(int count) {
     return {{QStringLiteral("id"), QUuid::createUuid().toString(QUuid::WithoutBraces)},
-            {QStringLiteral("name"), QStringLiteral("阶段 %1").arg(count)},
+            {QStringLiteral("name"), QCoreApplication::translate("CGCS", "阶段 %1").arg(count)},
             {QStringLiteral("substeps"), 10},
             {QStringLiteral("activation"), QJsonArray()},
             {QStringLiteral("lineChanges"), QJsonArray()},
@@ -104,7 +105,7 @@ QString stageListText(int index, const QJsonObject& stage) {
     QString text = QStringLiteral("%1  %2").arg(index + 2).arg(stage.value(QStringLiteral("name")).toString());
     if (!stage.value(QStringLiteral("lineChanges")).toArray().isEmpty()
         || !stage.value(QStringLiteral("supportChanges")).toArray().isEmpty())
-        text += QStringLiteral("\n    张拉 / 提升 · %1 子步").arg(ConstructionSimulationService::stageSubstepCount(stage));
+        text += QCoreApplication::translate("CGCS", "\n    张拉 / 提升 · %1 子步").arg(ConstructionSimulationService::stageSubstepCount(stage));
     return text;
 }
 QJsonObject defaults(const GuiModel& baseline) {
@@ -145,7 +146,7 @@ QVector<QString> chooseItems(QWidget* parent, const QString& title, const QVecto
     auto* layout = new QVBoxLayout(&dialog);
     auto* search = new QLineEdit(&dialog);
     search->setObjectName(QStringLiteral("constructionMemberSearch"));
-    search->setPlaceholderText(QStringLiteral("类型、编号或名称"));
+    search->setPlaceholderText(QCoreApplication::translate("CGCS", "类型、编号或名称"));
     layout->addWidget(search);
     auto* tabs = new QTabWidget(&dialog);
     auto* list = new QListWidget(tabs);
@@ -155,7 +156,7 @@ QVector<QString> chooseItems(QWidget* parent, const QString& title, const QVecto
         auto* item = new QListWidgetItem(option.label, list);
         item->setData(Qt::UserRole, option.key);
     }
-    tabs->addTab(list, QStringLiteral("构件"));
+    tabs->addTab(list, QCoreApplication::translate("CGCS", "构件"));
     auto* groupList = new QListWidget(tabs);
     groupList->setObjectName(QStringLiteral("constructionGroupChoices"));
     groupList->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -163,7 +164,7 @@ QVector<QString> chooseItems(QWidget* parent, const QString& title, const QVecto
         auto* item = new QListWidgetItem(group.label, groupList);
         item->setData(Qt::UserRole, group.members);
     }
-    tabs->addTab(groupList, QStringLiteral("模型分组"));
+    tabs->addTab(groupList, QCoreApplication::translate("CGCS", "模型分组"));
     auto* split = new QSplitter(Qt::Horizontal, &dialog);
     SceneViewportWidget* pickViewport = nullptr;
     if (pickModel) {
@@ -173,7 +174,7 @@ QVector<QString> chooseItems(QWidget* parent, const QString& title, const QVecto
         auto* viewActions = new QHBoxLayout;
         pickViewport = new SceneViewportWidget(graph);
         pickViewport->setObjectName(QStringLiteral("constructionMemberPickViewport"));
-        pickViewport->setToolTip(QStringLiteral("左键拖动框选；Ctrl / Shift 追加选择；右键旋转；中键平移"));
+        pickViewport->setToolTip(QCoreApplication::translate("CGCS", "左键拖动框选；Ctrl / Shift 追加选择；右键旋转；中键平移"));
         pickViewport->setMinimumSize(gt::ui::dp(340), gt::ui::dp(280));
         for (const auto& beam : pickModel->beamElements()) if (!beam.enabled)
             pickScene.updateBeamElement(beam.id, beam.name, beam.startSubnodeId, beam.endSubnodeId,
@@ -197,7 +198,7 @@ QVector<QString> chooseItems(QWidget* parent, const QString& title, const QVecto
             for (const auto& option : options) candidates.push_back(option.key.toInt());
             pickViewport->setElementPickFilter(candidates);
         }
-        auto* fit = new QPushButton(QStringLiteral("适配"), graph);
+        auto* fit = new QPushButton(QCoreApplication::translate("CGCS", "适配"), graph);
         fit->setAutoDefault(false);
         QObject::connect(fit, &QPushButton::clicked, pickViewport, &SceneViewportWidget::fitView);
         viewActions->addWidget(fit);
@@ -210,7 +211,7 @@ QVector<QString> chooseItems(QWidget* parent, const QString& title, const QVecto
             QObject::connect(button, &QPushButton::clicked, &dialog, [pickViewport, preset = presets[index]] { pickViewport->setViewPreset(preset); });
             viewActions->addWidget(button);
         }
-        auto* ids = new QCheckBox(QStringLiteral("编号"), graph);
+        auto* ids = new QCheckBox(QCoreApplication::translate("CGCS", "编号"), graph);
         QObject::connect(ids, &QCheckBox::toggled, &dialog, [pickViewport](bool enabled) {
             auto display = pickViewport->displayOptions(); display.showIds = enabled; pickViewport->setDisplayOptions(display);
         });
@@ -259,14 +260,14 @@ QVector<QString> chooseItems(QWidget* parent, const QString& title, const QVecto
         for (int i = 0; i < groupList->count(); ++i) groupList->item(i)->setHidden(!groupList->item(i)->text().contains(text, Qt::CaseInsensitive));
     });
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    buttons->button(QDialogButtonBox::Ok)->setText(operationEdit ? QStringLiteral("确定") : QStringLiteral("添加所选"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+    buttons->button(QDialogButtonBox::Ok)->setText(operationEdit ? QCoreApplication::translate("CGCS", "确定") : QCoreApplication::translate("CGCS", "添加所选"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("CGCS", "取消"));
     QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     auto* selectionRow = new QHBoxLayout;
     auto* summary = new QLabel(&dialog);
     summary->setObjectName(QStringLiteral("constructionGraphSelection"));
-    auto* clear = new QPushButton(QStringLiteral("清空选择"), &dialog);
+    auto* clear = new QPushButton(QCoreApplication::translate("CGCS", "清空选择"), &dialog);
     clear->setObjectName(QStringLiteral("constructionGraphClear"));
     clear->setAutoDefault(false);
     selectionRow->addWidget(summary, 1); selectionRow->addWidget(clear);
@@ -289,7 +290,7 @@ QVector<QString> chooseItems(QWidget* parent, const QString& title, const QVecto
     };
     auto refresh = [&]() {
         const auto keys = selectedKeys();
-        summary->setText(QStringLiteral("已选 %1 个构件").arg(keys.size()));
+        summary->setText(QCoreApplication::translate("CGCS", "已选 %1 个构件").arg(keys.size()));
         buttons->button(QDialogButtonBox::Ok)->setEnabled(operationEdit || !keys.isEmpty());
         if (installationSettings && keys != parameterKeys) {
             parameterKeys = keys;
@@ -312,11 +313,11 @@ QVector<QString> chooseItems(QWidget* parent, const QString& title, const QVecto
                 for (const auto& choice : options) if (choice.key == key) identity->setToolTip(choice.label);
                 installationSettings->setItem(row, 0, identity);
                 auto* mode = new QComboBox(installationSettings);
-                mode->addItem(QStringLiteral("保留原长 / 参考态"), QStringLiteral("preserve"));
-                mode->addItem(QStringLiteral("无应力安装"), QStringLiteral("stress_free"));
+                mode->addItem(QCoreApplication::translate("CGCS", "保留原长 / 参考态"), QStringLiteral("preserve"));
+                mode->addItem(QCoreApplication::translate("CGCS", "无应力安装"), QStringLiteral("stress_free"));
 
                 if (element && gt::model::isLineElement(*element) && element->analysisType == 1)
-                    mode->addItem(QStringLiteral("自定义长度"), QStringLiteral("custom_length"));
+                    mode->addItem(QCoreApplication::translate("CGCS", "自定义长度"), QStringLiteral("custom_length"));
                 mode->setCurrentIndex(std::max(0, mode->findData(operation.value(QStringLiteral("installation")).toString(QStringLiteral("preserve")))));
                 mode->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
                 installationSettings->setCellWidget(row, 1, mode);
@@ -324,7 +325,7 @@ QVector<QString> chooseItems(QWidget* parent, const QString& title, const QVecto
                 delta->setObjectName(QStringLiteral("constructionInstallationLengthDelta"));
                 delta->setMinimumWidth(gt::ui::dp(110));
                 delta->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-                delta->setToolTip(QStringLiteral("相对无应力安装长度，单位 m：负值缩短，正值加长"));
+                delta->setToolTip(QCoreApplication::translate("CGCS", "相对无应力安装长度，单位 m：负值缩短，正值加长"));
                 delta->setEnabled(mode->currentData() == QStringLiteral("custom_length"));
                 installationSettings->setCellWidget(row, 2, delta);
                 QObject::connect(mode, &QComboBox::currentIndexChanged, &dialog, [&, key, mode, delta]() {
@@ -369,7 +370,7 @@ QVector<QString> chooseItems(QWidget* parent, const QString& title, const QVecto
             QListWidgetItem* target = nullptr;
             for (int row = 0; row < list->count(); ++row)
                 if (list->item(row)->data(Qt::UserRole).toString() == key) { target = list->item(row); break; }
-            if (!target) { summary->setText(QStringLiteral("该构件不适用于本操作，或已在本阶段设置。")); return; }
+            if (!target) { summary->setText(QCoreApplication::translate("CGCS", "该构件不适用于本操作，或已在本阶段设置。")); return; }
             auto keys = selectedKeys();
             if (keys.contains(key)) keys.remove(key); else keys.insert(key);
             applyKeys(keys);
@@ -576,10 +577,10 @@ struct ConstructionSimulationDialog::Impl {
 
 QString ConstructionSimulationDialog::Impl::memberLabel(const QString& key) const {
     const int id = key.section(':', 1).toInt();
-    if (key.startsWith(QStringLiteral("node:"))) return QStringLiteral("节点 %1").arg(id);
+    if (key.startsWith(QStringLiteral("node:"))) return QCoreApplication::translate("CGCS", "节点 %1").arg(id);
     if (key.startsWith(QStringLiteral("beam:"))) {
         const auto* element = baseline.findBeamElement(id);
-        return QStringLiteral("beam:%1 · 梁 · %2").arg(id).arg(element ? element->name : QStringLiteral("缺失"));
+        return QCoreApplication::translate("CGCS", "beam:%1 · 梁 · %2").arg(id).arg(element ? element->name : QStringLiteral("缺失"));
     }
     const auto* element = baseline.findElement(id);
     const QString kind = !element ? QStringLiteral("缺失") : gt::model::isLineElement(*element)
@@ -613,7 +614,7 @@ QVector<Choice> ConstructionSimulationDialog::Impl::choices(int kind, int instal
     if (kind == 2) {
         for (const auto& support : baseline.constraints())
             if (support.type.compare(QStringLiteral("support"), Qt::CaseInsensitive) == 0)
-                options.push_back({QString::number(support.id), QStringLiteral("支座 %1 · %2 · 固定 %3%4%5")
+                options.push_back({QString::number(support.id), QCoreApplication::translate("CGCS", "支座 %1 · %2 · 固定 %3%4%5")
                     .arg(support.id).arg(support.name,
                       support.fixedTranslations[0] ? QStringLiteral("X ") : QString(),
                       support.fixedTranslations[1] ? QStringLiteral("Y ") : QString(),
@@ -652,7 +653,7 @@ QVector<GroupChoice> ConstructionSimulationDialog::Impl::groupChoices(int kind, 
         if (members.isEmpty()) continue;
         auto keys = members.values();
         std::sort(keys.begin(), keys.end());
-        groups.push_back({QStringLiteral("%1组 #%2 · %3（%4 个构件）")
+        groups.push_back({QCoreApplication::translate("CGCS", "%1组 #%2 · %3（%4 个构件）")
             .arg(beam ? QStringLiteral("梁") : QStringLiteral("单元")).arg(group.id).arg(group.name).arg(keys.size()), keys});
     }
     return groups;
@@ -664,14 +665,14 @@ void ConstructionSimulationDialog::Impl::updateSummaries() {
     const int inactive = settings.value(QStringLiteral("initialInactive")).toArray().size();
     const int total = static_cast<int>(baseline.elements().size() + baseline.beamElements().size());
     const auto loadsSummary = [](const QJsonObject& loads) {
-        return QStringLiteral("%1 个荷载组 · %2 项新荷载 · 自重%3")
+        return QCoreApplication::translate("CGCS", "%1 个荷载组 · %2 项新荷载 · 自重%3")
             .arg(loads.value(QStringLiteral("groupFactors")).toArray().size())
             .arg(loads.value(QStringLiteral("customLoads")).toArray().size())
             .arg(loads.value(QStringLiteral("considerSelfWeight")).toBool() ? QStringLiteral("开") : QStringLiteral("关"));
     };
     const auto initialLoads = ConstructionStageLoads::initialState(baseline, settings);
 
-    initialMembersSummary->setText(QStringLiteral("已安装 %1 / %2 个构件").arg(std::max(0, total - inactive)).arg(total));
+    initialMembersSummary->setText(QCoreApplication::translate("CGCS", "已安装 %1 / %2 个构件").arg(std::max(0, total - inactive)).arg(total));
     initialLoadsSummary->setText(loadsSummary(initialLoads));
     const auto values = settings.value(QStringLiteral("stages")).toArray();
     const bool hasStage = stageIndex >= 0 && stageIndex < values.size();
@@ -695,17 +696,17 @@ void ConstructionSimulationDialog::Impl::updateSummaries() {
     const auto loads = stage.value(QStringLiteral("loads")).isObject() ? stage.value(QStringLiteral("loads")).toObject()
         : ConstructionStageLoads::stateBeforeStage(baseline, settings, stageIndex);
 
-    installSummary->setText(QStringLiteral("%1 个构件").arg(activate));
-    removeSummary->setText(QStringLiteral("%1 个构件").arg(deactivate));
+    installSummary->setText(QCoreApplication::translate("CGCS", "%1 个构件").arg(activate));
+    removeSummary->setText(QCoreApplication::translate("CGCS", "%1 个构件").arg(deactivate));
     const int lineCount = stage.value(QStringLiteral("lineChanges")).toArray().size();
     const int supportCount = stage.value(QStringLiteral("supportChanges")).toArray().size();
     substeps->setEnabled(lineCount || supportCount);
-    tensionSummary->setText(QStringLiteral("张拉 %1 · 提升 %2").arg(lineCount).arg(supportCount));
-    loadSummary->setText(stage.contains(QStringLiteral("loads")) ? loadsSummary(loads) : QStringLiteral("沿用"));
+    tensionSummary->setText(QCoreApplication::translate("CGCS", "张拉 %1 · 提升 %2").arg(lineCount).arg(supportCount));
+    loadSummary->setText(stage.contains(QStringLiteral("loads")) ? loadsSummary(loads) : QCoreApplication::translate("CGCS", "沿用"));
     } catch (const std::exception& error) {
-        initialLoadsSummary->setText(QStringLiteral("荷载设置需要修正"));
+        initialLoadsSummary->setText(QCoreApplication::translate("CGCS", "荷载设置需要修正"));
         initialLoadsSummary->setToolTip(QString::fromUtf8(error.what()));
-        loadSummary->setText(QStringLiteral("荷载设置需要修正"));
+        loadSummary->setText(QCoreApplication::translate("CGCS", "荷载设置需要修正"));
         loadSummary->setToolTip(QString::fromUtf8(error.what()));
     }
 }
@@ -824,7 +825,7 @@ void ConstructionSimulationDialog::Impl::editLoads(bool initialState) {
         : ConstructionStageLoads::stateBeforeStage(baseline, settings, stageIndex);
     setPlaying(false);
     ConstructionLoadsDialog dialog(baseline, prior, selectedMembers.values(), q);
-    dialog.setWindowTitle(initialState ? QStringLiteral("初始荷载") : QStringLiteral("%1 · 阶段荷载").arg(stageName->text()));
+    dialog.setWindowTitle(initialState ? QCoreApplication::translate("CGCS", "初始荷载") : QCoreApplication::translate("CGCS", "%1 · 阶段荷载").arg(stageName->text()));
     if (dialog.exec() != QDialog::Accepted) return;
     const auto next = dialog.loadState();
     if (initialState) {
@@ -839,7 +840,7 @@ void ConstructionSimulationDialog::Impl::editLoads(bool initialState) {
     }
     changed();
     } catch (const std::exception& error) {
-        status->setText(QStringLiteral("无法编辑荷载：%1").arg(QString::fromUtf8(error.what())));
+        status->setText(QCoreApplication::translate("CGCS", "无法编辑荷载：%1").arg(QString::fromUtf8(error.what())));
     }
 }
 
@@ -862,7 +863,7 @@ void ConstructionSimulationDialog::Impl::applyInitialMembers(const QStringList& 
 
 void ConstructionSimulationDialog::Impl::addSelectedMembers(int kind) {
     if (running || selectedMembers.isEmpty() || stageIndex < 0) {
-        status->setText(QStringLiteral("先在施工编辑视图选择构件，再加入当前阶段。"));
+        status->setText(QCoreApplication::translate("CGCS", "先在施工编辑视图选择构件，再加入当前阶段。"));
         return;
     }
     if (kind != 2) { editMemberOperation(kind == 0, true); return; }
@@ -910,7 +911,7 @@ void ConstructionSimulationDialog::Impl::selectMember(const QString& key) {
 
 void ConstructionSimulationDialog::Impl::updateSelection() {
     if (!viewport || !workspaceMode) return;
-    selectionSummary->setText(QStringLiteral("已选 %1").arg(selectedMembers.size()));
+    selectionSummary->setText(QCoreApplication::translate("CGCS", "已选 %1").arg(selectedMembers.size()));
     selectionControls->setEnabled(!running && workspaceMode->currentIndex() == 0);
     selectionControls->setVisible(!selectedMembers.isEmpty() && workspaceMode->currentIndex() == 0 && stageIndex >= 0);
     const auto inactive = inactiveBeforeStage();
@@ -946,7 +947,7 @@ void ConstructionSimulationDialog::Impl::updateSelection() {
     }
     viewport->setDisplaySelection({}, elements, {}, {}, {}, beams);
     queryLabel->setText(selectedMembers.isEmpty() ? QString()
-        : QStringLiteral("所选构件：%1").arg(selectedMembers.values().join(QStringLiteral("、"))));
+        : QCoreApplication::translate("CGCS", "所选构件：%1").arg(selectedMembers.values().join(QStringLiteral("、"))));
     // The compact selection bar already reports the count; keep full IDs on hover.
     selectionSummary->setToolTip(queryLabel->text());
     queryLabel->setVisible(false);
@@ -974,19 +975,19 @@ void ConstructionSimulationDialog::Impl::buildUi() {
     root->setContentsMargins(gt::ui::dp(18), gt::ui::dp(14), gt::ui::dp(18), gt::ui::dp(12));
     root->setSpacing(gt::ui::dp(12));
     auto* heading = new QHBoxLayout;
-    auto* title = new QLabel(QStringLiteral("施工过程模拟"), q);
+    auto* title = new QLabel(QCoreApplication::translate("CGCS", "施工过程模拟"), q);
     title->setFont(gt::ui::scaledFont(16, true));
     heading->addWidget(title);
     heading->addStretch();
     name = new QLineEdit(q);
     name->setObjectName(QStringLiteral("constructionName"));
     name->setMaximumWidth(gt::ui::dp(240));
-    name->setToolTip(QStringLiteral("施工方案名称"));
+    name->setToolTip(QCoreApplication::translate("CGCS", "施工方案名称"));
     heading->addWidget(name);
-    reset = new QPushButton(QStringLiteral("重建基准"), q);
-    reset->setToolTip(QStringLiteral("清空阶段与结果"));
+    reset = new QPushButton(QCoreApplication::translate("CGCS", "重建基准"), q);
+    reset->setToolTip(QCoreApplication::translate("CGCS", "清空阶段与结果"));
     reset->hide();
-    auto* settingsButton = new QPushButton(QStringLiteral("设置"), q);
+    auto* settingsButton = new QPushButton(QCoreApplication::translate("CGCS", "设置"), q);
     settingsButton->setObjectName(QStringLiteral("constructionSettingsMenu"));
     auto* settingsMenu = new QMenu(settingsButton);
     settingsButton->setMenu(settingsMenu);
@@ -1008,8 +1009,8 @@ void ConstructionSimulationDialog::Impl::buildUi() {
         auto* buttons = new QDialogButtonBox(readOnly ? QDialogButtonBox::Close : QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
         buttons->setObjectName(QStringLiteral("constructionDialogButtons"));
         if (!readOnly) {
-            buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("确定"));
-            buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+            buttons->button(QDialogButtonBox::Ok)->setText(QCoreApplication::translate("CGCS", "确定"));
+            buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("CGCS", "取消"));
         }
         QObject::connect(buttons, &QDialogButtonBox::accepted, dialog, &QDialog::accept);
         QObject::connect(buttons, &QDialogButtonBox::rejected, dialog, &QDialog::reject);
@@ -1031,8 +1032,8 @@ void ConstructionSimulationDialog::Impl::buildUi() {
     auto* tensionSteps = new QFormLayout;
     substeps = new QSpinBox(tensionDialog);
     substeps->setRange(1, 10000); substeps->setValue(10); substeps->setKeyboardTracking(false);
-    substeps->setToolTip(QStringLiteral("张拉与支座提升的计算子步"));
-    tensionSteps->addRow(QStringLiteral("张拉 / 提升子步"), substeps);
+    substeps->setToolTip(QCoreApplication::translate("CGCS", "张拉与支座提升的计算子步"));
+    tensionSteps->addRow(QCoreApplication::translate("CGCS", "张拉 / 提升子步"), substeps);
     tensionLayout->addLayout(tensionSteps);
     operationTabs = new QTabWidget(tensionDialog);
     for (int kind = 1; kind <= 2; ++kind) {
@@ -1042,15 +1043,15 @@ void ConstructionSimulationDialog::Impl::buildUi() {
                                : (supports = table({QStringLiteral("支座"), QStringLiteral("ΔX (m)"), QStringLiteral("ΔY (m)"), QStringLiteral("ΔZ (m)")}, page));
         layout->addWidget(view, 1);
         auto* actions = new QHBoxLayout;
-        auto* add = new QPushButton(kind == 1 ? QStringLiteral("点选索杆 / 分组…") : QStringLiteral("添加…"), page);
-        auto* remove = new QPushButton(QStringLiteral("删除所选"), page);
+        auto* add = new QPushButton(kind == 1 ? QCoreApplication::translate("CGCS", "点选索杆 / 分组…") : QCoreApplication::translate("CGCS", "添加…"), page);
+        auto* remove = new QPushButton(QCoreApplication::translate("CGCS", "删除所选"), page);
         add->setObjectName(kind == 1 ? QStringLiteral("constructionAddLineChange") : QStringLiteral("constructionAddSupportChange"));
         remove->setObjectName(kind == 1 ? QStringLiteral("constructionRemoveLineChange") : QStringLiteral("constructionRemoveSupportChange"));
         actions->addWidget(add); actions->addWidget(remove); actions->addStretch();
         layout->addLayout(actions);
         QObject::connect(add, &QPushButton::clicked, q, [this, kind]() { addRows(kind); });
         QObject::connect(remove, &QPushButton::clicked, q, [this, kind]() { removeRows(kind); });
-        operationTabs->addTab(page, kind == 1 ? QStringLiteral("索杆张拉") : QStringLiteral("支座提升"));
+        operationTabs->addTab(page, kind == 1 ? QCoreApplication::translate("CGCS", "索杆张拉") : QCoreApplication::translate("CGCS", "支座提升"));
     }
     tensionLayout->addWidget(operationTabs, 1);
     finishDialog(tensionDialog);
@@ -1060,24 +1061,24 @@ void ConstructionSimulationDialog::Impl::buildUi() {
     auto* solverForm = new QFormLayout;
     maxIterations = new QSpinBox(solverDialog);
     maxIterations->setRange(1, 1000000); maxIterations->setKeyboardTracking(false);
-    autoTolerance = new QCheckBox(QStringLiteral("自动残差容差"), solverDialog);
+    autoTolerance = new QCheckBox(QCoreApplication::translate("CGCS", "自动残差容差"), solverDialog);
     tolerance = realSpin(1e-6, solverDialog, 1e-12); tolerance->setDecimals(12); tolerance->setMinimum(1e-12);
-    solverForm->addRow(QStringLiteral("最大迭代次数"), maxIterations);
+    solverForm->addRow(QCoreApplication::translate("CGCS", "最大迭代次数"), maxIterations);
     solverForm->addRow(autoTolerance);
-    solverForm->addRow(QStringLiteral("残差容差"), tolerance);
+    solverForm->addRow(QCoreApplication::translate("CGCS", "残差容差"), tolerance);
     qobject_cast<QVBoxLayout*>(solverDialog->layout())->addLayout(solverForm);
     finishDialog(solverDialog);
 
     resultsDialog = makeDialog(QStringLiteral("当前帧结果明细"), QStringLiteral("constructionResultsDialog"));
     auto* resultsLayout = qobject_cast<QVBoxLayout*>(resultsDialog->layout());
     resultSearch = new QLineEdit(resultsDialog);
-    resultSearch->setPlaceholderText(QStringLiteral("搜索节点编号、element:编号 或 beam:编号"));
+    resultSearch->setPlaceholderText(QCoreApplication::translate("CGCS", "搜索节点编号、element:编号 或 beam:编号"));
     resultsLayout->addWidget(resultSearch);
     auto* resultsTabs = new QTabWidget(resultsDialog);
     displacements = table({QStringLiteral("节点"), QStringLiteral("Ux (m)"), QStringLiteral("Uy (m)"), QStringLiteral("Uz (m)"), QStringLiteral("|u| (m)")}, resultsTabs);
     forces = table({QStringLiteral("构件"), QStringLiteral("分量"), QStringLiteral("结果"), QStringLiteral("单位")}, resultsTabs);
-    resultsTabs->addTab(displacements, QStringLiteral("节点位移（相对施工基准）"));
-    resultsTabs->addTab(forces, QStringLiteral("构件内力"));
+    resultsTabs->addTab(displacements, QCoreApplication::translate("CGCS", "节点位移（相对施工基准）"));
+    resultsTabs->addTab(forces, QCoreApplication::translate("CGCS", "构件内力"));
     resultsLayout->addWidget(resultsTabs, 1);
     finishDialog(resultsDialog, true);
 
@@ -1098,7 +1099,7 @@ void ConstructionSimulationDialog::Impl::buildUi() {
         summary->setWordWrap(true);
         text->addWidget(summary);
         row->addLayout(text, 1);
-        auto* button = new QPushButton(QStringLiteral("设置"), card);
+        auto* button = new QPushButton(QCoreApplication::translate("CGCS", "设置"), card);
         button->setObjectName(objectName);
         button->setToolTip(title);
         row->addWidget(button);
@@ -1188,7 +1189,7 @@ void ConstructionSimulationDialog::Impl::buildUi() {
     stageForm->setVerticalSpacing(gt::ui::dp(8));
     stageName = new QLineEdit(stageEditor);
 
-    stageForm->addRow(QStringLiteral("阶段名称"), stageName);
+    stageForm->addRow(QCoreApplication::translate("CGCS", "阶段名称"), stageName);
 
     stageLayout->addLayout(stageForm);
     auto* operations = new QWidget(stageEditor);
@@ -1214,7 +1215,7 @@ void ConstructionSimulationDialog::Impl::buildUi() {
     loadLayout->addWidget(separator);
     auto* loadHeading = new QHBoxLayout;
     loadHeading->addWidget(sectionTitle(QStringLiteral("阶段荷载"), loadConditions), 1);
-    loadsButton = new QPushButton(QStringLiteral("设置"), loadConditions);
+    loadsButton = new QPushButton(QCoreApplication::translate("CGCS", "设置"), loadConditions);
     loadsButton->setObjectName(QStringLiteral("constructionEditStageLoads"));
     loadHeading->addWidget(loadsButton);
     loadLayout->addLayout(loadHeading);
@@ -1225,13 +1226,13 @@ void ConstructionSimulationDialog::Impl::buildUi() {
     left->addWidget(stageEditor);
 
     left->addStretch();
-    solverButton = new QPushButton(QStringLiteral("高级求解设置"), q);
+    solverButton = new QPushButton(QCoreApplication::translate("CGCS", "高级求解设置"), q);
     solverButton->setObjectName(QStringLiteral("constructionEditSolver"));
     solverButton->hide();
-    auto* solverAction = settingsMenu->addAction(QStringLiteral("高级求解设置…"));
+    auto* solverAction = settingsMenu->addAction(QCoreApplication::translate("CGCS", "高级求解设置…"));
     QObject::connect(solverAction, &QAction::triggered, solverButton, &QPushButton::click);
     settingsMenu->addSeparator();
-    auto* resetAction = settingsMenu->addAction(QStringLiteral("以当前模型重建基准"));
+    auto* resetAction = settingsMenu->addAction(QCoreApplication::translate("CGCS", "以当前模型重建基准"));
     QObject::connect(resetAction, &QAction::triggered, reset, &QPushButton::click);
     QObject::connect(settingsMenu, &QMenu::aboutToShow, q, [this, solverAction, resetAction]() {
         solverAction->setEnabled(solverButton->isEnabled());
@@ -1289,7 +1290,7 @@ void ConstructionSimulationDialog::Impl::buildUi() {
     auto* resultViews = new QActionGroup(displayMenu);
     resultViews->setExclusive(true);
     for (int view = 0; view < 4; ++view) {
-        auto* action = displayMenu->addAction(view == 0 ? QStringLiteral("阶段示意") : viewMode->itemText(view - 1));
+        auto* action = displayMenu->addAction(view == 0 ? QCoreApplication::translate("CGCS", "阶段示意") : viewMode->itemText(view - 1));
         action->setObjectName(QStringLiteral("constructionResultView%1").arg(view));
         action->setCheckable(true);
         resultViews->addAction(action);
@@ -1302,28 +1303,28 @@ void ConstructionSimulationDialog::Impl::buildUi() {
         });
     }
     displayMenu->addSeparator();
-    auto* showIds = displayMenu->addAction(QStringLiteral("显示编号"));
+    auto* showIds = displayMenu->addAction(QCoreApplication::translate("CGCS", "显示编号"));
     showIds->setCheckable(true);
-    auto* showLoads = displayMenu->addAction(QStringLiteral("显示荷载"));
+    auto* showLoads = displayMenu->addAction(QCoreApplication::translate("CGCS", "显示荷载"));
     showLoads->setObjectName(QStringLiteral("constructionShowLoads"));
     showLoads->setCheckable(true);
     showLoads->setChecked(true);
     selectionControls = new QWidget(right);
     selectionControls->setObjectName(QStringLiteral("constructionSelectionBar"));
     auto* selectionRow = new QHBoxLayout(selectionControls); selectionRow->setContentsMargins(0, 0, 0, 0);
-    pickMembers = new QPushButton(QStringLiteral("点选构件"), right);
+    pickMembers = new QPushButton(QCoreApplication::translate("CGCS", "点选构件"), right);
     pickMembers->setObjectName(QStringLiteral("constructionPickResult")); pickMembers->setCheckable(true); pickMembers->setChecked(true);
     pickMembers->hide();
-    auto* picking = displayMenu->addAction(QStringLiteral("点选构件"));
+    auto* picking = displayMenu->addAction(QCoreApplication::translate("CGCS", "点选构件"));
     picking->setCheckable(true); picking->setChecked(true);
     QObject::connect(picking, &QAction::toggled, pickMembers, &QPushButton::setChecked);
-    multiSelect = new QCheckBox(QStringLiteral("多选"), right); multiSelect->setChecked(true);
+    multiSelect = new QCheckBox(QCoreApplication::translate("CGCS", "多选"), right); multiSelect->setChecked(true);
     multiSelect->setObjectName(QStringLiteral("constructionMultiSelect")); multiSelect->hide();
-    auto* multiple = displayMenu->addAction(QStringLiteral("连续多选"));
+    auto* multiple = displayMenu->addAction(QCoreApplication::translate("CGCS", "连续多选"));
     multiple->setCheckable(true); multiple->setChecked(true);
     QObject::connect(multiple, &QAction::toggled, multiSelect, &QCheckBox::setChecked);
     selectionSummary = new QLabel(selectionControls); selectionRow->addWidget(selectionSummary);
-    auto* clear = new QPushButton(QStringLiteral("清空选择"), selectionControls); clear->setObjectName(QStringLiteral("constructionClearSelection"));
+    auto* clear = new QPushButton(QCoreApplication::translate("CGCS", "清空选择"), selectionControls); clear->setObjectName(QStringLiteral("constructionClearSelection"));
     selectionRow->addWidget(clear);
     selectionRow->addStretch();
     for (int kind = 0; kind < 3; ++kind) {
@@ -1369,8 +1370,8 @@ void ConstructionSimulationDialog::Impl::buildUi() {
         button->setFixedSize(gt::ui::dp(28), gt::ui::dp(28));
         button->setIconSize(QSize(gt::ui::dp(20), gt::ui::dp(20)));
         button->setIcon(gt::ui::cgcsIcon(entry.second));
-        button->setToolTip(button == presetButton ? QStringLiteral("视角") : button == fit ? QStringLiteral("适配视图")
-            : button == resultCurves ? QStringLiteral("响应曲线 · 单元内力 / 节点位移") : QStringLiteral("显示设置 / 结果云图"));
+        button->setToolTip(button == presetButton ? QCoreApplication::translate("CGCS", "视角") : button == fit ? QCoreApplication::translate("CGCS", "适配视图")
+            : button == resultCurves ? QCoreApplication::translate("CGCS", "响应曲线 · 单元内力 / 节点位移") : QCoreApplication::translate("CGCS", "显示设置 / 结果云图"));
         button->setAccessibleName(button->toolTip());
         toolLayout->addWidget(button);
     }
@@ -1389,20 +1390,20 @@ void ConstructionSimulationDialog::Impl::buildUi() {
     frameLabel->setWordWrap(true);
     playbackLayout->addWidget(frameLabel);
     auto* playback = new QHBoxLayout;
-    play = new QPushButton(QStringLiteral("播放"), playbackControls);
+    play = new QPushButton(QCoreApplication::translate("CGCS", "播放"), playbackControls);
     auto* previous = new QPushButton(QStringLiteral("◀"), playbackControls);
     auto* next = new QPushButton(QStringLiteral("▶"), playbackControls);
     previous->setMaximumWidth(gt::ui::dp(34)); next->setMaximumWidth(gt::ui::dp(34));
-    previous->setToolTip(QStringLiteral("上一帧")); next->setToolTip(QStringLiteral("下一帧"));
+    previous->setToolTip(QCoreApplication::translate("CGCS", "上一帧")); next->setToolTip(QCoreApplication::translate("CGCS", "下一帧"));
     frameSlider = new QSlider(Qt::Horizontal, playbackControls); frameSlider->setRange(0, 0);
-    frameSlider->setToolTip(QStringLiteral("拖动查看施工过程"));
+    frameSlider->setToolTip(QCoreApplication::translate("CGCS", "拖动查看施工过程"));
     speed = new QComboBox(playbackControls);
     for (double rate : {0.25, 0.5, 1.0, 2.0, 4.0}) speed->addItem(QStringLiteral("%1×").arg(rate), rate);
-    speed->setCurrentIndex(2); speed->setToolTip(QStringLiteral("播放速度"));
+    speed->setCurrentIndex(2); speed->setToolTip(QCoreApplication::translate("CGCS", "播放速度"));
     resultDetails = new QPushButton(playbackControls);
     resultDetails->setObjectName(QStringLiteral("constructionResultDetails"));
     resultDetails->setIcon(gt::ui::cgcsIcon(QStringLiteral("result_table")));
-    resultDetails->setToolTip(QStringLiteral("查看结果明细"));
+    resultDetails->setToolTip(QCoreApplication::translate("CGCS", "查看结果明细"));
     resultDetails->setAccessibleName(resultDetails->toolTip());
     resultDetails->setMaximumWidth(gt::ui::dp(34));
     playback->addWidget(resultDetails);
@@ -1416,15 +1417,15 @@ void ConstructionSimulationDialog::Impl::buildUi() {
     status->setProperty("constructionMuted", true);
     status->setWordWrap(true); bottom->addWidget(status, 1);
     progress = new QProgressBar(q); progress->setMaximumWidth(gt::ui::dp(150)); progress->setValue(0); bottom->addWidget(progress);
-    run = new QPushButton(QStringLiteral("开始模拟"), q);
+    run = new QPushButton(QCoreApplication::translate("CGCS", "开始模拟"), q);
     run->setProperty("constructionPrimary", true);
-    stop = new QPushButton(QStringLiteral("停止计算"), q); stop->setEnabled(false);
+    stop = new QPushButton(QCoreApplication::translate("CGCS", "停止计算"), q); stop->setEnabled(false);
     bottom->addWidget(run); bottom->addWidget(stop);
     root->addLayout(bottom);
     timer = new QTimer(q);
     QObject::connect(timer, &QTimer::timeout, q, [this]() { if (frameSlider->value() >= frameSlider->maximum()) { setPlaying(false); return; } frameSlider->setValue(frameSlider->value() + 1); });
     QObject::connect(run, &QPushButton::clicked, q, [this]() { startRun(); });
-    QObject::connect(stop, &QPushButton::clicked, q, [this]() { cancel.store(true); stop->setEnabled(false); status->setText(QStringLiteral("正在取消，等待当前求解安全结束…")); });
+    QObject::connect(stop, &QPushButton::clicked, q, [this]() { cancel.store(true); stop->setEnabled(false); status->setText(QCoreApplication::translate("CGCS", "正在取消，等待当前求解安全结束…")); });
     QObject::connect(reset, &QPushButton::clicked, q, [this]() { resetBaseline(); });
     QObject::connect(play, &QPushButton::clicked, q, [this]() { setPlaying(!timer->isActive()); });
     QObject::connect(previous, &QPushButton::clicked, q, [this]() { if (result.frames.empty()) return; setPlaying(false); workspaceMode->setCurrentIndex(1); frameSlider->setValue(frameSlider->value() - 1); });
@@ -1525,11 +1526,11 @@ void ConstructionSimulationDialog::Impl::buildUi() {
 
 void ConstructionSimulationDialog::Impl::loadWidgets() {
     loading = true;
-    sourceLabel->setText(QStringLiteral("基准：%1%2  ·  %3 个单元 / %4 根梁")
-        .arg(baselineName.isEmpty() ? QStringLiteral("当前工程模型") : baselineName,
-             restored ? QStringLiteral("（已保存）") : QStringLiteral("（新建）"))
+    sourceLabel->setText(QCoreApplication::translate("CGCS", "基准：%1%2  ·  %3 个单元 / %4 根梁")
+        .arg(baselineName.isEmpty() ? QCoreApplication::translate("CGCS", "当前工程模型") : baselineName,
+             restored ? QCoreApplication::translate("CGCS", "（已保存）") : QCoreApplication::translate("CGCS", "（新建）"))
         .arg(baseline.elements().size()).arg(baseline.beamElements().size()));
-    name->setText(settings.value(QStringLiteral("name")).toString(QStringLiteral("施工过程")));
+    name->setText(settings.value(QStringLiteral("name")).toString(QCoreApplication::translate("CGCS", "施工过程")));
     const auto solver = settings.value(QStringLiteral("solver")).toObject();
     maxIterations->setValue(solver.value(QStringLiteral("maxIterations")).toInt(1000));
     tolerance->setValue(solver.value(QStringLiteral("residualTolerance")).toDouble(1e-6));
@@ -1550,8 +1551,8 @@ void ConstructionSimulationDialog::Impl::loadWidgets() {
     filterRows(initial, initialSearch->text());
     const auto values = settings.value(QStringLiteral("stages")).toArray();
     stages->clear();
-    stages->addItem(QStringLiteral("1  初始状态"));
-    stages->item(0)->setToolTip(QStringLiteral("固定第一步：设置已安装的基础单元及初始荷载"));
+    stages->addItem(QCoreApplication::translate("CGCS", "1  初始状态"));
+    stages->item(0)->setToolTip(QCoreApplication::translate("CGCS", "固定第一步：设置已安装的基础单元及初始荷载"));
     for (int index = 0; index < values.size(); ++index) stages->addItem(stageListText(index, values[index].toObject()));
     stageIndex = values.isEmpty() ? -1 : std::clamp(stageIndex, -1, static_cast<int>(values.size()) - 1);
     stages->setCurrentRow(stageIndex + 1);
@@ -1586,30 +1587,30 @@ void ConstructionSimulationDialog::Impl::loadStage(int index) {
         identity->setToolTip(memberLabel(key));
         activation->setItem(row, 0, identity);
         auto* active = new QComboBox(activation);
-        active->addItem(QStringLiteral("安装"), true);
-        active->addItem(QStringLiteral("拆除"), false);
+        active->addItem(QCoreApplication::translate("CGCS", "安装"), true);
+        active->addItem(QCoreApplication::translate("CGCS", "拆除"), false);
         const bool canInstall = inactive.contains(key);
         auto* actionModel = qobject_cast<QStandardItemModel*>(active->model());
         actionModel->item(canInstall ? 1 : 0)->setEnabled(false);
         active->setCurrentIndex(operation.value(QStringLiteral("active")).toBool(true) ? 0 : 1);
         if (operation.value(QStringLiteral("active")).toBool(true) != canInstall) {
             identity->setForeground(QColor(QStringLiteral("#ff737d")));
-            active->setToolTip(canInstall ? QStringLiteral("本步开始时尚未安装，请改为安装或删除本行。")
-                                          : QStringLiteral("本步开始时已安装，请改为拆除或删除本行。"));
+            active->setToolTip(canInstall ? QCoreApplication::translate("CGCS", "本步开始时尚未安装，请改为安装或删除本行。")
+                                          : QCoreApplication::translate("CGCS", "本步开始时已安装，请改为拆除或删除本行。"));
         }
         activation->setCellWidget(row, 1, active);
         auto* installation = new QComboBox(activation);
-        installation->addItem(QStringLiteral("保留原长 / 参考态"), QStringLiteral("preserve"));
-        installation->addItem(QStringLiteral("当前构形无应力安装"), QStringLiteral("stress_free"));
+        installation->addItem(QCoreApplication::translate("CGCS", "保留原长 / 参考态"), QStringLiteral("preserve"));
+        installation->addItem(QCoreApplication::translate("CGCS", "当前构形无应力安装"), QStringLiteral("stress_free"));
         const auto* element = key.startsWith(QStringLiteral("element:")) ? baseline.findElement(key.section(':', 1).toInt()) : nullptr;
         if (element && gt::model::isLineElement(*element) && element->analysisType == 1)
-            installation->addItem(QStringLiteral("自定义长度"), QStringLiteral("custom_length"));
+            installation->addItem(QCoreApplication::translate("CGCS", "自定义长度"), QStringLiteral("custom_length"));
         installation->setCurrentIndex(std::max(0, installation->findData(operation.value(QStringLiteral("installation")).toString(QStringLiteral("preserve")))));
         installation->setEnabled(active->currentData().toBool());
         activation->setCellWidget(row, 2, installation);
         auto* lengthDelta = realSpin(operation.value(QStringLiteral("installationLengthDelta")).toDouble(), activation);
         lengthDelta->setObjectName(QStringLiteral("constructionInstallationLengthDelta"));
-        lengthDelta->setToolTip(QStringLiteral("相对安装时的实际长度：负值缩短，正值加长；多段索按整根总长度计算"));
+        lengthDelta->setToolTip(QCoreApplication::translate("CGCS", "相对安装时的实际长度：负值缩短，正值加长；多段索按整根总长度计算"));
         lengthDelta->setEnabled(active->currentData().toBool() && installation->currentData() == QStringLiteral("custom_length"));
         activation->setCellWidget(row, 3, lengthDelta);
         QObject::connect(active, &QComboBox::currentIndexChanged, q, [this, active, installation, lengthDelta]() {
@@ -1633,13 +1634,13 @@ void ConstructionSimulationDialog::Impl::loadStage(int index) {
         identity->setToolTip(memberLabel(identity->text()));
         lengths->setItem(row, 0, identity);
         auto* mode = new QComboBox(lengths);
-        mode->addItem(QStringLiteral("目标原长 (m)"), QStringLiteral("rest_length"));
-        mode->addItem(QStringLiteral("原长增量 (m)"), QStringLiteral("length_delta"));
-        mode->addItem(QStringLiteral("初应变（无量纲）"), QStringLiteral("initial_strain"));
+        mode->addItem(QCoreApplication::translate("CGCS", "目标原长 (m)"), QStringLiteral("rest_length"));
+        mode->addItem(QCoreApplication::translate("CGCS", "原长增量 (m)"), QStringLiteral("length_delta"));
+        mode->addItem(QCoreApplication::translate("CGCS", "初应变（无量纲）"), QStringLiteral("initial_strain"));
         mode->setCurrentIndex(std::max(0, mode->findData(change.value(QStringLiteral("mode")).toString())));
         lengths->setCellWidget(row, 1, mode);
         auto* value = realSpin(change.value(QStringLiteral("value")).toDouble(), lengths);
-        value->setToolTip(QStringLiteral("长度：m；初应变 > −1"));
+        value->setToolTip(QCoreApplication::translate("CGCS", "长度：m；初应变 > −1"));
         lengths->setCellWidget(row, 2, value);
         QObject::connect(mode, &QComboBox::currentIndexChanged, q, [this]() { if (!loading) { captureStage(); changed(); } });
         QObject::connect(value, &QDoubleSpinBox::valueChanged, q, [this]() { if (!loading) { captureStage(); changed(); } });
@@ -1649,7 +1650,7 @@ void ConstructionSimulationDialog::Impl::loadStage(int index) {
     for (int row = 0; row < lifts.size(); ++row) {
         const auto lift = lifts[row].toObject();
         const int id = lift.value(QStringLiteral("constraintId")).toInt();
-        auto* identity = cell(QStringLiteral("支座 %1").arg(id));
+        auto* identity = cell(QCoreApplication::translate("CGCS", "支座 %1").arg(id));
         identity->setData(Qt::UserRole, id);
         if (const auto* constraint = baseline.findConstraint(id)) identity->setToolTip(constraint->name);
         supports->setItem(row, 0, identity);
@@ -1658,8 +1659,8 @@ void ConstructionSimulationDialog::Impl::loadStage(int index) {
             const auto* constraint = baseline.findConstraint(id);
             const bool fixed = constraint && constraint->fixedTranslations[static_cast<size_t>(axis)];
             value->setEnabled(fixed || value->value() != 0.0);
-            value->setToolTip(fixed ? QStringLiteral("阶段位移增量 (m)")
-                                   : QStringLiteral("自由方向：0"));
+            value->setToolTip(fixed ? QCoreApplication::translate("CGCS", "阶段位移增量 (m)")
+                                   : QCoreApplication::translate("CGCS", "自由方向：0"));
             supports->setCellWidget(row, axis + 1, value);
             QObject::connect(value, &QDoubleSpinBox::valueChanged, q, [this]() { if (!loading) { captureStage(); changed(); } });
         }
@@ -1770,8 +1771,8 @@ void ConstructionSimulationDialog::Impl::changed() {
     initialPreview();
     displacements->setRowCount(0); forces->setRowCount(0);
     status->setText(unreadableState.isEmpty()
-        ? QStringLiteral("待计算")
-        : QStringLiteral("设置已更新；无法读取的原施工存档仍保留。重新模拟或重建基准后才会替换原存档。"));
+        ? QCoreApplication::translate("CGCS", "待计算")
+        : QCoreApplication::translate("CGCS", "设置已更新；无法读取的原施工存档仍保留。重新模拟或重建基准后才会替换原存档。"));
     progress->setValue(0);
     publish();
 }
@@ -2008,13 +2009,13 @@ void ConstructionSimulationDialog::Impl::initialPreview() {
     if (previewStage < 0) {
         QVector<SceneViewportWidget::AiLegendEntry> legend;
         const int installed = baseline.elements().size() + baseline.beamElements().size() - inactive.size();
-        if (installed > 0) legend.push_back({QStringLiteral("基础单元 %1").arg(installed), QColor(QStringLiteral("#dce5ee"))});
-        if (!inactive.isEmpty()) legend.push_back({QStringLiteral("未安装 %1").arg(inactive.size()), QColor(QStringLiteral("#505c68"))});
+        if (installed > 0) legend.push_back({QCoreApplication::translate("CGCS", "基础单元 %1").arg(installed), QColor(QStringLiteral("#dce5ee"))});
+        if (!inactive.isEmpty()) legend.push_back({QCoreApplication::translate("CGCS", "未安装 %1").arg(inactive.size()), QColor(QStringLiteral("#505c68"))});
         viewport->setAiLegend(legend);
     }
     if (previewStage >= 0) focusStage(previewStage, inactive);
-    frameLabel->setText(result.frames.empty() ? QStringLiteral("暂无结果")
-        : QStringLiteral("结果帧 %1 / %2").arg(frameSlider->value() + 1).arg(result.frames.size()));
+    frameLabel->setText(result.frames.empty() ? QCoreApplication::translate("CGCS", "暂无结果")
+        : QCoreApplication::translate("CGCS", "结果帧 %1 / %2").arg(frameSlider->value() + 1).arg(result.frames.size()));
     updateSelection();
 }
 
@@ -2077,11 +2078,11 @@ void ConstructionSimulationDialog::Impl::setPlaying(bool playing) {
         workspaceMode->setCurrentIndex(1);
         if (frameSlider->value() == frameSlider->maximum()) frameSlider->setValue(0);
         timer->start(std::max(20, static_cast<int>(200.0 / speed->currentData().toDouble())));
-        play->setText(QStringLiteral("暂停"));
+        play->setText(QCoreApplication::translate("CGCS", "暂停"));
         viewport->setAnimationPlaybackActive(true);
     } else {
         timer->stop();
-        play->setText(QStringLiteral("播放"));
+        play->setText(QCoreApplication::translate("CGCS", "播放"));
         viewport->setAnimationPlaybackActive(false);
     }
 }
@@ -2106,10 +2107,10 @@ void ConstructionSimulationDialog::Impl::previewFrame(int index) {
     viewport->setConstraintPreview({}, {});
     viewport->clearAiLegend();
     frameLabel->setText(frame.substepCount > 1
-        ? QStringLiteral("%3 · 子步 %4 / %5 · 帧 %1 / %2").arg(index + 1).arg(result.frames.size())
+        ? QCoreApplication::translate("CGCS", "%3 · 子步 %4 / %5 · 帧 %1 / %2").arg(index + 1).arg(result.frames.size())
             .arg(frame.stageName).arg(frame.substepIndex).arg(frame.substepCount)
-        : QStringLiteral("%3 · 帧 %1 / %2").arg(index + 1).arg(result.frames.size()).arg(frame.stageName));
-    frameLabel->setToolTip(QStringLiteral("残差 %1 · 迭代 %2").arg(number(frame.residualNorm)).arg(frame.result.output.iterations));
+        : QCoreApplication::translate("CGCS", "%3 · 帧 %1 / %2").arg(index + 1).arg(result.frames.size()).arg(frame.stageName));
+    frameLabel->setToolTip(QCoreApplication::translate("CGCS", "残差 %1 · 迭代 %2").arg(number(frame.residualNorm)).arg(frame.result.output.iterations));
     if (stageIndex != frame.stageIndex) {
         // Playback and stage selection share the same list. Block navigation
         // signals so updating a frame cannot capture or invalidate the plan.
@@ -2166,7 +2167,7 @@ void ConstructionSimulationDialog::Impl::previewFrame(int index) {
         const auto segments = frame.result.elementSegmentForces.find(id);
         if (segments != frame.result.elementSegmentForces.end() && segments->second.size() > 1)
             for (size_t segment = 0; segment < segments->second.size(); ++segment)
-                forceRow(key, QStringLiteral("分段 %1 轴力").arg(segment + 1), segments->second[segment], QStringLiteral("N"));
+                forceRow(key, QCoreApplication::translate("CGCS", "分段 %1 轴力").arg(segment + 1), segments->second[segment], QStringLiteral("N"));
     }
     for (size_t i = 0; i < frame.result.tables.beamElementRecords.size() && i < frame.result.beamElementForces.size(); ++i) {
         const QString key = QStringLiteral("beam:%1").arg(frame.result.tables.beamElementRecords[i].id);
@@ -2197,7 +2198,7 @@ void ConstructionSimulationDialog::Impl::previewFrame(int index) {
         viewport->setGroupPreviewStyle(style);
         viewport->setAiLegend({{QStringLiteral("轴力 · 受拉 (+)"), QColor(QStringLiteral("#f65a4e"))},
             {QStringLiteral("轴力 · 受压 (−)"), QColor(QStringLiteral("#307cfa"))},
-            {QStringLiteral("最大 |N| %1 N").arg(number(maxForce)), QColor(QStringLiteral("#81909e"))}});
+            {QCoreApplication::translate("CGCS", "最大 |N| %1 N").arg(number(maxForce)), QColor(QStringLiteral("#81909e"))}});
     } else if (viewMode->currentIndex() == 0 && frame.stageIndex >= 0) focusStage(frame.stageIndex);
     filterRows(displacements, resultSearch->text());
     filterRows(forces, resultSearch->text());
@@ -2237,12 +2238,12 @@ void ConstructionSimulationDialog::Impl::queryMember(const QString& key) {
     if (key.startsWith(QStringLiteral("node:"))) {
         forces->clearSelection();
         viewport->setDisplaySelection({}, {}, {id});
-        queryLabel->setText(QStringLiteral("节点 %1 · 本帧无位移结果").arg(id));
+        queryLabel->setText(QCoreApplication::translate("CGCS", "节点 %1 · 本帧无位移结果").arg(id));
         for (int row = 0; row < displacements->rowCount(); ++row) {
             if (displacements->item(row, 0)->text().toInt() != id) continue;
             displacements->selectRow(row);
             displacements->scrollToItem(displacements->item(row, 0));
-            queryLabel->setText(QStringLiteral("节点 %1 · |u| = %2 m").arg(id).arg(displacements->item(row, 4)->text()));
+            queryLabel->setText(QCoreApplication::translate("CGCS", "节点 %1 · |u| = %2 m").arg(id).arg(displacements->item(row, 4)->text()));
             break;
         }
         queryLabel->setVisible(true);
@@ -2251,7 +2252,7 @@ void ConstructionSimulationDialog::Impl::queryMember(const QString& key) {
     displacements->clearSelection();
     viewport->setDisplaySelection({}, key.startsWith(QStringLiteral("beam:")) ? QVector<int>{} : QVector<int>{id},
         {}, {}, {}, key.startsWith(QStringLiteral("beam:")) ? QVector<int>{id} : QVector<int>{});
-    queryLabel->setText(QStringLiteral("%1 · 本帧无该构件内力结果").arg(memberLabel(key)));
+    queryLabel->setText(QCoreApplication::translate("CGCS", "%1 · 本帧无该构件内力结果").arg(memberLabel(key)));
     for (int row = 0; row < forces->rowCount(); ++row) {
         if (forces->item(row, 0)->text() == key) {
             forces->selectRow(row);
@@ -2284,7 +2285,7 @@ void ConstructionSimulationDialog::Impl::startRun() {
     workspaceMode->setCurrentIndex(0);
     rebuildProjectionBounds();
     progress->setRange(0, 100); progress->setValue(0);
-    status->setText(QStringLiteral("正在建立初始状态并求解平衡…"));
+    status->setText(QCoreApplication::translate("CGCS", "正在建立初始状态并求解平衡…"));
     updateResultControls();
     initialPreview();
     displacements->setRowCount(0); forces->setRowCount(0);
@@ -2312,15 +2313,15 @@ void ConstructionSimulationDialog::Impl::startRun() {
                         progress->setRange(0, std::max(1, step.totalSteps));
                         progress->setValue(step.completedSteps);
                         const QString stepName = step.substepCount > 1
-                            ? QStringLiteral("%1 · 子步 %2/%3").arg(step.stageName).arg(step.substepIndex).arg(step.substepCount)
+                            ? QCoreApplication::translate("CGCS", "%1 · 子步 %2/%3").arg(step.stageName).arg(step.substepIndex).arg(step.substepCount)
                             : step.stageName;
-                        status->setText(QStringLiteral("%1 · 迭代 %2 · 残差 %3")
+                        status->setText(QCoreApplication::translate("CGCS", "%1 · 迭代 %2 · 残差 %3")
                             .arg(stepName).arg(step.iteration).arg(number(step.residualNorm)));
                     }, Qt::QueuedConnection);
                     return cancel.load();
                 });
         } catch (const std::exception& error) {
-            output.message = QStringLiteral("施工模拟异常：%1").arg(QString::fromUtf8(error.what()));
+            output.message = QCoreApplication::translate("CGCS", "施工模拟异常：%1").arg(QString::fromUtf8(error.what()));
         } catch (...) {
             output.message = QStringLiteral("施工模拟发生未知异常。");
         }
@@ -2343,8 +2344,8 @@ void ConstructionSimulationDialog::Impl::endRun(ConstructionRunResult output) {
     } else initialPreview();
     if (result.success) { progress->setRange(0, 100); progress->setValue(100); }
     const QString summary = result.success ? QStringLiteral("模拟完成") : result.cancelled ? QStringLiteral("模拟已取消") : QStringLiteral("模拟未完成");
-    status->setText(result.success ? QStringLiteral("模拟完成 · %1 帧").arg(result.frames.size())
-                                  : QStringLiteral("%1 · 已保存 %2 帧。%3").arg(summary).arg(result.frames.size()).arg(result.message));
+    status->setText(result.success ? QCoreApplication::translate("CGCS", "模拟完成 · %1 帧").arg(result.frames.size())
+                                  : QCoreApplication::translate("CGCS", "%1 · 已保存 %2 帧。%3").arg(summary).arg(result.frames.size()).arg(result.message));
     publish();
     QTimer::singleShot(0, q, [this]() { if (!closing) fitAllFrames(); });
     if (closing) q->close();
@@ -2373,14 +2374,14 @@ void ConstructionSimulationDialog::Impl::resetBaseline() {
     loadWidgets();
     changed();
     fitAllFrames();
-    status->setText(QStringLiteral("基准已重建"));
+    status->setText(QCoreApplication::translate("CGCS", "基准已重建"));
 }
 
 ConstructionSimulationDialog::ConstructionSimulationDialog(const GuiModel& baseline, QString baselineName,
                                                            QJsonObject savedState, QWidget* parent)
     : QDialog(parent), d(std::make_unique<Impl>(this, baseline, std::move(baselineName))) {
     setObjectName(QStringLiteral("constructionSimulationDialog"));
-    setWindowTitle(QStringLiteral("施工过程模拟"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "施工过程模拟"));
     setWindowFlags(windowFlags() | Qt::WindowMinMaxButtonsHint);
     // 非模态：与主窗口同时存在，可在主窗口 AI 对话里编辑施工方案。
     setWindowModality(Qt::NonModal);
@@ -2432,9 +2433,9 @@ ConstructionSimulationDialog::ConstructionSimulationDialog(const GuiModel& basel
         d->frameSlider->setValue(std::clamp(stored.ui.value(QStringLiteral("frameIndex")).toInt(), 0, d->frameSlider->maximum()));
         d->previewFrame(d->frameSlider->value());
         d->status->setText(d->result.frames.empty() ? QString()
-            : QStringLiteral("已恢复 · %1 帧").arg(d->result.frames.size()));
+            : QCoreApplication::translate("CGCS", "已恢复 · %1 帧").arg(d->result.frames.size()));
     } else d->initialPreview();
-    if (!loaded) d->status->setText(QStringLiteral("已保存的施工状态无法读取：%1。当前显示新建基准；重新计算后会保存新状态。").arg(error));
+    if (!loaded) d->status->setText(QCoreApplication::translate("CGCS", "已保存的施工状态无法读取：%1。当前显示新建基准；重新计算后会保存新状态。").arg(error));
     const QScreen* screen = parent && parent->screen() ? parent->screen() : QApplication::primaryScreen();
     const QSize available = screen ? screen->availableGeometry().size() : QSize(1400, 900);
     resize(std::min(gt::ui::dp(1320), available.width() - 40), std::min(gt::ui::dp(900), available.height() - 60));
@@ -2447,7 +2448,7 @@ bool ConstructionSimulationDialog::isRunning() const { return d->running; }
 void ConstructionSimulationDialog::setCurrentBaseline(const GuiModel& model, const QString& name) {
     d->currentBaseline = model;
     d->currentBaselineName = name;
-    d->reset->setToolTip(QStringLiteral("基准：%1；清空阶段与结果").arg(name));
+    d->reset->setToolTip(QCoreApplication::translate("CGCS", "基准：%1；清空阶段与结果").arg(name));
 }
 const GuiModel& ConstructionSimulationDialog::baselineModel() const { return d->baseline; }
 QString ConstructionSimulationDialog::baselineLabel() const { return d->baselineName; }
@@ -2493,7 +2494,7 @@ void ConstructionSimulationDialog::closeEvent(QCloseEvent* event) {
         d->closing = true;
         d->cancel.store(true);
         d->stop->setEnabled(false);
-        d->status->setText(QStringLiteral("正在停止计算，安全结束后自动关闭…"));
+        d->status->setText(QCoreApplication::translate("CGCS", "正在停止计算，安全结束后自动关闭…"));
         event->ignore();
         return;
     }

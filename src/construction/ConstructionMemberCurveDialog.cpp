@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "construction/ConstructionMemberCurveDialog.h"
 #include "model/GuiModel.h"
 #include "ui/UiScale.h"
@@ -116,8 +117,8 @@ protected:
                 painter.drawText(QRectF(column-gt::ui::dp(36),area.bottom()+gt::ui::dp(7),gt::ui::dp(72),gt::ui::dp(20)),Qt::AlignCenter,ticks.value(frame));
             }
         }
-        painter.drawText(QRectF(area.left(),area.bottom()+gt::ui::dp(30),area.width(),gt::ui::dp(20)),Qt::AlignCenter,QStringLiteral("施工阶段 / 子步"));
-        if (!hasData) { painter.drawText(area,Qt::AlignCenter,QStringLiteral("该对象没有此项结果")); return; }
+        painter.drawText(QRectF(area.left(),area.bottom()+gt::ui::dp(30),area.width(),gt::ui::dp(20)),Qt::AlignCenter,QCoreApplication::translate("CGCS", "施工阶段 / 子步"));
+        if (!hasData) { painter.drawText(area,Qt::AlignCenter,QCoreApplication::translate("CGCS", "该对象没有此项结果")); return; }
         painter.save(); painter.setClipRect(area.adjusted(-3,-3,3,3));
         QPainterPath curve; bool connected=false;
         for (int frame=0;frame<values.size();++frame) {
@@ -139,7 +140,7 @@ protected:
         if(values.isEmpty() || !plotRect().contains(event->position())) return;
         const int frame=frameAt(event->position().x());
         const QString value=std::isfinite(values[frame])?number(values[frame])+QStringLiteral(" ")+unit:QStringLiteral("未安装 / 已拆除，或无此项结果");
-        QToolTip::showText(event->globalPosition().toPoint(),QStringLiteral("帧 %1 · %2\n%3%4").arg(frame+1).arg(labels.value(frame),value,
+        QToolTip::showText(event->globalPosition().toPoint(),QCoreApplication::translate("CGCS", "帧 %1 · %2\n%3%4").arg(frame+1).arg(labels.value(frame),value,
             events.value(frame).isEmpty()?QString():QStringLiteral("\n")+events[frame]),this);
     }
     void mousePressEvent(QMouseEvent* event) override {
@@ -152,7 +153,7 @@ ConstructionMemberCurveDialog::ConstructionMemberCurveDialog(const gt::model::Gu
         const ConstructionRunResult& result, const QString& selectedMember, int selectedFrame,
         std::function<void(int)> navigate, QWidget* parent) : QDialog(parent) {
     setObjectName(QStringLiteral("constructionMemberCurvesDialog"));
-    setWindowTitle(QStringLiteral("响应曲线 · 施工过程"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "响应曲线 · 施工过程"));
     resize(gt::ui::dp(980), gt::ui::dp(620));
     auto* layout = new QVBoxLayout(this);
     auto* selectors = new QHBoxLayout;
@@ -167,14 +168,14 @@ ConstructionMemberCurveDialog::ConstructionMemberCurveDialog(const gt::model::Gu
         members->addItem(QStringLiteral("beam:%1 · %2").arg(beam.id).arg(beam.name), QStringLiteral("beam:%1").arg(beam.id));
     for (const auto& owner : baseline.generalizedNodes())
         for (const auto& node : owner.subnodes)
-            if (node.active) members->addItem(QStringLiteral("节点 %1 · %2").arg(node.id).arg(node.name), QStringLiteral("node:%1").arg(node.id));
+            if (node.active) members->addItem(QCoreApplication::translate("CGCS", "节点 %1 · %2").arg(node.id).arg(node.name), QStringLiteral("node:%1").arg(node.id));
     members->completer()->setFilterMode(Qt::MatchContains);
     members->completer()->setCaseSensitivity(Qt::CaseInsensitive);
     const int selected = members->findData(selectedMember);
     if (selected >= 0) members->setCurrentIndex(selected);
-    selectors->addWidget(new QLabel(QStringLiteral("对象"), this));
+    selectors->addWidget(new QLabel(QCoreApplication::translate("CGCS", "对象"), this));
     selectors->addWidget(members, 1);
-    auto* dataButton = new QPushButton(QStringLiteral("数据"), this);
+    auto* dataButton = new QPushButton(QCoreApplication::translate("CGCS", "数据"), this);
     dataButton->setObjectName(QStringLiteral("constructionCurveShowData"));
     dataButton->setCheckable(true);
     selectors->addWidget(dataButton);
@@ -190,7 +191,7 @@ ConstructionMemberCurveDialog::ConstructionMemberCurveDialog(const gt::model::Gu
     auto* component = new QComboBox(this);
     component->setObjectName(QStringLiteral("constructionCurveDisplacementMetric"));
     component->addItems({QStringLiteral("|u|"), QStringLiteral("Ux"), QStringLiteral("Uy"), QStringLiteral("Uz")});
-    controls->addWidget(new QLabel(QStringLiteral("结果"), this));
+    controls->addWidget(new QLabel(QCoreApplication::translate("CGCS", "结果"), this));
     for (auto* selector : {quantity, force, location, component}) controls->addWidget(selector);
     controls->addStretch();
     layout->addLayout(controls);
@@ -231,14 +232,14 @@ ConstructionMemberCurveDialog::ConstructionMemberCurveDialog(const gt::model::Gu
         } else if (const auto* element = baseline.findElement(id)) nodes = element->subnodeIds;
         plot->values.clear(); plot->labels.clear(); plot->ticks.clear(); plot->events.clear();
         const QString metric = displacement ? (nodeTarget ? component->currentText() : location->currentText() + QStringLiteral(" · ") + component->currentText()) : force->currentText();
-        plot->title = (nodeTarget ? QStringLiteral("节点 %1").arg(id) : key) + QStringLiteral(" · ") + metric;
+        plot->title = (nodeTarget ? QCoreApplication::translate("CGCS", "节点 %1").arg(id) : key) + QStringLiteral(" · ") + metric;
         plot->unit = displacement ? QStringLiteral("m") : beam && force->currentData().toInt() > 0 ? QStringLiteral("N·m") : QStringLiteral("N");
         plot->color = QColor(displacement ? "#66b5ff" : "#f6b654");
         data->setRowCount(static_cast<int>(result.frames.size()));
-        data->horizontalHeaderItem(2)->setText(nodeTarget ? QStringLiteral("结果状态") : QStringLiteral("安装状态"));
+        data->horizontalHeaderItem(2)->setText(nodeTarget ? QCoreApplication::translate("CGCS", "结果状态") : QCoreApplication::translate("CGCS", "安装状态"));
         data->horizontalHeaderItem(3)->setText(metric + QStringLiteral(" (%1)").arg(plot->unit));
-        legend->setText(nodeTarget ? QStringLiteral("点击曲线可定位绘图区中的施工帧")
-            : QStringLiteral("绿虚线：安装   红虚线：拆除   点击曲线可定位绘图区中的施工帧"));
+        legend->setText(nodeTarget ? QCoreApplication::translate("CGCS", "点击曲线可定位绘图区中的施工帧")
+            : QCoreApplication::translate("CGCS", "绿虚线：安装   红虚线：拆除   点击曲线可定位绘图区中的施工帧"));
         bool prior = false;
         for (int frameIndex = 0; frameIndex < static_cast<int>(result.frames.size()); ++frameIndex) {
             const auto& frame = result.frames[frameIndex];
@@ -273,7 +274,7 @@ ConstructionMemberCurveDialog::ConstructionMemberCurveDialog(const gt::model::Gu
         const int id = key.section(':', 1).toInt();
         const QSignalBlocker quantityBlocker(quantity), forceBlocker(force), locationBlocker(location), componentBlocker(component);
         quantity->clear(); force->clear(); location->clear();
-        location->addItem(QStringLiteral("最大节点位移"), -1);
+        location->addItem(QCoreApplication::translate("CGCS", "最大节点位移"), -1);
         component->setCurrentIndex(0);
         std::vector<int> nodes;
         if (key.startsWith(QStringLiteral("beam:"))) {
@@ -284,15 +285,15 @@ ConstructionMemberCurveDialog::ConstructionMemberCurveDialog(const gt::model::Gu
             if (const auto* element = baseline.findElement(id)) {
                 nodes = element->subnodeIds;
                 if (gt::model::isLineElement(*element)) {
-                    force->addItem(QStringLiteral("轴力 N"), 0);
+                    force->addItem(QCoreApplication::translate("CGCS", "轴力 N"), 0);
                     if (nodes.size() > 2) for (size_t segment = 1; segment < nodes.size(); ++segment)
-                        force->addItem(QStringLiteral("分段 %1 轴力").arg(segment), static_cast<int>(segment));
+                        force->addItem(QCoreApplication::translate("CGCS", "分段 %1 轴力").arg(segment), static_cast<int>(segment));
                 }
             }
         }
-        if (force->count() > 0) quantity->addItem(QStringLiteral("内力"), 0);
-        quantity->addItem(QStringLiteral("位移"), 1);
-        for (int node : nodes) location->addItem(QStringLiteral("节点 %1").arg(node), node);
+        if (force->count() > 0) quantity->addItem(QCoreApplication::translate("CGCS", "内力"), 0);
+        quantity->addItem(QCoreApplication::translate("CGCS", "位移"), 1);
+        for (int node : nodes) location->addItem(QCoreApplication::translate("CGCS", "节点 %1").arg(node), node);
         refresh();
     };
     connect(members, &QComboBox::currentIndexChanged, this, memberChanged);

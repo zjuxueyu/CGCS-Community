@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/GradientAnalysisDialog.h"
 
 #include "model/GuiModel.h"
@@ -192,8 +193,8 @@ QString parameterKindTag(const gt::analysis::SensitivityParameter& parameter) {
     if (k == QStringLiteral("beameiy")) return QStringLiteral("EIy");
     if (k == QStringLiteral("beameiz")) return QStringLiteral("EIz");
     if (k == QStringLiteral("beamgj")) return QStringLiteral("GJ");
-    if (isSupportCoordinateKind(k)) return QStringLiteral("支座%1").arg(componentText(parameter.component));
-    if (isNodeParameterKind(k)) return QStringLiteral("坐标%1").arg(componentText(parameter.component));
+    if (isSupportCoordinateKind(k)) return QCoreApplication::translate("CGCS", "支座%1").arg(componentText(parameter.component));
+    if (isNodeParameterKind(k)) return QCoreApplication::translate("CGCS", "坐标%1").arg(componentText(parameter.component));
     return parameter.kind;
 }
 
@@ -202,7 +203,7 @@ QString responseKindText(const QString& kind) {
     case ResponseFamily::Displacement:
         return QStringLiteral("子节点位移");
     case ResponseFamily::Force:
-        return isBeamResponseKind(kind) ? QStringLiteral("梁轴力") : QStringLiteral("线单元轴力");
+        return isBeamResponseKind(kind) ? QCoreApplication::translate("CGCS", "梁轴力") : QCoreApplication::translate("CGCS", "线单元轴力");
     case ResponseFamily::Unknown:
         break;
     }
@@ -274,10 +275,10 @@ QString perturbationShortText(const gt::analysis::SensitivityParameter& paramete
 
 QString perturbationVerb(const gt::analysis::SensitivityParameter& parameter) {
     switch (parameterFamily(parameter.kind)) {
-    case ParameterFamily::Stiffness: return QStringLiteral("增加 1%");
+    case ParameterFamily::Stiffness: return QCoreApplication::translate("CGCS", "增加 1%");
     case ParameterFamily::InitialStrain: return QStringLiteral("增加 1×10⁻⁴");
     case ParameterFamily::Coordinate:
-        return QStringLiteral("沿 %1 向移动 +1 mm").arg(componentText(parameter.component));
+        return QCoreApplication::translate("CGCS", "沿 %1 向移动 +1 mm").arg(componentText(parameter.component));
     case ParameterFamily::Unknown: break;
     }
     return QStringLiteral("变化");
@@ -520,7 +521,7 @@ protected:
             painter.drawText(headerRect, Qt::AlignLeft | Qt::AlignVCenter, group.title);
             painter.setFont(baseFont);
             painter.setPen(QColor(110, 122, 134));
-            painter.drawText(headerRect, Qt::AlignRight | Qt::AlignVCenter, QStringLiteral("共 %1 项").arg(group.totalCount));
+            painter.drawText(headerRect, Qt::AlignRight | Qt::AlignVCenter, QCoreApplication::translate("CGCS", "共 %1 项").arg(group.totalCount));
             painter.setPen(QPen(QColor(44, 51, 59), 1.0));
             painter.drawLine(QPointF(pad, y + headerHeight() - 1.0), QPointF(w - pad, y + headerHeight() - 1.0));
             y += headerHeight();
@@ -584,7 +585,7 @@ protected:
             if (group.totalCount > static_cast<int>(group.items.size())) {
                 painter.drawText(QRectF(pad, y, w - 2.0 * pad, noteHeight()),
                                  Qt::AlignLeft | Qt::AlignVCenter,
-                                 QStringLiteral("仅显示绝对值最大的前 %1 项，完整数据见「矩阵表」。")
+                                 QCoreApplication::translate("CGCS", "仅显示绝对值最大的前 %1 项，完整数据见「矩阵表」。")
                                      .arg(static_cast<int>(group.items.size())));
                 y += noteHeight();
             }
@@ -636,7 +637,7 @@ private:
 
 GradientAnalysisDialog::GradientAnalysisDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("灵敏度分析（梯度矩阵）"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "灵敏度分析（梯度矩阵）"));
     setModal(false);
     buildUi();
 
@@ -659,8 +660,8 @@ void GradientAnalysisDialog::buildUi() {
     pageTabs_->setDocumentMode(true);
     setupPage_ = buildSetupPage();
     resultPage_ = buildResultPage();
-    pageTabs_->addTab(setupPage_, QStringLiteral("① 分析设置"));
-    pageTabs_->addTab(resultPage_, QStringLiteral("② 计算结果"));
+    pageTabs_->addTab(setupPage_, QCoreApplication::translate("CGCS", "① 分析设置"));
+    pageTabs_->addTab(resultPage_, QCoreApplication::translate("CGCS", "② 计算结果"));
     root->addWidget(pageTabs_, 1);
     connect(pageTabs_, &QTabWidget::currentChanged, this, [this](int) {
         if (isResultPageActive()) {
@@ -676,7 +677,7 @@ void GradientAnalysisDialog::buildUi() {
     statusLabel_ = new QLabel(this);
     statusLabel_->setWordWrap(true);
     statusLabel_->setMinimumWidth(gt::ui::dp(160));
-    computeButton_ = new QPushButton(QStringLiteral("计算灵敏度"), this);
+    computeButton_ = new QPushButton(QCoreApplication::translate("CGCS", "计算灵敏度"), this);
     computeButton_->setAutoDefault(false);
     computeButton_->setMinimumWidth(gt::ui::dp(108));
     computeButton_->setStyleSheet(QStringLiteral(
@@ -684,7 +685,7 @@ void GradientAnalysisDialog::buildUi() {
         "QPushButton:hover{background:#4b83f0;}"
         "QPushButton:pressed{background:#2a5fcc;}"
         "QPushButton:disabled{background:#1c2127;color:#5c6873;border-color:#2c333b;font-weight:400;}"));
-    auto* closeButton = new QPushButton(QStringLiteral("关闭"), this);
+    auto* closeButton = new QPushButton(QCoreApplication::translate("CGCS", "关闭"), this);
     closeButton->setAutoDefault(false);
     connect(computeButton_, &QPushButton::clicked, this, [this]() {
         stopPick(true);
@@ -707,7 +708,7 @@ QWidget* GradientAnalysisDialog::buildSetupPage() {
     layout->setContentsMargins(gt::ui::dp(4), gt::ui::dp(8), gt::ui::dp(4), gt::ui::dp(4));
     layout->setSpacing(gt::ui::dp(8));
 
-    auto* intro = new QLabel(QStringLiteral("按顺序完成：勾选荷载工况 → 拾取变化参数 → 拾取目标响应 → 点击「计算灵敏度」。"),
+    auto* intro = new QLabel(QCoreApplication::translate("CGCS", "按顺序完成：勾选荷载工况 → 拾取变化参数 → 拾取目标响应 → 点击「计算灵敏度」。"),
                              page);
     intro->setWordWrap(true);
     intro->setStyleSheet(QStringLiteral("QLabel{color:#8a97a4;}"));
@@ -721,7 +722,7 @@ QWidget* GradientAnalysisDialog::buildSetupPage() {
     pickBanner_->setVisible(false);
     layout->addWidget(pickBanner_);
 
-    auto* loadBox = new QGroupBox(QStringLiteral("荷载工况"), page);
+    auto* loadBox = new QGroupBox(QCoreApplication::translate("CGCS", "荷载工况"), page);
     auto* loadLayout = new QVBoxLayout(loadBox);
     loadLayout->setContentsMargins(gt::ui::dp(8), gt::ui::dp(8), gt::ui::dp(8), gt::ui::dp(8));
     loadLayout->setSpacing(gt::ui::dp(4));
@@ -741,7 +742,7 @@ QWidget* GradientAnalysisDialog::buildSetupPage() {
     loadGroupTable_->setColumnWidth(3, gt::ui::dp(96));
     loadGroupTable_->verticalHeader()->setDefaultSectionSize(gt::ui::dp(30));
     loadLayout->addWidget(loadGroupTable_);
-    loadGroupEmptyLabel_ = new QLabel(QStringLiteral("模型中没有荷载组。请先创建荷载组并施加荷载，再进行灵敏度分析。"),
+    loadGroupEmptyLabel_ = new QLabel(QCoreApplication::translate("CGCS", "模型中没有荷载组。请先创建荷载组并施加荷载，再进行灵敏度分析。"),
                                       loadBox);
     loadGroupEmptyLabel_->setWordWrap(true);
     loadGroupEmptyLabel_->setStyleSheet(QStringLiteral("QLabel{color:#e8c886;}"));
@@ -771,7 +772,7 @@ QWidget* GradientAnalysisDialog::buildSetupPage() {
 }
 
 QGroupBox* GradientAnalysisDialog::buildPickGroup(bool parameterGroup) {
-    auto* group = new QGroupBox(parameterGroup ? QStringLiteral("变化参数") : QStringLiteral("目标响应"), this);
+    auto* group = new QGroupBox(parameterGroup ? QCoreApplication::translate("CGCS", "变化参数") : QCoreApplication::translate("CGCS", "目标响应"), this);
     auto* layout = new QVBoxLayout(group);
     layout->setContentsMargins(gt::ui::dp(8), gt::ui::dp(8), gt::ui::dp(8), gt::ui::dp(8));
     layout->setSpacing(gt::ui::dp(6));
@@ -780,34 +781,34 @@ QGroupBox* GradientAnalysisDialog::buildPickGroup(bool parameterGroup) {
     controls->setSpacing(gt::ui::dp(6));
     auto* kindCombo = new gt::ui::SmartComboBox(group);
     if (parameterGroup) {
-        kindCombo->addItem(QStringLiteral("线单元 EA（轴向刚度）"), QStringLiteral("lineEA"));
-        kindCombo->addItem(QStringLiteral("线单元初应变（预应力）"), QStringLiteral("lineInitialStrain"));
-        kindCombo->addItem(QStringLiteral("梁 EA"), QStringLiteral("beamEA"));
-        kindCombo->addItem(QStringLiteral("梁 EIy"), QStringLiteral("beamEIy"));
-        kindCombo->addItem(QStringLiteral("梁 EIz"), QStringLiteral("beamEIz"));
-        kindCombo->addItem(QStringLiteral("梁 GJ"), QStringLiteral("beamGJ"));
-        kindCombo->addItem(QStringLiteral("子节点坐标"), QStringLiteral("subnodeCoordinate"));
-        kindCombo->addItem(QStringLiteral("支座坐标"), QStringLiteral("supportSubnodeCoordinate"));
-        kindCombo->setToolTip(QStringLiteral("选择要变化的设计参数类型，然后点「拾取」在绘图区选择对象。"));
+        kindCombo->addItem(QCoreApplication::translate("CGCS", "线单元 EA（轴向刚度）"), QStringLiteral("lineEA"));
+        kindCombo->addItem(QCoreApplication::translate("CGCS", "线单元初应变（预应力）"), QStringLiteral("lineInitialStrain"));
+        kindCombo->addItem(QCoreApplication::translate("CGCS", "梁 EA"), QStringLiteral("beamEA"));
+        kindCombo->addItem(QCoreApplication::translate("CGCS", "梁 EIy"), QStringLiteral("beamEIy"));
+        kindCombo->addItem(QCoreApplication::translate("CGCS", "梁 EIz"), QStringLiteral("beamEIz"));
+        kindCombo->addItem(QCoreApplication::translate("CGCS", "梁 GJ"), QStringLiteral("beamGJ"));
+        kindCombo->addItem(QCoreApplication::translate("CGCS", "子节点坐标"), QStringLiteral("subnodeCoordinate"));
+        kindCombo->addItem(QCoreApplication::translate("CGCS", "支座坐标"), QStringLiteral("supportSubnodeCoordinate"));
+        kindCombo->setToolTip(QCoreApplication::translate("CGCS", "选择要变化的设计参数类型，然后点「拾取」在绘图区选择对象。"));
     } else {
-        kindCombo->addItem(QStringLiteral("子节点位移"), QStringLiteral("subnodeDisplacement"));
-        kindCombo->addItem(QStringLiteral("线单元轴力"), QStringLiteral("internalForce"));
-        kindCombo->addItem(QStringLiteral("梁轴力"), QStringLiteral("beamInternalForce"));
-        kindCombo->setToolTip(QStringLiteral("选择要观察的结构响应类型，然后点「拾取」在绘图区选择对象。"));
+        kindCombo->addItem(QCoreApplication::translate("CGCS", "子节点位移"), QStringLiteral("subnodeDisplacement"));
+        kindCombo->addItem(QCoreApplication::translate("CGCS", "线单元轴力"), QStringLiteral("internalForce"));
+        kindCombo->addItem(QCoreApplication::translate("CGCS", "梁轴力"), QStringLiteral("beamInternalForce"));
+        kindCombo->setToolTip(QCoreApplication::translate("CGCS", "选择要观察的结构响应类型，然后点「拾取」在绘图区选择对象。"));
     }
     auto* componentCombo = new gt::ui::SmartComboBox(group);
-    componentCombo->addItem(QStringLiteral("X 向"), QStringLiteral("x"));
-    componentCombo->addItem(QStringLiteral("Y 向"), QStringLiteral("y"));
-    componentCombo->addItem(QStringLiteral("Z 向"), QStringLiteral("z"));
-    componentCombo->addItem(QStringLiteral("XYZ 全部"), QStringLiteral("xyz"));
+    componentCombo->addItem(QCoreApplication::translate("CGCS", "X 向"), QStringLiteral("x"));
+    componentCombo->addItem(QCoreApplication::translate("CGCS", "Y 向"), QStringLiteral("y"));
+    componentCombo->addItem(QCoreApplication::translate("CGCS", "Z 向"), QStringLiteral("z"));
+    componentCombo->addItem(QCoreApplication::translate("CGCS", "XYZ 全部"), QStringLiteral("xyz"));
     componentCombo->setCurrentIndex(2);
-    componentCombo->setToolTip(QStringLiteral("节点类对象的方向分量；选「XYZ 全部」时一次加入三个分量。"));
-    auto* pickButton = new QPushButton(QStringLiteral("拾取"), group);
+    componentCombo->setToolTip(QCoreApplication::translate("CGCS", "节点类对象的方向分量；选「XYZ 全部」时一次加入三个分量。"));
+    auto* pickButton = new QPushButton(QCoreApplication::translate("CGCS", "拾取"), group);
     pickButton->setCheckable(true);
     pickButton->setAutoDefault(false);
     pickButton->setMinimumWidth(gt::ui::dp(84));
     pickButton->setStyleSheet(pickButtonStyle());
-    pickButton->setToolTip(QStringLiteral("开始/停止在绘图区拾取。拾取期间可连续单击或框选。"));
+    pickButton->setToolTip(QCoreApplication::translate("CGCS", "开始/停止在绘图区拾取。拾取期间可连续单击或框选。"));
     controls->addWidget(kindCombo, 1);
     controls->addWidget(componentCombo);
     controls->addWidget(pickButton);
@@ -821,7 +822,7 @@ QGroupBox* GradientAnalysisDialog::buildPickGroup(bool parameterGroup) {
         table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     } else {
         table->setColumnCount(3);
-        table->setHorizontalHeaderLabels({QStringLiteral("类型"), QStringLiteral("编号"), QStringLiteral("分量")});
+        table->setHorizontalHeaderLabels({QCoreApplication::translate("CGCS", "类型"), QCoreApplication::translate("CGCS", "编号"), QCoreApplication::translate("CGCS", "分量")});
     }
     table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
     table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
@@ -837,13 +838,13 @@ QGroupBox* GradientAnalysisDialog::buildPickGroup(bool parameterGroup) {
 
     auto* actions = new QHBoxLayout();
     actions->setSpacing(gt::ui::dp(6));
-    auto* hint = new QLabel(QStringLiteral("选中行可在绘图区定位，按 Delete 移除。"), group);
+    auto* hint = new QLabel(QCoreApplication::translate("CGCS", "选中行可在绘图区定位，按 Delete 移除。"), group);
     hint->setWordWrap(true);
     hint->setStyleSheet(QStringLiteral("QLabel{color:#6f7d8a;}"));
-    auto* removeButton = new QPushButton(QStringLiteral("移除所选"), group);
+    auto* removeButton = new QPushButton(QCoreApplication::translate("CGCS", "移除所选"), group);
     removeButton->setAutoDefault(false);
     removeButton->setEnabled(false);
-    auto* clearButton = new QPushButton(QStringLiteral("清空"), group);
+    auto* clearButton = new QPushButton(QCoreApplication::translate("CGCS", "清空"), group);
     clearButton->setAutoDefault(false);
     actions->addWidget(hint, 1);
     actions->addWidget(removeButton);
@@ -953,11 +954,11 @@ QWidget* GradientAnalysisDialog::buildResultPage() {
 
     auto* modeRow = new QHBoxLayout();
     modeRow->setSpacing(gt::ui::dp(6));
-    auto* modeLabel = new QLabel(QStringLiteral("数值口径"), resultContent_);
+    auto* modeLabel = new QLabel(QCoreApplication::translate("CGCS", "数值口径"), resultContent_);
     valueModeCombo_ = new gt::ui::SmartComboBox(resultContent_);
-    valueModeCombo_->addItem(QStringLiteral("响应变化量（按工程扰动）"), static_cast<int>(ValueMode::Perturbation));
-    valueModeCombo_->addItem(QStringLiteral("相对灵敏度（%/%）"), static_cast<int>(ValueMode::Relative));
-    valueModeCombo_->addItem(QStringLiteral("原始梯度 ∂R/∂p（国际单位）"), static_cast<int>(ValueMode::Raw));
+    valueModeCombo_->addItem(QCoreApplication::translate("CGCS", "响应变化量（按工程扰动）"), static_cast<int>(ValueMode::Perturbation));
+    valueModeCombo_->addItem(QCoreApplication::translate("CGCS", "相对灵敏度（%/%）"), static_cast<int>(ValueMode::Relative));
+    valueModeCombo_->addItem(QCoreApplication::translate("CGCS", "原始梯度 ∂R/∂p（国际单位）"), static_cast<int>(ValueMode::Raw));
     modeRow->addWidget(modeLabel);
     modeRow->addWidget(valueModeCombo_, 1);
     contentLayout->addLayout(modeRow);
@@ -969,11 +970,11 @@ QWidget* GradientAnalysisDialog::buildResultPage() {
 
     auto* focusRow = new QHBoxLayout();
     focusRow->setSpacing(0);
-    auto* focusLabel = new QLabel(QStringLiteral("查看方式"), resultContent_);
-    focusParameterButton_ = new QPushButton(QStringLiteral("按变化参数"), resultContent_);
-    focusResponseButton_ = new QPushButton(QStringLiteral("按目标响应"), resultContent_);
-    focusParameterButton_->setToolTip(QStringLiteral("选一个变化参数，看它影响了哪些响应、影响多大。"));
-    focusResponseButton_->setToolTip(QStringLiteral("选一个目标响应，看它对哪些参数最敏感。"));
+    auto* focusLabel = new QLabel(QCoreApplication::translate("CGCS", "查看方式"), resultContent_);
+    focusParameterButton_ = new QPushButton(QCoreApplication::translate("CGCS", "按变化参数"), resultContent_);
+    focusResponseButton_ = new QPushButton(QCoreApplication::translate("CGCS", "按目标响应"), resultContent_);
+    focusParameterButton_->setToolTip(QCoreApplication::translate("CGCS", "选一个变化参数，看它影响了哪些响应、影响多大。"));
+    focusResponseButton_->setToolTip(QCoreApplication::translate("CGCS", "选一个目标响应，看它对哪些参数最敏感。"));
     for (QPushButton* button : {focusParameterButton_, focusResponseButton_}) {
         button->setCheckable(true);
         button->setAutoDefault(false);
@@ -994,7 +995,7 @@ QWidget* GradientAnalysisDialog::buildResultPage() {
     rankingScroll_->setFrameShape(QFrame::NoFrame);
     rankingCanvas_ = new GradientRankingCanvas(rankingScroll_);
     rankingScroll_->setWidget(rankingCanvas_);
-    resultViewTabs_->addTab(rankingScroll_, QStringLiteral("排序图"));
+    resultViewTabs_->addTab(rankingScroll_, QCoreApplication::translate("CGCS", "排序图"));
 
     resultTable_ = new QTableWidget(resultViewTabs_);
     resultTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -1004,23 +1005,23 @@ QWidget* GradientAnalysisDialog::buildResultPage() {
     resultTable_->verticalHeader()->setSectionsClickable(true);
     resultTable_->horizontalHeader()->setDefaultAlignment(Qt::AlignCenter);
     resultTable_->setWordWrap(false);
-    resultViewTabs_->addTab(resultTable_, QStringLiteral("矩阵表"));
+    resultViewTabs_->addTab(resultTable_, QCoreApplication::translate("CGCS", "矩阵表"));
 
     auto* corner = new QWidget(resultViewTabs_);
     auto* cornerLayout = new QHBoxLayout(corner);
     cornerLayout->setContentsMargins(0, 0, 0, gt::ui::dp(2));
     cornerLayout->setSpacing(gt::ui::dp(6));
-    copyButton_ = new QPushButton(QStringLiteral("复制表格"), corner);
+    copyButton_ = new QPushButton(QCoreApplication::translate("CGCS", "复制表格"), corner);
     copyButton_->setAutoDefault(false);
-    copyButton_->setToolTip(QStringLiteral("按当前数值口径复制矩阵，可直接粘贴到 Excel。"));
-    exportButton_ = new QPushButton(QStringLiteral("导出 CSV"), corner);
+    copyButton_->setToolTip(QCoreApplication::translate("CGCS", "按当前数值口径复制矩阵，可直接粘贴到 Excel。"));
+    exportButton_ = new QPushButton(QCoreApplication::translate("CGCS", "导出 CSV"), corner);
     exportButton_->setAutoDefault(false);
     cornerLayout->addWidget(copyButton_);
     cornerLayout->addWidget(exportButton_);
     resultViewTabs_->setCornerWidget(corner, Qt::TopRightCorner);
     contentLayout->addWidget(resultViewTabs_, 1);
 
-    auto* legend = new QLabel(QStringLiteral("条形颜色与绘图区云图色带一致；悬停条形或表格单元可查看含义说明。"),
+    auto* legend = new QLabel(QCoreApplication::translate("CGCS", "条形颜色与绘图区云图色带一致；悬停条形或表格单元可查看含义说明。"),
                               resultContent_);
     legend->setWordWrap(true);
     legend->setStyleSheet(QStringLiteral("QLabel{color:#6f7d8a;}"));
@@ -1096,7 +1097,7 @@ void GradientAnalysisDialog::rebuildLoadGroupTable() {
         auto* select = checkItem(true);
         select->setData(kLoadGroupIdRole, group.id);
         loadGroupTable_->setItem(row, 0, select);
-        auto* name = readOnlyItem(group.name.trimmed().isEmpty() ? QStringLiteral("荷载组 %1").arg(group.id)
+        auto* name = readOnlyItem(group.name.trimmed().isEmpty() ? QCoreApplication::translate("CGCS", "荷载组 %1").arg(group.id)
                                                                   : QStringLiteral("%1  %2").arg(group.id).arg(group.name));
         name->setData(kLoadGroupIdRole, group.id);
         loadGroupTable_->setItem(row, 1, name);
@@ -1457,10 +1458,10 @@ void GradientAnalysisDialog::updateSelectionSummary() {
     const int parameterCount = static_cast<int>(pickedParameters_.size());
     const int responseCount = static_cast<int>(pickedResponses_.size());
     if (parameterGroup_ != nullptr) {
-        parameterGroup_->setTitle(QStringLiteral("变化参数（%1）").arg(parameterCount));
+        parameterGroup_->setTitle(QCoreApplication::translate("CGCS", "变化参数（%1）").arg(parameterCount));
     }
     if (responseGroup_ != nullptr) {
-        responseGroup_->setTitle(QStringLiteral("目标响应（%1）").arg(responseCount));
+        responseGroup_->setTitle(QCoreApplication::translate("CGCS", "目标响应（%1）").arg(responseCount));
     }
     if (clearParameterButton_ != nullptr) {
         clearParameterButton_->setEnabled(parameterCount > 0);
@@ -1494,7 +1495,7 @@ void GradientAnalysisDialog::updateReadiness() {
     computeButton_->setEnabled(reason.isEmpty());
     if (reason.isEmpty()) {
         setStatusText(statusLabel_,
-                      QStringLiteral("就绪：%1 个荷载组，%2 个变化参数 × %3 个目标响应。")
+                      QCoreApplication::translate("CGCS", "就绪：%1 个荷载组，%2 个变化参数 × %3 个目标响应。")
                           .arg(loadCount)
                           .arg(parameterCount)
                           .arg(responseCount),
@@ -1526,8 +1527,8 @@ void GradientAnalysisDialog::startPick(bool parameter) {
         pickParameterButton_->setChecked(parameter);
         pickResponseButton_->setChecked(!parameter);
     }
-    pickParameterButton_->setText(parameter ? QStringLiteral("停止拾取") : QStringLiteral("拾取"));
-    pickResponseButton_->setText(parameter ? QStringLiteral("拾取") : QStringLiteral("停止拾取"));
+    pickParameterButton_->setText(parameter ? QCoreApplication::translate("CGCS", "停止拾取") : QCoreApplication::translate("CGCS", "拾取"));
+    pickResponseButton_->setText(parameter ? QCoreApplication::translate("CGCS", "拾取") : QCoreApplication::translate("CGCS", "停止拾取"));
     updatePickBanner();
 
     const QComboBox* kindCombo = parameter ? parameterKindCombo_ : responseKindCombo_;
@@ -1550,8 +1551,8 @@ void GradientAnalysisDialog::stopPick(bool notify) {
         const QSignalBlocker responseBlocker(pickResponseButton_);
         pickParameterButton_->setChecked(false);
         pickResponseButton_->setChecked(false);
-        pickParameterButton_->setText(QStringLiteral("拾取"));
-        pickResponseButton_->setText(QStringLiteral("拾取"));
+        pickParameterButton_->setText(QCoreApplication::translate("CGCS", "拾取"));
+        pickResponseButton_->setText(QCoreApplication::translate("CGCS", "拾取"));
     }
     updatePickBanner();
     if (notify && wasActive) {
@@ -1581,10 +1582,10 @@ void GradientAnalysisDialog::updatePickBanner() {
     if (nodeTarget) {
         what += QStringLiteral(" · %1").arg(componentCombo->currentText().toHtmlEscaped());
     }
-    pickBanner_->setText(QStringLiteral("<b>正在拾取%1：</b>%2<br>在绘图区单击%3，或拖动框选批量加入；按 Esc 或点「停止拾取」结束。")
-                             .arg(pickingParameter_ ? QStringLiteral("变化参数") : QStringLiteral("目标响应"))
+    pickBanner_->setText(QCoreApplication::translate("CGCS", "<b>正在拾取%1：</b>%2<br>在绘图区单击%3，或拖动框选批量加入；按 Esc 或点「停止拾取」结束。")
+                             .arg(pickingParameter_ ? QCoreApplication::translate("CGCS", "变化参数") : QCoreApplication::translate("CGCS", "目标响应"))
                              .arg(what)
-                             .arg(nodeTarget ? QStringLiteral("节点") : QStringLiteral("单元")));
+                             .arg(nodeTarget ? QCoreApplication::translate("CGCS", "节点") : QCoreApplication::translate("CGCS", "单元")));
     pickBanner_->setVisible(true);
 }
 
@@ -1614,7 +1615,7 @@ void GradientAnalysisDialog::setRunning(bool running, const QString& message) {
     }
     if (running) {
         computeButton_->setEnabled(false);
-        setStatusText(statusLabel_, message.isEmpty() ? QStringLiteral("正在计算…") : message, kStatusInfoColor);
+        setStatusText(statusLabel_, message.isEmpty() ? QCoreApplication::translate("CGCS", "正在计算…") : message, kStatusInfoColor);
     } else {
         updateReadiness();
     }
@@ -1641,10 +1642,10 @@ void GradientAnalysisDialog::setResult(const gt::analysis::SensitivityResult& re
 
     if (hasResult_) {
         setStatusText(statusLabel_,
-                      QStringLiteral("计算完成：%1 个目标响应 × %2 个变化参数。").arg(rows).arg(cols),
+                      QCoreApplication::translate("CGCS", "计算完成：%1 个目标响应 × %2 个变化参数。").arg(rows).arg(cols),
                       kStatusReadyColor);
     } else {
-        setStatusText(statusLabel_, QStringLiteral("灵敏度计算未成功，请查看结果页提示。"), kStatusErrorColor);
+        setStatusText(statusLabel_, QCoreApplication::translate("CGCS", "灵敏度计算未成功，请查看结果页提示。"), kStatusErrorColor);
     }
     if (hasResult_ || !result.warnings.empty()) {
         if (!isResultPageActive()) {
@@ -1668,8 +1669,8 @@ void GradientAnalysisDialog::rebuildResultViews() {
         resultEmptyLabel_->setVisible(!hasResult_);
         resultEmptyLabel_->setText(
             hasDiagnostics
-                ? QStringLiteral("本次计算没有得到有效的灵敏度矩阵。\n请查看上方提示，调整荷载工况或选择后重新计算。")
-                : QStringLiteral("尚无计算结果。\n请在「分析设置」页勾选荷载工况、拾取变化参数和目标响应，然后点击「计算灵敏度」。"));
+                ? QCoreApplication::translate("CGCS", "本次计算没有得到有效的灵敏度矩阵。\n请查看上方提示，调整荷载工况或选择后重新计算。")
+                : QCoreApplication::translate("CGCS", "尚无计算结果。\n请在「分析设置」页勾选荷载工况、拾取变化参数和目标响应，然后点击「计算灵敏度」。"));
     }
     if (resultContent_ != nullptr) {
         resultContent_->setVisible(hasResult_);
@@ -1689,10 +1690,10 @@ void GradientAnalysisDialog::rebuildResultViews() {
     }
     if (pageTabs_ != nullptr && resultPage_ != nullptr) {
         pageTabs_->setTabText(pageTabs_->indexOf(resultPage_),
-                              hasResult_ ? QStringLiteral("② 计算结果（%1×%2）")
+                              hasResult_ ? QCoreApplication::translate("CGCS", "② 计算结果（%1×%2）")
                                                .arg(result_.responseSensitivity.rows())
                                                .arg(result_.responseSensitivity.cols())
-                                         : QStringLiteral("② 计算结果"));
+                                         : QCoreApplication::translate("CGCS", "② 计算结果"));
     }
 }
 
@@ -1703,19 +1704,19 @@ void GradientAnalysisDialog::rebuildResultSummary() {
     const bool show = hasResult_ || !result_.warnings.empty() || !result_.parameters.empty();
     resultSummaryLabel_->setVisible(show);
     if (show) {
-        QString html = QStringLiteral("<b>荷载工况</b>&nbsp;&nbsp;%1<br><b>规模</b>&nbsp;&nbsp;%2 个目标响应 × %3 个变化参数")
+        QString html = QCoreApplication::translate("CGCS", "<b>荷载工况</b>&nbsp;&nbsp;%1<br><b>规模</b>&nbsp;&nbsp;%2 个目标响应 × %3 个变化参数")
                            .arg(resultLoadCaseName_.isEmpty() ? QStringLiteral("—") : resultLoadCaseName_.toHtmlEscaped())
                            .arg(static_cast<int>(result_.responses.size()))
                            .arg(static_cast<int>(result_.parameters.size()));
         QStringList details;
         if (!result_.linearSolveMethod.isEmpty()) {
-            details << QStringLiteral("线性求解 %1").arg(result_.linearSolveMethod.toHtmlEscaped());
+            details << QCoreApplication::translate("CGCS", "线性求解 %1").arg(result_.linearSolveMethod.toHtmlEscaped());
         }
         if (result_.baseResidualNorm > 0.0) {
-            details << QStringLiteral("基准残差 %1").arg(formatNumber(result_.baseResidualNorm, 3));
+            details << QCoreApplication::translate("CGCS", "基准残差 %1").arg(formatNumber(result_.baseResidualNorm, 3));
         }
         if (result_.unknownNumber > 0) {
-            details << QStringLiteral("未知量 %1").arg(result_.unknownNumber);
+            details << QCoreApplication::translate("CGCS", "未知量 %1").arg(result_.unknownNumber);
         }
         if (!details.isEmpty()) {
             html += QStringLiteral("<br><span style=\"color:#8a97a4\">%1</span>")
@@ -1734,7 +1735,7 @@ void GradientAnalysisDialog::rebuildResultSummary() {
     const bool hasWarnings = !warnings.isEmpty();
     const bool expand = hasWarnings && !result_.success;
     warningToggle_->setVisible(hasWarnings);
-    warningToggle_->setText(QStringLiteral("⚠ %1 条计算提示（点击展开/收起）").arg(warnings.size()));
+    warningToggle_->setText(QCoreApplication::translate("CGCS", "⚠ %1 条计算提示（点击展开/收起）").arg(warnings.size()));
     diagnosticText_->setPlainText(warnings.join(QLatin1Char('\n')));
     {
         const QSignalBlocker blocker(warningToggle_);
@@ -1945,20 +1946,20 @@ QString GradientAnalysisDialog::cellToolTip(int row, int column) const {
     QStringList lines;
     const double perturbation = displayValue(row, column, ValueMode::Perturbation);
     if (std::isfinite(perturbation)) {
-        lines << QStringLiteral("若「%1」%2，「%3」约变化 %4 %5（线性估计）")
+        lines << QCoreApplication::translate("CGCS", "若「%1」%2，「%3」约变化 %4 %5（线性估计）")
                      .arg(parameterText, perturbationVerb(parameter), responseText, formatNumber(perturbation, 4),
                           responseDisplayUnit(family));
     }
     const double relative = displayValue(row, column, ValueMode::Relative);
     if (std::isfinite(relative)) {
-        lines << QStringLiteral("相对灵敏度 %1：参数 +1% → 响应 %2%")
+        lines << QCoreApplication::translate("CGCS", "相对灵敏度 %1：参数 +1% → 响应 %2%")
                      .arg(formatNumber(relative, 4))
                      .arg(relative >= 0.0 ? QStringLiteral("+") + formatNumber(relative, 3) : formatNumber(relative, 3));
     }
-    lines << QStringLiteral("原始梯度 ∂R/∂p = %1 %2")
+    lines << QCoreApplication::translate("CGCS", "原始梯度 ∂R/∂p = %1 %2")
                  .arg(formatNumber(result_.responseSensitivity(row, column), 6), rawUnit(family, parameter.kind));
     if (row < result_.baseResponses.size()) {
-        lines << QStringLiteral("响应基准值 %1 %2")
+        lines << QCoreApplication::translate("CGCS", "响应基准值 %1 %2")
                      .arg(formatNumber(result_.baseResponses(row) * responseDisplayScale(family), 5),
                           responseDisplayUnit(family));
     }
@@ -2009,7 +2010,7 @@ void GradientAnalysisDialog::rebuildResultTable() {
                                           : QStringLiteral("—"),
                                       Qt::AlignRight | Qt::AlignVCenter);
         baseItem->setForeground(QColor(138, 151, 164));
-        baseItem->setToolTip(QStringLiteral("所选荷载工况下该响应的基准值"));
+        baseItem->setToolTip(QCoreApplication::translate("CGCS", "所选荷载工况下该响应的基准值"));
         resultTable_->setItem(row, 0, baseItem);
 
         double rowMaxAbs = 0.0;
@@ -2113,8 +2114,8 @@ std::vector<GradientAnalysisDialog::RankGroupData> GradientAnalysisDialog::ranki
         }
         if (skipped > 0 && !groups.empty()) {
             groups.back().note = mode == ValueMode::Relative
-                                     ? QStringLiteral("另有 %1 个响应基准值接近 0 或参数为坐标，不适用相对灵敏度。").arg(skipped)
-                                     : QStringLiteral("另有 %1 个响应没有有效数值。").arg(skipped);
+                                     ? QCoreApplication::translate("CGCS", "另有 %1 个响应基准值接近 0 或参数为坐标，不适用相对灵敏度。").arg(skipped)
+                                     : QCoreApplication::translate("CGCS", "另有 %1 个响应没有有效数值。").arg(skipped);
         }
     } else {
         const int row = std::clamp(focusIndex_, 0, rows - 1);
@@ -2147,11 +2148,11 @@ std::vector<GradientAnalysisDialog::RankGroupData> GradientAnalysisDialog::ranki
         if (skipped > 0) {
             if (groups.empty()) {
                 groups.push_back(RankGroupData{});
-                groups.back().title = QStringLiteral("各变化参数");
+                groups.back().title = QCoreApplication::translate("CGCS", "各变化参数");
             }
             groups.back().note = mode == ValueMode::Relative
-                                     ? QStringLiteral("另有 %1 个参数不适用相对灵敏度（坐标参数或响应基准值接近 0）。").arg(skipped)
-                                     : QStringLiteral("另有 %1 个参数没有有效数值。").arg(skipped);
+                                     ? QCoreApplication::translate("CGCS", "另有 %1 个参数不适用相对灵敏度（坐标参数或响应基准值接近 0）。").arg(skipped)
+                                     : QCoreApplication::translate("CGCS", "另有 %1 个参数没有有效数值。").arg(skipped);
         }
     }
 
@@ -2186,21 +2187,21 @@ void GradientAnalysisDialog::rebuildRanking() {
         const auto& parameter = result_.parameters[static_cast<std::size_t>(column)];
         const QString name = parameterLabel(parameter);
         if (mode == ValueMode::Perturbation) {
-            caption = QStringLiteral("「%1」%2 时各目标响应的变化").arg(name, perturbationVerb(parameter));
+            caption = QCoreApplication::translate("CGCS", "「%1」%2 时各目标响应的变化").arg(name, perturbationVerb(parameter));
         } else if (mode == ValueMode::Relative) {
-            caption = QStringLiteral("「%1」增加 1% 时各目标响应变化的百分数").arg(name);
+            caption = QCoreApplication::translate("CGCS", "「%1」增加 1% 时各目标响应变化的百分数").arg(name);
         } else {
-            caption = QStringLiteral("各目标响应对「%1」的偏导数").arg(name);
+            caption = QCoreApplication::translate("CGCS", "各目标响应对「%1」的偏导数").arg(name);
         }
     } else {
         const int row = std::clamp(focusIndex_, 0, static_cast<int>(result_.responseSensitivity.rows()) - 1);
         const QString name = responseLabel(result_.responses[static_cast<std::size_t>(row)]);
         if (mode == ValueMode::Perturbation) {
-            caption = QStringLiteral("各参数扰动引起的「%1」变化（按影响大小排序）").arg(name);
+            caption = QCoreApplication::translate("CGCS", "各参数扰动引起的「%1」变化（按影响大小排序）").arg(name);
         } else if (mode == ValueMode::Relative) {
-            caption = QStringLiteral("「%1」对各参数的相对灵敏度（按影响大小排序）").arg(name);
+            caption = QCoreApplication::translate("CGCS", "「%1」对各参数的相对灵敏度（按影响大小排序）").arg(name);
         } else {
-            caption = QStringLiteral("「%1」对各参数的偏导数").arg(name);
+            caption = QCoreApplication::translate("CGCS", "「%1」对各参数的偏导数").arg(name);
         }
     }
     rankingCanvas_->setContent(caption, rankingGroups(), QStringLiteral("当前口径下没有可显示的数值。"));
@@ -2246,7 +2247,7 @@ GradientAnalysisDialog::ViewportCloud GradientAnalysisDialog::currentCloud() con
     if (focusKind_ == FocusKind::Parameter) {
         const int column = std::clamp(focusIndex_, 0, cols - 1);
         const auto& parameter = result_.parameters[static_cast<std::size_t>(column)];
-        cloud.title = QStringLiteral("灵敏度云图：%1").arg(parameterLabel(parameter));
+        cloud.title = QCoreApplication::translate("CGCS", "灵敏度云图：%1").arg(parameterLabel(parameter));
         if (mode == ValueMode::Perturbation) {
             cloud.title += QStringLiteral("（%1）").arg(perturbationText(column));
         }
@@ -2275,16 +2276,16 @@ GradientAnalysisDialog::ViewportCloud GradientAnalysisDialog::currentCloud() con
         }
         switch (mode) {
         case ValueMode::Perturbation:
-            cloud.nodalLabel = QStringLiteral("位移变化 (mm)");
-            cloud.elementLabel = QStringLiteral("轴力变化 (kN)");
+            cloud.nodalLabel = QCoreApplication::translate("CGCS", "位移变化 (mm)");
+            cloud.elementLabel = QCoreApplication::translate("CGCS", "轴力变化 (kN)");
             break;
         case ValueMode::Relative:
-            cloud.nodalLabel = QStringLiteral("位移相对灵敏度");
-            cloud.elementLabel = QStringLiteral("轴力相对灵敏度");
+            cloud.nodalLabel = QCoreApplication::translate("CGCS", "位移相对灵敏度");
+            cloud.elementLabel = QCoreApplication::translate("CGCS", "轴力相对灵敏度");
             break;
         case ValueMode::Raw:
-            cloud.nodalLabel = QStringLiteral("∂位移/∂p (%1)").arg(rawUnit(ResponseFamily::Displacement, parameter.kind));
-            cloud.elementLabel = QStringLiteral("∂轴力/∂p (%1)").arg(rawUnit(ResponseFamily::Force, parameter.kind));
+            cloud.nodalLabel = QCoreApplication::translate("CGCS", "∂位移/∂p (%1)").arg(rawUnit(ResponseFamily::Displacement, parameter.kind));
+            cloud.elementLabel = QCoreApplication::translate("CGCS", "∂轴力/∂p (%1)").arg(rawUnit(ResponseFamily::Force, parameter.kind));
             break;
         }
         CloudMarker marker;
@@ -2303,7 +2304,7 @@ GradientAnalysisDialog::ViewportCloud GradientAnalysisDialog::currentCloud() con
     } else {
         const int row = std::clamp(focusIndex_, 0, rows - 1);
         const auto& response = result_.responses[static_cast<std::size_t>(row)];
-        cloud.title = QStringLiteral("敏感来源：%1").arg(responseLabel(response));
+        cloud.title = QCoreApplication::translate("CGCS", "敏感来源：%1").arg(responseLabel(response));
         double sharedMaxAbs = 0.0;
         for (int column = 0; column < cols; ++column) {
             const double value = displayValue(row, column, mode);
@@ -2334,10 +2335,10 @@ GradientAnalysisDialog::ViewportCloud GradientAnalysisDialog::currentCloud() con
         const QString unit = displayUnit(row, 0);
         switch (mode) {
         case ValueMode::Perturbation:
-            cloud.nodalLabel = cloud.elementLabel = QStringLiteral("响应变化 (%1)").arg(unit);
+            cloud.nodalLabel = cloud.elementLabel = QCoreApplication::translate("CGCS", "响应变化 (%1)").arg(unit);
             break;
         case ValueMode::Relative:
-            cloud.nodalLabel = cloud.elementLabel = QStringLiteral("相对灵敏度");
+            cloud.nodalLabel = cloud.elementLabel = QCoreApplication::translate("CGCS", "相对灵敏度");
             break;
         case ValueMode::Raw:
             cloud.nodalLabel = cloud.elementLabel = QStringLiteral("∂R/∂p");
@@ -2417,7 +2418,7 @@ void GradientAnalysisDialog::exportResultCsv() {
         return;
     }
     const QString filePath = QFileDialog::getSaveFileName(this,
-                                                          QStringLiteral("导出灵敏度矩阵 CSV"),
+                                                          QCoreApplication::translate("CGCS", "导出灵敏度矩阵 CSV"),
                                                           QStringLiteral("sensitivity_matrix.csv"),
                                                           QStringLiteral("CSV (*.csv)"));
     if (filePath.isEmpty()) {
@@ -2425,7 +2426,7 @@ void GradientAnalysisDialog::exportResultCsv() {
     }
     QFile file(filePath);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
-        setStatusText(statusLabel_, QStringLiteral("无法写入 CSV 文件：%1").arg(filePath), kStatusErrorColor);
+        setStatusText(statusLabel_, QCoreApplication::translate("CGCS", "无法写入 CSV 文件：%1").arg(filePath), kStatusErrorColor);
         return;
     }
     const ValueMode mode = valueMode();
@@ -2463,7 +2464,7 @@ void GradientAnalysisDialog::exportResultCsv() {
         stream << '\n';
     }
     stream.flush();
-    setStatusText(statusLabel_, QStringLiteral("已导出：%1").arg(filePath), kStatusReadyColor);
+    setStatusText(statusLabel_, QCoreApplication::translate("CGCS", "已导出：%1").arg(filePath), kStatusReadyColor);
 }
 
 void GradientAnalysisDialog::copyResultTable() {
@@ -2501,6 +2502,6 @@ void GradientAnalysisDialog::copyResultTable() {
     }
     if (QClipboard* clipboard = QGuiApplication::clipboard()) {
         clipboard->setText(lines.join(QLatin1Char('\n')));
-        setStatusText(statusLabel_, QStringLiteral("矩阵已复制到剪贴板，可直接粘贴到 Excel。"), kStatusReadyColor);
+        setStatusText(statusLabel_, QCoreApplication::translate("CGCS", "矩阵已复制到剪贴板，可直接粘贴到 Excel。"), kStatusReadyColor);
     }
 }

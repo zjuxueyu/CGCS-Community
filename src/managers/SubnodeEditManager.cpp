@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "managers/SubnodeEditManager.h"
 
 #include <QGuiApplication>
@@ -27,26 +28,26 @@ QString formatPoint(const QVector3D& point) {
 
 QString kindDisplayName(const QString& kind) {
     static const QHash<QString, QString> names = {
-        {QStringLiteral("Ring"), QStringLiteral("圆环")},
-        {QStringLiteral("Triangle Plate"), QStringLiteral("三角板")},
-        {QStringLiteral("Cuboid"), QStringLiteral("长方体")},
-        {QStringLiteral("Prism"), QStringLiteral("棱柱")},
-        {QStringLiteral("Frustum"), QStringLiteral("棱台")},
-        {QStringLiteral("Pyramid"), QStringLiteral("棱锥")},
-        {QStringLiteral("Cylinder"), QStringLiteral("圆柱")},
-        {QStringLiteral("Cone"), QStringLiteral("圆锥")},
-        {QStringLiteral("Sphere"), QStringLiteral("球体")},
-        {QStringLiteral("Torus"), QStringLiteral("圆环体")},
-        {QStringLiteral("Tube"), QStringLiteral("圆管")},
-        {QStringLiteral("Wedge"), QStringLiteral("楔体")},
-        {QStringLiteral("Ellipsoid"), QStringLiteral("椭球")},
-        {QStringLiteral("Hemisphere"), QStringLiteral("半球")},
-        {QStringLiteral("Capsule"), QStringLiteral("胶囊体")},
-        {QStringLiteral("Polyhedron"), QStringLiteral("正多面体")},
-        {QStringLiteral("Solid body"), QStringLiteral("实体刚体")},
-        {QStringLiteral("Rigid body"), QStringLiteral("CAD 刚体")},
-        {QStringLiteral("STL"), QStringLiteral("STL 刚体")},
-        {QStringLiteral("Merged Rigid Body"), QStringLiteral("合并刚体")},
+        {QStringLiteral("Ring"), QCoreApplication::translate("CGCS", "圆环")},
+        {QStringLiteral("Triangle Plate"), QCoreApplication::translate("CGCS", "三角板")},
+        {QStringLiteral("Cuboid"), QCoreApplication::translate("CGCS", "长方体")},
+        {QStringLiteral("Prism"), QCoreApplication::translate("CGCS", "棱柱")},
+        {QStringLiteral("Frustum"), QCoreApplication::translate("CGCS", "棱台")},
+        {QStringLiteral("Pyramid"), QCoreApplication::translate("CGCS", "棱锥")},
+        {QStringLiteral("Cylinder"), QCoreApplication::translate("CGCS", "圆柱")},
+        {QStringLiteral("Cone"), QCoreApplication::translate("CGCS", "圆锥")},
+        {QStringLiteral("Sphere"), QCoreApplication::translate("CGCS", "球体")},
+        {QStringLiteral("Torus"), QCoreApplication::translate("CGCS", "圆环体")},
+        {QStringLiteral("Tube"), QCoreApplication::translate("CGCS", "圆管")},
+        {QStringLiteral("Wedge"), QCoreApplication::translate("CGCS", "楔体")},
+        {QStringLiteral("Ellipsoid"), QCoreApplication::translate("CGCS", "椭球")},
+        {QStringLiteral("Hemisphere"), QCoreApplication::translate("CGCS", "半球")},
+        {QStringLiteral("Capsule"), QCoreApplication::translate("CGCS", "胶囊体")},
+        {QStringLiteral("Polyhedron"), QCoreApplication::translate("CGCS", "正多面体")},
+        {QStringLiteral("Solid body"), QCoreApplication::translate("CGCS", "实体刚体")},
+        {QStringLiteral("Rigid body"), QCoreApplication::translate("CGCS", "CAD 刚体")},
+        {QStringLiteral("STL"), QCoreApplication::translate("CGCS", "STL 刚体")},
+        {QStringLiteral("Merged Rigid Body"), QCoreApplication::translate("CGCS", "合并刚体")},
     };
     return names.value(kind.trimmed(), kind.trimmed());
 }
@@ -125,9 +126,9 @@ void SubnodeEditManager::open(int nodeId) {
             }
             pickingOwner_ = true;
             changingMode_ = true;
-            viewport_->beginOwnerPick(QStringLiteral("单击要编辑子节点的刚体"));
+            viewport_->beginOwnerPick(QCoreApplication::translate("CGCS", "单击要编辑子节点的刚体"));
             changingMode_ = false;
-            dialog_->setStatus(QStringLiteral("在绘图区单击一个刚体……"));
+            dialog_->setStatus(QCoreApplication::translate("CGCS", "在绘图区单击一个刚体……"));
         });
         connect(dialog_, &SubnodeEditorDialog::modeChanged, this, [this]() { syncViewportMode(); });
         connect(dialog_, &SubnodeEditorDialog::snapOptionsChanged, this, [this]() { syncViewportMode(); });
@@ -224,7 +225,7 @@ void SubnodeEditManager::refreshDialog() {
         if (!guiModel_.canEditSubnodesOf(node.id)) {
             continue;
         }
-        bodies.push_back({node.id, QStringLiteral("%1 · %2（%3 个子节点）")
+        bodies.push_back({node.id, QCoreApplication::translate("CGCS", "%1 · %2（%3 个子节点）")
                                        .arg(node.name, kindDisplayName(node.kind))
                                        .arg(node.subnodes.size())});
     }
@@ -244,16 +245,16 @@ void SubnodeEditManager::refreshDialog() {
         }
         const bool primitive = gt::model::isPrimitiveRigidBodyKind(node->kind);
         canRemove = !primitive && node->subnodes.size() > 1;
-        info = QStringLiteral("%1：%2 个子节点，%3 个启用。停用 = 删除：停用的子节点不能连接单元、不参加拓扑优化，但可随时再启用。")
+        info = QCoreApplication::translate("CGCS", "%1：%2 个子节点，%3 个启用。停用 = 删除：停用的子节点不能连接单元、不参加拓扑优化，但可随时再启用。")
                    .arg(kindDisplayName(node->kind))
                    .arg(node->subnodes.size())
                    .arg(activeCount);
         if (primitive) {
-            info += QStringLiteral("<br>新增子节点会把该基本形体转为“实体刚体”（外形网格保持不变）。");
+            info += QCoreApplication::translate("CGCS", "<br>新增子节点会把该基本形体转为“实体刚体”（外形网格保持不变）。");
         }
     } else {
-        info = bodies.empty() ? QStringLiteral("模型中没有可编辑子节点的刚体（单节点、真实节点除外）。")
-                              : QStringLiteral("请选择刚体，或点“绘图区点选”。");
+        info = bodies.empty() ? QCoreApplication::translate("CGCS", "模型中没有可编辑子节点的刚体（单节点、真实节点除外）。")
+                              : QCoreApplication::translate("CGCS", "请选择刚体，或点“绘图区点选”。");
     }
     dialog_->setSubnodes(rows, info, canRemove);
     refreshing_ = false;
@@ -296,7 +297,7 @@ void SubnodeEditManager::syncViewportMode() {
             append(features.faceCenters, gt::modelling::SnapKind::FaceCenter);
             append(node->meshVertices, gt::modelling::SnapKind::MeshVertex);
         }
-        prompt = QStringLiteral("添加子节点：单击刚体表面或特征点（角点/边中点/圆心/面心）；Esc 退出。");
+        prompt = QCoreApplication::translate("CGCS", "添加子节点：单击刚体表面或特征点（角点/边中点/圆心/面心）；Esc 退出。");
     } else {
         settings.snapFilter = gt::modelling::SnapFilter{};
         settings.snapFilter.node = true;
@@ -308,7 +309,7 @@ void SubnodeEditManager::syncViewportMode() {
         for (const auto& subnode : node->subnodes) {
             settings.customSnapCandidates.push_back({subnode.localCoord, gt::modelling::SnapKind::Node});
         }
-        prompt = QStringLiteral("选择子节点：单击子节点选中，Ctrl 多选；实心为启用、空心为停用。Esc 退出。");
+        prompt = QCoreApplication::translate("CGCS", "选择子节点：单击子节点选中，Ctrl 多选；实心为启用、空心为停用。Esc 退出。");
     }
     changingMode_ = true;
     viewport_->beginPlacement(settings, prompt);
@@ -349,9 +350,9 @@ void SubnodeEditManager::handleHovered(const QVector3D& point, int snapKind, int
         if (!dialog_->isEditingCoordinate()) {
             dialog_->setCoordinate(point);
         }
-        dialog_->setStatus(QStringLiteral("%1 %2 —— 单击在此添加子节点").arg(kindText, formatPoint(point)));
+        dialog_->setStatus(QCoreApplication::translate("CGCS", "%1 %2 —— 单击在此添加子节点").arg(kindText, formatPoint(point)));
     } else {
-        dialog_->setStatus(QStringLiteral("子节点 %1 —— 单击选择（Ctrl 多选）").arg(formatPoint(point)));
+        dialog_->setStatus(QCoreApplication::translate("CGCS", "子节点 %1 —— 单击选择（Ctrl 多选）").arg(formatPoint(point)));
     }
 }
 
@@ -436,16 +437,16 @@ bool SubnodeEditManager::confirmDependencies(const QList<int>& ids, const QStrin
         return true;
     }
     QStringList parts;
-    if (summary.lineElements > 0) parts << QStringLiteral("%1 个索/杆单元").arg(summary.lineElements);
-    if (summary.membraneElements > 0) parts << QStringLiteral("%1 个膜单元").arg(summary.membraneElements);
-    if (summary.contactElements > 0) parts << QStringLiteral("%1 个接触单元").arg(summary.contactElements);
-    if (summary.beamElements > 0) parts << QStringLiteral("%1 个梁单元").arg(summary.beamElements);
-    if (summary.superElements > 0) parts << QStringLiteral("%1 个超单元").arg(summary.superElements);
-    if (summary.constraints > 0) parts << QStringLiteral("%1 个约束").arg(summary.constraints);
-    if (summary.loads > 0) parts << QStringLiteral("%1 个荷载").arg(summary.loads);
+    if (summary.lineElements > 0) parts << QCoreApplication::translate("CGCS", "%1 个索/杆单元").arg(summary.lineElements);
+    if (summary.membraneElements > 0) parts << QCoreApplication::translate("CGCS", "%1 个膜单元").arg(summary.membraneElements);
+    if (summary.contactElements > 0) parts << QCoreApplication::translate("CGCS", "%1 个接触单元").arg(summary.contactElements);
+    if (summary.beamElements > 0) parts << QCoreApplication::translate("CGCS", "%1 个梁单元").arg(summary.beamElements);
+    if (summary.superElements > 0) parts << QCoreApplication::translate("CGCS", "%1 个超单元").arg(summary.superElements);
+    if (summary.constraints > 0) parts << QCoreApplication::translate("CGCS", "%1 个约束").arg(summary.constraints);
+    if (summary.loads > 0) parts << QCoreApplication::translate("CGCS", "%1 个荷载").arg(summary.loads);
     return QMessageBox::question(dialog_ != nullptr ? static_cast<QWidget*>(dialog_) : ownerWidget_.data(),
-                                 QStringLiteral("编辑刚体子节点"),
-                                 QStringLiteral("所选子节点连接着 %1。\n%2后这些对象将一并删除，是否继续？")
+                                 QCoreApplication::translate("CGCS", "编辑刚体子节点"),
+                                 QCoreApplication::translate("CGCS", "所选子节点连接着 %1。\n%2后这些对象将一并删除，是否继续？")
                                      .arg(parts.join(QStringLiteral("、")), action))
            == QMessageBox::Yes;
 }
@@ -453,7 +454,7 @@ bool SubnodeEditManager::confirmDependencies(const QList<int>& ids, const QStrin
 bool SubnodeEditManager::addSubnodeAt(const QVector3D& point) {
     if (targetId_ <= 0) {
         if (dialog_ != nullptr) {
-            dialog_->setStatus(QStringLiteral("请先选择刚体。"));
+            dialog_->setStatus(QCoreApplication::translate("CGCS", "请先选择刚体。"));
         }
         return false;
     }
@@ -471,8 +472,8 @@ bool SubnodeEditManager::addSubnodeAt(const QVector3D& point) {
             if (dialog_ != nullptr) {
                 dialog_->setSelectedSubnodeIds({subnode.id});
                 dialog_->setStatus(guiModel_.isInteractiveSubnode(subnode.id)
-                                       ? QStringLiteral("该位置已有子节点 %1。").arg(subnode.id)
-                                       : QStringLiteral("该位置已有停用的子节点 %1，可点“启用”恢复。").arg(subnode.id));
+                                       ? QCoreApplication::translate("CGCS", "该位置已有子节点 %1。").arg(subnode.id)
+                                       : QCoreApplication::translate("CGCS", "该位置已有停用的子节点 %1，可点“启用”恢复。").arg(subnode.id));
             }
             return false;
         }
@@ -503,10 +504,10 @@ bool SubnodeEditManager::addSubnodeAt(const QVector3D& point) {
     refreshDialog();
     if (dialog_ != nullptr) {
         dialog_->setSelectedSubnodeIds({subnodeId});
-        dialog_->setStatus(QStringLiteral("已添加子节点 %1 %2%3")
+        dialog_->setStatus(QCoreApplication::translate("CGCS", "已添加子节点 %1 %2%3")
                                .arg(subnodeId)
                                .arg(formatPoint(point))
-                               .arg(wasPrimitive ? QStringLiteral("；基本形体已转为实体刚体。") : QString()));
+                               .arg(wasPrimitive ? QCoreApplication::translate("CGCS", "；基本形体已转为实体刚体。") : QString()));
     }
     syncViewportMode();
     return true;
@@ -523,10 +524,10 @@ bool SubnodeEditManager::setSelectedActive(bool active, bool confirm) {
         }
     }
     if (ids.isEmpty()) {
-        dialog_->setStatus(active ? QStringLiteral("所选子节点都已启用。") : QStringLiteral("请先选择要停用的启用子节点。"));
+        dialog_->setStatus(active ? QCoreApplication::translate("CGCS", "所选子节点都已启用。") : QCoreApplication::translate("CGCS", "请先选择要停用的启用子节点。"));
         return false;
     }
-    if (!active && confirm && !confirmDependencies(ids, QStringLiteral("停用"))) {
+    if (!active && confirm && !confirmDependencies(ids, QCoreApplication::translate("CGCS", "停用"))) {
         return false;
     }
     if (callbacks_.prepareMutation && !callbacks_.prepareMutation()) {
@@ -544,8 +545,8 @@ bool SubnodeEditManager::setSelectedActive(bool active, bool confirm) {
     }
     refreshDialog();
     dialog_->setSelectedSubnodeIds(ids);
-    dialog_->setStatus(active ? QStringLiteral("已启用 %1 个子节点。").arg(changed)
-                              : QStringLiteral("已停用 %1 个子节点（不再能连接单元、不参加拓扑优化）。").arg(changed));
+    dialog_->setStatus(active ? QCoreApplication::translate("CGCS", "已启用 %1 个子节点。").arg(changed)
+                              : QCoreApplication::translate("CGCS", "已停用 %1 个子节点（不再能连接单元、不参加拓扑优化）。").arg(changed));
     syncViewportMode();
     return true;
 }
@@ -559,24 +560,24 @@ bool SubnodeEditManager::removeSelected(bool confirm) {
         return false;
     }
     if (gt::model::isPrimitiveRigidBodyKind(node->kind)) {
-        dialog_->setStatus(QStringLiteral("基本形体的子节点就是外形网格顶点，只能停用，不能移除。"));
+        dialog_->setStatus(QCoreApplication::translate("CGCS", "基本形体的子节点就是外形网格顶点，只能停用，不能移除。"));
         return false;
     }
     const QList<int> ids = dialog_->selectedSubnodeIds();
     if (ids.isEmpty()) {
-        dialog_->setStatus(QStringLiteral("请先选择要移除的子节点。"));
+        dialog_->setStatus(QCoreApplication::translate("CGCS", "请先选择要移除的子节点。"));
         return false;
     }
     if (static_cast<std::size_t>(ids.size()) >= node->subnodes.size()) {
-        dialog_->setStatus(QStringLiteral("刚体至少要保留一个子节点。"));
+        dialog_->setStatus(QCoreApplication::translate("CGCS", "刚体至少要保留一个子节点。"));
         return false;
     }
     if (confirm) {
-        if (!confirmDependencies(ids, QStringLiteral("移除"))) {
+        if (!confirmDependencies(ids, QCoreApplication::translate("CGCS", "移除"))) {
             return false;
         }
-        if (QMessageBox::question(dialog_, QStringLiteral("编辑刚体子节点"),
-                                  QStringLiteral("彻底移除 %1 个子节点？（可用撤销恢复）").arg(ids.size()))
+        if (QMessageBox::question(dialog_, QCoreApplication::translate("CGCS", "编辑刚体子节点"),
+                                  QCoreApplication::translate("CGCS", "彻底移除 %1 个子节点？（可用撤销恢复）").arg(ids.size()))
             != QMessageBox::Yes) {
             return false;
         }
@@ -598,7 +599,7 @@ bool SubnodeEditManager::removeSelected(bool confirm) {
         callbacks_.afterMutation();
     }
     refreshDialog();
-    dialog_->setStatus(QStringLiteral("已移除 %1 个子节点。").arg(removed));
+    dialog_->setStatus(QCoreApplication::translate("CGCS", "已移除 %1 个子节点。").arg(removed));
     syncViewportMode();
     return true;
 }

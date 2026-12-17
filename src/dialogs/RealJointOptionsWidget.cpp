@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/RealJointOptionsWidget.h"
 #include "ui/UnitValueWidget.h"
 #include <QCheckBox>
@@ -15,7 +16,7 @@ RealJointOptionsWidget::RealJointOptionsWidget(QWidget *parent) : QWidget(parent
     layout->setContentsMargins(0, 0, 0, 0);
     auto *basic = new QFormLayout;
     layout->addLayout(basic);
-    auto *advancedGroup = new QGroupBox(QStringLiteral("高级尺寸与局部轴"), this);
+    auto *advancedGroup = new QGroupBox(QCoreApplication::translate("CGCS", "高级尺寸与局部轴"), this);
     advancedGroup->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
     advancedGroup->setCheckable(true);
     auto *advancedLayout = new QVBoxLayout(advancedGroup);
@@ -125,7 +126,7 @@ RealJointOptionsWidget::RealJointOptionsWidget(QWidget *parent) : QWidget(parent
     length(advanced, "flangeGap", QStringLiteral("法兰间隙"), true);
     integer("saddleSegments", QStringLiteral("索鞍路径分段数"), 4, 64);
     for (const auto &a : QStringList{"axisX", "axisY", "axisZ"})
-        scalar(advanced, a, QStringLiteral("局部轴 %1").arg(a.right(1)), -1e6, 1e6);
+        scalar(advanced, a, QCoreApplication::translate("CGCS", "局部轴 %1").arg(a.right(1)), -1e6, 1e6);
     scalar(advanced, "beamDensity", QStringLiteral("连接件密度（0 沿用）"), 0, 1e6, QStringLiteral(" kg/m³"));
     layout->addStretch();
     setOptions({});

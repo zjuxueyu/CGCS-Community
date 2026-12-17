@@ -337,7 +337,7 @@ bool MembraneCreationManager::trySetBoundaryFromElements(const QVector<int>& ele
 
     if (targets.size() < 3) {
         if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("框选至少需要三个有效线/梁单元才能形成膜边界。");
+            *errorMessage = QCoreApplication::translate("CGCS", "框选至少需要三个有效线/梁单元才能形成膜边界。");
         }
         return false;
     }
@@ -347,8 +347,8 @@ bool MembraneCreationManager::trySetBoundaryFromElements(const QVector<int>& ele
     if (candidates.empty()) {
         if (errorMessage != nullptr) {
             *errorMessage = searchTruncated
-                                ? QStringLiteral("闭合边界搜索达到数量或计算上限，暂未找到候选。请框选更小的区域。")
-                                : QStringLiteral("选中的线/梁单元中没有找到闭合边界环。");
+                                ? QCoreApplication::translate("CGCS", "闭合边界搜索达到数量或计算上限，暂未找到候选。请框选更小的区域。")
+                                : QCoreApplication::translate("CGCS", "选中的线/梁单元中没有找到闭合边界环。");
         }
         return false;
     }
@@ -376,15 +376,15 @@ bool MembraneCreationManager::trySetBoundaryFromElements(const QVector<int>& ele
             previewActive = false;
             if (chooser != nullptr) chooser->reject();
         });
-        chooser->setWindowTitle(QStringLiteral("选择膜闭合框"));
+        chooser->setWindowTitle(QCoreApplication::translate("CGCS", "选择膜闭合框"));
         chooser->setModal(true);
         auto* layout = new QVBoxLayout(chooser);
         if (searchTruncated) {
-            auto* limitLabel = new QLabel(QStringLiteral("搜索达到上限，列表可能不完整；可缩小框选范围。"), chooser);
+            auto* limitLabel = new QLabel(QCoreApplication::translate("CGCS", "搜索达到上限，列表可能不完整；可缩小框选范围。"), chooser);
             limitLabel->setWordWrap(true);
             layout->addWidget(limitLabel);
         }
-        auto* selectAllButton = new QPushButton(QStringLiteral("全选"), chooser);
+        auto* selectAllButton = new QPushButton(QCoreApplication::translate("CGCS", "全选"), chooser);
         layout->addWidget(selectAllButton);
 
         const QPointer<QListWidget> listWidget = new QListWidget(chooser);
@@ -406,7 +406,7 @@ bool MembraneCreationManager::trySetBoundaryFromElements(const QVector<int>& ele
             if (sourceIds.size() > previewCount) {
                 previewIds.push_back(QStringLiteral("..."));
             }
-            listWidget->addItem(QStringLiteral("闭合框 %1 | %2 段边界 | %3")
+            listWidget->addItem(QCoreApplication::translate("CGCS", "闭合框 %1 | %2 段边界 | %3")
                                     .arg(index + 1)
                                     .arg(candidate.targets.size())
                                     .arg(previewIds.join(QStringLiteral(", "))));
@@ -466,7 +466,7 @@ bool MembraneCreationManager::trySetBoundaryFromElements(const QVector<int>& ele
         const int choice = chooser->exec();
         previewActive = false;
         if (!sessionActive()) {
-            if (errorMessage != nullptr) *errorMessage = QStringLiteral("膜片创建已关闭，已取消边界选择。");
+            if (errorMessage != nullptr) *errorMessage = QCoreApplication::translate("CGCS", "膜片创建已关闭，已取消边界选择。");
             return false;
         }
         if (choice != QDialog::Accepted || listWidget == nullptr || listWidget->selectedItems().isEmpty()) {
@@ -478,7 +478,7 @@ bool MembraneCreationManager::trySetBoundaryFromElements(const QVector<int>& ele
             refreshUiState();
             if (sessionActive()) refreshPreview();
             if (errorMessage != nullptr) {
-                *errorMessage = QStringLiteral("已取消膜闭合框选择。");
+                *errorMessage = QCoreApplication::translate("CGCS", "已取消膜闭合框选择。");
             }
             return false;
         }
@@ -508,7 +508,7 @@ bool MembraneCreationManager::trySetBoundaryFromElements(const QVector<int>& ele
     isPicking_ = true;
     refreshUiState();
     if (!sessionActive()) {
-        if (errorMessage != nullptr) *errorMessage = QStringLiteral("膜片创建已关闭，已取消边界选择。");
+        if (errorMessage != nullptr) *errorMessage = QCoreApplication::translate("CGCS", "膜片创建已关闭，已取消边界选择。");
         return false;
     }
     refreshPreview();
@@ -517,9 +517,9 @@ bool MembraneCreationManager::trySetBoundaryFromElements(const QVector<int>& ele
         viewport_->flashHighlightedElementIds(highlightedElementIds, 260);
     }
     const QString truncatedSuffix = searchTruncated
-                                        ? QStringLiteral(" 候选搜索达到数量或计算上限，列表可能不完整，请框选更小的区域。")
+                                        ? QCoreApplication::translate("CGCS", " 候选搜索达到数量或计算上限，列表可能不完整，请框选更小的区域。")
                                         : QString();
-    setHint(QStringLiteral("已识别并选择 %1 个最小闭合框。请设置膜参数并创建。%2")
+    setHint(QCoreApplication::translate("CGCS", "已识别并选择 %1 个最小闭合框。请设置膜参数并创建。%2")
                 .arg(static_cast<int>(selectedBoundaryLoops_.size()))
                 .arg(truncatedSuffix));
     return true;
@@ -533,7 +533,7 @@ void MembraneCreationManager::ensureDialog() {
 
 void MembraneCreationManager::buildDialog() {
     dialog_ = new QDialog(ownerWidget_);
-    dialog_->setWindowTitle(QStringLiteral("创建膜片"));
+    dialog_->setWindowTitle(QCoreApplication::translate("CGCS", "创建膜片"));
     dialog_->setModal(false);
     dialog_->setWindowModality(Qt::NonModal);
     dialog_->setWindowFlag(Qt::WindowStaysOnTopHint, true);
@@ -543,14 +543,14 @@ void MembraneCreationManager::buildDialog() {
     rootLayout->setContentsMargins(gt::ui::dp(16), gt::ui::dp(16), gt::ui::dp(16), gt::ui::dp(16));
     rootLayout->setSpacing(gt::ui::dp(10));
 
-    auto* titleLabel = new QLabel(QStringLiteral("创建膜片"), dialog_);
+    auto* titleLabel = new QLabel(QCoreApplication::translate("CGCS", "创建膜片"), dialog_);
     QFont titleFont = titleLabel->font();
     titleFont.setPointSizeF(13.0 * gt::ui::UiScale::instance().fontScale());
     titleFont.setBold(true);
     titleLabel->setFont(titleFont);
     rootLayout->addWidget(titleLabel);
 
-    auto* targetGroup = new QGroupBox(QStringLiteral("边界环"), dialog_);
+    auto* targetGroup = new QGroupBox(QCoreApplication::translate("CGCS", "边界环"), dialog_);
     auto* targetLayout = new QVBoxLayout(targetGroup);
 
     auto* sequenceScrollArea = new QScrollArea(targetGroup);
@@ -560,7 +560,7 @@ void MembraneCreationManager::buildDialog() {
     sequenceScrollArea->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     sequenceScrollArea->setFrameShape(QFrame::StyledPanel);
 
-    sequenceLabel_ = new QLabel(QStringLiteral("无"), sequenceScrollArea);
+    sequenceLabel_ = new QLabel(QCoreApplication::translate("CGCS", "无"), sequenceScrollArea);
     sequenceLabel_->setWordWrap(true);
     sequenceLabel_->setAlignment(Qt::AlignLeft | Qt::AlignTop);
     sequenceLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -575,9 +575,9 @@ void MembraneCreationManager::buildDialog() {
     targetLayout->addWidget(summaryLabel_);
 
     auto* targetButtonRow = new QHBoxLayout();
-    startPickButton_ = new QPushButton(QStringLiteral("开始拾取"), targetGroup);
-    undoButton_ = new QPushButton(QStringLiteral("撤销"), targetGroup);
-    clearButton_ = new QPushButton(QStringLiteral("清空"), targetGroup);
+    startPickButton_ = new QPushButton(QCoreApplication::translate("CGCS", "开始拾取"), targetGroup);
+    undoButton_ = new QPushButton(QCoreApplication::translate("CGCS", "撤销"), targetGroup);
+    clearButton_ = new QPushButton(QCoreApplication::translate("CGCS", "清空"), targetGroup);
     targetButtonRow->addWidget(startPickButton_);
     targetButtonRow->addWidget(undoButton_);
     targetButtonRow->addWidget(clearButton_);
@@ -586,8 +586,8 @@ void MembraneCreationManager::buildDialog() {
     rootLayout->addWidget(targetGroup);
 
     membraneDialog_ = new MembraneElementDialog(dialog_);
-    membraneDialog_->setDialogTitles(QStringLiteral("创建膜片"),
-                                     QStringLiteral("创建膜片"));
+    membraneDialog_->setDialogTitles(QCoreApplication::translate("CGCS", "创建膜片"),
+                                     QCoreApplication::translate("CGCS", "创建膜片"));
     membraneDialog_->setEmbeddedMode(true);
     membraneDialog_->setModal(false);
     if (auto* membraneLayout = qobject_cast<QVBoxLayout*>(membraneDialog_->layout())) {
@@ -596,7 +596,7 @@ void MembraneCreationManager::buildDialog() {
     rootLayout->addWidget(membraneDialog_);
 
     auto* buttonRow = new QHBoxLayout();
-    applyButton_ = new QPushButton(QStringLiteral("创建膜片"), dialog_);
+    applyButton_ = new QPushButton(QCoreApplication::translate("CGCS", "创建膜片"), dialog_);
     buttonRow->addWidget(applyButton_);
     buttonRow->addStretch(1);
     rootLayout->addLayout(buttonRow);
@@ -762,7 +762,7 @@ void MembraneCreationManager::undoLastSelection() {
         selectedBoundaryLoops_.clear();
         refreshUiState();
         refreshPreview();
-        setHint(QStringLiteral("已撤销多闭合框选择。"));
+        setHint(QCoreApplication::translate("CGCS", "已撤销多闭合框选择。"));
         return;
     }
     if (selectedBoundaryTargets_.empty() && pendingStartSubnodeId_ > 0) {
@@ -788,7 +788,7 @@ void MembraneCreationManager::undoLastSelection() {
     }
     refreshUiState();
     refreshPreview();
-    setHint(QStringLiteral("已撤销最后一段边界。"));
+    setHint(QCoreApplication::translate("CGCS", "已撤销最后一段边界。"));
 }
 
 void MembraneCreationManager::clearSelection() {
@@ -801,7 +801,7 @@ void MembraneCreationManager::clearSelection() {
     pendingStartLabel_.clear();
     refreshUiState();
     refreshPreview();
-    setHint(QStringLiteral("已清空膜边界选择。"));
+    setHint(QCoreApplication::translate("CGCS", "已清空膜边界选择。"));
 }
 
 void MembraneCreationManager::restartFlow() {
@@ -813,12 +813,12 @@ void MembraneCreationManager::commitSubnodeSelection(int subnodeId) {
     selectedBoundaryLoops_.clear();
     const gt::model::Subnode* subnode = guiModel_.findSubnode(subnodeId);
     if (subnode == nullptr || !guiModel_.isInteractiveSubnode(subnodeId)) {
-        setHint(QStringLiteral("请点击有效的子节点。"));
+        setHint(QCoreApplication::translate("CGCS", "请点击有效的子节点。"));
         return;
     }
 
     if (isBoundaryClosed()) {
-        setHint(QStringLiteral("边界环已经闭合，请创建、撤销或清空。"));
+        setHint(QCoreApplication::translate("CGCS", "边界环已经闭合，请创建、撤销或清空。"));
         return;
     }
 
@@ -831,15 +831,15 @@ void MembraneCreationManager::commitSubnodeSelection(int subnodeId) {
         if (viewport_ != nullptr) {
             viewport_->flashHighlightedOwnerIds({guiModel_.ownerNodeIdForSubnode(subnodeId)});
         }
-        setHint(QStringLiteral("边界起点已设为 %1。继续拾取另一个子节点或相连线单元。")
+        setHint(QCoreApplication::translate("CGCS", "边界起点已设为 %1。继续拾取另一个子节点或相连线单元。")
                     .arg(currentLabel));
         return;
     }
 
     if (pendingStartSubnodeId_ == subnodeId) {
         setHint(selectedBoundaryTargets_.empty()
-                    ? QStringLiteral("请选择不同的子节点来创建第一段边界。")
-                    : QStringLiteral("请选择不同的子节点或相连线单元来继续边界。"));
+                    ? QCoreApplication::translate("CGCS", "请选择不同的子节点来创建第一段边界。")
+                    : QCoreApplication::translate("CGCS", "请选择不同的子节点或相连线单元来继续边界。"));
         return;
     }
 
@@ -855,15 +855,15 @@ void MembraneCreationManager::commitSubnodeSelection(int subnodeId) {
         viewport_->flashHighlightedOwnerIds({guiModel_.ownerNodeIdForSubnode(subnodeId)});
     }
     setHint(isBoundaryClosed()
-                ? QStringLiteral("边界环已在 %1 闭合。").arg(currentLabel)
-                : QStringLiteral("已添加边界点 %1。继续拾取下一个子节点或线单元。")
+                ? QCoreApplication::translate("CGCS", "边界环已在 %1 闭合。").arg(currentLabel)
+                : QCoreApplication::translate("CGCS", "已添加边界点 %1。继续拾取下一个子节点或线单元。")
                       .arg(currentLabel));
 }
 
 void MembraneCreationManager::commitElementSelection(int elementId) {
     BoundaryTarget target = makeElementTarget(elementId);
     if (!target.isValid()) {
-        setHint(QStringLiteral("请点击有效的边界线单元。"));
+        setHint(QCoreApplication::translate("CGCS", "请点击有效的边界线单元。"));
         return;
     }
     QString errorMessage;
@@ -882,15 +882,15 @@ void MembraneCreationManager::commitElementSelection(int elementId) {
         viewport_->flashHighlightedElementIds({elementId});
     }
     setHint(isBoundaryClosed()
-                ? QStringLiteral("边界环已通过边界单元 %1 闭合。").arg(target.label)
-                : QStringLiteral("已添加边界单元 %1。继续拾取下一个子节点或线单元。")
+                ? QCoreApplication::translate("CGCS", "边界环已通过边界单元 %1 闭合。").arg(target.label)
+                : QCoreApplication::translate("CGCS", "已添加边界单元 %1。继续拾取下一个子节点或线单元。")
                       .arg(target.label));
 }
 
 void MembraneCreationManager::commitBeamElementSelection(int beamElementId) {
     BoundaryTarget target = makeBeamElementTarget(beamElementId);
     if (!target.isValid()) {
-        setHint(QStringLiteral("请点击有效的边界梁单元。"));
+        setHint(QCoreApplication::translate("CGCS", "请点击有效的边界梁单元。"));
         return;
     }
     QString errorMessage;
@@ -906,8 +906,8 @@ void MembraneCreationManager::commitBeamElementSelection(int beamElementId) {
     pendingStartSubnodeId_ = isBoundaryClosed() || loop.empty() ? 0 : loop.back();
     pendingStartLabel_ = pendingStartSubnodeId_ > 0 ? subnodeLabel(guiModel_, pendingStartSubnodeId_) : QString();
     setHint(isBoundaryClosed()
-                ? QStringLiteral("边界环已通过边界梁 %1 闭合。").arg(target.label)
-                : QStringLiteral("已添加边界梁 %1。继续拾取下一个子节点、线单元或梁单元。")
+                ? QCoreApplication::translate("CGCS", "边界环已通过边界梁 %1 闭合。").arg(target.label)
+                : QCoreApplication::translate("CGCS", "已添加边界梁 %1。继续拾取下一个子节点、线单元或梁单元。")
                       .arg(target.label));
 }
 
@@ -919,7 +919,7 @@ bool MembraneCreationManager::appendBoundaryChain(const std::vector<int>& chainS
     selectedBoundaryLoops_.clear();
     if (chainSubnodeIds.size() < 2) {
         if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("边界段太短。");
+            *errorMessage = QCoreApplication::translate("CGCS", "边界段太短。");
         }
         return false;
     }
@@ -929,7 +929,7 @@ bool MembraneCreationManager::appendBoundaryChain(const std::vector<int>& chainS
         const std::vector<int> loop = currentBoundaryLoop();
         if (loop.empty()) {
             if (errorMessage != nullptr) {
-                *errorMessage = QStringLiteral("当前边界环无效。");
+                *errorMessage = QCoreApplication::translate("CGCS", "当前边界环无效。");
             }
             return false;
         }
@@ -940,13 +940,13 @@ bool MembraneCreationManager::appendBoundaryChain(const std::vector<int>& chainS
             orientedChain = reversedCopy(orientedChain);
         } else {
             if (errorMessage != nullptr) {
-                *errorMessage = QStringLiteral("拾取的边界段没有连接到当前边界末端。");
+                *errorMessage = QCoreApplication::translate("CGCS", "拾取的边界段没有连接到当前边界末端。");
             }
             return false;
         }
         if (isBoundaryClosed()) {
             if (errorMessage != nullptr) {
-                *errorMessage = QStringLiteral("边界环已经闭合，请创建、撤销或清空。");
+                *errorMessage = QCoreApplication::translate("CGCS", "边界环已经闭合，请创建、撤销或清空。");
             }
             return false;
         }
@@ -957,7 +957,7 @@ bool MembraneCreationManager::appendBoundaryChain(const std::vector<int>& chainS
             orientedChain = reversedCopy(orientedChain);
         } else {
             if (errorMessage != nullptr) {
-                *errorMessage = QStringLiteral("拾取的边界段没有连接到当前边界起点。");
+                *errorMessage = QCoreApplication::translate("CGCS", "拾取的边界段没有连接到当前边界起点。");
             }
             return false;
         }
@@ -1019,15 +1019,15 @@ bool MembraneCreationManager::canApplyMembrane() const {
 }
 
 QString MembraneCreationManager::pickPrompt() const {
-    return QStringLiteral("膜片 | 拾取边界子节点或线单元，也可以框选一个闭合线单元环。");
+    return QCoreApplication::translate("CGCS", "膜片 | 拾取边界子节点或线单元，也可以框选一个闭合线单元环。");
 }
 
 QString MembraneCreationManager::formatSelectionSequence() const {
     if (!selectedBoundaryLoops_.empty()) {
-        return QStringLiteral("已选择 %1 个闭合框").arg(static_cast<int>(selectedBoundaryLoops_.size()));
+        return QCoreApplication::translate("CGCS", "已选择 %1 个闭合框").arg(static_cast<int>(selectedBoundaryLoops_.size()));
     }
     if (selectedBoundaryTargets_.empty() && pendingStartSubnodeId_ <= 0) {
-        return QStringLiteral("无");
+        return QCoreApplication::translate("CGCS", "无");
     }
     QStringList parts;
     parts.reserve(static_cast<qsizetype>(selectedBoundaryTargets_.size()) + 1);
@@ -1048,17 +1048,17 @@ QString MembraneCreationManager::boundarySummaryText() const {
         for (const auto& loopTargets : selectedBoundaryLoops_) {
             edgeCount += static_cast<int>(loopTargets.size());
         }
-        return QStringLiteral("已闭合 | %1 个框 | %2 段边界")
+        return QCoreApplication::translate("CGCS", "已闭合 | %1 个框 | %2 段边界")
             .arg(static_cast<int>(selectedBoundaryLoops_.size()))
             .arg(edgeCount);
     }
     const std::vector<int> loop = currentBoundaryLoop();
     const int pointCount = isBoundaryClosed() ? static_cast<int>(loop.size()) - 1 : static_cast<int>(loop.size());
-    const QString closureText = isBoundaryClosed() ? QStringLiteral("已闭合") : QStringLiteral("未闭合");
+    const QString closureText = isBoundaryClosed() ? QCoreApplication::translate("CGCS", "已闭合") : QCoreApplication::translate("CGCS", "未闭合");
     if (pendingStartSubnodeId_ > 0 && selectedBoundaryTargets_.empty()) {
-        return QStringLiteral("已选择起点 | 1 个点");
+        return QCoreApplication::translate("CGCS", "已选择起点 | 1 个点");
     }
-    return QStringLiteral("%1 | %2 个点")
+    return QCoreApplication::translate("CGCS", "%1 | %2 个点")
         .arg(closureText)
         .arg(pointCount + ((pendingStartSubnodeId_ > 0 && selectedBoundaryTargets_.empty()) ? 1 : 0));
 }
@@ -1122,7 +1122,7 @@ void MembraneCreationManager::handleElementPicked(int elementId) {
     }
 
     if (element != nullptr && gt::model::isMembraneElement(*element)) {
-        setHint(QStringLiteral("请选择边界线单元，不要选择膜单元。"));
+        setHint(QCoreApplication::translate("CGCS", "请选择边界线单元，不要选择膜单元。"));
         return;
     }
 
@@ -1141,7 +1141,7 @@ void MembraneCreationManager::handleBeamElementPicked(int beamElementId) {
         commitBeamElementSelection(beamElementId);
         return;
     }
-    setHint(QStringLiteral("请选择有效的边界梁单元。"));
+    setHint(QCoreApplication::translate("CGCS", "请选择有效的边界梁单元。"));
 }
 
 namespace {
@@ -1149,7 +1149,7 @@ namespace {
 using MembraneBatchOutcome = MembraneCreationManager::BatchOutcome;
 
 QString membraneBatchSummary(const MembraneBatchOutcome& outcome) {
-    return QStringLiteral("膜片已创建：%1 个闭合框，%2 个膜三角形，%3 个生成节点，%4 段边界线。")
+    return QCoreApplication::translate("CGCS", "膜片已创建：%1 个闭合框，%2 个膜三角形，%3 个生成节点，%4 段边界线。")
         .arg(outcome.loopCount)
         .arg(static_cast<int>(outcome.created.createdMembraneElementIds.size()))
         .arg(static_cast<int>(outcome.created.createdNodeIds.size()))
@@ -1292,7 +1292,7 @@ MembraneBatchOutcome createMembranePatches(gt::model::GuiModel& model,
             std::vector<BoundaryTarget> currentTargets;
             if (!appendCurrentBoundaryTargets(target, &currentTargets)) {
                 if (errorMessage != nullptr) {
-                    *errorMessage = QStringLiteral("无法解析当前膜边界段。");
+                    *errorMessage = QCoreApplication::translate("CGCS", "无法解析当前膜边界段。");
                 }
                 return false;
             }
@@ -1321,7 +1321,7 @@ MembraneBatchOutcome createMembranePatches(gt::model::GuiModel& model,
         }
         if (boundaryEdges->size() < 3) {
             if (errorMessage != nullptr) {
-                *errorMessage = QStringLiteral("膜边界至少需要三段边界。");
+                *errorMessage = QCoreApplication::translate("CGCS", "膜边界至少需要三段边界。");
             }
             return false;
         }
@@ -1355,7 +1355,7 @@ MembraneBatchOutcome createMembranePatches(gt::model::GuiModel& model,
             if (!gt::model::MembranePatchBuilder::buildMesh(model, boundaryEdges, patchOptions, &mesh,
                                                             &errorMessage, &patchBatch)) {
                 outcome.errorMessage = errorMessage;
-                outcome.failureText = errorMessage.isEmpty() ? QStringLiteral("膜网格生成失败。") : errorMessage;
+                outcome.failureText = errorMessage.isEmpty() ? QCoreApplication::translate("CGCS", "膜网格生成失败。") : errorMessage;
                 failed = true;
                 break;
             }
@@ -1377,7 +1377,7 @@ MembraneBatchOutcome createMembranePatches(gt::model::GuiModel& model,
                                                               &errorMessage,
                                                               &patchBatch)) {
                 outcome.errorMessage = errorMessage;
-                outcome.failureText = errorMessage.isEmpty() ? QStringLiteral("膜片创建失败。") : errorMessage;
+                outcome.failureText = errorMessage.isEmpty() ? QCoreApplication::translate("CGCS", "膜片创建失败。") : errorMessage;
                 failed = true;
                 break;
             }
@@ -1459,7 +1459,7 @@ QString MembraneCreationManager::batchSummary(const BatchOutcome& outcome) {
 
 void MembraneCreationManager::applyMembrane() {
     if (!canApplyMembrane()) {
-        setHint(QStringLiteral("请先建立闭合边界环，再创建膜片。"));
+        setHint(QCoreApplication::translate("CGCS", "请先建立闭合边界环，再创建膜片。"));
         return;
     }
 
@@ -1475,7 +1475,7 @@ void MembraneCreationManager::applyMembrane() {
                                        }),
                         loopsToCreate.end());
     if (loopsToCreate.empty()) {
-        setHint(QStringLiteral("膜边界至少需要三段边界。"));
+        setHint(QCoreApplication::translate("CGCS", "膜边界至少需要三段边界。"));
         return;
     }
 
@@ -1497,7 +1497,7 @@ void MembraneCreationManager::applyMembrane() {
         if (callbacks_.discardUndoSnapshot) {
             callbacks_.discardUndoSnapshot();
         }
-        QMessageBox::warning(dialog_, QStringLiteral("创建膜片"), outcome.failureText);
+        QMessageBox::warning(dialog_, QCoreApplication::translate("CGCS", "创建膜片"), outcome.failureText);
         setHint(outcome.errorMessage);
         return;
     }
@@ -1559,19 +1559,19 @@ void MembraneCreationManager::startBackgroundRun(std::vector<std::vector<Boundar
             self.refreshUiState();
             QWidget* parent = self.dialog_ != nullptr ? self.dialog_.data() : self.ownerWidget_.data();
             if (outcome->stopped) {
-                self.showResultText(QStringLiteral("膜片创建已取消，模型未改动。"));
+                self.showResultText(QCoreApplication::translate("CGCS", "膜片创建已取消，模型未改动。"));
                 return;
             }
             if (!outcome->ok) {
-                QMessageBox::warning(parent, QStringLiteral("创建膜片"), outcome->failureText);
+                QMessageBox::warning(parent, QCoreApplication::translate("CGCS", "创建膜片"), outcome->failureText);
                 self.showResultText(outcome->errorMessage);
                 return;
             }
             if (self.callbacks_.modelVersion && self.callbacks_.modelVersion() != sourceVersion) {
                 QMessageBox::warning(parent,
-                                     QStringLiteral("创建膜片"),
-                                     QStringLiteral("后台创建期间模型已被修改，本次膜片未写入模型。"));
-                self.showResultText(QStringLiteral("模型已变更，膜片未写入。"));
+                                     QCoreApplication::translate("CGCS", "创建膜片"),
+                                     QCoreApplication::translate("CGCS", "后台创建期间模型已被修改，本次膜片未写入模型。"));
+                self.showResultText(QCoreApplication::translate("CGCS", "模型已变更，膜片未写入。"));
                 return;
             }
             if (self.callbacks_.commitModel(std::move(*model))) {

@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/MembraneElementDialog.h"
 
 #include <QCheckBox>
@@ -45,8 +46,8 @@ MembraneElementDialog::MembraneElementDialog(QWidget* parent)
 MembraneElementDialog::MembraneElementDialog(QWidget* parent, bool batchMode)
     : QDialog(parent),
       batchMode_(batchMode) {
-    setWindowTitle(batchMode_ ? QStringLiteral("批量编辑膜单元")
-                              : QStringLiteral("创建膜单元"));
+    setWindowTitle(batchMode_ ? QCoreApplication::translate("CGCS", "批量编辑膜单元")
+                              : QCoreApplication::translate("CGCS", "创建膜单元"));
     setModal(true);
     resize(gt::ui::dps(400, 380));
 
@@ -55,8 +56,8 @@ MembraneElementDialog::MembraneElementDialog(QWidget* parent, bool batchMode)
     rootLayout->setSpacing(gt::ui::dp(10));
 
     titleLabel_ = new QLabel(batchMode_
-                                 ? QStringLiteral("批量编辑膜单元")
-                                 : QStringLiteral("创建膜单元"),
+                                 ? QCoreApplication::translate("CGCS", "批量编辑膜单元")
+                                 : QCoreApplication::translate("CGCS", "创建膜单元"),
                              this);
     QFont titleFont = titleLabel_->font();
     titleFont.setPointSizeF(13.0 * gt::ui::UiScale::instance().fontScale());
@@ -69,20 +70,20 @@ MembraneElementDialog::MembraneElementDialog(QWidget* parent, bool batchMode)
     formLayout_->setVerticalSpacing(8);
 
     typeCombo_ = new QComboBox(this);
-    typeCombo_->addItem(QStringLiteral("类型 0：指定膜力"), 0);
-    typeCombo_->addItem(QStringLiteral("类型 1：参考形状 + Eh"), 1);
-    formLayout_->addRow(makeLabelWidget(QStringLiteral("分析类型"), &analysisTypeCheck_), typeCombo_);
+    typeCombo_->addItem(QCoreApplication::translate("CGCS", "类型 0：指定膜力"), 0);
+    typeCombo_->addItem(QCoreApplication::translate("CGCS", "类型 1：参考形状 + Eh"), 1);
+    formLayout_->addRow(makeLabelWidget(QCoreApplication::translate("CGCS", "分析类型"), &analysisTypeCheck_), typeCombo_);
 
     forceSpin_ = new gt::ui::UnitValueWidget(gt::units::Quantity::LineStiffness, this);
     forceSpin_->setRange(-1.0e12, 1.0e12);
     forceSpin_->setDecimals(6);
     forceSpin_->setSiValue(1.0);
-    formLayout_->addRow(makeLabelWidget(QStringLiteral("膜力 T"), &forceCheck_), forceSpin_);
+    formLayout_->addRow(makeLabelWidget(QCoreApplication::translate("CGCS", "膜力 T"), &forceCheck_), forceSpin_);
 
     materialModelCombo_ = new QComboBox(this);
-    materialModelCombo_->addItem(QStringLiteral("各向同性"), QStringLiteral("isotropic"));
-    materialModelCombo_->addItem(QStringLiteral("正交各向异性"), QStringLiteral("orthotropic"));
-    formLayout_->addRow(makeLabelWidget(QStringLiteral("材料模型"), &materialModelCheck_), materialModelCombo_);
+    materialModelCombo_->addItem(QCoreApplication::translate("CGCS", "各向同性"), QStringLiteral("isotropic"));
+    materialModelCombo_->addItem(QCoreApplication::translate("CGCS", "正交各向异性"), QStringLiteral("orthotropic"));
+    formLayout_->addRow(makeLabelWidget(QCoreApplication::translate("CGCS", "材料模型"), &materialModelCheck_), materialModelCombo_);
 
     elasticModulusSpin_ = new gt::ui::UnitValueWidget(gt::units::Quantity::ElasticModulus, this);
     elasticModulusSpin_->setRange(1.0e-12, 1.0e15);
@@ -119,7 +120,7 @@ MembraneElementDialog::MembraneElementDialog(QWidget* parent, bool batchMode)
     poissonRatioSpin_->setDecimals(4);
     poissonRatioSpin_->setSingleStep(0.01);
     poissonRatioSpin_->setValue(0.3);
-    formLayout_->addRow(makeLabelWidget(QStringLiteral("泊松比"), &poissonRatioCheck_), poissonRatioSpin_);
+    formLayout_->addRow(makeLabelWidget(QCoreApplication::translate("CGCS", "泊松比"), &poissonRatioCheck_), poissonRatioSpin_);
 
     membraneNu12Spin_ = new gt::ui::SmartDoubleSpinBox(this);
     membraneNu12Spin_->setRange(-0.95, 0.95);
@@ -134,8 +135,8 @@ MembraneElementDialog::MembraneElementDialog(QWidget* parent, bool batchMode)
     materialAngleSpin_->setSingleStep(5.0);
     materialAngleSpin_->setValue(0.0);
     formLayout_->addRow(makeLabelWidget(batchMode_
-                                            ? QStringLiteral("全局方向角（度）")
-                                            : QStringLiteral("材料方向角（度）"),
+                                            ? QCoreApplication::translate("CGCS", "全局方向角（度）")
+                                            : QCoreApplication::translate("CGCS", "材料方向角（度）"),
                                         &materialAngleCheck_),
                         materialAngleSpin_);
 
@@ -143,12 +144,12 @@ MembraneElementDialog::MembraneElementDialog(QWidget* parent, bool batchMode)
     densitySpin_->setRange(0.0, 1.0e12);
     densitySpin_->setDecimals(6);
     densitySpin_->setSiValue(0.0, QStringLiteral("kg/m3"));
-    formLayout_->addRow(makeLabelWidget(QStringLiteral("密度"), &densityCheck_), densitySpin_);
+    formLayout_->addRow(makeLabelWidget(QCoreApplication::translate("CGCS", "密度"), &densityCheck_), densitySpin_);
 
     divisionSpin_ = new QSpinBox(this);
     divisionSpin_->setRange(1, 200);
     divisionSpin_->setValue(4);
-    formLayout_->addRow(QStringLiteral("分割数"), divisionSpin_);
+    formLayout_->addRow(QCoreApplication::translate("CGCS", "分割数"), divisionSpin_);
     if (batchMode_) {
         divisionSpin_->setVisible(false);
         if (QWidget* divisionLabel = formLayout_->labelForField(divisionSpin_)) {
@@ -156,14 +157,14 @@ MembraneElementDialog::MembraneElementDialog(QWidget* parent, bool batchMode)
         }
     }
 
-    auto* paramGroup = new QGroupBox(QStringLiteral("参数"), this);
+    auto* paramGroup = new QGroupBox(QCoreApplication::translate("CGCS", "参数"), this);
     paramGroup->setLayout(formLayout_);
     rootLayout->addWidget(paramGroup);
 
-    resetReferenceMetricCheck_ = new QCheckBox(QStringLiteral("使用当前三角形作为参考形状"), this);
+    resetReferenceMetricCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "使用当前三角形作为参考形状"), this);
     resetReferenceMetricCheck_->setChecked(true);
     if (batchMode_) {
-        auto* referenceMetricRow = makeLabelWidget(QStringLiteral("参考形状"), &referenceMetricCheck_);
+        auto* referenceMetricRow = makeLabelWidget(QCoreApplication::translate("CGCS", "参考形状"), &referenceMetricCheck_);
         auto* referenceLayout = new QHBoxLayout();
         referenceLayout->setContentsMargins(0, 0, 0, 0);
         referenceLayout->setSpacing(8);
@@ -325,7 +326,7 @@ void MembraneElementDialog::setEmbeddedMode(bool embedded) {
     }
     if (embedded) {
         setWindowFlags(Qt::Widget);
-        setWindowTitle(QStringLiteral("膜参数"));
+        setWindowTitle(QCoreApplication::translate("CGCS", "膜参数"));
         setModal(false);
         setWindowModality(Qt::NonModal);
         setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);

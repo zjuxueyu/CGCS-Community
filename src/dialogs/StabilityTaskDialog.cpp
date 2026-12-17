@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/StabilityTaskDialog.h"
 
 #include <QCheckBox>
@@ -56,9 +57,9 @@ StabilityTaskDialog::StabilityTaskDialog(QWidget* parent)
     formLayout->addRow(QStringLiteral("Eigenvalue count"), eigenCountSpin_);
 
     eigenSolverCombo_ = new QComboBox(this);
-    eigenSolverCombo_->addItem(QStringLiteral("Dense 全特征值"), QStringLiteral("dense"));
-    eigenSolverCombo_->addItem(QStringLiteral("Sparse LOBPCG 最低阶"), QStringLiteral("lobpcg"));
-    eigenSolverCombo_->addItem(QStringLiteral("Sparse Spectra 最低阶"), QStringLiteral("spectra"));
+    eigenSolverCombo_->addItem(QCoreApplication::translate("CGCS", "Dense 全特征值"), QStringLiteral("dense"));
+    eigenSolverCombo_->addItem(QCoreApplication::translate("CGCS", "Sparse LOBPCG 最低阶"), QStringLiteral("lobpcg"));
+    eigenSolverCombo_->addItem(QCoreApplication::translate("CGCS", "Sparse Spectra 最低阶"), QStringLiteral("spectra"));
     formLayout->addRow(QStringLiteral("Eigen solver"), eigenSolverCombo_);
 
     maxEigenIterationsSpin_ = new QSpinBox(this);

@@ -1,3 +1,4 @@
+#include "ui/UiLanguage.h"
 #include "MainWindow.h"
 #include "ai/AiToolHelpers.h"
 #include "ai/tools/AiToolSharedHelpers.h"
@@ -468,8 +469,8 @@ bool MainWindow::handleAiToolEnvelope(const QString& responseText,
             appendAiChatMessage(QStringLiteral("思考"),
                                 QStringLiteral("AI 在正文里写了 JSON 工具指令，程序不会执行正文内容；正在请求它改用函数调用（%1/%2）。")
                                     .arg(aiAgentTask_.envelopeRepairs).arg(kMaxEnvelopeRepairs));
-            sendAiRequest(QStringLiteral("上一轮你在回复正文里输出了 JSON 工具指令，程序不会执行正文中的 JSON。"
-                                         "请改用函数调用（tools）发起需要的操作，正文只写一句中文说明。"),
+            sendAiRequest(gt::ui::agentInstructions(QStringLiteral("上一轮你在回复正文里输出了 JSON 工具指令，程序不会执行正文中的 JSON。"
+                                         "请改用函数调用（tools）发起需要的操作，正文只写一句中文说明。")),
                           false, agentLoopDepth + 1, 0, guidePackHints);
             return true;
         }
@@ -600,9 +601,9 @@ bool MainWindow::handleAiToolEnvelope(const QString& responseText,
                                 .arg(missingGuidePacks.join(QStringLiteral(", "))));
         flushNativeResults(QStringLiteral("未执行：程序已补充工具契约（%1），请按补充后的契约重新发起调用。")
                                .arg(missingGuidePacks.join(QStringLiteral(", "))));
-        sendAiRequest(QStringLiteral(
+        sendAiRequest(gt::ui::agentInstructions(QStringLiteral(
                           "你刚才选择的工具需要额外的 CGCS 工具契约。程序已经补充这些 guidePacks：%1。\n"
-                          "请基于补充后的工具 JSON 契约，重新生成工具调用。不要复用上一轮 JSON；不要解释这次补充过程；如果任务仍然缺少关键参数，请用中文请求确认。")
+                          "请基于补充后的工具 JSON 契约，重新生成工具调用。不要复用上一轮 JSON；不要解释这次补充过程；如果任务仍然缺少关键参数，请用中文请求确认。"))
                           .arg(missingGuidePacks.join(QStringLiteral(", "))),
                       false,
                       agentLoopDepth + 1,
@@ -948,7 +949,7 @@ bool MainWindow::handleAiToolEnvelope(const QString& responseText,
             appendAiChatMessage(QStringLiteral("思考"), QStringLiteral("AI 助手正在根据失败返回修正参数..."));
             QStringList retryGuidePacks = resultGuidePacks;
             appendUnique(&retryGuidePacks, aiGuidePacksForTool(failedToolName));
-            sendAiRequest(QStringLiteral(
+            sendAiRequest(gt::ui::agentInstructions(QStringLiteral(
                               "CGCS 工具执行失败。\n"
                               "失败工具: %1\n"
                               "失败原因: %2\n"
@@ -957,7 +958,7 @@ bool MainWindow::handleAiToolEnvelope(const QString& responseText,
                               "如果工具结果中列出了本批未执行的调用，修正失败调用后把它们一并重新发起。"
                               "如果缺少 id，先查询 selection 或 model_items。"
                               "如果必需参数无法推断，请停止并用中文说明。"
-                              "除工具名、JSON key、枚举值、文件路径、模型名和单位外，reply、thinking、final 必须全部使用简体中文。")
+                              "除工具名、JSON key、枚举值、文件路径、模型名和单位外，reply、thinking、final 必须全部使用简体中文。"))
                               .arg(failedToolName,
                                    failedToolMessage.trimmed().isEmpty()
                                        ? QStringLiteral("未返回详细原因")
@@ -1005,15 +1006,15 @@ bool MainWindow::handleAiToolEnvelope(const QString& responseText,
                                                                : failedToolMessage.trimmed(),
                          toolResultText);
             sendAiRequest(failureHead + (planned
-                              ? QStringLiteral(
+                              ? gt::ui::agentInstructions(QStringLiteral(
                                     "不要原样重试。请：1）用 agent.plan 把受影响的步骤标记为 blocked，并在 note 写明原因；"
                                     "2）如有合理的替代做法（%1），把它作为新步骤加入计划并执行；"
                                     "3）继续执行不依赖该步骤的其余步骤；"
-                                    "4）若剩余步骤都依赖它，停止并用中文向用户说明原因、已完成内容和建议，设置 final=true。")
+                                    "4）若剩余步骤都依赖它，停止并用中文向用户说明原因、已完成内容和建议，设置 final=true。"))
                                     .arg(alternatives)
-                              : QStringLiteral(
+                              : gt::ui::agentInstructions(QStringLiteral(
                                     "不要原样重试。请%1。改模型（支座、几何、荷载）前先征得用户同意；"
-                                    "查不出原因或再算仍不收敛时，停止并用中文向用户说明原因、已完成内容和建议。")
+                                    "查不出原因或再算仍不收敛时，停止并用中文向用户说明原因、已完成内容和建议。"))
                                     .arg(alternatives)),
                           false, agentLoopDepth + 1, 0, replanPacks);
         } else {
@@ -1047,7 +1048,7 @@ bool MainWindow::handleAiToolEnvelope(const QString& responseText,
                                            "步骤状态用 agent__plan 随业务调用一起更新，不要从零重新规划；只有关键参数无法推断时才向用户确认。"
                                            "任务已经做完时，把完成报告写在正文里，并在同一轮调用 agent__plan(action=\"finish\") 收尾。")
                                 .arg(steerNote, designNote)
-                          : QStringLiteral("%1CGCS 工具结果:\n%2\n%3请按任务状态中的计划继续下一步（完成的步骤用 agent.plan 标记）。不要从零重新规划，除非工具结果使原计划无法继续或存在风险。用户任务未完成时，调用下一个必要工具；只有关键参数无法推断时才请求确认。任务完成时，先核对结果，再给出最终答复。除工具名、JSON key、枚举值、文件路径、模型名和单位外，reply、thinking、final 必须全部使用简体中文。").arg(steerNote, toolResultText, designNote),
+                          : gt::ui::agentInstructions(QStringLiteral("%1CGCS 工具结果:\n%2\n%3请按任务状态中的计划继续下一步（完成的步骤用 agent.plan 标记）。不要从零重新规划，除非工具结果使原计划无法继续或存在风险。用户任务未完成时，调用下一个必要工具；只有关键参数无法推断时才请求确认。任务完成时，先核对结果，再给出最终答复。除工具名、JSON key、枚举值、文件路径、模型名和单位外，reply、thinking、final 必须全部使用简体中文。")).arg(steerNote, toolResultText, designNote),
                       false,
                       agentLoopDepth + 1,
                       0,

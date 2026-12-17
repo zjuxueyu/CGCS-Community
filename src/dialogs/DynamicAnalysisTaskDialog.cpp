@@ -1,3 +1,5 @@
+#include "ui/UiLanguage.h"
+#include <QCoreApplication>
 #include "dialogs/DynamicAnalysisTaskDialog.h"
 
 #include <algorithm>
@@ -60,14 +62,14 @@ void configureCableCombo(QComboBox* combo,
     combo->setMinimumContentsLength(8);
     combo->setMaxVisibleItems(20);
     if (model == nullptr || model->rowCount() == 0) {
-        combo->addItem(QStringLiteral("单元 %1").arg(elementId), elementId);
+        combo->addItem(QCoreApplication::translate("CGCS", "单元 %1").arg(elementId), elementId);
         return;
     }
     combo->setModel(model); // 不取得所有权：model 的父是对话框，行删除不会误删共享 model
     int idx = combo->findData(elementId, Qt::UserRole);
     if (idx < 0 && elementId > 0) {
         // 拾取到的 id 不在列表里（理论不应发生）：向共享 model 补一项，保证选中真实 id。
-        auto* item = new QStandardItem(QStringLiteral("单元 %1").arg(elementId));
+        auto* item = new QStandardItem(QCoreApplication::translate("CGCS", "单元 %1").arg(elementId));
         item->setData(elementId, Qt::UserRole);
         item->setEditable(false);
         model->invisibleRootItem()->appendRow(item);
@@ -77,11 +79,11 @@ void configureCableCombo(QComboBox* combo,
 }
 
 QString velocityTargetFallbackLabel(int targetId) {
-    return QStringLiteral("节点/刚体 %1").arg(targetId);
+    return QCoreApplication::translate("CGCS", "节点/刚体 %1").arg(targetId);
 }
 
 QString groundContactToolTip() {
-    return QStringLiteral("使用结构页配置的地面接触（光滑罚函数法向接触）参与动力时程。\n"
+    return QCoreApplication::translate("CGCS", "使用结构页配置的地面接触（光滑罚函数法向接触）参与动力时程。\n"
                           "典型用法：断索释放悬挂结构 → 自由下落 → 落地弹跳。\n"
                           "提示：自由下落工况请配合刚度阻尼（断索分析默认即是），"
                           "质量比例阻尼会过阻尼下落运动。");
@@ -91,10 +93,10 @@ QString groundContactToolTip() {
 
 DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("动力时程分析设置"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "动力时程分析设置"));
     setModal(true);
     setMinimumSize(760, 520);
-    resize(940, 620);
+    resize(gt::ui::isEnglish() ? 1040 : 940, 620);
 
     auto* rootLayout = new QVBoxLayout(this);
     rootLayout->setContentsMargins(10, 10, 10, 10);
@@ -102,12 +104,12 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
 
     // 分析类型。
     auto* typeRow = new QHBoxLayout();
-    typeRow->addWidget(new QLabel(QStringLiteral("分析类型"), this));
+    typeRow->addWidget(new QLabel(QCoreApplication::translate("CGCS", "分析类型"), this));
     analysisTypeCombo_ = new gt::ui::SmartComboBox(this);
-    analysisTypeCombo_->addItem(QStringLiteral("地震分析"), QStringLiteral("seismic"));
-    analysisTypeCombo_->addItem(QStringLiteral("断索分析"), QStringLiteral("cable_rupture"));
-    analysisTypeCombo_->addItem(QStringLiteral("驱动分析"), QStringLiteral("driven"));
-    analysisTypeCombo_->addItem(QStringLiteral("冲击模拟"), QStringLiteral("impact"));
+    analysisTypeCombo_->addItem(QCoreApplication::translate("CGCS", "地震分析"), QStringLiteral("seismic"));
+    analysisTypeCombo_->addItem(QCoreApplication::translate("CGCS", "断索分析"), QStringLiteral("cable_rupture"));
+    analysisTypeCombo_->addItem(QCoreApplication::translate("CGCS", "驱动分析"), QStringLiteral("driven"));
+    analysisTypeCombo_->addItem(QCoreApplication::translate("CGCS", "冲击模拟"), QStringLiteral("impact"));
     typeRow->addWidget(analysisTypeCombo_, 1);
     rootLayout->addLayout(typeRow);
 
@@ -134,7 +136,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     typeScroll->setWidget(typeContainer);
 
     // 公共时程设置。
-    auto* basicGroup = new QGroupBox(QStringLiteral("时程设置"), this);
+    auto* basicGroup = new QGroupBox(QCoreApplication::translate("CGCS", "时程设置"), this);
     auto* basicForm = new QFormLayout(basicGroup);
     basicForm->setContentsMargins(8, 8, 8, 8);
     basicForm->setVerticalSpacing(6);
@@ -150,30 +152,37 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
                         gt::analysis::defaultDynamicOutputEveryNSteps(timeStep);
                 }
             });
-    autoContactTimeStepCheck_ = new QCheckBox(QStringLiteral("自动接触子步"));
+    autoContactTimeStepCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "自动接触子步"));
     autoContactTimeStepCheck_->setChecked(true);
     autoContactTimeStepCheck_->setToolTip(
-        QStringLiteral("按接触刚度、质量矩阵和接触间隙雅可比估算最短接触周期，"
+        QCoreApplication::translate("CGCS", "按接触刚度、质量矩阵和接触间隙雅可比估算最短接触周期，"
                        "将用户步长自动细分为整数个内部子步；输出帧间隔保持不变。"));
     integratorCombo_ = new gt::ui::SmartComboBox();
     integratorCombo_->addItem(QStringLiteral("Newmark-β"), QStringLiteral("newmark"));
-    integratorCombo_->addItem(QStringLiteral("HHT-α (数值阻尼)"), QStringLiteral("hht"));
+    integratorCombo_->addItem(QCoreApplication::translate("CGCS", "HHT-α (数值阻尼)"), QStringLiteral("hht"));
     massModelCombo_ = new gt::ui::SmartComboBox();
-    massModelCombo_->addItem(QStringLiteral("一致质量"), QStringLiteral("consistent"));
-    massModelCombo_->addItem(QStringLiteral("集总质量"), QStringLiteral("lumped"));
+    massModelCombo_->addItem(QCoreApplication::translate("CGCS", "一致质量"), QStringLiteral("consistent"));
+    massModelCombo_->addItem(QCoreApplication::translate("CGCS", "集总质量"), QStringLiteral("lumped"));
     startStateCombo_ = new gt::ui::SmartComboBox();
-    startStateCombo_->addItem(QStringLiteral("从已求解的静力工况起步"), false);
-    startStateCombo_->addItem(QStringLiteral("以当前状态直接起步（不平衡力作激励）"), true);
+    startStateCombo_->addItem(QCoreApplication::translate("CGCS", "从已求解的静力工况起步"), false);
+    startStateCombo_->addItem(QCoreApplication::translate("CGCS", "以当前状态直接起步（不平衡力作激励）"), true);
     startStateCombo_->setToolTip(
-        QStringLiteral("从静力工况起步（默认）：直接以所选静力任务的收敛平衡态为初始状态，"
+        QCoreApplication::translate("CGCS", "从静力工况起步（默认）：直接以所选静力任务的收敛平衡态为初始状态，"
                        "静力荷载工况随之继承，结构绕带载平衡态振动——适合地震/断索等振动类工况；"
                        "平衡不收敛请在该静力任务里调试。\n"
                        "以当前状态直接起步：跳过平衡，用当前几何下的不平衡力（如悬空构型的自重）"
                        "作为动力激励，初始加速度按 a₀=M⁻¹(F−r) 求解——适合自由下落/释放类工况，"
                        "此类构型往往不存在静力平衡。"));
     baseStaticTaskCombo_ = new gt::ui::SmartComboBox();
+    // Long project task names must not force the whole form to scroll horizontally.
+    if (gt::ui::isEnglish()) {
+        for (auto* combo : {startStateCombo_, baseStaticTaskCombo_}) {
+            combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            combo->setMinimumContentsLength(14);
+        }
+    }
     baseStaticTaskCombo_->setToolTip(
-        QStringLiteral("选择一个已求解的静力分析任务作为动力初始状态；其荷载工况将作为恒载继承。\n"
+        QCoreApplication::translate("CGCS", "选择一个已求解的静力分析任务作为动力初始状态；其荷载工况将作为恒载继承。\n"
                        "列表为空时请先创建并求解一个静力分析任务。"));
     connect(startStateCombo_,
             QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -192,7 +201,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
                     loadGroupList_->setToolTip(
                         fromCurrentState
                             ? QString()
-                            : QStringLiteral("从静力工况起步时，荷载工况完全继承所选的"
+                            : QCoreApplication::translate("CGCS", "从静力工况起步时，荷载工况完全继承所选的"
                                              "初始静力工况，此处不可编辑。"));
                 }
                 updateGroundContactInheritance();
@@ -201,39 +210,44 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
             QOverload<int>::of(&QComboBox::currentIndexChanged),
             this,
             [this](int) { updateGroundContactInheritance(); });
-    groundContactCheck_ = new QCheckBox(QStringLiteral("考虑地面接触"));
+    groundContactCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "考虑地面接触"));
     groundContactCheck_->setToolTip(groundContactToolTip());
-    basicForm->addRow(QStringLiteral("总时长 (s)"), totalTimeSpin_);
-    basicForm->addRow(QStringLiteral("分析步长 dt (s)"), timeStepSpin_);
-    basicForm->addRow(QStringLiteral("接触时间步控制"), autoContactTimeStepCheck_);
-    basicForm->addRow(QStringLiteral("时间积分"), integratorCombo_);
-    basicForm->addRow(QStringLiteral("质量模型"), massModelCombo_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "总时长 (s)"), totalTimeSpin_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "分析步长 dt (s)"), timeStepSpin_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "接触时间步控制"), autoContactTimeStepCheck_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "时间积分"), integratorCombo_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "质量模型"), massModelCombo_);
     frictionMuSpin_ = makeDoubleSpin(0.0, 10.0, 3, 0.05);
     frictionMuSpin_->setValue(0.0);
     frictionMuSpin_->setEnabled(false);
     frictionMuSpin_->setToolTip(
-        QStringLiteral("地面摩擦系数 μ（0 = 无摩擦）。正则化库仑摩擦：滑动时 F=μN，"
+        QCoreApplication::translate("CGCS", "地面摩擦系数 μ（0 = 无摩擦）。正则化库仑摩擦：滑动时 F=μN，"
                        "低速段平滑过零，粘滞以缓慢蠕滑近似。仅在勾选地面接触后生效。"));
     connect(groundContactCheck_, &QCheckBox::toggled, this,
             [this](bool checked) { frictionMuSpin_->setEnabled(checked); });
-    auto* contactRow = new QHBoxLayout();
-    contactRow->addWidget(groundContactCheck_, 0);
-    contactRow->addSpacing(12);
-    contactRow->addWidget(new QLabel(QStringLiteral("摩擦系数 μ")), 0);
-    contactRow->addWidget(frictionMuSpin_, 1);
-    basicForm->addRow(QStringLiteral("起步状态"), startStateCombo_);
-    basicForm->addRow(QStringLiteral("初始静力工况"), baseStaticTaskCombo_);
-    basicForm->addRow(QString(), contactRow);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "起步状态"), startStateCombo_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "初始静力工况"), baseStaticTaskCombo_);
+    if (gt::ui::isEnglish()) {
+        basicForm->addRow(groundContactCheck_);
+        basicForm->addRow(QCoreApplication::translate("CGCS", "摩擦系数 μ"), frictionMuSpin_);
+    } else {
+        auto* contactRow = new QHBoxLayout();
+        contactRow->addWidget(groundContactCheck_, 0);
+        contactRow->addSpacing(12);
+        contactRow->addWidget(new QLabel(QCoreApplication::translate("CGCS", "摩擦系数 μ")), 0);
+        contactRow->addWidget(frictionMuSpin_, 1);
+        basicForm->addRow(QString(), contactRow);
+    }
     auto* advancedRow = new QHBoxLayout();
     advancedRow->addStretch(1);
-    auto* advancedButton = new QPushButton(QStringLiteral("高级求解参数…"));
+    auto* advancedButton = new QPushButton(QCoreApplication::translate("CGCS", "高级求解参数…"));
     advancedRow->addWidget(advancedButton);
     basicForm->addRow(QString(), advancedRow);
     commonLayout->addWidget(basicGroup);
     connect(advancedButton, &QPushButton::clicked, this, [this]() { openAdvancedSettings(); });
 
     // 静力荷载工况（勾选后作为恒载施加，结构绕带载平衡态振动；适用于所有分析类型）。
-    auto* loadGroup = new QGroupBox(QStringLiteral("静力荷载工况"), this);
+    auto* loadGroup = new QGroupBox(QCoreApplication::translate("CGCS", "静力荷载工况"), this);
     auto* loadGroupLayout = new QVBoxLayout(loadGroup);
     loadGroupLayout->setContentsMargins(8, 8, 8, 8);
     loadGroupLayout->setSpacing(6);
@@ -251,7 +265,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     auto* seismicLayout = new QVBoxLayout(seismicPage);
     seismicLayout->setContentsMargins(0, 0, 0, 0);
     seismicLayout->setSpacing(6);
-    auto* dirGroup = new QGroupBox(QStringLiteral("地震波"), seismicPage);
+    auto* dirGroup = new QGroupBox(QCoreApplication::translate("CGCS", "地震波"), seismicPage);
     auto* dirForm = new QFormLayout(dirGroup);
     dirForm->setContentsMargins(8, 8, 8, 8);
     dirForm->setVerticalSpacing(6);
@@ -263,7 +277,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
         dirScaleSpin_[d]->setPrefix(QStringLiteral("×"));
         dirScaleSpin_[d]->setFixedWidth(110);
         row->addWidget(dirWaveCombo_[d], 1);
-        row->addWidget(new QLabel(QStringLiteral("调幅")));
+        row->addWidget(new QLabel(QCoreApplication::translate("CGCS", "调幅")));
         row->addWidget(dirScaleSpin_[d], 0);
         dirForm->addRow(QString::fromUtf8(kDirLabels[d]), row);
         connect(dirWaveCombo_[d], &QComboBox::currentIndexChanged, this,
@@ -271,7 +285,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     }
     seismicLayout->addWidget(dirGroup);
     auto* importRow = new QHBoxLayout();
-    auto* importButton = new QPushButton(QStringLiteral("导入地震波…"));
+    auto* importButton = new QPushButton(QCoreApplication::translate("CGCS", "导入地震波…"));
     importRow->addWidget(importButton);
     importRow->addStretch(1);
     seismicLayout->addLayout(importRow);
@@ -291,21 +305,21 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     auto* ruptureEditorLayout = new QVBoxLayout(ruptureEditor);
     ruptureEditorLayout->setContentsMargins(0, 0, 0, 0);
     ruptureEditorLayout->setSpacing(6);
-    auto* ruptureGroup = new QGroupBox(QStringLiteral("断索事件"), ruptureEditor);
+    auto* ruptureGroup = new QGroupBox(QCoreApplication::translate("CGCS", "断索事件"), ruptureEditor);
     auto* ruptureGroupLayout = new QVBoxLayout(ruptureGroup);
     ruptureGroupLayout->setContentsMargins(8, 8, 8, 8);
     ruptureGroupLayout->setSpacing(6);
     ruptureTable_ = new QTableWidget(0, 2, ruptureGroup);
     ruptureTable_->setHorizontalHeaderLabels(
-        {QStringLiteral("索单元"), QStringLiteral("断裂时刻 (s)")});
+        {QCoreApplication::translate("CGCS", "索单元"), QCoreApplication::translate("CGCS", "断裂时刻 (s)")});
     ruptureTable_->horizontalHeader()->setStretchLastSection(true);
     ruptureTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
     ruptureTable_->setMinimumHeight(120);
     ruptureGroupLayout->addWidget(ruptureTable_);
     auto* ruptureButtonRow = new QHBoxLayout();
-    auto* addRuptureButton = new QPushButton(QStringLiteral("添加断索"));
-    auto* pickRuptureButton = new QPushButton(QStringLiteral("在绘图区点选"));
-    auto* removeRuptureButton = new QPushButton(QStringLiteral("删除所选"));
+    auto* addRuptureButton = new QPushButton(QCoreApplication::translate("CGCS", "添加断索"));
+    auto* pickRuptureButton = new QPushButton(QCoreApplication::translate("CGCS", "在绘图区点选"));
+    auto* removeRuptureButton = new QPushButton(QCoreApplication::translate("CGCS", "删除所选"));
     ruptureButtonRow->addWidget(addRuptureButton);
     ruptureButtonRow->addWidget(pickRuptureButton);
     ruptureButtonRow->addWidget(removeRuptureButton);
@@ -317,15 +331,15 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
 
     // —— 自动识别断索（应力触发）——
     auto* autoRuptureGroup =
-        new QGroupBox(QStringLiteral("自动识别断索（应力触发）"), ruptureEditor);
+        new QGroupBox(QCoreApplication::translate("CGCS", "自动识别断索（应力触发）"), ruptureEditor);
     auto* autoRuptureLayout = new QVBoxLayout(autoRuptureGroup);
     autoRuptureLayout->setContentsMargins(8, 8, 8, 8);
     autoRuptureLayout->setSpacing(6);
     autoRuptureCheck_ = new QCheckBox(
-        QStringLiteral("启用自动识别断索（无需手动指定断索）"), autoRuptureGroup);
+        QCoreApplication::translate("CGCS", "启用自动识别断索（无需手动指定断索）"), autoRuptureGroup);
     autoRuptureLayout->addWidget(autoRuptureCheck_);
     auto* stressRow = new QHBoxLayout();
-    stressRow->addWidget(new QLabel(QStringLiteral("断索应力阈值"), autoRuptureGroup));
+    stressRow->addWidget(new QLabel(QCoreApplication::translate("CGCS", "断索应力阈值"), autoRuptureGroup));
     ruptureStressSpin_ = makeDoubleSpin(0.0, 1.0e6, 3, 10.0);
     ruptureStressSpin_->setValue(1770.0); // 高强钢绞线抗拉强度典型值 ~1770 MPa
     ruptureStressSpin_->setSuffix(QStringLiteral(" MPa"));
@@ -354,23 +368,23 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     auto* drivenLayout = new QVBoxLayout(drivenPage);
     drivenLayout->setContentsMargins(0, 0, 0, 0);
     drivenLayout->setSpacing(6);
-    auto* driveGroup = new QGroupBox(QStringLiteral("驱动计划"), drivenPage);
+    auto* driveGroup = new QGroupBox(QCoreApplication::translate("CGCS", "驱动计划"), drivenPage);
     auto* driveGroupLayout = new QVBoxLayout(driveGroup);
     driveGroupLayout->setContentsMargins(8, 8, 8, 8);
     driveGroupLayout->setSpacing(6);
     driveTable_ = new QTableWidget(0, 4, driveGroup);
-    driveTable_->setHorizontalHeaderLabels({QStringLiteral("索单元"),
-                                            QStringLiteral("起始时刻 (s)"),
-                                            QStringLiteral("持续时间 (s)"),
-                                            QStringLiteral("原长变化 ΔL (m)")});
+    driveTable_->setHorizontalHeaderLabels({QCoreApplication::translate("CGCS", "索单元"),
+                                            QCoreApplication::translate("CGCS", "起始时刻 (s)"),
+                                            QCoreApplication::translate("CGCS", "持续时间 (s)"),
+                                            QCoreApplication::translate("CGCS", "原长变化 ΔL (m)")});
     driveTable_->horizontalHeader()->setStretchLastSection(true);
     driveTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
     driveTable_->setMinimumHeight(120);
     driveGroupLayout->addWidget(driveTable_);
     auto* driveButtonRow = new QHBoxLayout();
-    auto* addDriveButton = new QPushButton(QStringLiteral("添加驱动"));
-    auto* pickDriveButton = new QPushButton(QStringLiteral("在绘图区点选"));
-    auto* removeDriveButton = new QPushButton(QStringLiteral("删除所选"));
+    auto* addDriveButton = new QPushButton(QCoreApplication::translate("CGCS", "添加驱动"));
+    auto* pickDriveButton = new QPushButton(QCoreApplication::translate("CGCS", "在绘图区点选"));
+    auto* removeDriveButton = new QPushButton(QCoreApplication::translate("CGCS", "删除所选"));
     driveButtonRow->addWidget(addDriveButton);
     driveButtonRow->addWidget(pickDriveButton);
     driveButtonRow->addWidget(removeDriveButton);
@@ -380,7 +394,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
             [this]() { emit pickCableFromViewportRequested(); });
     drivenLayout->addWidget(driveGroup);
     auto* driveHint = new QLabel(
-        QStringLiteral("原长在 [起始时刻, 起始时刻+持续时间] 内线性变化 ΔL，之后保持。"
+        QCoreApplication::translate("CGCS", "原长在 [起始时刻, 起始时刻+持续时间] 内线性变化 ΔL，之后保持。"
                        "ΔL<0 = 收缩（张拉），ΔL>0 = 放松。仅弹性索可驱动。"),
         drivenPage);
     driveHint->setWordWrap(true);
@@ -405,7 +419,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     impactLayout->setSpacing(6);
 
     auto* overlayHint = new QLabel(
-        QStringLiteral("荷载冲击与节点速度冲击可以单独使用，也可以叠加；"
+        QCoreApplication::translate("CGCS", "荷载冲击与节点速度冲击可以单独使用，也可以叠加；"
                        "速度可在任意时刻施加。"),
         impactPage);
     overlayHint->setWordWrap(true);
@@ -417,18 +431,18 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     auto* loadImpactPage = new QWidget(impactTabs);
     auto* loadImpactLayout = new QVBoxLayout(loadImpactPage);
     loadImpactLayout->setContentsMargins(6, 6, 6, 6);
-    auto* impactGroup = new QGroupBox(QStringLiteral("冲击荷载"), loadImpactPage);
+    auto* impactGroup = new QGroupBox(QCoreApplication::translate("CGCS", "冲击荷载"), loadImpactPage);
     auto* impactForm = new QFormLayout(impactGroup);
     impactForm->setContentsMargins(8, 8, 8, 8);
     impactForm->setVerticalSpacing(6);
     impactLoadGroupCombo_ = new gt::ui::SmartComboBox();
     impactLoadGroupCombo_->setToolTip(
-        QStringLiteral("选一个已建的静力荷载工况作为冲击的空间分布（该工况内的节点集中力）。\n"
+        QCoreApplication::translate("CGCS", "选一个已建的静力荷载工况作为冲击的空间分布（该工况内的节点集中力）。\n"
                        "实际施加的力 = 幅值系数 × 该工况的节点力 × 时间脉冲。"));
     impactPulseShapeCombo_ = new gt::ui::SmartComboBox();
-    impactPulseShapeCombo_->addItem(QStringLiteral("矩形脉冲（作用时间内恒定）"),
+    impactPulseShapeCombo_->addItem(QCoreApplication::translate("CGCS", "矩形脉冲（作用时间内恒定）"),
                                     QStringLiteral("rectangular"));
-    impactPulseShapeCombo_->addItem(QStringLiteral("半正弦脉冲（更接近真实碰撞）"),
+    impactPulseShapeCombo_->addItem(QCoreApplication::translate("CGCS", "半正弦脉冲（更接近真实碰撞）"),
                                     QStringLiteral("half_sine"));
     impactAmplitudeSpin_ = makeDoubleSpin(-1.0e9, 1.0e9, 4, 0.1);
     impactAmplitudeSpin_->setValue(1.0);
@@ -439,14 +453,14 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     impactDurationSpin_ = makeDoubleSpin(0.0, 1.0e6, 4, 0.05);
     impactDurationSpin_->setValue(0.1);
     impactDurationSpin_->setSuffix(QStringLiteral(" s"));
-    impactForm->addRow(QStringLiteral("荷载工况"), impactLoadGroupCombo_);
-    impactForm->addRow(QStringLiteral("脉冲形状"), impactPulseShapeCombo_);
-    impactForm->addRow(QStringLiteral("幅值系数"), impactAmplitudeSpin_);
-    impactForm->addRow(QStringLiteral("起始时刻"), impactStartSpin_);
-    impactForm->addRow(QStringLiteral("作用时间"), impactDurationSpin_);
+    impactForm->addRow(QCoreApplication::translate("CGCS", "荷载工况"), impactLoadGroupCombo_);
+    impactForm->addRow(QCoreApplication::translate("CGCS", "脉冲形状"), impactPulseShapeCombo_);
+    impactForm->addRow(QCoreApplication::translate("CGCS", "幅值系数"), impactAmplitudeSpin_);
+    impactForm->addRow(QCoreApplication::translate("CGCS", "起始时刻"), impactStartSpin_);
+    impactForm->addRow(QCoreApplication::translate("CGCS", "作用时间"), impactDurationSpin_);
     loadImpactLayout->addWidget(impactGroup);
     loadImpactLayout->addStretch(1);
-    impactTabs->addTab(loadImpactPage, QStringLiteral("荷载脉冲"));
+    impactTabs->addTab(loadImpactPage, QCoreApplication::translate("CGCS", "荷载脉冲"));
 
     auto* velocityImpactPage = new QWidget(impactTabs);
     auto* velocityImpactLayout = new QVBoxLayout(velocityImpactPage);
@@ -455,9 +469,9 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     velocityImpactTable_ = new QTableWidget(0, 5, velocityImpactPage);
     velocityImpactTable_->setObjectName(QStringLiteral("velocityImpactTable"));
     velocityImpactTable_->setHorizontalHeaderLabels(
-        {QStringLiteral("目标节点/刚体"), QStringLiteral("Vx(m/s)"),
+        {QCoreApplication::translate("CGCS", "目标节点/刚体"), QStringLiteral("Vx(m/s)"),
          QStringLiteral("Vy(m/s)"), QStringLiteral("Vz(m/s)"),
-         QStringLiteral("施加时刻(s)")});
+         QCoreApplication::translate("CGCS", "施加时刻(s)")});
     velocityImpactTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
     velocityImpactTable_->setSelectionMode(QAbstractItemView::SingleSelection);
     velocityImpactTable_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
@@ -473,10 +487,10 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     velocityImpactLayout->addWidget(velocityImpactTable_, 1);
 
     auto* velocityButtonRow = new QHBoxLayout();
-    auto* addVelocityButton = new QPushButton(QStringLiteral("添加"), velocityImpactPage);
+    auto* addVelocityButton = new QPushButton(QCoreApplication::translate("CGCS", "添加"), velocityImpactPage);
     auto* pickVelocityNodeButton =
-        new QPushButton(QStringLiteral("在绘图区点选节点"), velocityImpactPage);
-    auto* removeVelocityButton = new QPushButton(QStringLiteral("删除所选"), velocityImpactPage);
+        new QPushButton(QCoreApplication::translate("CGCS", "在绘图区点选节点"), velocityImpactPage);
+    auto* removeVelocityButton = new QPushButton(QCoreApplication::translate("CGCS", "删除所选"), velocityImpactPage);
     velocityButtonRow->addWidget(addVelocityButton);
     velocityButtonRow->addWidget(pickVelocityNodeButton);
     velocityButtonRow->addWidget(removeVelocityButton);
@@ -484,7 +498,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     velocityImpactLayout->addLayout(velocityButtonRow);
 
     auto* velocityHint = new QLabel(
-        QStringLiteral("仅可对节点/刚体设置全局平动速度分量。t=0 表示设置初速度；"
+        QCoreApplication::translate("CGCS", "仅可对节点/刚体设置全局平动速度分量。t=0 表示设置初速度；"
                        "t>0 表示施加一次速度增量，可与荷载冲击叠加。求解时落在第一个"
                        "不早于请求时刻的收敛时间步；需要精确时刻时请让它与时间步对齐。"
                        "零速度向量将被忽略；当前不设置刚体初始角速度。"),
@@ -492,7 +506,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     velocityHint->setWordWrap(true);
     velocityHint->setStyleSheet(QStringLiteral("color:#8a97a4;"));
     velocityImpactLayout->addWidget(velocityHint);
-    impactTabs->addTab(velocityImpactPage, QStringLiteral("速度冲击"));
+    impactTabs->addTab(velocityImpactPage, QCoreApplication::translate("CGCS", "速度冲击"));
 
     connect(addVelocityButton, &QPushButton::clicked, this, [this]() {
         int targetId = 0;
@@ -519,7 +533,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     contentSplitter->addWidget(typeScroll);
     contentSplitter->setStretchFactor(0, 2);
     contentSplitter->setStretchFactor(1, 3);
-    contentSplitter->setSizes({360, 540});
+    contentSplitter->setSizes(gt::ui::isEnglish() ? QList<int>{480, 540} : QList<int>{360, 540});
     rootLayout->addWidget(contentSplitter, 1);
 
     auto* buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -566,7 +580,7 @@ void DynamicAnalysisTaskDialog::refreshDirectionCombos() {
             dirWaveCombo_[d]->currentData().isValid() ? dirWaveCombo_[d]->currentData().toInt() : -1;
         const QSignalBlocker blocker(dirWaveCombo_[d]);
         dirWaveCombo_[d]->clear();
-        dirWaveCombo_[d]->addItem(QStringLiteral("(不施加)"), -1);
+        dirWaveCombo_[d]->addItem(QCoreApplication::translate("CGCS", "(不施加)"), -1);
         for (int i = 0; i < static_cast<int>(wavePool_.size()); ++i) {
             dirWaveCombo_[d]->addItem(wavePool_[static_cast<std::size_t>(i)].name, i);
         }
@@ -577,15 +591,15 @@ void DynamicAnalysisTaskDialog::refreshDirectionCombos() {
 
 void DynamicAnalysisTaskDialog::importWaveFile() {
     const QString path = QFileDialog::getOpenFileName(
-        this, QStringLiteral("导入地震波"), QString(),
-        QStringLiteral("地震波 (*.txt *.at2 *.AT2 *.dat *.csv);;所有文件 (*.*)"));
+        this, QCoreApplication::translate("CGCS", "导入地震波"), QString(),
+        QCoreApplication::translate("CGCS", "地震波 (*.txt *.at2 *.AT2 *.dat *.csv);;所有文件 (*.*)"));
     if (path.isEmpty()) {
         return;
     }
     gt::analysis::GroundMotionRecord record;
     QString error;
     if (!gt::analysis::GroundMotionLibrary::loadFile(path, &record, &error)) {
-        QMessageBox::warning(this, QStringLiteral("导入失败"), error);
+        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "导入失败"), error);
         return;
     }
     record.name = QStringLiteral("(导入) %1").arg(QFileInfo(path).fileName());
@@ -593,8 +607,8 @@ void DynamicAnalysisTaskDialog::importWaveFile() {
     refreshDirectionCombos();
     updateWaveInfoLabel();
     QMessageBox::information(
-        this, QStringLiteral("导入成功"),
-        QStringLiteral("已加入波库：%1\n点数 %2 | 步长 %3 s | PGA %4 m/s²\n"
+        this, QCoreApplication::translate("CGCS", "导入成功"),
+        QCoreApplication::translate("CGCS", "已加入波库：%1\n点数 %2 | 步长 %3 s | PGA %4 m/s²\n"
                        "请在 X/Y/Z 下拉中选用。")
             .arg(record.name)
             .arg(record.accelTable.size())
@@ -621,13 +635,13 @@ void DynamicAnalysisTaskDialog::updateWaveInfoLabel() {
         }
     }
     waveInfoLabel_->setText(active.isEmpty()
-                                ? QStringLiteral("未选择地震波")
+                                ? QCoreApplication::translate("CGCS", "未选择地震波")
                                 : active.join(QStringLiteral("\n")));
 }
 
 void DynamicAnalysisTaskDialog::openAdvancedSettings() {
     QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("高级求解参数"));
+    dialog.setWindowTitle(QCoreApplication::translate("CGCS", "高级求解参数"));
     dialog.setModal(true);
     dialog.resize(440, 360);
     auto* layout = new QVBoxLayout(&dialog);
@@ -636,7 +650,7 @@ void DynamicAnalysisTaskDialog::openAdvancedSettings() {
 
     const bool isHht = integratorCombo_->currentData().toString() == QStringLiteral("hht");
 
-    auto* integratorGroup = new QGroupBox(QStringLiteral("时间积分内参"), &dialog);
+    auto* integratorGroup = new QGroupBox(QCoreApplication::translate("CGCS", "时间积分内参"), &dialog);
     auto* integratorForm = new QFormLayout(integratorGroup);
     integratorForm->setContentsMargins(8, 8, 8, 8);
     integratorForm->setVerticalSpacing(6);
@@ -654,7 +668,7 @@ void DynamicAnalysisTaskDialog::openAdvancedSettings() {
     integratorForm->addRow(QStringLiteral("HHT α"), alphaSpin);
     layout->addWidget(integratorGroup);
 
-    auto* dampingGroup = new QGroupBox(QStringLiteral("阻尼"), &dialog);
+    auto* dampingGroup = new QGroupBox(QCoreApplication::translate("CGCS", "阻尼"), &dialog);
     auto* dampingForm = new QFormLayout(dampingGroup);
     dampingForm->setContentsMargins(8, 8, 8, 8);
     dampingForm->setVerticalSpacing(6);
@@ -663,23 +677,23 @@ void DynamicAnalysisTaskDialog::openAdvancedSettings() {
     auto* dampingRatioSpin = makeDoubleSpin(0.0, 1.0, 4, 0.005);
     dampingRatioSpin->setValue(advDampingRatio_);
     auto* dampingModelCombo = new gt::ui::SmartComboBox();
-    dampingModelCombo->addItem(QStringLiteral("瑞雷阻尼"), QStringLiteral("rayleigh"));
-    dampingModelCombo->addItem(QStringLiteral("刚度阻尼"), QStringLiteral("stiffness"));
+    dampingModelCombo->addItem(QCoreApplication::translate("CGCS", "瑞雷阻尼"), QStringLiteral("rayleigh"));
+    dampingModelCombo->addItem(QCoreApplication::translate("CGCS", "刚度阻尼"), QStringLiteral("stiffness"));
     dampingModelCombo->setCurrentIndex(
         advDampingModel_ == QStringLiteral("stiffness") ? 1 : 0);
     dampingRow->addWidget(dampingRatioSpin, 1);
     dampingRow->addWidget(dampingModelCombo, 0);
-    dampingForm->addRow(QStringLiteral("阻尼比 ζ"), dampingRow);
+    dampingForm->addRow(QCoreApplication::translate("CGCS", "阻尼比 ζ"), dampingRow);
     layout->addWidget(dampingGroup);
 
-    auto* cableFrictionGroup = new QGroupBox(QStringLiteral("连续索摩擦"), &dialog);
+    auto* cableFrictionGroup = new QGroupBox(QCoreApplication::translate("CGCS", "连续索摩擦"), &dialog);
     auto* cableFrictionForm = new QFormLayout(cableFrictionGroup);
     cableFrictionForm->setContentsMargins(8, 8, 8, 8);
     cableFrictionForm->setVerticalSpacing(6);
-    auto* cableFrictionCheck = new QCheckBox(QStringLiteral("考虑连续索在节点处的摩擦滑移"), &dialog);
+    auto* cableFrictionCheck = new QCheckBox(QCoreApplication::translate("CGCS", "考虑连续索在节点处的摩擦滑移"), &dialog);
     cableFrictionCheck->setChecked(advConsiderCableFriction_);
     cableFrictionCheck->setToolTip(
-        QStringLiteral("多节点 type1 索单元自动拆段，滑移量进入动力方程；\n"
+        QCoreApplication::translate("CGCS", "多节点 type1 索单元自动拆段，滑移量进入动力方程；\n"
                        "节点处按欧拉带（capstan）摩擦锥 e^{±μθ} 判定粘滞/滑动，粘滞为蠕滑近似。\n"
                        "包角取初始几何值，全程不更新。"));
     auto* cableFrictionMuSpin = makeDoubleSpin(0.0, 5.0, 4, 0.05);
@@ -687,10 +701,10 @@ void DynamicAnalysisTaskDialog::openAdvancedSettings() {
     cableFrictionMuSpin->setEnabled(advConsiderCableFriction_);
     connect(cableFrictionCheck, &QCheckBox::toggled, cableFrictionMuSpin, &QWidget::setEnabled);
     cableFrictionForm->addRow(cableFrictionCheck);
-    cableFrictionForm->addRow(QStringLiteral("摩擦系数 μ"), cableFrictionMuSpin);
+    cableFrictionForm->addRow(QCoreApplication::translate("CGCS", "摩擦系数 μ"), cableFrictionMuSpin);
     layout->addWidget(cableFrictionGroup);
 
-    auto* iterationGroup = new QGroupBox(QStringLiteral("迭代与输出"), &dialog);
+    auto* iterationGroup = new QGroupBox(QCoreApplication::translate("CGCS", "迭代与输出"), &dialog);
     auto* iterationForm = new QFormLayout(iterationGroup);
     iterationForm->setContentsMargins(8, 8, 8, 8);
     iterationForm->setVerticalSpacing(6);
@@ -698,7 +712,7 @@ void DynamicAnalysisTaskDialog::openAdvancedSettings() {
     outputEverySpin->setRange(1, std::numeric_limits<int>::max());
     outputEverySpin->setValue(std::max(1, advOutputEveryNSteps_));
     outputEverySpin->setToolTip(
-        QStringLiteral("新建任务默认随分析步长自动取值，使常规输出频率不超过 100 帧/秒；\n"
+        QCoreApplication::translate("CGCS", "新建任务默认随分析步长自动取值，使常规输出频率不超过 100 帧/秒；\n"
                        "手动修改本项后，将保留用户值并停止随 dt 自动调整。\n"
                        "初始帧和不足整间隔时的最终帧仍会单独保存。"));
     bool outputStrideEdited = false;
@@ -712,29 +726,29 @@ void DynamicAnalysisTaskDialog::openAdvancedSettings() {
     auto* contactStepsSpin = new gt::ui::SmartSpinBox(&dialog);
     contactStepsSpin->setRange(10, 1000);
     contactStepsSpin->setValue(std::clamp(advContactStepsPerPeriod_, 10, 1000));
-    contactStepsSpin->setToolTip(QStringLiteral("自动控制目标：每个最短接触周期至少包含的内部步数。推荐 40。"));
+    contactStepsSpin->setToolTip(QCoreApplication::translate("CGCS", "自动控制目标：每个最短接触周期至少包含的内部步数。推荐 40。"));
     auto* maxContactSubstepsSpin = new gt::ui::SmartSpinBox(&dialog);
     maxContactSubstepsSpin->setRange(1, 100000);
     maxContactSubstepsSpin->setValue(std::clamp(advMaxAutomaticContactSubsteps_, 1, 100000));
     auto* linearSolverCombo = new gt::ui::SmartComboBox();
-    linearSolverCombo->addItem(QStringLiteral("自动（LU，奇异时转正则化求解）"),
+    linearSolverCombo->addItem(QCoreApplication::translate("CGCS", "自动（LU，奇异时转正则化求解）"),
                                QStringLiteral("auto"));
-    linearSolverCombo->addItem(QStringLiteral("纯 LU（奇异即中止）"), QStringLiteral("lu"));
-    linearSolverCombo->addItem(QStringLiteral("正则化求解（适合过约束模型）"),
+    linearSolverCombo->addItem(QCoreApplication::translate("CGCS", "纯 LU（奇异即中止）"), QStringLiteral("lu"));
+    linearSolverCombo->addItem(QCoreApplication::translate("CGCS", "正则化求解（适合过约束模型）"),
                                QStringLiteral("damped_lm"));
     linearSolverCombo->setToolTip(
-        QStringLiteral("同一刚体上的冗余支座等过约束会使方程组奇异、LU 分解失败。\n"
+        QCoreApplication::translate("CGCS", "同一刚体上的冗余支座等过约束会使方程组奇异、LU 分解失败。\n"
                        "自动模式在失败时切换 LM 式正则化求解并继续（约束相容时位移解不受影响）；\n"
                        "已知过约束的模型可直接选正则化求解。"));
     {
         const int idx = linearSolverCombo->findData(advLinearSolver_);
         linearSolverCombo->setCurrentIndex(idx >= 0 ? idx : 0);
     }
-    iterationForm->addRow(QStringLiteral("每隔几步保存一帧"), outputEverySpin);
-    iterationForm->addRow(QStringLiteral("每步最大 Newton 迭代"), maxNewtonSpin);
-    iterationForm->addRow(QStringLiteral("每接触周期最少步数"), contactStepsSpin);
-    iterationForm->addRow(QStringLiteral("自动接触子步上限"), maxContactSubstepsSpin);
-    iterationForm->addRow(QStringLiteral("线性求解"), linearSolverCombo);
+    iterationForm->addRow(QCoreApplication::translate("CGCS", "每隔几步保存一帧"), outputEverySpin);
+    iterationForm->addRow(QCoreApplication::translate("CGCS", "每步最大 Newton 迭代"), maxNewtonSpin);
+    iterationForm->addRow(QCoreApplication::translate("CGCS", "每接触周期最少步数"), contactStepsSpin);
+    iterationForm->addRow(QCoreApplication::translate("CGCS", "自动接触子步上限"), maxContactSubstepsSpin);
+    iterationForm->addRow(QCoreApplication::translate("CGCS", "线性求解"), linearSolverCombo);
     layout->addWidget(iterationGroup);
 
     auto* buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
@@ -796,12 +810,12 @@ void DynamicAnalysisTaskDialog::setStaticTaskOptions(const std::vector<StaticTas
     const QSignalBlocker blocker(baseStaticTaskCombo_);
     baseStaticTaskCombo_->clear();
     if (staticTasks_.empty()) {
-        baseStaticTaskCombo_->addItem(QStringLiteral("（无已求解的静力任务，请先求解）"), 0);
+        baseStaticTaskCombo_->addItem(QCoreApplication::translate("CGCS", "（无已求解的静力任务，请先求解）"), 0);
         return;
     }
     for (const StaticTaskOption& task : staticTasks_) {
         baseStaticTaskCombo_->addItem(
-            task.name.isEmpty() ? QStringLiteral("静力任务 %1").arg(task.id) : task.name,
+            task.name.isEmpty() ? QCoreApplication::translate("CGCS", "静力任务 %1").arg(task.id) : task.name,
             task.id);
     }
 }
@@ -828,7 +842,7 @@ void DynamicAnalysisTaskDialog::updateGroundContactInheritance() {
     }
     groundContactCheck_->setEnabled(!inherited);
     groundContactCheck_->setToolTip(
-        inherited ? QStringLiteral("所选初始静力工况考虑了地面接触，动力分析随之继承，"
+        inherited ? QCoreApplication::translate("CGCS", "所选初始静力工况考虑了地面接触，动力分析随之继承，"
                                    "此处不可取消。\n\n")
                         + groundContactToolTip()
                   : groundContactToolTip());
@@ -875,10 +889,10 @@ void DynamicAnalysisTaskDialog::rebuildImpactLoadGroupCombo() {
                              : -1;
     const QSignalBlocker blocker(impactLoadGroupCombo_);
     impactLoadGroupCombo_->clear();
-    impactLoadGroupCombo_->addItem(QStringLiteral("（选择荷载工况）"), -1);
+    impactLoadGroupCombo_->addItem(QCoreApplication::translate("CGCS", "（选择荷载工况）"), -1);
     for (const LoadGroupOption& group : loadGroups_) {
         impactLoadGroupCombo_->addItem(
-            group.name.isEmpty() ? QStringLiteral("荷载工况 %1").arg(group.id) : group.name,
+            group.name.isEmpty() ? QCoreApplication::translate("CGCS", "荷载工况 %1").arg(group.id) : group.name,
             group.id);
     }
     const int idx = impactLoadGroupCombo_->findData(previous);
@@ -892,7 +906,7 @@ void DynamicAnalysisTaskDialog::rebuildLoadGroupList() {
     const QSignalBlocker blocker(loadGroupList_);
     loadGroupList_->clear();
     if (loadGroups_.empty()) {
-        auto* item = new QListWidgetItem(QStringLiteral("（模型中没有荷载工况）"), loadGroupList_);
+        auto* item = new QListWidgetItem(QCoreApplication::translate("CGCS", "（模型中没有荷载工况）"), loadGroupList_);
         item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable & ~Qt::ItemIsSelectable);
         return;
     }
@@ -902,7 +916,7 @@ void DynamicAnalysisTaskDialog::rebuildLoadGroupList() {
     const bool noExplicitSelection = active.empty();
     for (const LoadGroupOption& group : loadGroups_) {
         auto* item = new QListWidgetItem(
-            group.name.isEmpty() ? QStringLiteral("荷载工况 %1").arg(group.id) : group.name,
+            group.name.isEmpty() ? QCoreApplication::translate("CGCS", "荷载工况 %1").arg(group.id) : group.name,
             loadGroupList_);
         item->setData(Qt::UserRole, group.id);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
@@ -1006,7 +1020,7 @@ void DynamicAnalysisTaskDialog::addVelocityImpactRow(
         }
         if (matchedIndex < 0 && targetId > 0) {
             const QString label = velocityTargetFallbackLabel(targetId)
-                                  + QStringLiteral("（模型中未找到）");
+                                  + QCoreApplication::translate("CGCS", "（模型中未找到）");
             auto* item = new QStandardItem(label);
             item->setData(targetId, Qt::UserRole);
             item->setEditable(false);
@@ -1037,7 +1051,7 @@ void DynamicAnalysisTaskDialog::addVelocityImpactRow(
                                           / directionNorm
                                     : 0.0;
         velocitySpin->setValue(std::isfinite(velocity) ? velocity : 0.0);
-        velocitySpin->setToolTip(QStringLiteral("全局速度分量。"));
+        velocitySpin->setToolTip(QCoreApplication::translate("CGCS", "全局速度分量。"));
         velocityImpactTable_->setCellWidget(row, component + 1, velocitySpin);
     }
     auto* timeSpin = new gt::ui::SmartDoubleSpinBox(velocityImpactTable_);
@@ -1048,7 +1062,7 @@ void DynamicAnalysisTaskDialog::addVelocityImpactRow(
     timeSpin->setMaximumWidth(84);
     timeSpin->setValue(std::isfinite(applicationTime) ? std::max(0.0, applicationTime) : 0.0);
     timeSpin->setToolTip(
-        QStringLiteral("t=0 设置初速度；t>0 在第一个不早于该时刻的收敛时间步施加一次"
+        QCoreApplication::translate("CGCS", "t=0 设置初速度；t>0 在第一个不早于该时刻的收敛时间步施加一次"
                        "速度增量。精确事件时刻应与动力时间步对齐。"));
     velocityImpactTable_->setCellWidget(row, 4, timeSpin);
 }
@@ -1168,7 +1182,7 @@ void DynamicAnalysisTaskDialog::rebuildFromTask() {
         }
         const int dir = std::clamp(gm.direction, 0, 2);
         gt::analysis::GroundMotionRecord record;
-        record.name = gm.name.isEmpty() ? QStringLiteral("已保存波 %1").arg(dir) : gm.name;
+        record.name = gm.name.isEmpty() ? QCoreApplication::translate("CGCS", "已保存波 %1").arg(dir) : gm.name;
         record.accelTable = gm.accelTable;
         record.dt = record.accelTable[1][0] - record.accelTable[0][0];
         record.duration = record.accelTable.back()[0] - record.accelTable.front()[0];

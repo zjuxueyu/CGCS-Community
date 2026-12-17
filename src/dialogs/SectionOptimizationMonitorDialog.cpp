@@ -1,3 +1,5 @@
+#include "ui/UiLanguage.h"
+#include <QCoreApplication>
 #include "dialogs/SectionOptimizationMonitorDialog.h"
 
 #include <QAbstractItemView>
@@ -89,13 +91,13 @@ QString designVerdict(const MemberDesignCheck& check) {
     }
     QStringList reasons;
     if (check.slack) {
-        reasons.push_back(QStringLiteral("松弛@%1").arg(check.slackLoadCase));
+        reasons.push_back(QCoreApplication::translate("CGCS", "松弛@%1").arg(check.slackLoadCase));
     }
     if (check.capacityExceeded) {
         reasons.push_back(QStringLiteral("超出截面库"));
     }
-    return reasons.isEmpty() ? QStringLiteral("不满足")
-                             : QStringLiteral("不满足（%1）").arg(reasons.join(QStringLiteral("，")));
+    return reasons.isEmpty() ? QCoreApplication::translate("CGCS", "不满足")
+                             : QCoreApplication::translate("CGCS", "不满足（%1）").arg(reasons.join(QStringLiteral("，")));
 }
 
 const QStringList& designReportHeaders() {
@@ -243,7 +245,7 @@ protected:
 
         if (items_.empty()) {
             painter.setPen(QColor(138, 151, 164));
-            painter.drawText(plotRect, Qt::AlignCenter, QStringLiteral("暂无利用率数据"));
+            painter.drawText(plotRect, Qt::AlignCenter, QCoreApplication::translate("CGCS", "暂无利用率数据"));
             return;
         }
 
@@ -365,12 +367,12 @@ protected:
         painter.setPen(QColor(201, 211, 220));
         painter.drawText(QRectF(12, 8, width() - 24, 22),
                          Qt::AlignLeft | Qt::AlignVCenter,
-                         QStringLiteral("静力分析收敛曲线 - 第 %1 轮")
+                         QCoreApplication::translate("CGCS", "静力分析收敛曲线 - 第 %1 轮")
                              .arg(iteration_ > 0 ? iteration_ : 0));
 
         if (series_.empty()) {
             painter.setPen(QColor(138, 151, 164));
-            painter.drawText(plotRect, Qt::AlignCenter, QStringLiteral("暂无收敛数据"));
+            painter.drawText(plotRect, Qt::AlignCenter, QCoreApplication::translate("CGCS", "暂无收敛数据"));
             return;
         }
 
@@ -390,7 +392,7 @@ protected:
         }
         if (!std::isfinite(xMin) || !std::isfinite(xMax) || !std::isfinite(yMin) || !std::isfinite(yMax)) {
             painter.setPen(QColor(138, 151, 164));
-            painter.drawText(plotRect, Qt::AlignCenter, QStringLiteral("暂无收敛数据"));
+            painter.drawText(plotRect, Qt::AlignCenter, QCoreApplication::translate("CGCS", "暂无收敛数据"));
             return;
         }
         if (std::abs(xMax - xMin) < 1.0e-12) {
@@ -449,7 +451,7 @@ protected:
                          QStringLiteral("1e%1").arg(static_cast<int>(std::round(yMin))));
         painter.drawText(QRectF(plotRect.left(), height() - 24, plotRect.width(), 18),
                          Qt::AlignCenter,
-                         QStringLiteral("求解迭代"));
+                         QCoreApplication::translate("CGCS", "求解迭代"));
     }
 
 private:
@@ -521,11 +523,11 @@ protected:
         painter.setPen(QColor(201, 211, 220));
         painter.drawText(QRectF(12, 6, width() - 24, 22),
                          Qt::AlignLeft | Qt::AlignVCenter,
-                         QStringLiteral("质量变化曲线"));
+                         QCoreApplication::translate("CGCS", "质量变化曲线"));
 
         if (!hasValidData) {
             painter.setPen(QColor(138, 151, 164));
-            painter.drawText(plotRect, Qt::AlignCenter, QStringLiteral("暂无质量数据"));
+            painter.drawText(plotRect, Qt::AlignCenter, QCoreApplication::translate("CGCS", "暂无质量数据"));
             return;
         }
         const int count = static_cast<int>(points_.size());
@@ -575,7 +577,7 @@ private:
 
 SectionOptimizationMonitorDialog::SectionOptimizationMonitorDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("满应力优化监控"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "满应力优化监控"));
     setModal(false);
 
     auto* root = new QVBoxLayout(this);
@@ -583,13 +585,13 @@ SectionOptimizationMonitorDialog::SectionOptimizationMonitorDialog(QWidget* pare
     root->setSpacing(gt::ui::dp(6));
 
     auto* header = new QVBoxLayout();
-    auto* title = new QLabel(QStringLiteral("满应力优化监控"), this);
+    auto* title = new QLabel(QCoreApplication::translate("CGCS", "满应力优化监控"), this);
     QFont titleFont = title->font();
     titleFont.setPointSize(titleFont.pointSize() + 1);
     titleFont.setBold(true);
     title->setFont(titleFont);
-    statusLabel_ = new QLabel(QStringLiteral("等待优化开始..."), this);
-    summaryLabel_ = new QLabel(QStringLiteral("暂无迭代统计。"), this);
+    statusLabel_ = new QLabel(QCoreApplication::translate("CGCS", "等待优化开始..."), this);
+    summaryLabel_ = new QLabel(QCoreApplication::translate("CGCS", "暂无迭代统计。"), this);
     summaryLabel_->setWordWrap(true);
     header->addWidget(title);
     header->addWidget(statusLabel_);
@@ -643,13 +645,14 @@ SectionOptimizationMonitorDialog::SectionOptimizationMonitorDialog(QWidget* pare
     root->addLayout(body, 1);
     auto* buttonLayout = new QHBoxLayout();
     buttonLayout->addStretch(1);
-    reportButton_ = new QPushButton(QStringLiteral("验算报告"), this);
+    reportButton_ = new QPushButton(QCoreApplication::translate("CGCS", "验算报告"), this);
     reportButton_->setFont(gt::ui::scaledFont(10.0));
     reportButton_->setEnabled(false);
-    reportButton_->setToolTip(QStringLiteral("最终截面的逐构件规范验算明细（控制工况、控制项、利用率），可导出 CSV"));
+    reportButton_->setToolTip(QCoreApplication::translate("CGCS", "最终截面的逐构件规范验算明细（控制工况、控制项、利用率），可导出 CSV"));
+    reportButton_->setVisible(!gt::ui::isEnglish());
     buttonLayout->addWidget(reportButton_);
     connect(reportButton_, &QPushButton::clicked, this, &SectionOptimizationMonitorDialog::showDesignReport);
-    actionButton_ = new QPushButton(QStringLiteral("关闭"), this);
+    actionButton_ = new QPushButton(QCoreApplication::translate("CGCS", "关闭"), this);
     actionButton_->setFont(gt::ui::scaledFont(10.0));
     buttonLayout->addWidget(actionButton_);
     root->addLayout(buttonLayout);
@@ -669,11 +672,11 @@ void SectionOptimizationMonitorDialog::resetMonitor() {
     clearStopRequested();
     taskRunning_ = false;
     if (statusLabel_ != nullptr) {
-        statusLabel_->setText(QStringLiteral("等待优化开始..."));
+        statusLabel_->setText(QCoreApplication::translate("CGCS", "等待优化开始..."));
     }
     if (summaryLabel_ != nullptr) {
         summaryLabel_->setVisible(true);
-        summaryLabel_->setText(QStringLiteral("暂无迭代统计。"));
+        summaryLabel_->setText(QCoreApplication::translate("CGCS", "暂无迭代统计。"));
         summaryLabel_->setStyleSheet(QString());
     }
     if (processTable_ != nullptr) {
@@ -701,18 +704,18 @@ void SectionOptimizationMonitorDialog::applySnapshot(
     if (statusLabel_ != nullptr) {
         if (snapshot.phase == QStringLiteral("analysis_iteration")
             || snapshot.phase == QStringLiteral("analysis_complete")) {
-            statusLabel_->setText(QStringLiteral("第 %1 轮，正在分析工况：%2")
+            statusLabel_->setText(QCoreApplication::translate("CGCS", "第 %1 轮，正在分析工况：%2")
                                       .arg(snapshot.iteration)
                                       .arg(snapshot.loadCaseName.trimmed().isEmpty()
-                                               ? QStringLiteral("未命名")
+                                               ? QCoreApplication::translate("CGCS", "未命名")
                                                : snapshot.loadCaseName));
         } else if (snapshot.phase == QStringLiteral("iteration_complete")) {
-            statusLabel_->setText(QStringLiteral("第 %1 轮截面选配完成。").arg(snapshot.iteration));
+            statusLabel_->setText(QCoreApplication::translate("CGCS", "第 %1 轮截面选配完成。").arg(snapshot.iteration));
         } else if (snapshot.phase == QStringLiteral("failed")) {
-            statusLabel_->setText(QStringLiteral("优化失败：%1").arg(snapshot.message));
+            statusLabel_->setText(QCoreApplication::translate("CGCS", "优化失败：%1").arg(snapshot.message));
         } else {
             statusLabel_->setText(snapshot.message.trimmed().isEmpty()
-                                      ? QStringLiteral("正在优化...")
+                                      ? QCoreApplication::translate("CGCS", "正在优化...")
                                       : snapshot.message);
         }
     }
@@ -731,7 +734,7 @@ void SectionOptimizationMonitorDialog::applySnapshot(
         updateStatsTable(snapshot.stats);
         if (summaryLabel_ != nullptr) {
             summaryLabel_->setVisible(true);
-            summaryLabel_->setText(QStringLiteral("第 %1 轮：目标 %2 个，替换 %3 个，增大 %4 个，减小 %5 个，未变 %6 个；最大利用率 %7，平均利用率 %8。")
+            summaryLabel_->setText(QCoreApplication::translate("CGCS", "第 %1 轮：目标 %2 个，替换 %3 个，增大 %4 个，减小 %5 个，未变 %6 个；最大利用率 %7，平均利用率 %8。")
                                        .arg(snapshot.stats.iteration)
                                        .arg(snapshot.stats.totalCount)
                                        .arg(snapshot.stats.changedCount)
@@ -748,8 +751,8 @@ void SectionOptimizationMonitorDialog::setFinished(bool ok, const QString& messa
     setTaskRunning(false);
     if (statusLabel_ != nullptr) {
         statusLabel_->setText(ok
-                                  ? QStringLiteral("优化完成：%1").arg(message)
-                                  : QStringLiteral("优化失败：%1").arg(message));
+                                  ? QCoreApplication::translate("CGCS", "优化完成：%1").arg(message)
+                                  : QCoreApplication::translate("CGCS", "优化失败：%1").arg(message));
     }
 }
 
@@ -766,20 +769,20 @@ void SectionOptimizationMonitorDialog::setDesignReport(
     if (designChecks_.empty()) {
         designSummary_.clear();
     } else if (result.designSatisfied) {
-        designSummary_ = QStringLiteral("验算：%1 根构件全部满足，最大利用率 %2。")
+        designSummary_ = QCoreApplication::translate("CGCS", "验算：%1 根构件全部满足，最大利用率 %2。")
                              .arg(static_cast<int>(designChecks_.size()))
                              .arg(formatRatio(result.maxDesignUtilization));
     } else {
-        designSummary_ = QStringLiteral("验算：%1 / %2 根构件不满足，最大利用率 %3")
+        designSummary_ = QCoreApplication::translate("CGCS", "验算：%1 / %2 根构件不满足，最大利用率 %3")
                              .arg(result.failedMemberCount)
                              .arg(static_cast<int>(designChecks_.size()))
                              .arg(formatRatio(result.maxDesignUtilization));
         if (result.capacityExceededCount > 0) {
-            designSummary_ += QStringLiteral("；%1 根超出截面库最大截面（需扩充截面库或调整结构）")
+            designSummary_ += QCoreApplication::translate("CGCS", "；%1 根超出截面库最大截面（需扩充截面库或调整结构）")
                                   .arg(result.capacityExceededCount);
         }
         if (result.slackCableCount > 0) {
-            designSummary_ += QStringLiteral("；%1 根索松弛（需提高预应力）").arg(result.slackCableCount);
+            designSummary_ += QCoreApplication::translate("CGCS", "；%1 根索松弛（需提高预应力）").arg(result.slackCableCount);
         }
         designSummary_ += QStringLiteral("。");
     }
@@ -803,7 +806,7 @@ void SectionOptimizationMonitorDialog::showDesignReport() {
     }
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose, true);
-    dialog->setWindowTitle(QStringLiteral("构件规范验算报告"));
+    dialog->setWindowTitle(QCoreApplication::translate("CGCS", "构件规范验算报告"));
     auto* layout = new QVBoxLayout(dialog);
     layout->setContentsMargins(gt::ui::dp(10), gt::ui::dp(10), gt::ui::dp(10), gt::ui::dp(10));
     auto* summary = new QLabel(designSummary_, dialog);
@@ -835,12 +838,12 @@ void SectionOptimizationMonitorDialog::showDesignReport() {
     layout->addWidget(table, 1);
 
     auto* buttons = new QHBoxLayout();
-    auto* note = new QLabel(QStringLiteral("利用率按规范限值 1.0 判定；N 拉正压负；梁的 l 为合并共线细分单元后的节点间长度。"),
+    auto* note = new QLabel(QCoreApplication::translate("CGCS", "利用率按规范限值 1.0 判定；N 拉正压负；梁的 l 为合并共线细分单元后的节点间长度。"),
                             dialog);
     note->setWordWrap(true);
     buttons->addWidget(note, 1);
-    auto* exportButton = new QPushButton(QStringLiteral("导出 CSV"), dialog);
-    auto* closeButton = new QPushButton(QStringLiteral("关闭"), dialog);
+    auto* exportButton = new QPushButton(QCoreApplication::translate("CGCS", "导出 CSV"), dialog);
+    auto* closeButton = new QPushButton(QCoreApplication::translate("CGCS", "关闭"), dialog);
     buttons->addWidget(exportButton);
     buttons->addWidget(closeButton);
     layout->addLayout(buttons);
@@ -853,16 +856,16 @@ void SectionOptimizationMonitorDialog::showDesignReport() {
 
 void SectionOptimizationMonitorDialog::exportDesignReportCsv(QWidget* parent) {
     const QString path = QFileDialog::getSaveFileName(parent,
-                                                      QStringLiteral("导出验算报告"),
-                                                      QStringLiteral("构件验算报告.csv"),
-                                                      QStringLiteral("CSV 文件 (*.csv)"));
+                                                      QCoreApplication::translate("CGCS", "导出验算报告"),
+                                                      QCoreApplication::translate("CGCS", "构件验算报告.csv"),
+                                                      QCoreApplication::translate("CGCS", "CSV 文件 (*.csv)"));
     if (path.isEmpty()) {
         return;
     }
     QFile file(path);
     if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
-        QMessageBox::warning(parent, QStringLiteral("导出验算报告"),
-                             QStringLiteral("无法写入文件：%1").arg(path));
+        QMessageBox::warning(parent, QCoreApplication::translate("CGCS", "导出验算报告"),
+                             QCoreApplication::translate("CGCS", "无法写入文件：%1").arg(path));
         return;
     }
     auto csvField = [](QString value) {
@@ -923,14 +926,14 @@ void SectionOptimizationMonitorDialog::updateActionButton() {
     }
     if (taskRunning_) {
         if (stopRequested_) {
-            actionButton_->setText(QStringLiteral("正在停止..."));
+            actionButton_->setText(QCoreApplication::translate("CGCS", "正在停止..."));
             actionButton_->setEnabled(false);
         } else {
-            actionButton_->setText(QStringLiteral("停止"));
+            actionButton_->setText(QCoreApplication::translate("CGCS", "停止"));
             actionButton_->setEnabled(true);
         }
     } else {
-        actionButton_->setText(QStringLiteral("关闭"));
+        actionButton_->setText(QCoreApplication::translate("CGCS", "关闭"));
         actionButton_->setEnabled(true);
     }
 }
@@ -941,7 +944,7 @@ void SectionOptimizationMonitorDialog::requestStop() {
     }
     stopRequested_ = true;
     if (statusLabel_ != nullptr) {
-        statusLabel_->setText(QStringLiteral("已请求停止，等待安全中断点..."));
+        statusLabel_->setText(QCoreApplication::translate("CGCS", "已请求停止，等待安全中断点..."));
     }
     updateActionButton();
     emit stopRequestedByUser();

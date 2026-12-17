@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/NodeCreationDialog.h"
 
 #include <QApplication>
@@ -19,7 +20,7 @@
 
 NodeCreationDialog::NodeCreationDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("创建节点"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "创建节点"));
     // 非模态：对话框打开期间绘图区仍可点击放置、旋转与缩放。
     setModal(false);
     setWindowModality(Qt::NonModal);
@@ -29,14 +30,14 @@ NodeCreationDialog::NodeCreationDialog(QWidget* parent)
     rootLayout->setContentsMargins(gt::ui::dp(16), gt::ui::dp(16), gt::ui::dp(16), gt::ui::dp(16));
     rootLayout->setSpacing(gt::ui::dp(8));
 
-    auto* titleLabel = new QLabel(QStringLiteral("创建节点"), this);
+    auto* titleLabel = new QLabel(QCoreApplication::translate("CGCS", "创建节点"), this);
     QFont titleFont = titleLabel->font();
     titleFont.setPointSizeF(13.0 * gt::ui::UiScale::instance().fontScale());
     titleFont.setBold(true);
     titleLabel->setFont(titleFont);
     rootLayout->addWidget(titleLabel);
 
-    auto* paramGroup = new QGroupBox(QStringLiteral("参数"), this);
+    auto* paramGroup = new QGroupBox(QCoreApplication::translate("CGCS", "参数"), this);
     auto* paramLayout = new QFormLayout(paramGroup);
     paramLayout->setHorizontalSpacing(12);
     paramLayout->setVerticalSpacing(6);
@@ -44,8 +45,8 @@ NodeCreationDialog::NodeCreationDialog(QWidget* parent)
     massSpin_->setRange(0.0, 1.0e9);
     massSpin_->setDecimals(4);
     massSpin_->setSiValue(0.0);
-    paramLayout->addRow(QStringLiteral("质量"), massSpin_);
-    const QString coordLabels[3] = {QStringLiteral("X 坐标"), QStringLiteral("Y 坐标"), QStringLiteral("Z 坐标")};
+    paramLayout->addRow(QCoreApplication::translate("CGCS", "质量"), massSpin_);
+    const QString coordLabels[3] = {QCoreApplication::translate("CGCS", "X 坐标"), QCoreApplication::translate("CGCS", "Y 坐标"), QCoreApplication::translate("CGCS", "Z 坐标")};
     for (std::size_t axis = 0; axis < coordSpins_.size(); ++axis) {
         auto* spin = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, paramGroup);
         spin->setRange(-1.0e6, 1.0e6);
@@ -59,18 +60,18 @@ NodeCreationDialog::NodeCreationDialog(QWidget* parent)
     }
     rootLayout->addWidget(paramGroup);
 
-    auto* placementGroup = new QGroupBox(QStringLiteral("绘图区放置"), this);
+    auto* placementGroup = new QGroupBox(QCoreApplication::translate("CGCS", "绘图区放置"), this);
     auto* placementLayout = new QVBoxLayout(placementGroup);
     placementLayout->setSpacing(gt::ui::dp(6));
     auto* planeForm = new QFormLayout();
     planeForm->setHorizontalSpacing(12);
     planeForm->setVerticalSpacing(6);
     workPlaneCombo_ = new QComboBox(placementGroup);
-    workPlaneCombo_->addItem(QStringLiteral("自动（俯视用 XY，平视用 XZ/YZ）"));
-    workPlaneCombo_->addItem(QStringLiteral("XY 平面"));
-    workPlaneCombo_->addItem(QStringLiteral("XZ 平面"));
-    workPlaneCombo_->addItem(QStringLiteral("YZ 平面"));
-    planeForm->addRow(QStringLiteral("工作平面"), workPlaneCombo_);
+    workPlaneCombo_->addItem(QCoreApplication::translate("CGCS", "自动（俯视用 XY，平视用 XZ/YZ）"));
+    workPlaneCombo_->addItem(QCoreApplication::translate("CGCS", "XY 平面"));
+    workPlaneCombo_->addItem(QCoreApplication::translate("CGCS", "XZ 平面"));
+    workPlaneCombo_->addItem(QCoreApplication::translate("CGCS", "YZ 平面"));
+    planeForm->addRow(QCoreApplication::translate("CGCS", "工作平面"), workPlaneCombo_);
     planeOffsetLabel_ = new QLabel(placementGroup);
     planeOffsetSpin_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, placementGroup);
     planeOffsetSpin_->setRange(-1.0e6, 1.0e6);
@@ -98,7 +99,7 @@ NodeCreationDialog::NodeCreationDialog(QWidget* parent)
     snapCircleCenterCheck_ = makeSnapCheck(gt::modelling::SnapKind::CircleCenter, defaultSnaps.circleCenter, 1, 0);
     snapMemberMidpointCheck_ = makeSnapCheck(gt::modelling::SnapKind::MemberMidpoint, defaultSnaps.memberMidpoint, 1, 1);
     snapFaceCenterCheck_ = makeSnapCheck(gt::modelling::SnapKind::FaceCenter, defaultSnaps.faceCenter, 1, 2);
-    planeForm->addRow(QStringLiteral("自动捕捉"), snapPanel);
+    planeForm->addRow(QCoreApplication::translate("CGCS", "自动捕捉"), snapPanel);
     placementLayout->addLayout(planeForm);
     rootLayout->addWidget(placementGroup);
     rootLayout->addStretch(1);
@@ -123,18 +124,18 @@ NodeCreationDialog::NodeCreationDialog(QWidget* parent)
 
     auto* buttonRow = new QHBoxLayout();
     buttonRow->setSpacing(gt::ui::dp(8));
-    auto* importButton = new QPushButton(QStringLiteral("批量导入…"), this);
-    importButton->setToolTip(QStringLiteral("从 txt/csv 坐标文件批量创建节点"));
+    auto* importButton = new QPushButton(QCoreApplication::translate("CGCS", "批量导入…"), this);
+    importButton->setToolTip(QCoreApplication::translate("CGCS", "从 txt/csv 坐标文件批量创建节点"));
     importButton->setAutoDefault(false);
     connect(importButton, &QPushButton::clicked, this, &NodeCreationDialog::batchImportRequested);
     auto* buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     QPushButton* okButton = buttonBox->button(QDialogButtonBox::Ok);
-    okButton->setText(QStringLiteral("创建"));
+    okButton->setText(QCoreApplication::translate("CGCS", "创建"));
     // 回车键始终触发“创建”，无需鼠标点按钮。
     okButton->setAutoDefault(true);
     okButton->setDefault(true);
     if (QPushButton* cancelButton = buttonBox->button(QDialogButtonBox::Cancel)) {
-        cancelButton->setText(QStringLiteral("取消"));
+        cancelButton->setText(QCoreApplication::translate("CGCS", "取消"));
         cancelButton->setAutoDefault(false);
     }
     // 点“创建”不关闭对话框，允许连续创建；仅“取消”/关闭窗口退出。
@@ -213,11 +214,11 @@ void NodeCreationDialog::refreshPlaneOffsetEditor() {
     if (planeOffsetLabel_ == nullptr || planeOffsetSpin_ == nullptr) {
         return;
     }
-    const QString axisNames[3] = {QStringLiteral("YZ 平面 X ="),
-                                  QStringLiteral("XZ 平面 Y ="),
-                                  QStringLiteral("XY 平面 Z =")};
+    const QString axisNames[3] = {QCoreApplication::translate("CGCS", "YZ 平面 X ="),
+                                  QCoreApplication::translate("CGCS", "XZ 平面 Y ="),
+                                  QCoreApplication::translate("CGCS", "XY 平面 Z =")};
     const int axis = std::clamp(activePlaneAxis_, 0, 2);
     const bool automatic = workPlaneCombo_ != nullptr && workPlaneCombo_->currentIndex() == 0;
-    planeOffsetLabel_->setText((automatic ? QStringLiteral("当前 ") : QString()) + axisNames[axis]);
+    planeOffsetLabel_->setText((automatic ? QCoreApplication::translate("CGCS", "当前 ") : QString()) + axisNames[axis]);
     planeOffsetSpin_->setSiValue(planeOffsets_[static_cast<std::size_t>(axis)]);
 }

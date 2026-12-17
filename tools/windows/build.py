@@ -165,7 +165,7 @@ def qt_home():
         roots.insert(0, Path(ENV["QT_ROOT_DIR"]))
     for path in roots:
         if all((path / k).is_file() for k in ("lib/cmake/Qt6/Qt6Config.cmake", "lib/Qt6Core.lib",
-               "bin/windeployqt.exe", "bin/Qt6Svg.dll", "plugins/platforms/qwindows.dll", "bin/qmake.exe")):
+               "bin/windeployqt.exe", "bin/lrelease.exe", "bin/Qt6Svg.dll", "plugins/platforms/qwindows.dll", "bin/qmake.exe")):
             if read(path / "bin/qmake.exe", "-query", "QT_VERSION") == QT and \
                     read(path / "bin/qmake.exe", "-query", "QMAKE_XSPEC") == "win32-msvc":
                 return path.resolve()

@@ -1,3 +1,5 @@
+#include "ui/UiLanguage.h"
+#include <QCoreApplication>
 #include "tree/ModelTreeModel.h"
 
 #include <QBrush>
@@ -33,8 +35,7 @@ QString nodeTreeLabel(const gt::model::GeneralizedNode& node) {
 
 // 自动生成的默认名（含早期英文名和一度乱码的梁组名）仍按类型显示；用户起的名字直接显示。
 bool hasCustomGroupName(const gt::model::ItemGroup& group) {
-    static const QRegularExpression defaultName(QStringLiteral(
-        "^(Element Group|Beam Group|Node Group|Element group|Beam group|Node group|Group|单元组|梁单元组|节点组|姊佸崟鍏冪粍)\\s*\\d+$"));
+    static const QRegularExpression defaultName(QCoreApplication::translate("CGCS", "^(Element Group|Beam Group|Node Group|Element group|Beam group|Node group|Group|单元组|梁单元组|节点组|姊佸崟鍏冪粍)\\s*\\d+$"));
     const QString name = group.name.trimmed();
     return !name.isEmpty() && !defaultName.match(name).hasMatch();
 }
@@ -163,22 +164,22 @@ QString compactSectionLabel(const QString& sectionLibraryKind, const QJsonObject
     }
 
     static const QHash<QString, QString> symbols = {
-        {QStringLiteral("rectangular"), QStringLiteral("口")},
-        {QStringLiteral("box"), QStringLiteral("箱")},
+        {QStringLiteral("rectangular"), gt::ui::isEnglish() ? QStringLiteral("RHS") : QStringLiteral("口")},
+        {QStringLiteral("box"), gt::ui::isEnglish() ? QStringLiteral("Box") : QStringLiteral("箱")},
         {QStringLiteral("h"), QStringLiteral("H")},
-        {QStringLiteral("mono_i"), QStringLiteral("工")},
+        {QStringLiteral("mono_i"), gt::ui::isEnglish() ? QStringLiteral("I") : QStringLiteral("工")},
         {QStringLiteral("channel"), QStringLiteral("[")},
         {QStringLiteral("lipped_channel"), QStringLiteral("C")},
         {QStringLiteral("t"), QStringLiteral("T")},
         {QStringLiteral("l"), QStringLiteral("L")},
         {QStringLiteral("double_angle"), QStringLiteral("2L")},
-        {QStringLiteral("cross"), QStringLiteral("十")},
+        {QStringLiteral("cross"), gt::ui::isEnglish() ? QStringLiteral("Cruciform") : QStringLiteral("十")},
     };
     double size = 0.0;
     QString symbol;
     if (kind == QStringLiteral("cable")) {
         size = jsonLength(sectionParameters, QStringLiteral("outerDiameter"));
-        symbol = QStringLiteral("索");
+        symbol = QCoreApplication::translate("CGCS", "索");
     } else if (shape == QStringLiteral("circular")) {
         size = jsonLength(sectionParameters, QStringLiteral("outerDiameter"));
         symbol = QStringLiteral("O");
@@ -203,22 +204,24 @@ QString elementTreeLabel(const gt::model::Element& element) {
         return sectionLabel.isEmpty() ? label : QStringLiteral("%1 [%2]").arg(label, sectionLabel);
     };
     if (gt::model::isMembraneElement(element)) {
-        return QStringLiteral("膜%1").arg(element.id);
+        return QCoreApplication::translate("CGCS", "膜%1").arg(element.id);
     }
     if (gt::model::isContactElement(element)) {
         const QString name = element.name.trimmed();
-        return isCompactTypedName(name, QStringLiteral("接触")) ? name
-                                                                : QStringLiteral("接触%1").arg(element.id);
+        return !gt::ui::isEnglish() && isCompactTypedName(name, QStringLiteral("接触")) ? name
+                                                                : QCoreApplication::translate("CGCS", "接触%1").arg(element.id);
     }
     if (element.membraneBoundarySegment) {
-        return appendSection(QStringLiteral("边界索%1").arg(element.id),
+        return appendSection(QCoreApplication::translate("CGCS", "边界索%1").arg(element.id),
                              element.sectionLibraryKind,
                              element.sectionParameters);
     }
 
     const QString prefix = gt::model::isStrutRole(element.role) ? QStringLiteral("杆") : QStringLiteral("索");
     const QString name = element.name.trimmed();
-    const QString label = isCompactTypedName(name, prefix) ? name : QStringLiteral("%1%2").arg(prefix).arg(element.id);
+    const QString label = gt::ui::isEnglish()
+        ? QStringLiteral("%1 %2").arg(gt::ui::displayText(prefix)).arg(element.id)
+        : (isCompactTypedName(name, prefix) ? name : QStringLiteral("%1%2").arg(prefix).arg(element.id));
     return appendSection(label, element.sectionLibraryKind, element.sectionParameters);
 }
 
@@ -230,7 +233,7 @@ QString elementGroupTreeLabel(const gt::model::GuiModel* guiModel, const gt::mod
         return customGroupTreeLabel(group);
     }
     if (group.objectType.trimmed().compare(QStringLiteral("beam"), Qt::CaseInsensitive) == 0) {
-        return QStringLiteral("梁单元组 %1 (%2)").arg(group.id).arg(memberCount);
+        return QCoreApplication::translate("CGCS", "梁单元组 %1 (%2)").arg(group.id).arg(memberCount);
     }
     if (guiModel == nullptr || memberCount <= 0) {
         return QStringLiteral("Element group %1 (%2)").arg(group.id).arg(memberCount);
@@ -274,9 +277,9 @@ QVector<int> superElementSubnodeIds(const gt::model::SuperElement& superElement)
 
 QString superElementTreeLabel(const gt::model::SuperElement& superElement) {
     const QString name = superElement.name.trimmed().isEmpty()
-                             ? QStringLiteral("超级单元 %1").arg(superElement.id)
+                             ? QCoreApplication::translate("CGCS", "超级单元 %1").arg(superElement.id)
                              : superElement.name.trimmed();
-    return QStringLiteral("%1 (%2 节点)").arg(name).arg(static_cast<int>(superElement.subnodeIds.size()));
+    return QCoreApplication::translate("CGCS", "%1 (%2 节点)").arg(name).arg(static_cast<int>(superElement.subnodeIds.size()));
 }
 
 QVector<int> beamElementSubnodeIds(const gt::model::BeamElement& beamElement) {
@@ -293,7 +296,7 @@ QVector<int> beamElementSubnodeIds(const gt::model::BeamElement& beamElement) {
 QString beamElementTreeLabel(const gt::model::BeamElement& beamElement) {
     const QString name = beamElement.name.trimmed();
     const QString label =
-        isCompactTypedName(name, QStringLiteral("梁")) ? name : QStringLiteral("梁%1").arg(beamElement.id);
+        !gt::ui::isEnglish() && isCompactTypedName(name, QStringLiteral("梁")) ? name : QCoreApplication::translate("CGCS", "梁%1").arg(beamElement.id);
     const QString sectionLabel = compactSectionLabel(beamElement.sectionLibraryKind, beamElement.sectionParameters);
     return sectionLabel.isEmpty() ? label : QStringLiteral("%1 [%2]").arg(label, sectionLabel);
 }
@@ -858,10 +861,10 @@ void ModelTreeModel::appendNodeDetails(TreeNode* parent, const gt::model::Genera
         return;
     }
     appendChild(parent,
-                QStringLiteral("质量: %1 kg").arg(gt::model::generalizedNodeEffectiveMass(node), 0, 'g', 6));
-    appendChild(parent, QStringLiteral("密度: %1 kg/m3").arg(node.density, 0, 'g', 6));
+                QCoreApplication::translate("CGCS", "质量: %1 kg").arg(gt::model::generalizedNodeEffectiveMass(node), 0, 'g', 6));
+    appendChild(parent, QCoreApplication::translate("CGCS", "密度: %1 kg/m3").arg(node.density, 0, 'g', 6));
     appendChild(parent,
-                QStringLiteral("实体体积: %1 m3").arg(gt::model::generalizedNodeMeshVolume(node), 0, 'g', 6));
+                QCoreApplication::translate("CGCS", "实体体积: %1 m3").arg(gt::model::generalizedNodeMeshVolume(node), 0, 'g', 6));
     for (const auto& subnode : node.subnodes) {
         appendChild(parent,
                     formatSubnodeLabel(subnode),
@@ -896,15 +899,15 @@ void ModelTreeModel::appendElementDetails(TreeNode* parent, const gt::model::Ele
                                          : 0.0;
         appendChild(parent, QStringLiteral("family: contact"));
         appendChild(parent,
-                    QStringLiteral("类型: %1")
-                        .arg(gt::model::isAdhesiveContactElement(element) ? QStringLiteral("吸附")
-                                                                          : QStringLiteral("排斥")));
-        appendChild(parent, QStringLiteral("接触距离: %1").arg(element.contactDistance, 0, 'g', 6));
-        appendChild(parent, QStringLiteral("刚度 k: %1").arg(element.stiffness, 0, 'g', 6));
-        appendChild(parent, QStringLiteral("法向阻尼比 ζ: %1").arg(element.contactDampingRatio, 0, 'g', 6));
-        appendChild(parent, QStringLiteral("激活距离: %1").arg(element.contactActivationDistance, 0, 'g', 6));
-        appendChild(parent, QStringLiteral("光滑宽度: %1").arg(element.contactSmoothWidth, 0, 'g', 6));
-        appendChild(parent, QStringLiteral("当前间距: %1").arg(currentLength, 0, 'g', 6));
+                    QCoreApplication::translate("CGCS", "类型: %1")
+                        .arg(gt::model::isAdhesiveContactElement(element) ? QCoreApplication::translate("CGCS", "吸附")
+                                                                          : QCoreApplication::translate("CGCS", "排斥")));
+        appendChild(parent, QCoreApplication::translate("CGCS", "接触距离: %1").arg(element.contactDistance, 0, 'g', 6));
+        appendChild(parent, QCoreApplication::translate("CGCS", "刚度 k: %1").arg(element.stiffness, 0, 'g', 6));
+        appendChild(parent, QCoreApplication::translate("CGCS", "法向阻尼比 ζ: %1").arg(element.contactDampingRatio, 0, 'g', 6));
+        appendChild(parent, QCoreApplication::translate("CGCS", "激活距离: %1").arg(element.contactActivationDistance, 0, 'g', 6));
+        appendChild(parent, QCoreApplication::translate("CGCS", "光滑宽度: %1").arg(element.contactSmoothWidth, 0, 'g', 6));
+        appendChild(parent, QCoreApplication::translate("CGCS", "当前间距: %1").arg(currentLength, 0, 'g', 6));
         if (element.subnodeIds.size() >= 2) {
             QStringList sequenceParts;
             sequenceParts.reserve(static_cast<qsizetype>(element.subnodeIds.size()));
@@ -1027,19 +1030,19 @@ void ModelTreeModel::appendLoadGroupContents(TreeNode* parent, const gt::model::
         QString targetLabel;
         if (load.targetKind == gt::model::LineLoadTargetKind::BeamElement) {
             const auto* beam = guiModel_->findBeamElement(load.targetElementId);
-            targetLabel = QStringLiteral("梁单元 %1").arg(load.targetElementId);
+            targetLabel = QCoreApplication::translate("CGCS", "梁单元 %1").arg(load.targetElementId);
             if (beam != nullptr) {
                 subnodeIds = {beam->startSubnodeId, beam->endSubnodeId};
             }
         } else {
             const auto* element = guiModel_->findElement(load.targetElementId);
-            targetLabel = QStringLiteral("线单元 %1").arg(load.targetElementId);
+            targetLabel = QCoreApplication::translate("CGCS", "线单元 %1").arg(load.targetElementId);
             if (element != nullptr) {
                 subnodeIds = QVector<int>(element->subnodeIds.begin(), element->subnodeIds.end());
             }
         }
         TreeNode* entry = appendChild(parent,
-                                      QStringLiteral("%1 - 线荷载 [%2, %3, %4] / %5")
+                                      QCoreApplication::translate("CGCS", "%1 - 线荷载 [%2, %3, %4] / %5")
                                           .arg(load.name)
                                           .arg(load.load.x(), 0, 'g', 4)
                                           .arg(load.load.y(), 0, 'g', 4)
@@ -1065,7 +1068,7 @@ void ModelTreeModel::appendLoadGroupContents(TreeNode* parent, const gt::model::
             }
         }
         TreeNode* entry = appendChild(parent,
-                                      QStringLiteral("%1 - 面荷载 [%2, %3, %4], 面积 %5")
+                                      QCoreApplication::translate("CGCS", "%1 - 面荷载 [%2, %3, %4], 面积 %5")
                                           .arg(load.name)
                                           .arg(load.load.x(), 0, 'g', 4)
                                           .arg(load.load.y(), 0, 'g', 4)
@@ -1136,10 +1139,10 @@ void ModelTreeModel::appendLoadGroupContents(TreeNode* parent, const gt::model::
         subnodeIds.erase(std::unique(subnodeIds.begin(), subnodeIds.end()), subnodeIds.end());
         const QString modeLabel =
             load.pressureMode == gt::model::InflationPressureMode::SealedGas
-                ? QStringLiteral("封闭气体")
-                : QStringLiteral("恒定压差");
+                ? QCoreApplication::translate("CGCS", "封闭气体")
+                : QCoreApplication::translate("CGCS", "恒定压差");
         TreeNode* entry = appendChild(parent,
-                                      QStringLiteral("%1 - 充气 %2, 初始压差 %3 Pa, 膜单元 %4")
+                                      QCoreApplication::translate("CGCS", "%1 - 充气 %2, 初始压差 %3 Pa, 膜单元 %4")
                                           .arg(load.name)
                                           .arg(modeLabel)
                                           .arg(load.initialGaugePressure, 0, 'g', 4)
@@ -1228,46 +1231,46 @@ void ModelTreeModel::appendInflationLoadDetails(TreeNode* parent, const gt::mode
     std::sort(subnodeIds.begin(), subnodeIds.end());
     subnodeIds.erase(std::unique(subnodeIds.begin(), subnodeIds.end()), subnodeIds.end());
     appendChild(parent,
-                QStringLiteral("目标膜单元: %1")
+                QCoreApplication::translate("CGCS", "目标膜单元: %1")
                     .arg(static_cast<int>(load.targetMembraneElementIds.size())),
                 subnodeIds);
     appendChild(parent,
-                QStringLiteral("压力模式: %1")
+                QCoreApplication::translate("CGCS", "压力模式: %1")
                     .arg(load.pressureMode == gt::model::InflationPressureMode::SealedGas
-                             ? QStringLiteral("封闭气体")
-                             : QStringLiteral("恒定压差")));
-    appendChild(parent, QStringLiteral("初始压差: %1 Pa").arg(load.initialGaugePressure, 0, 'g', 6));
+                             ? QCoreApplication::translate("CGCS", "封闭气体")
+                             : QCoreApplication::translate("CGCS", "恒定压差")));
+    appendChild(parent, QCoreApplication::translate("CGCS", "初始压差: %1 Pa").arg(load.initialGaugePressure, 0, 'g', 6));
     if (load.pressureMode == gt::model::InflationPressureMode::SealedGas) {
-        appendChild(parent, QStringLiteral("外界压力: %1 Pa").arg(load.externalPressure, 0, 'g', 6));
+        appendChild(parent, QCoreApplication::translate("CGCS", "外界压力: %1 Pa").arg(load.externalPressure, 0, 'g', 6));
         double currentVolume = 0.0;
         if (guiModel_->inflationCavityVolume(load.targetMembraneElementIds,
                                              load.closureMode,
                                              &currentVolume)) {
-            appendChild(parent, QStringLiteral("当前体积: %1 m3").arg(currentVolume, 0, 'g', 6));
+            appendChild(parent, QCoreApplication::translate("CGCS", "当前体积: %1 m3").arg(currentVolume, 0, 'g', 6));
             appendChild(parent,
-                        QStringLiteral("体积差 ΔV: %1 m3")
+                        QCoreApplication::translate("CGCS", "体积差 ΔV: %1 m3")
                             .arg(load.referenceVolume - currentVolume, 0, 'g', 6));
         } else {
-            appendChild(parent, QStringLiteral("当前体积: 无法计算"));
+            appendChild(parent, QCoreApplication::translate("CGCS", "当前体积: 无法计算"));
         }
         appendChild(parent,
                     load.referenceVolume > 0.0
-                        ? QStringLiteral("参考体积: %1 m3").arg(load.referenceVolume, 0, 'g', 6)
-                        : QStringLiteral("参考体积: 自动计算"));
-        appendChild(parent, QStringLiteral("气体温度: %1 K").arg(load.gasTemperature, 0, 'g', 6));
+                        ? QCoreApplication::translate("CGCS", "参考体积: %1 m3").arg(load.referenceVolume, 0, 'g', 6)
+                        : QCoreApplication::translate("CGCS", "参考体积: 自动计算"));
+        appendChild(parent, QCoreApplication::translate("CGCS", "气体温度: %1 K").arg(load.gasTemperature, 0, 'g', 6));
         appendChild(parent,
                     load.volumeRegularization > 0.0
-                        ? QStringLiteral("体积正则化: %1 m3").arg(load.volumeRegularization, 0, 'g', 6)
-                        : QStringLiteral("体积正则化: 自动计算"));
+                        ? QCoreApplication::translate("CGCS", "体积正则化: %1 m3").arg(load.volumeRegularization, 0, 'g', 6)
+                        : QCoreApplication::translate("CGCS", "体积正则化: 自动计算"));
     }
     appendChild(parent,
-                QStringLiteral("封闭方式: %1")
+                QCoreApplication::translate("CGCS", "封闭方式: %1")
                     .arg(load.closureMode == gt::model::InflationClosureMode::AutoPlanarCap
-                             ? QStringLiteral("自动平面封底")
-                             : QStringLiteral("闭合膜壳")));
+                             ? QCoreApplication::translate("CGCS", "自动平面封底")
+                             : QCoreApplication::translate("CGCS", "闭合膜壳")));
     appendChild(parent,
-                QStringLiteral("方向: %1")
-                    .arg(load.reverseDirection ? QStringLiteral("反向") : QStringLiteral("向外")));
+                QCoreApplication::translate("CGCS", "方向: %1")
+                    .arg(load.reverseDirection ? QCoreApplication::translate("CGCS", "反向") : QCoreApplication::translate("CGCS", "向外")));
 }
 
 void ModelTreeModel::appendConstraintDetails(TreeNode* parent, const gt::model::Constraint& constraint) {
@@ -1306,19 +1309,19 @@ void ModelTreeModel::appendConstraintDetails(TreeNode* parent, const gt::model::
         appendChild(parent, QStringLiteral("anchors: %1").arg(static_cast<int>(constraint.subnodeIds.size())));
     }
     if (constraint.stiffness.sliding > 0.0) {
-        appendChild(parent, QStringLiteral("滑动刚度: %1 N/m").arg(constraint.stiffness.sliding, 0, 'g', 8));
+        appendChild(parent, QCoreApplication::translate("CGCS", "滑动刚度: %1 N/m").arg(constraint.stiffness.sliding, 0, 'g', 8));
     }
     if (constraint.stiffness.rotational > 0.0) {
-        appendChild(parent, QStringLiteral("转动刚度: %1 N·m/rad").arg(constraint.stiffness.rotational, 0, 'g', 8));
+        appendChild(parent, QCoreApplication::translate("CGCS", "转动刚度: %1 N·m/rad").arg(constraint.stiffness.rotational, 0, 'g', 8));
     }
 }
 
 void ModelTreeModel::appendSuperElementDetails(TreeNode* parent, const gt::model::SuperElement& superElement) {
     appendChild(parent,
-                QStringLiteral("启用: %1").arg(superElement.enabled ? QStringLiteral("是") : QStringLiteral("否")));
-    appendChild(parent, QStringLiteral("节点数: %1").arg(static_cast<int>(superElement.subnodeIds.size())));
+                QCoreApplication::translate("CGCS", "启用: %1").arg(superElement.enabled ? QCoreApplication::translate("CGCS", "是") : QCoreApplication::translate("CGCS", "否")));
+    appendChild(parent, QCoreApplication::translate("CGCS", "节点数: %1").arg(static_cast<int>(superElement.subnodeIds.size())));
     appendChild(parent,
-                QStringLiteral("矩阵: %1 x %2")
+                QCoreApplication::translate("CGCS", "矩阵: %1 x %2")
                     .arg(superElement.stiffnessMatrix.rows())
                     .arg(superElement.stiffnessMatrix.cols()));
     if (!superElement.subnodeIds.empty()) {
@@ -1328,16 +1331,16 @@ void ModelTreeModel::appendSuperElementDetails(TreeNode* parent, const gt::model
             ids.push_back(QString::number(subnodeId));
         }
         appendChild(parent,
-                    QStringLiteral("子节点: %1").arg(ids.join(QStringLiteral(", "))),
+                    QCoreApplication::translate("CGCS", "子节点: %1").arg(ids.join(QStringLiteral(", "))),
                     superElementSubnodeIds(superElement));
     }
 }
 
 void ModelTreeModel::appendBeamElementDetails(TreeNode* parent, const gt::model::BeamElement& beamElement) {
     appendChild(parent,
-                QStringLiteral("启用: %1").arg(beamElement.enabled ? QStringLiteral("是") : QStringLiteral("否")));
+                QCoreApplication::translate("CGCS", "启用: %1").arg(beamElement.enabled ? QCoreApplication::translate("CGCS", "是") : QCoreApplication::translate("CGCS", "否")));
     appendChild(parent,
-                QStringLiteral("端点: %1 - %2").arg(beamElement.startSubnodeId).arg(beamElement.endSubnodeId),
+                QCoreApplication::translate("CGCS", "端点: %1 - %2").arg(beamElement.startSubnodeId).arg(beamElement.endSubnodeId),
                 beamElementSubnodeIds(beamElement));
     appendChild(parent, QStringLiteral("E: %1").arg(beamElement.elasticModulus, 0, 'g', 6));
     appendChild(parent, QStringLiteral("A: %1").arg(beamElement.area, 0, 'g', 6));

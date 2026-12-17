@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/CopyDialog.h"
 
 #include <QComboBox>
@@ -143,7 +144,7 @@ QWidget* buildCircularPage(CopyDialog* dialog,
     totalAngleSpin->setSiValue(gt::units::toSi(gt::units::Quantity::Angle, 360.0, QStringLiteral("deg")),
                                QStringLiteral("deg"));
 
-    pickCenterButton = new QPushButton(QStringLiteral("在绘图区点选中心…"), page);
+    pickCenterButton = new QPushButton(QCoreApplication::translate("CGCS", "在绘图区点选中心…"), page);
     pickCenterButton->setAutoDefault(false);
     pickCenterButton->setToolTip(QStringLiteral("暂时隐藏本窗口，在绘图区单击（可捕捉节点）或键入坐标指定阵列中心；"
                                                 "半径自动取为节点到中心的水平距离。Esc 返回。"));

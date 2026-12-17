@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/InflatableCapsuleTemplateDialog.h"
 
 #include "dialogs/SectionSelectionDialog.h"
@@ -72,7 +73,7 @@ void setupPressureSpin(QDoubleSpinBox* spin, double value, double minimum = 0.0)
 
 InflatableCapsuleTemplateDialog::InflatableCapsuleTemplateDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("充气膜模板"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "充气膜模板"));
     setModal(true);
     resize(gt::ui::dp(1180), gt::ui::dp(760));
     setMinimumSize(gt::ui::dps(940, 580));
@@ -81,7 +82,7 @@ InflatableCapsuleTemplateDialog::InflatableCapsuleTemplateDialog(QWidget* parent
     connectPreviewInputs();
     // Show the dialog first; building the default ~10k-triangle preview in the
     // constructor delayed its appearance.
-    previewInfoLabel_->setText(QStringLiteral("正在生成预览…"));
+    previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "正在生成预览…"));
     schedulePreviewRefresh();
 }
 
@@ -103,32 +104,32 @@ void InflatableCapsuleTemplateDialog::buildUi() {
     parameterLayout->setContentsMargins(0, 0, gt::ui::dp(8), 0);
     parameterLayout->setSpacing(gt::ui::dp(10));
 
-    auto* geometryGroup = new QGroupBox(QStringLiteral("几何"), parameterPanel);
+    auto* geometryGroup = new QGroupBox(QCoreApplication::translate("CGCS", "几何"), parameterPanel);
     auto* geometryForm = new QFormLayout(geometryGroup);
     geometryForm->setHorizontalSpacing(gt::ui::dp(12));
     geometryForm->setVerticalSpacing(gt::ui::dp(8));
     nameEdit_ = new QLineEdit(geometryGroup);
-    halfCapsuleCheck_ = new QCheckBox(QStringLiteral("半胶囊"), geometryGroup);
+    halfCapsuleCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "半胶囊"), geometryGroup);
     lengthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, geometryGroup);
     radiusEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, geometryGroup);
     cylinderLengthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, geometryGroup);
-    geometryForm->addRow(QStringLiteral("名称"), nameEdit_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "名称"), nameEdit_);
     geometryForm->addRow(QString(), halfCapsuleCheck_);
-    geometryForm->addRow(QStringLiteral("总长度"), lengthEdit_);
-    geometryForm->addRow(QStringLiteral("半径"), radiusEdit_);
-    geometryForm->addRow(QStringLiteral("圆柱段长度"), cylinderLengthEdit_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "总长度"), lengthEdit_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "半径"), radiusEdit_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "圆柱段长度"), cylinderLengthEdit_);
     parameterLayout->addWidget(geometryGroup);
 
-    auto* meshGroup = new QGroupBox(QStringLiteral("网格"), parameterPanel);
+    auto* meshGroup = new QGroupBox(QCoreApplication::translate("CGCS", "网格"), parameterPanel);
     auto* meshForm = new QFormLayout(meshGroup);
     meshModeCombo_ = new QComboBox(meshGroup);
-    meshModeCombo_->addItem(QStringLiteral("按目标规模"), QStringLiteral("target"));
-    meshModeCombo_->addItem(QStringLiteral("指定划分"), QStringLiteral("explicit"));
+    meshModeCombo_->addItem(QCoreApplication::translate("CGCS", "按目标规模"), QStringLiteral("target"));
+    meshModeCombo_->addItem(QCoreApplication::translate("CGCS", "指定划分"), QStringLiteral("explicit"));
     meshDensityCombo_ = new QComboBox(meshGroup);
-    meshDensityCombo_->addItem(QStringLiteral("粗"), QStringLiteral("coarse"));
-    meshDensityCombo_->addItem(QStringLiteral("中等"), QStringLiteral("medium"));
-    meshDensityCombo_->addItem(QStringLiteral("细"), QStringLiteral("fine"));
-    meshDensityCombo_->addItem(QStringLiteral("很细"), QStringLiteral("very_fine"));
+    meshDensityCombo_->addItem(QCoreApplication::translate("CGCS", "粗"), QStringLiteral("coarse"));
+    meshDensityCombo_->addItem(QCoreApplication::translate("CGCS", "中等"), QStringLiteral("medium"));
+    meshDensityCombo_->addItem(QCoreApplication::translate("CGCS", "细"), QStringLiteral("fine"));
+    meshDensityCombo_->addItem(QCoreApplication::translate("CGCS", "很细"), QStringLiteral("very_fine"));
     targetMeshLengthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, meshGroup);
     targetMembraneElementCountSpin_ = new QSpinBox(meshGroup);
     targetMembraneElementCountSpin_->setRange(500, 100000);
@@ -136,27 +137,27 @@ void InflatableCapsuleTemplateDialog::buildUi() {
     axialDivisionsSpin_ = new QSpinBox(meshGroup);
     capDivisionsSpin_ = new QSpinBox(meshGroup);
     circumferentialDivisionsSpin_ = new QSpinBox(meshGroup);
-    cutAwareCapMeshCheck_ = new QCheckBox(QStringLiteral("端帽裁剪友好网格"), meshGroup);
+    cutAwareCapMeshCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "端帽裁剪友好网格"), meshGroup);
     capSectorCountSpin_ = new QSpinBox(meshGroup);
     axialDivisionsSpin_->setRange(1, 240);
     capDivisionsSpin_->setRange(2, 80);
     circumferentialDivisionsSpin_->setRange(6, 360);
     capSectorCountSpin_->setRange(2, 72);
     capSectorCountSpin_->setSingleStep(1);
-    cutAwareCapMeshCheck_->setToolTip(QStringLiteral("半胶囊端帽从中心主扇区逐步向柱面加密，并保留主放射方向的连续网格线，便于测地线裁剪沿已有网格边走。"));
-    capSectorCountSpin_->setToolTip(QStringLiteral("半圆端帽的主放射扇区数；12 表示每 15° 一条主网格线。"));
-    meshForm->addRow(QStringLiteral("控制方式"), meshModeCombo_);
-    meshForm->addRow(QStringLiteral("密度"), meshDensityCombo_);
-    meshForm->addRow(QStringLiteral("目标边长"), targetMeshLengthEdit_);
-    meshForm->addRow(QStringLiteral("目标膜单元数"), targetMembraneElementCountSpin_);
-    meshForm->addRow(QStringLiteral("轴向划分"), axialDivisionsSpin_);
-    meshForm->addRow(QStringLiteral("端帽划分"), capDivisionsSpin_);
-    meshForm->addRow(QStringLiteral("环向划分"), circumferentialDivisionsSpin_);
+    cutAwareCapMeshCheck_->setToolTip(QCoreApplication::translate("CGCS", "半胶囊端帽从中心主扇区逐步向柱面加密，并保留主放射方向的连续网格线，便于测地线裁剪沿已有网格边走。"));
+    capSectorCountSpin_->setToolTip(QCoreApplication::translate("CGCS", "半圆端帽的主放射扇区数；12 表示每 15° 一条主网格线。"));
+    meshForm->addRow(QCoreApplication::translate("CGCS", "控制方式"), meshModeCombo_);
+    meshForm->addRow(QCoreApplication::translate("CGCS", "密度"), meshDensityCombo_);
+    meshForm->addRow(QCoreApplication::translate("CGCS", "目标边长"), targetMeshLengthEdit_);
+    meshForm->addRow(QCoreApplication::translate("CGCS", "目标膜单元数"), targetMembraneElementCountSpin_);
+    meshForm->addRow(QCoreApplication::translate("CGCS", "轴向划分"), axialDivisionsSpin_);
+    meshForm->addRow(QCoreApplication::translate("CGCS", "端帽划分"), capDivisionsSpin_);
+    meshForm->addRow(QCoreApplication::translate("CGCS", "环向划分"), circumferentialDivisionsSpin_);
     meshForm->addRow(QString(), cutAwareCapMeshCheck_);
-    meshForm->addRow(QStringLiteral("端帽主扇区"), capSectorCountSpin_);
+    meshForm->addRow(QCoreApplication::translate("CGCS", "端帽主扇区"), capSectorCountSpin_);
     parameterLayout->addWidget(meshGroup);
 
-    auto* membraneGroup = new QGroupBox(QStringLiteral("膜材"), parameterPanel);
+    auto* membraneGroup = new QGroupBox(QCoreApplication::translate("CGCS", "膜材"), parameterPanel);
     auto* membraneForm = new QFormLayout(membraneGroup);
     membraneElasticModulusEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::ElasticModulus, membraneGroup);
     membraneThicknessEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, membraneGroup);
@@ -166,17 +167,17 @@ void InflatableCapsuleTemplateDialog::buildUi() {
     membranePoissonRatioSpin_->setSingleStep(0.01);
     membraneDensityEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Density, membraneGroup);
     membraneForm->addRow(QStringLiteral("E"), membraneElasticModulusEdit_);
-    membraneForm->addRow(QStringLiteral("厚度"), membraneThicknessEdit_);
-    membraneForm->addRow(QStringLiteral("泊松比"), membranePoissonRatioSpin_);
-    membraneForm->addRow(QStringLiteral("密度"), membraneDensityEdit_);
+    membraneForm->addRow(QCoreApplication::translate("CGCS", "厚度"), membraneThicknessEdit_);
+    membraneForm->addRow(QCoreApplication::translate("CGCS", "泊松比"), membranePoissonRatioSpin_);
+    membraneForm->addRow(QCoreApplication::translate("CGCS", "密度"), membraneDensityEdit_);
     parameterLayout->addWidget(membraneGroup);
 
-    auto* pressureGroup = new QGroupBox(QStringLiteral("充气荷载"), parameterPanel);
+    auto* pressureGroup = new QGroupBox(QCoreApplication::translate("CGCS", "充气荷载"), parameterPanel);
     auto* pressureForm = new QFormLayout(pressureGroup);
-    createInflationLoadCheck_ = new QCheckBox(QStringLiteral("创建充气荷载"), pressureGroup);
+    createInflationLoadCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "创建充气荷载"), pressureGroup);
     pressureModeCombo_ = new QComboBox(pressureGroup);
-    pressureModeCombo_->addItem(QStringLiteral("定压"), QStringLiteral("constant_pressure"));
-    pressureModeCombo_->addItem(QStringLiteral("定量气体"), QStringLiteral("sealed_gas"));
+    pressureModeCombo_->addItem(QCoreApplication::translate("CGCS", "定压"), QStringLiteral("constant_pressure"));
+    pressureModeCombo_->addItem(QCoreApplication::translate("CGCS", "定量气体"), QStringLiteral("sealed_gas"));
     initialGaugePressureSpin_ = new QDoubleSpinBox(pressureGroup);
     externalPressureSpin_ = new QDoubleSpinBox(pressureGroup);
     gasTemperatureSpin_ = new QDoubleSpinBox(pressureGroup);
@@ -184,35 +185,35 @@ void InflatableCapsuleTemplateDialog::buildUi() {
     gasTemperatureSpin_->setDecimals(2);
     gasTemperatureSpin_->setSingleStep(1.0);
     gasTemperatureSpin_->setSuffix(QStringLiteral(" K"));
-    reversePressureDirectionCheck_ = new QCheckBox(QStringLiteral("反向压力"), pressureGroup);
+    reversePressureDirectionCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "反向压力"), pressureGroup);
     pressureForm->addRow(QString(), createInflationLoadCheck_);
-    pressureForm->addRow(QStringLiteral("压力模式"), pressureModeCombo_);
-    pressureForm->addRow(QStringLiteral("初始表压"), initialGaugePressureSpin_);
-    pressureForm->addRow(QStringLiteral("外部压力"), externalPressureSpin_);
-    pressureForm->addRow(QStringLiteral("气体温度"), gasTemperatureSpin_);
+    pressureForm->addRow(QCoreApplication::translate("CGCS", "压力模式"), pressureModeCombo_);
+    pressureForm->addRow(QCoreApplication::translate("CGCS", "初始表压"), initialGaugePressureSpin_);
+    pressureForm->addRow(QCoreApplication::translate("CGCS", "外部压力"), externalPressureSpin_);
+    pressureForm->addRow(QCoreApplication::translate("CGCS", "气体温度"), gasTemperatureSpin_);
     pressureForm->addRow(QString(), reversePressureDirectionCheck_);
     parameterLayout->addWidget(pressureGroup);
 
-    auto* supportGroup = new QGroupBox(QStringLiteral("支座"), parameterPanel);
+    auto* supportGroup = new QGroupBox(QCoreApplication::translate("CGCS", "支座"), parameterPanel);
     auto* supportForm = new QFormLayout(supportGroup);
-    includeSupportsCheck_ = new QCheckBox(QStringLiteral("生成支座约束"), supportGroup);
+    includeSupportsCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成支座约束"), supportGroup);
     supportModeCombo_ = new QComboBox(supportGroup);
-    supportModeCombo_->addItem(QStringLiteral("边界"), QStringLiteral("boundary"));
-    supportModeCombo_->addItem(QStringLiteral("端环"), QStringLiteral("end_rings"));
-    supportModeCombo_->addItem(QStringLiteral("最小约束"), QStringLiteral("minimal"));
-    supportModeCombo_->addItem(QStringLiteral("不生成"), QStringLiteral("none"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "边界"), QStringLiteral("boundary"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "端环"), QStringLiteral("end_rings"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "最小约束"), QStringLiteral("minimal"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "不生成"), QStringLiteral("none"));
     supportForm->addRow(QString(), includeSupportsCheck_);
-    supportForm->addRow(QStringLiteral("支座位置"), supportModeCombo_);
+    supportForm->addRow(QCoreApplication::translate("CGCS", "支座位置"), supportModeCombo_);
     parameterLayout->addWidget(supportGroup);
 
-    auto* cableGroup = new QGroupBox(QStringLiteral("附加索"), parameterPanel);
+    auto* cableGroup = new QGroupBox(QCoreApplication::translate("CGCS", "附加索"), parameterPanel);
     auto* cableForm = new QFormLayout(cableGroup);
-    includeHoopCablesCheck_ = new QCheckBox(QStringLiteral("环向索"), cableGroup);
-    includeLongitudinalCablesCheck_ = new QCheckBox(QStringLiteral("纵向索"), cableGroup);
-    includeHelicalCablesCheck_ = new QCheckBox(QStringLiteral("螺旋索"), cableGroup);
-    continuousCablesCheck_ = new QCheckBox(QStringLiteral("连续索"), cableGroup);
-    geodesicCablesCheck_ = new QCheckBox(QStringLiteral("测地线布置"), cableGroup);
-    alignMeshToCablesCheck_ = new QCheckBox(QStringLiteral("网格对齐索线"), cableGroup);
+    includeHoopCablesCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "环向索"), cableGroup);
+    includeLongitudinalCablesCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "纵向索"), cableGroup);
+    includeHelicalCablesCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "螺旋索"), cableGroup);
+    continuousCablesCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "连续索"), cableGroup);
+    geodesicCablesCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "测地线布置"), cableGroup);
+    alignMeshToCablesCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "网格对齐索线"), cableGroup);
     hoopCableEverySpin_ = new QSpinBox(cableGroup);
     longitudinalCableCountSpin_ = new QSpinBox(cableGroup);
     helicalCableCountSpin_ = new QSpinBox(cableGroup);
@@ -229,26 +230,26 @@ void InflatableCapsuleTemplateDialog::buildUi() {
     auto* cableSectionLayout = new QHBoxLayout(cableSectionRow);
     cableSectionLayout->setContentsMargins(0, 0, 0, 0);
     cableSectionLayout->setSpacing(gt::ui::dp(8));
-    cableSectionButton_ = new QPushButton(QStringLiteral("选择截面"), cableSectionRow);
-    cableSectionLabel_ = new QLabel(QStringLiteral("未选择截面"), cableSectionRow);
+    cableSectionButton_ = new QPushButton(QCoreApplication::translate("CGCS", "选择截面"), cableSectionRow);
+    cableSectionLabel_ = new QLabel(QCoreApplication::translate("CGCS", "未选择截面"), cableSectionRow);
     cableSectionLabel_->setWordWrap(true);
     cableSectionLayout->addWidget(cableSectionButton_);
     cableSectionLayout->addWidget(cableSectionLabel_, 1);
-    cableForm->addRow(QStringLiteral("索截面"), cableSectionRow);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "索截面"), cableSectionRow);
     cableForm->addRow(QString(), includeHoopCablesCheck_);
     cableForm->addRow(QString(), includeLongitudinalCablesCheck_);
     cableForm->addRow(QString(), includeHelicalCablesCheck_);
     cableForm->addRow(QString(), continuousCablesCheck_);
     cableForm->addRow(QString(), geodesicCablesCheck_);
     cableForm->addRow(QString(), alignMeshToCablesCheck_);
-    cableForm->addRow(QStringLiteral("环向间隔"), hoopCableEverySpin_);
-    cableForm->addRow(QStringLiteral("纵向索数"), longitudinalCableCountSpin_);
-    cableForm->addRow(QStringLiteral("螺旋索数"), helicalCableCountSpin_);
-    cableForm->addRow(QStringLiteral("螺旋节距环数"), helicalPitchRingsSpin_);
-    cableForm->addRow(QStringLiteral("索初始力"), cableForceEdit_);
-    cableForm->addRow(QStringLiteral("索 E"), cableElasticModulusEdit_);
-    cableForm->addRow(QStringLiteral("索 A"), cableAreaEdit_);
-    cableForm->addRow(QStringLiteral("索密度"), cableDensityEdit_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "环向间隔"), hoopCableEverySpin_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "纵向索数"), longitudinalCableCountSpin_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "螺旋索数"), helicalCableCountSpin_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "螺旋节距环数"), helicalPitchRingsSpin_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "索初始力"), cableForceEdit_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "索 E"), cableElasticModulusEdit_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "索 A"), cableAreaEdit_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "索密度"), cableDensityEdit_);
     parameterLayout->addWidget(cableGroup);
     parameterLayout->addStretch(1);
 
@@ -259,7 +260,7 @@ void InflatableCapsuleTemplateDialog::buildUi() {
     auto* previewLayout = new QVBoxLayout(previewPanel);
     previewLayout->setContentsMargins(gt::ui::dp(10), 0, 0, 0);
     previewLayout->setSpacing(gt::ui::dp(8));
-    auto* previewTitle = new QLabel(QStringLiteral("预览"), previewPanel);
+    auto* previewTitle = new QLabel(QCoreApplication::translate("CGCS", "预览"), previewPanel);
     QFont titleFont = previewTitle->font();
     titleFont.setBold(true);
     previewTitle->setFont(titleFont);
@@ -287,10 +288,10 @@ void InflatableCapsuleTemplateDialog::buildUi() {
 
     buttonBox_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     if (QPushButton* okButton = buttonBox_->button(QDialogButtonBox::Ok)) {
-        okButton->setText(QStringLiteral("创建"));
+        okButton->setText(QCoreApplication::translate("CGCS", "创建"));
     }
     if (QPushButton* cancelButton = buttonBox_->button(QDialogButtonBox::Cancel)) {
-        cancelButton->setText(QStringLiteral("取消"));
+        cancelButton->setText(QCoreApplication::translate("CGCS", "取消"));
     }
     connect(buttonBox_, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttonBox_, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -568,12 +569,12 @@ void InflatableCapsuleTemplateDialog::updateSectionLabel() {
     }
     const QString kindLabel = gt::sections::sectionShapeLabel(cableSectionLibraryKind_);
     if (kindLabel.isEmpty() && cableSectionName_.trimmed().isEmpty()) {
-        cableSectionLabel_->setText(QStringLiteral("未选择截面"));
+        cableSectionLabel_->setText(QCoreApplication::translate("CGCS", "未选择截面"));
         return;
     }
     cableSectionLabel_->setText(cableSectionName_.trimmed().isEmpty()
                                     ? kindLabel
-                                    : QStringLiteral("%1 · %2").arg(kindLabel.isEmpty() ? QStringLiteral("截面") : kindLabel,
+                                    : QStringLiteral("%1 · %2").arg(kindLabel.isEmpty() ? QCoreApplication::translate("CGCS", "截面") : kindLabel,
                                                                     cableSectionName_.trimmed()));
 }
 
@@ -591,7 +592,7 @@ void InflatableCapsuleTemplateDialog::refreshPreview() {
     if (estimate > kPreviewNodeLimit) {
         previewModel_.reset();
         previewViewport_->setGuiModel(nullptr);
-        previewInfoLabel_->setText(QStringLiteral("当前规模约 %1 个节点，预览已暂停；创建时仍会按当前参数生成。").arg(estimate));
+        previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "当前规模约 %1 个节点，预览已暂停；创建时仍会按当前参数生成。").arg(estimate));
         return;
     }
 
@@ -616,7 +617,7 @@ void InflatableCapsuleTemplateDialog::refreshPreview() {
     previewViewport_->setGuiModel(previewModel_.get());
     previewViewport_->fitView();
     const QJsonObject data = result.data;
-    previewInfoLabel_->setText(QStringLiteral("节点 %1 | 膜单元 %2 | 环向索 %3 | 纵向索 %4 | 螺旋索 %5 | 支座 %6 | 充气荷载 %7")
+    previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "节点 %1 | 膜单元 %2 | 环向索 %3 | 纵向索 %4 | 螺旋索 %5 | 支座 %6 | 充气荷载 %7")
                                    .arg(data.value(QStringLiteral("nodeCount")).toInt())
                                    .arg(data.value(QStringLiteral("membraneElementCount")).toInt())
                                    .arg(data.value(QStringLiteral("hoopCableCount")).toInt())

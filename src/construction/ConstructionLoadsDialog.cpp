@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "construction/ConstructionLoadsDialog.h"
 #include "construction/ConstructionStageLoads.h"
 #include "model/GuiModel.h"
@@ -81,7 +82,7 @@ public:
     LoadEditor(const GuiModel& model, const QJsonObject& initial, const QStringList& selectedMembers, QWidget* parent)
         : QDialog(parent), model_(model), initial_(initial), selectedMembers_(selectedMembers) {
         setObjectName("constructionLoadEditor");
-        setWindowTitle(initial.isEmpty() ? QStringLiteral("添加施工荷载") : QStringLiteral("编辑施工荷载"));
+        setWindowTitle(initial.isEmpty() ? QCoreApplication::translate("CGCS", "添加施工荷载") : QCoreApplication::translate("CGCS", "编辑施工荷载"));
         resize(gt::ui::dp(680), gt::ui::dp(690));
         auto* root = new QVBoxLayout(this);
         auto* form = new QFormLayout;
@@ -93,17 +94,17 @@ public:
         type_->setCurrentIndex(std::max(0, static_cast<int>(types.indexOf(initial.value("type").toString()))));
         factor_ = number(initial.value("factor").toDouble(1), this);
         factor_->setObjectName("constructionLoadFactor");
-        form->addRow(QStringLiteral("名称"), name_);
-        form->addRow(QStringLiteral("荷载类型"), type_);
-        form->addRow(QStringLiteral("阶段目标系数"), factor_);
+        form->addRow(QCoreApplication::translate("CGCS", "名称"), name_);
+        form->addRow(QCoreApplication::translate("CGCS", "荷载类型"), type_);
+        form->addRow(QCoreApplication::translate("CGCS", "阶段目标系数"), factor_);
         root->addLayout(form);
         auto* targetBar = new QHBoxLayout;
         search_ = new QLineEdit(this);
         search_->setObjectName("constructionLoadTargetSearch");
-        search_->setPlaceholderText(QStringLiteral("目标编号或名称"));
+        search_->setPlaceholderText(QCoreApplication::translate("CGCS", "目标编号或名称"));
         groups_ = new QComboBox(this);
         groups_->setObjectName("constructionLoadTargetGroup");
-        auto* chooseGroup = new QPushButton(QStringLiteral("选中分组"), this);
+        auto* chooseGroup = new QPushButton(QCoreApplication::translate("CGCS", "选中分组"), this);
         chooseGroup->setObjectName("constructionLoadSelectGroup");
         targetBar->addWidget(search_, 1); targetBar->addWidget(groups_); targetBar->addWidget(chooseGroup);
         root->addLayout(targetBar);
@@ -131,8 +132,8 @@ public:
         alpha_ = number(initial.value("thermalExpansionCoefficient").toDouble(1.2e-5), temperaturePage, 12);
         alpha_->setObjectName("constructionLoadThermalAlpha");
         alpha_->setSingleStep(1e-6);
-        temperatureForm->addRow(QStringLiteral("温差 ΔT (°C)"), temperature_);
-        temperatureForm->addRow(QStringLiteral("线膨胀系数 α (1/°C)"), alpha_);
+        temperatureForm->addRow(QCoreApplication::translate("CGCS", "温差 ΔT (°C)"), temperature_);
+        temperatureForm->addRow(QCoreApplication::translate("CGCS", "线膨胀系数 α (1/°C)"), alpha_);
         values_->addWidget(temperaturePage);
         auto* pressurePage = new QWidget(values_);
         auto* pressureForm = new QFormLayout(pressurePage);
@@ -140,20 +141,20 @@ public:
         pressure_->setObjectName("constructionLoadPressure");
         closure_ = new QComboBox(pressurePage);
         closure_->setObjectName("constructionLoadClosure");
-        closure_->addItem(QStringLiteral("封闭膜面"), "closed");
-        closure_->addItem(QStringLiteral("平面开口自动封盖"), "planar_cap");
+        closure_->addItem(QCoreApplication::translate("CGCS", "封闭膜面"), "closed");
+        closure_->addItem(QCoreApplication::translate("CGCS", "平面开口自动封盖"), "planar_cap");
         closure_->setCurrentIndex(initial.value("closure").toString() == "planar_cap" ? 1 : 0);
-        reverse_ = new QCheckBox(QStringLiteral("反转压力方向"), pressurePage);
+        reverse_ = new QCheckBox(QCoreApplication::translate("CGCS", "反转压力方向"), pressurePage);
         reverse_->setChecked(initial.value("reverseDirection").toBool());
-        pressureForm->addRow(QStringLiteral("恒定表压 (Pa)"), pressure_);
-        pressureForm->addRow(QStringLiteral("膜面闭合方式"), closure_);
+        pressureForm->addRow(QCoreApplication::translate("CGCS", "恒定表压 (Pa)"), pressure_);
+        pressureForm->addRow(QCoreApplication::translate("CGCS", "膜面闭合方式"), closure_);
         pressureForm->addRow(reverse_);
         values_->addWidget(pressurePage);
         root->addWidget(values_);
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
         buttons->setObjectName("constructionLoadEditorButtons");
-        buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("确定"));
-        buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+        buttons->button(QDialogButtonBox::Ok)->setText(QCoreApplication::translate("CGCS", "确定"));
+        buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("CGCS", "取消"));
         root->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::accepted, this, [this] { acceptDefinition(); });
         connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -162,7 +163,7 @@ public:
             for (int i = 0; i < targets_->count(); ++i) targets_->item(i)->setHidden(!targets_->item(i)->text().contains(query, Qt::CaseInsensitive));
         });
         connect(targets_, &QListWidget::itemSelectionChanged, this, [this] {
-            selection_->setText(QStringLiteral("已选 %1 个目标").arg(targets_->selectedItems().size()));
+            selection_->setText(QCoreApplication::translate("CGCS", "已选 %1 个目标").arg(targets_->selectedItems().size()));
         });
         connect(chooseGroup, &QPushButton::clicked, this, [this] {
             const auto selected = groups_->currentData().toStringList();
@@ -203,7 +204,7 @@ private:
         };
         if (nodes) {
             for (const auto& owner : model_.generalizedNodes()) for (const auto& node : owner.subnodes)
-                if (model_.isInteractiveSubnode(node.id)) addTarget(QString::number(node.id), QStringLiteral("节点 %1 · %2 · %3").arg(node.id).arg(owner.name, node.name));
+                if (model_.isInteractiveSubnode(node.id)) addTarget(QString::number(node.id), QCoreApplication::translate("CGCS", "节点 %1 · %2 · %3").arg(node.id).arg(owner.name, node.name));
             for (const auto& group : model_.nodeGroups()) {
                 QStringList members;
                 for (const int id : group.memberIds) if (const auto* owner = model_.findGeneralizedNode(id))
@@ -215,22 +216,22 @@ private:
                 if (type == "pressure" ? !gt::model::isMembraneElement(element) : !gt::model::isLineElement(element)) continue;
                 if (type == "pressure" && (element.analysisType != 1 || element.subnodeIds.size() != 3)) continue;
                 if (type == "temperature" && element.analysisType != 1) continue;
-                addTarget(QStringLiteral("element:%1").arg(element.id), QStringLiteral("单元 %1 · %2").arg(element.id).arg(element.name));
+                addTarget(QStringLiteral("element:%1").arg(element.id), QCoreApplication::translate("CGCS", "单元 %1 · %2").arg(element.id).arg(element.name));
             }
             if (type != "pressure") for (const auto& beam : model_.beamElements())
-                addTarget(QStringLiteral("beam:%1").arg(beam.id), QStringLiteral("梁 %1 · %2").arg(beam.id).arg(beam.name));
+                addTarget(QStringLiteral("beam:%1").arg(beam.id), QCoreApplication::translate("CGCS", "梁 %1 · %2").arg(beam.id).arg(beam.name));
             for (const auto& group : model_.elementGroups()) {
                 const bool beam = group.objectType.compare("beam", Qt::CaseInsensitive) == 0;
                 QStringList members;
                 for (const int id : group.memberIds) members << QStringLiteral("%1:%2").arg(beam ? "beam" : "element").arg(id);
-                groups_->addItem(QStringLiteral("%1 · %2").arg(beam ? QStringLiteral("梁组") : QStringLiteral("单元组"), group.name), members);
+                groups_->addItem(QStringLiteral("%1 · %2").arg(beam ? QCoreApplication::translate("CGCS", "梁组") : QCoreApplication::translate("CGCS", "单元组"), group.name), members);
             }
         }
         groups_->setEnabled(groups_->count() > 0);
         const QString unit = type == "point" ? "N" : type == "line" ? "N/m" : QStringLiteral("N/m²");
-        for (int axis = 0; axis < 3; ++axis) componentLabels_[axis]->setText(QStringLiteral("全局 %1 (%2)").arg(QStringList{"X", "Y", "Z"}[axis], unit));
+        for (int axis = 0; axis < 3; ++axis) componentLabels_[axis]->setText(QCoreApplication::translate("CGCS", "全局 %1 (%2)").arg(QStringList{"X", "Y", "Z"}[axis], unit));
         values_->setCurrentIndex(type == "temperature" ? 1 : type == "pressure" ? 2 : 0);
-        selection_->setText(QStringLiteral("已选 %1 个目标").arg(targets_->selectedItems().size()));
+        selection_->setText(QCoreApplication::translate("CGCS", "已选 %1 个目标").arg(targets_->selectedItems().size()));
     }
     void acceptDefinition() {
         const QString type = type_->currentData().toString();
@@ -241,7 +242,7 @@ private:
             references.append(nodes ? QJsonValue(key.toInt()) : QJsonValue(key));
         }
         if (references.size() < (type == "surface" ? 3 : 1)) {
-            QMessageBox::information(this, QStringLiteral("选择荷载目标"), type == "surface" ? QStringLiteral("面荷载至少需要三个节点。") : QStringLiteral("请至少选择一个荷载目标。"));
+            QMessageBox::information(this, QCoreApplication::translate("CGCS", "选择荷载目标"), type == "surface" ? QCoreApplication::translate("CGCS", "面荷载至少需要三个节点。") : QCoreApplication::translate("CGCS", "请至少选择一个荷载目标。"));
             return;
         }
         QJsonObject load{{"id", initial_.value("id").toString(QUuid::createUuid().toString(QUuid::WithoutBraces))},
@@ -263,7 +264,7 @@ private:
                 if (oldDefinition != newDefinition) load["id"] = QUuid::createUuid().toString(QUuid::WithoutBraces);
             }
         } catch (const std::exception& error) {
-            QMessageBox::warning(this, QStringLiteral("荷载参数无效"), QString::fromUtf8(error.what()));
+            QMessageBox::warning(this, QCoreApplication::translate("CGCS", "荷载参数无效"), QString::fromUtf8(error.what()));
             return;
         }
         accepted_ = load;
@@ -295,7 +296,7 @@ struct ConstructionLoadsDialog::Impl {
             loads->setItem(row, 0, cell(load.value("name").toString()));
             loads->setItem(row, 1, cell(typeTitle(load.value("type").toString())));
             const int count = load.value("memberKeys").toArray().size() + load.value("subnodeIds").toArray().size();
-            loads->setItem(row, 2, cell(QStringLiteral("%1 个目标").arg(count)));
+            loads->setItem(row, 2, cell(QCoreApplication::translate("CGCS", "%1 个目标").arg(count)));
             loads->setCellWidget(row, 3, number(load.value("factor").toDouble(1), loads));
         }
     }
@@ -305,14 +306,14 @@ ConstructionLoadsDialog::ConstructionLoadsDialog(const GuiModel& baseline, QJson
                                                const QStringList& selectedMembers, QWidget* parent)
     : QDialog(parent), d(std::make_unique<Impl>(baseline, std::move(initialState), selectedMembers)) {
     setObjectName("constructionLoadsDialog");
-    setWindowTitle(QStringLiteral("施工阶段荷载"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "施工阶段荷载"));
     resize(gt::ui::dp(760), gt::ui::dp(650));
     auto* root = new QVBoxLayout(this);
-    d->weight = new QCheckBox(QStringLiteral("计入自重"), this);
+    d->weight = new QCheckBox(QCoreApplication::translate("CGCS", "计入自重"), this);
     d->weight->setObjectName("constructionStageSelfWeight");
     d->weight->setChecked(d->accepted.value("considerSelfWeight").toBool());
     root->addWidget(d->weight);
-    root->addWidget(new QLabel(QStringLiteral("基准荷载组"), this));
+    root->addWidget(new QLabel(QCoreApplication::translate("CGCS", "基准荷载组"), this));
     d->groups = table({QStringLiteral("选用"), QStringLiteral("荷载组"), QStringLiteral("目标系数")}, this);
     d->groups->setObjectName("constructionLoadGroups");
     const auto configured = d->accepted.value("groupFactors").toArray();
@@ -332,10 +333,10 @@ ConstructionLoadsDialog::ConstructionLoadsDialog(const GuiModel& baseline, QJson
         appendGroup(group.id, QStringLiteral("%1 · %2").arg(group.id).arg(group.name));
     for (const auto& value : configured) {
         const int id = value.toObject().value("groupId").toInt();
-        if (!known.contains(id)) appendGroup(id, QStringLiteral("缺失荷载组 %1（请取消选用）").arg(id));
+        if (!known.contains(id)) appendGroup(id, QCoreApplication::translate("CGCS", "缺失荷载组 %1（请取消选用）").arg(id));
     }
     root->addWidget(d->groups, 1);
-    root->addWidget(new QLabel(QStringLiteral("自定义荷载"), this));
+    root->addWidget(new QLabel(QCoreApplication::translate("CGCS", "自定义荷载"), this));
     d->loads = table({QStringLiteral("名称"), QStringLiteral("类型"), QStringLiteral("作用目标"), QStringLiteral("目标系数")}, this);
     d->loads->setObjectName("constructionCustomLoads");
     d->refreshLoads(); root->addWidget(d->loads, 1);
@@ -349,9 +350,9 @@ ConstructionLoadsDialog::ConstructionLoadsDialog(const GuiModel& baseline, QJson
         if (existing) d->custom[row] = editor.definition(); else d->custom.append(editor.definition());
         d->refreshLoads(); d->loads->selectRow(existing ? row : static_cast<int>(d->custom.size()) - 1);
     };
-    auto* add = new QPushButton(QStringLiteral("添加荷载…"), this); add->setObjectName("constructionAddCustomLoad");
-    auto* change = new QPushButton(QStringLiteral("编辑…"), this); change->setObjectName("constructionEditCustomLoad");
-    auto* remove = new QPushButton(QStringLiteral("本阶段撤去"), this); remove->setObjectName("constructionRemoveCustomLoad");
+    auto* add = new QPushButton(QCoreApplication::translate("CGCS", "添加荷载…"), this); add->setObjectName("constructionAddCustomLoad");
+    auto* change = new QPushButton(QCoreApplication::translate("CGCS", "编辑…"), this); change->setObjectName("constructionEditCustomLoad");
+    auto* remove = new QPushButton(QCoreApplication::translate("CGCS", "本阶段撤去"), this); remove->setObjectName("constructionRemoveCustomLoad");
     connect(add, &QPushButton::clicked, this, [edit] { edit(false); });
     connect(change, &QPushButton::clicked, this, [edit] { edit(true); });
     connect(remove, &QPushButton::clicked, this, [this] {
@@ -362,8 +363,8 @@ ConstructionLoadsDialog::ConstructionLoadsDialog(const GuiModel& baseline, QJson
     actions->addWidget(add); actions->addWidget(change); actions->addWidget(remove); actions->addStretch(); root->addLayout(actions);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     buttons->setObjectName("constructionLoadsButtons");
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("应用荷载设置"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+    buttons->button(QDialogButtonBox::Ok)->setText(QCoreApplication::translate("CGCS", "应用荷载设置"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("CGCS", "取消"));
     root->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, this, [this] {
@@ -376,7 +377,7 @@ ConstructionLoadsDialog::ConstructionLoadsDialog(const GuiModel& baseline, QJson
         try {
             d->accepted = ConstructionStageLoads::initialState(d->baseline, QJsonObject{{"initialLoads", candidate}});
         } catch (const std::exception& error) {
-            QMessageBox::warning(this, QStringLiteral("阶段荷载无效"), QString::fromUtf8(error.what()));
+            QMessageBox::warning(this, QCoreApplication::translate("CGCS", "阶段荷载无效"), QString::fromUtf8(error.what()));
             return;
         }
         accept();

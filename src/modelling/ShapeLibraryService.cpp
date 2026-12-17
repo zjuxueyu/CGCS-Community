@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "modelling/ShapeLibraryService.h"
 
 #include <QStringList>
@@ -534,7 +535,7 @@ bool buildLibraryShape(const QString& typeKey,
         }
         *solidOut = buildRegularPolyhedron(anchor, count(3, 20.0), param(4, 1.0));
     } else {
-        return fail(QStringLiteral("未知的形状类型：%1").arg(typeKey));
+        return fail(QCoreApplication::translate("CGCS", "未知的形状类型：%1").arg(typeKey));
     }
     return solidOut->isValid();
 }

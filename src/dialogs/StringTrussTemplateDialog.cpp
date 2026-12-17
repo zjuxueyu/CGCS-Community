@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/StringTrussTemplateDialog.h"
 
 #include "dialogs/SectionSelectionDialog.h"
@@ -76,7 +77,7 @@ QFormLayout* makeForm(QGroupBox* group) {
 
 StringTrussTemplateDialog::StringTrussTemplateDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("张弦桁架模板"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "张弦桁架模板"));
     setModal(true);
     resize(gt::ui::dp(1160), gt::ui::dp(760));
     setMinimumSize(gt::ui::dps(920, 580));
@@ -105,20 +106,20 @@ void StringTrussTemplateDialog::buildUi() {
     parameterLayout->setSpacing(gt::ui::dp(10));
 
     // 1. 几何与桁架截面
-    auto* geometryGroup = new QGroupBox(QStringLiteral("单榀几何与桁架截面"), parameterPanel);
+    auto* geometryGroup = new QGroupBox(QCoreApplication::translate("CGCS", "单榀几何与桁架截面"), parameterPanel);
     auto* geometryForm = makeForm(geometryGroup);
     nameEdit_ = new QLineEdit(geometryGroup);
     sectionShapeCombo_ = new QComboBox(geometryGroup);
-    sectionShapeCombo_->addItem(QStringLiteral("倒三角形空间管桁架（2 上弦 + 1 下弦）"),
+    sectionShapeCombo_->addItem(QCoreApplication::translate("CGCS", "倒三角形空间管桁架（2 上弦 + 1 下弦）"),
                                 QStringLiteral("inverted_triangle"));
-    sectionShapeCombo_->addItem(QStringLiteral("矩形空间桁架（2 上弦 + 2 下弦）"),
+    sectionShapeCombo_->addItem(QCoreApplication::translate("CGCS", "矩形空间桁架（2 上弦 + 2 下弦）"),
                                 QStringLiteral("rectangle"));
-    sectionShapeCombo_->addItem(QStringLiteral("正三角形空间桁架（1 上弦 + 2 下弦）"),
+    sectionShapeCombo_->addItem(QCoreApplication::translate("CGCS", "正三角形空间桁架（1 上弦 + 2 下弦）"),
                                 QStringLiteral("upright_triangle"));
     cableLayoutCombo_ = new QComboBox(geometryGroup);
-    cableLayoutCombo_->addItem(QStringLiteral("单下弦索（双下弦截面配 V 形双撑杆）"), QStringLiteral("single"));
-    cableLayoutCombo_->addItem(QStringLiteral("双下弦索（双下弦截面配竖向双撑杆）"), QStringLiteral("double"));
-    cableLayoutCombo_->setToolTip(QStringLiteral("倒三角形截面仅 1 根下弦，自动采用单下弦索与竖向撑杆。"));
+    cableLayoutCombo_->addItem(QCoreApplication::translate("CGCS", "单下弦索（双下弦截面配 V 形双撑杆）"), QStringLiteral("single"));
+    cableLayoutCombo_->addItem(QCoreApplication::translate("CGCS", "双下弦索（双下弦截面配竖向双撑杆）"), QStringLiteral("double"));
+    cableLayoutCombo_->setToolTip(QCoreApplication::translate("CGCS", "倒三角形截面仅 1 根下弦，自动采用单下弦索与竖向撑杆。"));
 
     spanEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, geometryGroup);
     divisionsSpin_ = new QSpinBox(geometryGroup);
@@ -126,84 +127,84 @@ void StringTrussTemplateDialog::buildUi() {
     archRiseEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, geometryGroup);
     trussDepthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, geometryGroup);
     endTrussDepthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, geometryGroup);
-    endTrussDepthEdit_->setToolTip(QStringLiteral("填 0 表示等高桁架（与跨中同高）；大于 0 时桁架高度呈抛物线渐变。"));
+    endTrussDepthEdit_->setToolTip(QCoreApplication::translate("CGCS", "填 0 表示等高桁架（与跨中同高）；大于 0 时桁架高度呈抛物线渐变。"));
     trussWidthEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, geometryGroup);
     cableSagEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, geometryGroup);
     supportHeightEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, geometryGroup);
     strutIntervalSpin_ = new QSpinBox(geometryGroup);
     strutIntervalSpin_->setRange(1, 50);
-    strutIntervalSpin_->setToolTip(QStringLiteral("每隔几个桁架节间设一道撑杆（从两端对称向跨中排布）。"));
+    strutIntervalSpin_->setToolTip(QCoreApplication::translate("CGCS", "每隔几个桁架节间设一道撑杆（从两端对称向跨中排布）。"));
     strutStyleCombo_ = new QComboBox(geometryGroup);
-    strutStyleCombo_->addItem(QStringLiteral("竖向直撑杆"), QStringLiteral("vertical"));
-    strutStyleCombo_->addItem(QStringLiteral("面内 V 字型斜撑"), QStringLiteral("v_shape"));
-    strutStyleCombo_->setToolTip(QStringLiteral("面内 V 字型斜撑在跨度立面形成三角形，能直接抵抗滑动连续索在索夹处的切向不平衡力。"));
+    strutStyleCombo_->addItem(QCoreApplication::translate("CGCS", "竖向直撑杆"), QStringLiteral("vertical"));
+    strutStyleCombo_->addItem(QCoreApplication::translate("CGCS", "面内 V 字型斜撑"), QStringLiteral("v_shape"));
+    strutStyleCombo_->setToolTip(QCoreApplication::translate("CGCS", "面内 V 字型斜撑在跨度立面形成三角形，能直接抵抗滑动连续索在索夹处的切向不平衡力。"));
     vStrutSpanPanelsSpin_ = new QSpinBox(geometryGroup);
     vStrutSpanPanelsSpin_->setRange(1, 20);
     vStrutSpanPanelsSpin_->setToolTip(
-        QStringLiteral("V 撑上端在桁架下弦张开的节间数：2 表示左右各 1 节间（步距=2 时成连续 W 形，步距≥3 时成独立 V 形）；1 表示单节间中点下垂 V 撑。"));
-    includeFramesCheck_ = new QCheckBox(QStringLiteral("生成截面横隔框"), geometryGroup);
-    includeDiagonalsCheck_ = new QCheckBox(QStringLiteral("生成 Warren 斜腹杆"), geometryGroup);
+        QCoreApplication::translate("CGCS", "V 撑上端在桁架下弦张开的节间数：2 表示左右各 1 节间（步距=2 时成连续 W 形，步距≥3 时成独立 V 形）；1 表示单节间中点下垂 V 撑。"));
+    includeFramesCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成截面横隔框"), geometryGroup);
+    includeDiagonalsCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成 Warren 斜腹杆"), geometryGroup);
 
-    geometryForm->addRow(QStringLiteral("名称"), nameEdit_);
-    geometryForm->addRow(QStringLiteral("桁架截面"), sectionShapeCombo_);
-    geometryForm->addRow(QStringLiteral("下弦索布置"), cableLayoutCombo_);
-    geometryForm->addRow(QStringLiteral("跨度"), spanEdit_);
-    geometryForm->addRow(QStringLiteral("跨向节间数"), divisionsSpin_);
-    geometryForm->addRow(QStringLiteral("上弦起拱矢高"), archRiseEdit_);
-    geometryForm->addRow(QStringLiteral("跨中桁架高度"), trussDepthEdit_);
-    geometryForm->addRow(QStringLiteral("端部桁架高度"), endTrussDepthEdit_);
-    geometryForm->addRow(QStringLiteral("桁架截面宽度"), trussWidthEdit_);
-    geometryForm->addRow(QStringLiteral("下弦索垂度"), cableSagEdit_);
-    geometryForm->addRow(QStringLiteral("支座标高"), supportHeightEdit_);
-    geometryForm->addRow(QStringLiteral("撑杆步距（节间）"), strutIntervalSpin_);
-    geometryForm->addRow(QStringLiteral("撑杆形式"), strutStyleCombo_);
-    geometryForm->addRow(QStringLiteral("V 撑张开节间数"), vStrutSpanPanelsSpin_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "名称"), nameEdit_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "桁架截面"), sectionShapeCombo_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "下弦索布置"), cableLayoutCombo_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "跨度"), spanEdit_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "跨向节间数"), divisionsSpin_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "上弦起拱矢高"), archRiseEdit_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "跨中桁架高度"), trussDepthEdit_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "端部桁架高度"), endTrussDepthEdit_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "桁架截面宽度"), trussWidthEdit_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "下弦索垂度"), cableSagEdit_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "支座标高"), supportHeightEdit_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "撑杆步距（节间）"), strutIntervalSpin_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "撑杆形式"), strutStyleCombo_);
+    geometryForm->addRow(QCoreApplication::translate("CGCS", "V 撑张开节间数"), vStrutSpanPanelsSpin_);
     geometryForm->addRow(QString(), includeFramesCheck_);
     geometryForm->addRow(QString(), includeDiagonalsCheck_);
     parameterLayout->addWidget(geometryGroup);
 
     // 2. 多榀布置与支座
-    auto* layoutGroup = new QGroupBox(QStringLiteral("多榀布置与支座"), parameterPanel);
+    auto* layoutGroup = new QGroupBox(QCoreApplication::translate("CGCS", "多榀布置与支座"), parameterPanel);
     auto* layoutForm = makeForm(layoutGroup);
     trussCountSpin_ = new QSpinBox(layoutGroup);
     trussCountSpin_->setRange(1, 50);
     trussSpacingEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, layoutGroup);
-    includeLongitudinalTiesCheck_ = new QCheckBox(QStringLiteral("生成上弦纵向系杆/檩条"), layoutGroup);
-    includeLowerTiesCheck_ = new QCheckBox(QStringLiteral("生成下弦纵向系杆（端部与撑杆处）"), layoutGroup);
+    includeLongitudinalTiesCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成上弦纵向系杆/檩条"), layoutGroup);
+    includeLowerTiesCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成下弦纵向系杆（端部与撑杆处）"), layoutGroup);
     roofBracingModeCombo_ = new QComboBox(layoutGroup);
-    roofBracingModeCombo_->addItem(QStringLiteral("端开间 X 形水平支撑"), QStringLiteral("end_bays"));
-    roofBracingModeCombo_->addItem(QStringLiteral("全开间 X 形水平支撑"), QStringLiteral("all_bays"));
-    roofBracingModeCombo_->addItem(QStringLiteral("不设屋面水平支撑"), QStringLiteral("none"));
-    includeSupportsCheck_ = new QCheckBox(QStringLiteral("生成支座约束"), layoutGroup);
+    roofBracingModeCombo_->addItem(QCoreApplication::translate("CGCS", "端开间 X 形水平支撑"), QStringLiteral("end_bays"));
+    roofBracingModeCombo_->addItem(QCoreApplication::translate("CGCS", "全开间 X 形水平支撑"), QStringLiteral("all_bays"));
+    roofBracingModeCombo_->addItem(QCoreApplication::translate("CGCS", "不设屋面水平支撑"), QStringLiteral("none"));
+    includeSupportsCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成支座约束"), layoutGroup);
     supportModeCombo_ = new QComboBox(layoutGroup);
-    supportModeCombo_->addItem(QStringLiteral("一端固定铰 + 一端滑动铰（自平衡）"), QStringLiteral("pinned_roller"));
-    supportModeCombo_->addItem(QStringLiteral("两端固定铰支"), QStringLiteral("pinned"));
-    supportModeCombo_->addItem(QStringLiteral("两端固结"), QStringLiteral("fixed"));
-    supportModeCombo_->addItem(QStringLiteral("不设支座"), QStringLiteral("none"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "一端固定铰 + 一端滑动铰（自平衡）"), QStringLiteral("pinned_roller"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "两端固定铰支"), QStringLiteral("pinned"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "两端固结"), QStringLiteral("fixed"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "不设支座"), QStringLiteral("none"));
 
-    layoutForm->addRow(QStringLiteral("桁架榀数"), trussCountSpin_);
-    layoutForm->addRow(QStringLiteral("相邻榀中心距"), trussSpacingEdit_);
+    layoutForm->addRow(QCoreApplication::translate("CGCS", "桁架榀数"), trussCountSpin_);
+    layoutForm->addRow(QCoreApplication::translate("CGCS", "相邻榀中心距"), trussSpacingEdit_);
     layoutForm->addRow(QString(), includeLongitudinalTiesCheck_);
     layoutForm->addRow(QString(), includeLowerTiesCheck_);
-    layoutForm->addRow(QStringLiteral("屋面水平支撑"), roofBracingModeCombo_);
+    layoutForm->addRow(QCoreApplication::translate("CGCS", "屋面水平支撑"), roofBracingModeCombo_);
     layoutForm->addRow(QString(), includeSupportsCheck_);
-    layoutForm->addRow(QStringLiteral("支座形式"), supportModeCombo_);
+    layoutForm->addRow(QCoreApplication::translate("CGCS", "支座形式"), supportModeCombo_);
     parameterLayout->addWidget(layoutGroup);
 
     // 3. 下弦拉索与预应力
-    auto* cableGroup = new QGroupBox(QStringLiteral("下弦拉索与预应力"), parameterPanel);
+    auto* cableGroup = new QGroupBox(QCoreApplication::translate("CGCS", "下弦拉索与预应力"), parameterPanel);
     auto* cableForm = makeForm(cableGroup);
     cableContinuityCombo_ = new QComboBox(cableGroup);
-    cableContinuityCombo_->addItem(QStringLiteral("分段普通索（索夹处分段）"), false);
-    cableContinuityCombo_->addItem(QStringLiteral("滑动连续索（多节点连续滑移索）"), true);
+    cableContinuityCombo_->addItem(QCoreApplication::translate("CGCS", "分段普通索（索夹处分段）"), false);
+    cableContinuityCombo_->addItem(QCoreApplication::translate("CGCS", "滑动连续索（多节点连续滑移索）"), true);
     cableContinuityCombo_->setToolTip(
-        QStringLiteral("滑动连续索整根拉索生成 1 个多节点连续索单元，拉索可在各撑杆底端索夹节点自由滑移；建议配合面内 V 形斜撑使用。"));
+        QCoreApplication::translate("CGCS", "滑动连续索整根拉索生成 1 个多节点连续索单元，拉索可在各撑杆底端索夹节点自由滑移；建议配合面内 V 形斜撑使用。"));
     cableAnalysisTypeCombo_ = new QComboBox(cableGroup);
-    cableAnalysisTypeCombo_->addItem(QStringLiteral("弹性原长（type1，按预拉力反算原长）"), 1);
-    cableAnalysisTypeCombo_->addItem(QStringLiteral("初始力（type0，恒力单元）"), 0);
-    cablePrestressLabel_ = new QLabel(QStringLiteral("单索水平预拉力"), cableGroup);
+    cableAnalysisTypeCombo_->addItem(QCoreApplication::translate("CGCS", "弹性原长（type1，按预拉力反算原长）"), 1);
+    cableAnalysisTypeCombo_->addItem(QCoreApplication::translate("CGCS", "初始力（type0，恒力单元）"), 0);
+    cablePrestressLabel_ = new QLabel(QCoreApplication::translate("CGCS", "单索水平预拉力"), cableGroup);
     cablePrestressEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Force, cableGroup);
-    cablePrestressEdit_->setToolTip(QStringLiteral("分段普通索为水平预拉力 H（各段 N = H·L/Lh）；滑动连续索为整索统一预拉力 T。"));
+    cablePrestressEdit_->setToolTip(QCoreApplication::translate("CGCS", "分段普通索为水平预拉力 H（各段 N = H·L/Lh）；滑动连续索为整索统一预拉力 T。"));
     cableEditors_.elasticModulus = new gt::ui::UnitValueWidget(gt::units::Quantity::ElasticModulus, cableGroup);
     cableEditors_.area = new gt::ui::UnitValueWidget(gt::units::Quantity::Area, cableGroup);
     cableEditors_.density = new gt::ui::UnitValueWidget(gt::units::Quantity::Density, cableGroup);
@@ -211,23 +212,23 @@ void StringTrussTemplateDialog::buildUi() {
     auto* cableSecLayout = new QHBoxLayout(cableSecRow);
     cableSecLayout->setContentsMargins(0, 0, 0, 0);
     cableSecLayout->setSpacing(gt::ui::dp(8));
-    cableEditors_.sectionButton = new QPushButton(QStringLiteral("选择截面"), cableSecRow);
-    cableEditors_.sectionLabel = new QLabel(QStringLiteral("未选择截面"), cableSecRow);
+    cableEditors_.sectionButton = new QPushButton(QCoreApplication::translate("CGCS", "选择截面"), cableSecRow);
+    cableEditors_.sectionLabel = new QLabel(QCoreApplication::translate("CGCS", "未选择截面"), cableSecRow);
     cableEditors_.sectionLabel->setWordWrap(true);
     cableSecLayout->addWidget(cableEditors_.sectionButton);
     cableSecLayout->addWidget(cableEditors_.sectionLabel, 1);
 
-    cableForm->addRow(QStringLiteral("拉索连接方式"), cableContinuityCombo_);
-    cableForm->addRow(QStringLiteral("索单元类型"), cableAnalysisTypeCombo_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "拉索连接方式"), cableContinuityCombo_);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "索单元类型"), cableAnalysisTypeCombo_);
     cableForm->addRow(cablePrestressLabel_, cablePrestressEdit_);
-    cableForm->addRow(QStringLiteral("截面"), cableSecRow);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "截面"), cableSecRow);
     cableForm->addRow(QStringLiteral("E"), cableEditors_.elasticModulus);
     cableForm->addRow(QStringLiteral("A"), cableEditors_.area);
-    cableForm->addRow(QStringLiteral("密度"), cableEditors_.density);
+    cableForm->addRow(QCoreApplication::translate("CGCS", "密度"), cableEditors_.density);
     parameterLayout->addWidget(cableGroup);
 
     // 4. 撑杆（二力杆 type1）
-    auto* strutGroup = new QGroupBox(QStringLiteral("撑杆（二力杆 type1）"), parameterPanel);
+    auto* strutGroup = new QGroupBox(QCoreApplication::translate("CGCS", "撑杆（二力杆 type1）"), parameterPanel);
     auto* strutForm = makeForm(strutGroup);
     strutEditors_.elasticModulus = new gt::ui::UnitValueWidget(gt::units::Quantity::ElasticModulus, strutGroup);
     strutEditors_.area = new gt::ui::UnitValueWidget(gt::units::Quantity::Area, strutGroup);
@@ -236,16 +237,16 @@ void StringTrussTemplateDialog::buildUi() {
     auto* strutSecLayout = new QHBoxLayout(strutSecRow);
     strutSecLayout->setContentsMargins(0, 0, 0, 0);
     strutSecLayout->setSpacing(gt::ui::dp(8));
-    strutEditors_.sectionButton = new QPushButton(QStringLiteral("选择截面"), strutSecRow);
-    strutEditors_.sectionLabel = new QLabel(QStringLiteral("未选择截面"), strutSecRow);
+    strutEditors_.sectionButton = new QPushButton(QCoreApplication::translate("CGCS", "选择截面"), strutSecRow);
+    strutEditors_.sectionLabel = new QLabel(QCoreApplication::translate("CGCS", "未选择截面"), strutSecRow);
     strutEditors_.sectionLabel->setWordWrap(true);
     strutSecLayout->addWidget(strutEditors_.sectionButton);
     strutSecLayout->addWidget(strutEditors_.sectionLabel, 1);
 
-    strutForm->addRow(QStringLiteral("截面"), strutSecRow);
+    strutForm->addRow(QCoreApplication::translate("CGCS", "截面"), strutSecRow);
     strutForm->addRow(QStringLiteral("E"), strutEditors_.elasticModulus);
     strutForm->addRow(QStringLiteral("A"), strutEditors_.area);
-    strutForm->addRow(QStringLiteral("密度"), strutEditors_.density);
+    strutForm->addRow(QCoreApplication::translate("CGCS", "密度"), strutEditors_.density);
     parameterLayout->addWidget(strutGroup);
 
     // 5. 上弦桁架弦杆 & 腹杆/系杆（梁单元）
@@ -274,10 +275,10 @@ void StringTrussTemplateDialog::buildUi() {
 
     buttonBox_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     if (QPushButton* okButton = buttonBox_->button(QDialogButtonBox::Ok)) {
-        okButton->setText(QStringLiteral("创建"));
+        okButton->setText(QCoreApplication::translate("CGCS", "创建"));
     }
     if (QPushButton* cancelButton = buttonBox_->button(QDialogButtonBox::Cancel)) {
-        cancelButton->setText(QStringLiteral("取消"));
+        cancelButton->setText(QCoreApplication::translate("CGCS", "取消"));
     }
     connect(buttonBox_, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttonBox_, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -304,18 +305,18 @@ QWidget* StringTrussTemplateDialog::buildBeamMaterialGroup(const QString& title,
     auto* sectionLayout = new QHBoxLayout(sectionRow);
     sectionLayout->setContentsMargins(0, 0, 0, 0);
     sectionLayout->setSpacing(gt::ui::dp(8));
-    editors->sectionButton = new QPushButton(QStringLiteral("选择截面"), sectionRow);
-    editors->sectionLabel = new QLabel(QStringLiteral("未选择截面"), sectionRow);
+    editors->sectionButton = new QPushButton(QCoreApplication::translate("CGCS", "选择截面"), sectionRow);
+    editors->sectionLabel = new QLabel(QCoreApplication::translate("CGCS", "未选择截面"), sectionRow);
     editors->sectionLabel->setWordWrap(true);
     sectionLayout->addWidget(editors->sectionButton);
     sectionLayout->addWidget(editors->sectionLabel, 1);
-    form->addRow(QStringLiteral("截面"), sectionRow);
+    form->addRow(QCoreApplication::translate("CGCS", "截面"), sectionRow);
     form->addRow(QStringLiteral("E"), editors->elasticModulus);
     form->addRow(QStringLiteral("A"), editors->area);
     form->addRow(QStringLiteral("Iy"), editors->inertiaY);
     form->addRow(QStringLiteral("Iz"), editors->inertiaZ);
     form->addRow(QStringLiteral("J"), editors->torsionConstant);
-    form->addRow(QStringLiteral("密度"), editors->density);
+    form->addRow(QCoreApplication::translate("CGCS", "密度"), editors->density);
     return group;
 }
 
@@ -585,8 +586,8 @@ void StringTrussTemplateDialog::updateControlState() {
 
     const bool isSliding = cableContinuityCombo_ != nullptr && cableContinuityCombo_->currentData().toBool();
     if (cablePrestressLabel_ != nullptr) {
-        cablePrestressLabel_->setText(isSliding ? QStringLiteral("单索预拉力（整索统一）")
-                                                : QStringLiteral("单索水平预拉力"));
+        cablePrestressLabel_->setText(isSliding ? QCoreApplication::translate("CGCS", "单索预拉力（整索统一）")
+                                                : QCoreApplication::translate("CGCS", "单索水平预拉力"));
     }
 }
 
@@ -664,12 +665,12 @@ void StringTrussTemplateDialog::updateSectionLabel(QLabel* label,
     }
     const QString kindLabel = gt::sections::sectionShapeLabel(sectionLibraryKind);
     if (kindLabel.isEmpty() && sectionName.trimmed().isEmpty()) {
-        label->setText(QStringLiteral("未选择截面（按下方参数）"));
+        label->setText(QCoreApplication::translate("CGCS", "未选择截面（按下方参数）"));
         return;
     }
     label->setText(sectionName.trimmed().isEmpty()
                        ? kindLabel
-                       : QStringLiteral("%1 · %2").arg(kindLabel.isEmpty() ? QStringLiteral("截面") : kindLabel,
+                       : QStringLiteral("%1 · %2").arg(kindLabel.isEmpty() ? QCoreApplication::translate("CGCS", "截面") : kindLabel,
                                                        sectionName.trimmed()));
 }
 
@@ -688,7 +689,7 @@ void StringTrussTemplateDialog::refreshPreview() {
         previewModel_.reset();
         previewViewport_->setGuiModel(nullptr);
         previewInfoLabel_->setText(
-            QStringLiteral("当前规模约 %1 个节点，预览已暂停；创建时仍会按当前参数生成。").arg(estimate));
+            QCoreApplication::translate("CGCS", "当前规模约 %1 个节点，预览已暂停；创建时仍会按当前参数生成。").arg(estimate));
         return;
     }
 
@@ -714,7 +715,7 @@ void StringTrussTemplateDialog::refreshPreview() {
     previewViewport_->fitView();
 
     const QJsonObject data = result.data;
-    QString text = QStringLiteral("%1 榀 | 节点 %2 | 桁架梁 %3（上弦 %4 / 下弦 %5 / 横隔 %6 / 腹杆 %7）| 支座 %8")
+    QString text = QCoreApplication::translate("CGCS", "%1 榀 | 节点 %2 | 桁架梁 %3（上弦 %4 / 下弦 %5 / 横隔 %6 / 腹杆 %7）| 支座 %8")
                        .arg(data.value(QStringLiteral("trussCount")).toInt())
                        .arg(data.value(QStringLiteral("nodeCount")).toInt())
                        .arg(data.value(QStringLiteral("beamElementCount")).toInt())
@@ -725,15 +726,15 @@ void StringTrussTemplateDialog::refreshPreview() {
                        .arg(data.value(QStringLiteral("supportCount")).toInt());
     const bool isSliding = data.value(QStringLiteral("continuousSlidingCable")).toBool();
     const QString cableDesc = isSliding
-                                  ? QStringLiteral("%1 根滑动连续索 · %2 段")
+                                  ? QCoreApplication::translate("CGCS", "%1 根滑动连续索 · %2 段")
                                         .arg(data.value(QStringLiteral("cableElementCount")).toInt())
                                         .arg(data.value(QStringLiteral("cableSegmentCount")).toInt())
-                                  : QStringLiteral("%1 段普通索")
+                                  : QCoreApplication::translate("CGCS", "%1 段普通索")
                                         .arg(data.value(QStringLiteral("cableElementCount")).toInt());
     const QString strutDesc = data.value(QStringLiteral("strutStyle")).toString() == QStringLiteral("v_shape")
                                   ? QStringLiteral("V 形斜撑")
                                   : QStringLiteral("竖向撑杆");
-    text += QStringLiteral("\n下弦索 %1（最大初始拉力 %2 kN，%3）| %4 %5 根（%6 组）")
+    text += QCoreApplication::translate("CGCS", "\n下弦索 %1（最大初始拉力 %2 kN，%3）| %4 %5 根（%6 组）")
                 .arg(cableDesc)
                 .arg(data.value(QStringLiteral("maxCableSegmentForce")).toDouble() / 1000.0, 0, 'f', 1)
                 .arg(data.value(QStringLiteral("cableAnalysisType")).toInt() == 1
@@ -745,7 +746,7 @@ void StringTrussTemplateDialog::refreshPreview() {
     const int tieCount = data.value(QStringLiteral("longitudinalTieBeamCount")).toInt();
     const int bracingCount = data.value(QStringLiteral("roofBracingBeamCount")).toInt();
     if (tieCount > 0 || bracingCount > 0) {
-        text += QStringLiteral("\n纵向系杆 %1 | 屋面水平支撑 %2").arg(tieCount).arg(bracingCount);
+        text += QCoreApplication::translate("CGCS", "\n纵向系杆 %1 | 屋面水平支撑 %2").arg(tieCount).arg(bracingCount);
     }
     previewInfoLabel_->setText(text);
 }

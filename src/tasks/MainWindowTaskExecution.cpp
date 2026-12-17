@@ -337,7 +337,7 @@ QVector<DrivenSimulationTaskDialog::InflationLoadOption> toDialogInflationLoadOp
         DrivenSimulationTaskDialog::InflationLoadOption option;
         option.id = chamberIndex++;
         option.shortLabel = QStringLiteral("C%1").arg(option.id);
-        option.label = QStringLiteral("气室 %1 | 膜单元 %2 | V=%3 m3")
+        option.label = QCoreApplication::translate("CGCS", "气室 %1 | 膜单元 %2 | V=%3 m3")
                            .arg(option.id)
                            .arg(static_cast<int>(region.size()))
                            .arg(currentVolume, 0, 'g', 6);
@@ -404,7 +404,7 @@ QVector<DrivenSimulationTaskDialog::SupportOption> toDialogSupportOptions(
         if (constraint.fixedTranslations[0]) fixedNames << QStringLiteral("X");
         if (constraint.fixedTranslations[1]) fixedNames << QStringLiteral("Y");
         if (constraint.fixedTranslations[2]) fixedNames << QStringLiteral("Z");
-        option.label = QStringLiteral("%1 | 已固定 %2")
+        option.label = QCoreApplication::translate("CGCS", "%1 | 已固定 %2")
                            .arg(constraint.name.isEmpty()
                                     ? QStringLiteral("支座 %1").arg(constraint.id)
                                     : constraint.name)
@@ -430,20 +430,20 @@ QSet<int> availableDrivenElementIdSet(const gt::model::GuiModel& sourceModel) {
 
 QString stabilityProgressStageLabel(const QString& stageKey) {
     const QString key = stageKey.trimmed().toLower();
-    if (key == QStringLiteral("prepare")) return QStringLiteral("准备数据");
-    if (key == QStringLiteral("element_table")) return QStringLiteral("整理单元表");
-    if (key == QStringLiteral("constraints")) return QStringLiteral("整理约束");
-    if (key == QStringLiteral("build_system")) return QStringLiteral("建立方程");
-    if (key == QStringLiteral("state")) return QStringLiteral("整理平衡态");
-    if (key == QStringLiteral("jacobian")) return QStringLiteral("计算 Jacobian");
-    if (key == QStringLiteral("constraint_matrix")) return QStringLiteral("提取约束矩阵");
-    if (key == QStringLiteral("energy_matrix")) return QStringLiteral("组装投影刚度");
-    if (key == QStringLiteral("constraint_space")) return QStringLiteral("计算约束零空间");
-    if (key == QStringLiteral("eigen_solve")) return QStringLiteral("求解特征值");
-    if (key == QStringLiteral("modes")) return QStringLiteral("生成模态");
-    if (key == QStringLiteral("mass")) return QStringLiteral("质量矩阵");
+    if (key == QStringLiteral("prepare")) return QCoreApplication::translate("CGCS", "准备数据");
+    if (key == QStringLiteral("element_table")) return QCoreApplication::translate("CGCS", "整理单元表");
+    if (key == QStringLiteral("constraints")) return QCoreApplication::translate("CGCS", "整理约束");
+    if (key == QStringLiteral("build_system")) return QCoreApplication::translate("CGCS", "建立方程");
+    if (key == QStringLiteral("state")) return QCoreApplication::translate("CGCS", "整理平衡态");
+    if (key == QStringLiteral("jacobian")) return QCoreApplication::translate("CGCS", "计算 Jacobian");
+    if (key == QStringLiteral("constraint_matrix")) return QCoreApplication::translate("CGCS", "提取约束矩阵");
+    if (key == QStringLiteral("energy_matrix")) return QCoreApplication::translate("CGCS", "组装投影刚度");
+    if (key == QStringLiteral("constraint_space")) return QCoreApplication::translate("CGCS", "计算约束零空间");
+    if (key == QStringLiteral("eigen_solve")) return QCoreApplication::translate("CGCS", "求解特征值");
+    if (key == QStringLiteral("modes")) return QCoreApplication::translate("CGCS", "生成模态");
+    if (key == QStringLiteral("mass")) return QCoreApplication::translate("CGCS", "质量矩阵");
     if (key == QStringLiteral("finished")) return QStringLiteral("完成");
-    if (key == QStringLiteral("eigen")) return QStringLiteral("模态求解");
+    if (key == QStringLiteral("eigen")) return QCoreApplication::translate("CGCS", "模态求解");
     return stageKey;
 }
 
@@ -777,7 +777,7 @@ void appendFormFindingMonitorPoint(SolveMonitorDialog* monitor,
             monitor->clearCurrentStepSeries(QStringLiteral("Iteration"),
                                             QStringLiteral("RMS residual"),
                                             true);
-            monitor->setStatusText(QStringLiteral("索膜找形 k %1").arg(value, 0, 'e', 3));
+            monitor->setStatusText(QCoreApplication::translate("CGCS", "索膜找形 k %1").arg(value, 0, 'e', 3));
         }
     }
     monitor->appendPoint(static_cast<double>(iteration.iteration), iteration.residualNorm);
@@ -807,7 +807,7 @@ void resetMonitorCurveWhenHomotopyChanges(SolveMonitorDialog* monitor,
     monitor->clearCurrentStepSeries(QStringLiteral("Iteration"),
                                     QStringLiteral("RMS residual"),
                                     true);
-    monitor->setStatusText(QStringLiteral("索膜找形 k %1").arg(value, 0, 'e', 3));
+    monitor->setStatusText(QCoreApplication::translate("CGCS", "索膜找形 k %1").arg(value, 0, 'e', 3));
 }
 
 void resetDrivenMonitorCurveWhenStepChanges(SolveMonitorDialog* monitor,
@@ -1008,9 +1008,9 @@ int backgroundCurveIndexForIteration(int parentStepIndex,
 
 QString staticStageLabel(const QString& stage) {
     if (stage == QStringLiteral("build_friction_options")) {
-        return QStringLiteral("构造摩擦接触状态");
+        return QCoreApplication::translate("CGCS", "构造摩擦接触状态");
     }
-    return QStringLiteral("求解迭代");
+    return QCoreApplication::translate("CGCS", "求解迭代");
 }
 
 BackgroundStaticSolveResult runBackgroundStaticSolve(
@@ -1662,7 +1662,7 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
                 if (!applyFormFindingResultForPreview(dynModel, equilibriumResult, &previewError)) {
                     throw std::runtime_error(
                         (previewError.isEmpty()
-                             ? QStringLiteral("无法应用所选静力工况的平衡结果（结果可能与当前模型"
+                             ? QCoreApplication::translate("CGCS", "无法应用所选静力工况的平衡结果（结果可能与当前模型"
                                               "不匹配，请重新求解该静力任务）。")
                              : previewError)
                             .toLocal8Bit()
@@ -1689,7 +1689,7 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
                 });
             if (!mapped) {
                 throw std::runtime_error(
-                    QStringLiteral("速度冲击目标子节点 %1 未进入动力求解自由度；"
+                    QCoreApplication::translate("CGCS", "速度冲击目标子节点 %1 未进入动力求解自由度；"
                                    "请检查目标是否有效并参与当前分析模型。")
                         .arg(subnodeId)
                         .toLocal8Bit()
@@ -2595,7 +2595,7 @@ bool MainWindow::startBackgroundTopologyFindingTask(gt::design::ParameterDesignT
     const QString jobKind = QStringLiteral("design_topologyfinding");
     for (const BackgroundSolveJobUi& job : backgroundSolveJobs_) {
         if (job.running && job.jobKind == jobKind && job.taskId == task.id) {
-            setStatusOverrideText(QStringLiteral("该拓扑寻找任务已经在后台运行中。"));
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "该拓扑寻找任务已经在后台运行中。"));
             return false;
         }
     }
@@ -2645,7 +2645,7 @@ bool MainWindow::startBackgroundTopologyFindingTask(gt::design::ParameterDesignT
     solveStopRequested_.store(false);
     updateBackgroundSolveStatusButton();
     showBackgroundSolveMonitor();
-    setStatusOverrideText(QStringLiteral("后台拓扑寻找已启动：%1").arg(taskName));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "后台拓扑寻找已启动：%1").arg(taskName));
 
     QPointer<MainWindow> window(this);
     std::atomic_bool* globalStop = &solveStopRequested_;
@@ -3031,7 +3031,7 @@ bool MainWindow::startBackgroundDesignFormFindingTask(gt::design::ParameterDesig
     const QString jobKind = QStringLiteral("design_formfinding_%1").arg(workflowKey);
     for (const BackgroundSolveJobUi& job : backgroundSolveJobs_) {
         if (job.running && job.jobKind == jobKind && job.taskId == task.id) {
-            setStatusOverrideText(QStringLiteral("该平衡求解任务已经在后台运行中。"));
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "该平衡求解任务已经在后台运行中。"));
             return false;
         }
     }
@@ -3122,7 +3122,7 @@ bool MainWindow::startBackgroundDesignFormFindingTask(gt::design::ParameterDesig
     solveInProgress_ = true;
     solveStopRequested_.store(false);
     updateBackgroundSolveStatusButton();
-    setStatusOverrideText(QStringLiteral("后台平衡求解已启动：%1").arg(job.taskName));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "后台平衡求解已启动：%1").arg(job.taskName));
 
     QPointer<MainWindow> window(this);
     std::atomic_bool* globalStop = &solveStopRequested_;
@@ -3566,7 +3566,7 @@ bool MainWindow::startBackgroundDesignStabilityTask(gt::design::ParameterDesignT
     const QString jobKind = QStringLiteral("design_stability_%1").arg(workflowKey);
     for (const BackgroundSolveJobUi& job : backgroundSolveJobs_) {
         if (job.running && job.jobKind == jobKind && job.taskId == task.id) {
-            setStatusOverrideText(QStringLiteral("该稳定性分析任务已经在后台运行中。"));
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "该稳定性分析任务已经在后台运行中。"));
             return false;
         }
     }
@@ -3575,7 +3575,7 @@ bool MainWindow::startBackgroundDesignStabilityTask(gt::design::ParameterDesignT
     if (!hasDesignedModelForWorkflow(workflowKey)) {
         QMessageBox::information(this,
                                  monitorTitle,
-                                 QStringLiteral("请先完成平衡求解，再进行稳定性分析。"));
+                                 QCoreApplication::translate("CGCS", "请先完成平衡求解，再进行稳定性分析。"));
         return false;
     }
 
@@ -3583,7 +3583,7 @@ bool MainWindow::startBackgroundDesignStabilityTask(gt::design::ParameterDesignT
     if (equilibriumIdx < 0 || !designState.tasks[equilibriumIdx].hasFormFindingResult) {
         QMessageBox::information(this,
                                  monitorTitle,
-                                 QStringLiteral("稳定性分析需要先得到已完成的平衡结果。"));
+                                 QCoreApplication::translate("CGCS", "稳定性分析需要先得到已完成的平衡结果。"));
         return false;
     }
     const gt::analysis::FormFindingResult equilibriumResult =
@@ -3621,7 +3621,7 @@ bool MainWindow::startBackgroundDesignStabilityTask(gt::design::ParameterDesignT
     solveInProgress_ = true;
     solveStopRequested_.store(false);
     updateBackgroundSolveStatusButton();
-    setStatusOverrideText(QStringLiteral("后台稳定性分析已启动：%1").arg(job.taskName));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "后台稳定性分析已启动：%1").arg(job.taskName));
 
     QPointer<MainWindow> window(this);
     std::atomic_bool* globalStop = &solveStopRequested_;
@@ -3820,7 +3820,7 @@ bool MainWindow::executeDesignStabilityTask(gt::design::ParameterDesignTask& tas
     if (!hasDesignedModelForWorkflow(workflowKey)) {
         QMessageBox::information(this,
                                  monitorTitle,
-                                 QStringLiteral("请先完成平衡求解，再进行稳定性分析。"));
+                                 QCoreApplication::translate("CGCS", "请先完成平衡求解，再进行稳定性分析。"));
         return false;
     }
 
@@ -3828,7 +3828,7 @@ bool MainWindow::executeDesignStabilityTask(gt::design::ParameterDesignTask& tas
     if (equilibriumIdx < 0 || !designState.tasks[equilibriumIdx].hasFormFindingResult) {
         QMessageBox::information(this,
                                  monitorTitle,
-                                 QStringLiteral("稳定性分析需要先得到已完成的平衡结果。"));
+                                 QCoreApplication::translate("CGCS", "稳定性分析需要先得到已完成的平衡结果。"));
         return false;
     }
     const gt::analysis::FormFindingResult equilibriumResult =
@@ -3872,7 +3872,7 @@ bool MainWindow::executeDesignStabilityTask(gt::design::ParameterDesignTask& tas
     stabilityOptions.progressCallback =
         [this, &progress](const gt::analysis::StabilityAnalysisProgress& snapshot) {
             const QString stageLabel = stabilityProgressStageLabel(snapshot.stageKey);
-            progress.setLabelText(QStringLiteral("%1\n阶段: %2 | 进度: %3 / %4")
+            progress.setLabelText(QCoreApplication::translate("CGCS", "%1\n阶段: %2 | 进度: %3 / %4")
                                       .arg(snapshot.message, stageLabel)
                                       .arg(snapshot.step)
                                       .arg(snapshot.totalSteps));
@@ -3916,7 +3916,7 @@ bool MainWindow::executeDesignStabilityTask(gt::design::ParameterDesignTask& tas
         }
         closeStabilityProgress();
         refreshTaskTreeView();
-        setStatusOverrideText(QStringLiteral("%1稳定性分析已停止。").arg(statusPrefix));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "%1稳定性分析已停止。").arg(statusPrefix));
         return false;
     }
 
@@ -3932,7 +3932,7 @@ bool MainWindow::executeDesignStabilityTask(gt::design::ParameterDesignTask& tas
         refreshTaskTreeView();
         QMessageBox::critical(this,
                               monitorTitle,
-                              QStringLiteral("稳定性分析失败: %1").arg(failureMessage));
+                              QCoreApplication::translate("CGCS", "稳定性分析失败: %1").arg(failureMessage));
         return false;
     }
 
@@ -4290,7 +4290,7 @@ bool MainWindow::executeParameterFormFindingTask(gt::design::ParameterDesignTask
             refreshTaskTreeView();
         }
         if (monitor != nullptr) {
-            monitor->setStatusText(QStringLiteral("使用当前模型初值"));
+            monitor->setStatusText(QCoreApplication::translate("CGCS", "使用当前模型初值"));
             monitor->setSummaryText(QStringLiteral("初值：已保存状态优先，几何初值兜底"));
             QCoreApplication::processEvents();
         }
@@ -4849,17 +4849,17 @@ bool MainWindow::startSelectedAnalysisTasksInBackground(const QVector<int>& task
     }
 
     if (startedCount > 0) {
-        setStatusOverrideText(QStringLiteral("已将 %1 个分析任务加入后台求解队列。").arg(startedCount));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "已将 %1 个分析任务加入后台求解队列。").arg(startedCount));
         if (skippedCount > 0) {
-            setStatusOverrideText(QStringLiteral("已将 %1 个分析任务加入后台求解队列，%2 个任务跳过。")
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "已将 %1 个分析任务加入后台求解队列，%2 个任务跳过。")
                                       .arg(startedCount)
                                       .arg(skippedCount));
         }
         return true;
     }
     QMessageBox::information(this,
-                             QStringLiteral("批量运行"),
-                             QStringLiteral("选中的分析任务没有可后台运行的任务。"));
+                             QCoreApplication::translate("CGCS", "批量运行"),
+                             QCoreApplication::translate("CGCS", "选中的分析任务没有可后台运行的任务。"));
     return false;
 }
 
@@ -4994,7 +4994,7 @@ void MainWindow::handleEditAnalysisTask() {
         openGlobalStabilityTool(task->id);
         return;
     } else if (task->typeKey == QStringLiteral("dynamic")) {
-        if (!ensureAnalysisPrerequisite(QStringLiteral("动力时程分析"))) {
+        if (!ensureAnalysisPrerequisite(QCoreApplication::translate("CGCS", "动力时程分析"))) {
             return;
         }
         updated = *task;
@@ -5087,7 +5087,7 @@ void MainWindow::handleRunAnalysisTask() {
 bool MainWindow::startBackgroundStaticAnalysisTask(gt::analysis::AnalysisTask& task) {
     for (const BackgroundSolveJobUi& job : backgroundSolveJobs_) {
         if (job.running && job.jobKind == QStringLiteral("analysis_static") && job.taskId == task.id) {
-            setStatusOverrideText(QStringLiteral("该静力任务已经在后台求解中。"));
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "该静力任务已经在后台求解中。"));
             return false;
         }
     }
@@ -5141,7 +5141,7 @@ bool MainWindow::startBackgroundStaticAnalysisTask(gt::analysis::AnalysisTask& t
     solveInProgress_ = true;
     solveStopRequested_.store(false);
     updateBackgroundSolveStatusButton();
-    setStatusOverrideText(QStringLiteral("后台静力求解已启动：%1").arg(job.taskName));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "后台静力求解已启动：%1").arg(job.taskName));
 
     QPointer<MainWindow> window(this);
     std::atomic_bool* globalStop = &solveStopRequested_;
@@ -5333,8 +5333,8 @@ bool MainWindow::startBackgroundStaticAnalysisTask(gt::analysis::AnalysisTask& t
                                           window->updateBackgroundSolveStatusButton();
                                           window->setStatusOverrideText(
                                               completedTask->runtimeStatus == QStringLiteral("completed")
-                                                  ? QStringLiteral("后台静力求解完成：%1").arg(completedTask->name)
-                                                  : QStringLiteral("后台静力求解结束：%1 | %2")
+                                                  ? QCoreApplication::translate("CGCS", "后台静力求解完成：%1").arg(completedTask->name)
+                                                  : QCoreApplication::translate("CGCS", "后台静力求解结束：%1 | %2")
                                                         .arg(completedTask->name, completedTask->runtimeMessage));
                                       },
                                       Qt::QueuedConnection);
@@ -5347,7 +5347,7 @@ bool MainWindow::startBackgroundStaticAnalysisTask(gt::analysis::AnalysisTask& t
 bool MainWindow::startBackgroundModalAnalysisTask(gt::analysis::AnalysisTask& task) {
     for (const BackgroundSolveJobUi& job : backgroundSolveJobs_) {
         if (job.running && job.jobKind == QStringLiteral("analysis_modal") && job.taskId == task.id) {
-            setStatusOverrideText(QStringLiteral("该模态任务已经在后台求解中。"));
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "该模态任务已经在后台求解中。"));
             return false;
         }
     }
@@ -5358,9 +5358,9 @@ bool MainWindow::startBackgroundModalAnalysisTask(gt::analysis::AnalysisTask& ta
     QString baseResultError;
     if (!resolveStaticBaseResult(&baseResult, &baselineModel, &baseResultError)) {
         QMessageBox::warning(this,
-                             QStringLiteral("模态分析"),
+                             QCoreApplication::translate("CGCS", "模态分析"),
                              baseResultError.isEmpty()
-                                 ? QStringLiteral("模态分析需要可用的分析基准模型。")
+                                 ? QCoreApplication::translate("CGCS", "模态分析需要可用的分析基准模型。")
                                  : baseResultError);
         return false;
     }
@@ -5401,7 +5401,7 @@ bool MainWindow::startBackgroundModalAnalysisTask(gt::analysis::AnalysisTask& ta
     solveInProgress_ = true;
     solveStopRequested_.store(false);
     updateBackgroundSolveStatusButton();
-    setStatusOverrideText(QStringLiteral("后台模态分析已启动：%1").arg(job.taskName));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "后台模态分析已启动：%1").arg(job.taskName));
 
     QPointer<MainWindow> window(this);
     std::atomic_bool* globalStop = &solveStopRequested_;
@@ -5572,8 +5572,8 @@ bool MainWindow::startBackgroundModalAnalysisTask(gt::analysis::AnalysisTask& ta
                                           window->updateBackgroundSolveStatusButton();
                                           window->setStatusOverrideText(
                                               completedTask->runtimeStatus == QStringLiteral("completed")
-                                                  ? QStringLiteral("后台模态分析完成：%1").arg(completedTask->name)
-                                                  : QStringLiteral("后台模态分析结束：%1 | %2")
+                                                  ? QCoreApplication::translate("CGCS", "后台模态分析完成：%1").arg(completedTask->name)
+                                                  : QCoreApplication::translate("CGCS", "后台模态分析结束：%1 | %2")
                                                         .arg(completedTask->name, completedTask->runtimeMessage));
                                       },
                                       Qt::QueuedConnection);
@@ -5585,7 +5585,7 @@ bool MainWindow::startBackgroundModalAnalysisTask(gt::analysis::AnalysisTask& ta
 bool MainWindow::startBackgroundGlobalStabilityTask(gt::analysis::AnalysisTask& task) {
     for (const BackgroundSolveJobUi& job : backgroundSolveJobs_) {
         if (job.running && job.jobKind == QStringLiteral("analysis_globalstability") && job.taskId == task.id) {
-            setStatusOverrideText(QStringLiteral("该整体稳定系数任务已经在后台求解中。"));
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "该整体稳定系数任务已经在后台求解中。"));
             return false;
         }
     }
@@ -5596,9 +5596,9 @@ bool MainWindow::startBackgroundGlobalStabilityTask(gt::analysis::AnalysisTask& 
     QString baseResultError;
     if (!resolveStaticBaseResult(&baseResult, &baselineModel, &baseResultError)) {
         QMessageBox::warning(this,
-                             QStringLiteral("整体稳定系数"),
+                             QCoreApplication::translate("CGCS", "整体稳定系数"),
                              baseResultError.isEmpty()
-                                 ? QStringLiteral("整体稳定系数分析需要可用的分析基准模型。")
+                                 ? QCoreApplication::translate("CGCS", "整体稳定系数分析需要可用的分析基准模型。")
                                  : baseResultError);
         return false;
     }
@@ -5639,7 +5639,7 @@ bool MainWindow::startBackgroundGlobalStabilityTask(gt::analysis::AnalysisTask& 
     solveInProgress_ = true;
     solveStopRequested_.store(false);
     updateBackgroundSolveStatusButton();
-    setStatusOverrideText(QStringLiteral("后台整体稳定系数分析已启动：%1").arg(job.taskName));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "后台整体稳定系数分析已启动：%1").arg(job.taskName));
     if (!globalStabilityWindow_ || globalStabilityWindow_->selectedId() != taskSnapshot.id)
         openGlobalStabilityTool(taskSnapshot.id);
     if (globalStabilityWindow_) globalStabilityWindow_->beginSolverConvergence();
@@ -5806,8 +5806,8 @@ bool MainWindow::startBackgroundGlobalStabilityTask(gt::analysis::AnalysisTask& 
                                           window->updateBackgroundSolveStatusButton();
                                           window->setStatusOverrideText(
                                               completedTask->runtimeStatus == QStringLiteral("completed")
-                                                  ? QStringLiteral("后台整体稳定系数分析完成：%1").arg(completedTask->name)
-                                                  : QStringLiteral("后台整体稳定系数分析结束：%1 | %2")
+                                                  ? QCoreApplication::translate("CGCS", "后台整体稳定系数分析完成：%1").arg(completedTask->name)
+                                                  : QCoreApplication::translate("CGCS", "后台整体稳定系数分析结束：%1 | %2")
                                                         .arg(completedTask->name, completedTask->runtimeMessage));
                                       },
                                       Qt::QueuedConnection);
@@ -5829,7 +5829,7 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
     };
     for (const BackgroundSolveJobUi& job : backgroundSolveJobs_) {
         if (job.running && job.jobKind == QStringLiteral("analysis_dynamic") && job.taskId == task.id) {
-            const QString message = QStringLiteral("该动力时程任务已经在后台求解中。");
+            const QString message = QCoreApplication::translate("CGCS", "该动力时程任务已经在后台求解中。");
             if (launchError) *launchError = message;
             setStatusOverrideText(message);
             return false;
@@ -5838,16 +5838,16 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
     if (task.dynamicOptions.analysisType == QStringLiteral("cable_rupture")
         && task.dynamicOptions.cableRuptures.empty()
         && !task.dynamicOptions.autoRuptureByStress) {
-        warn(QStringLiteral("断索动力分析"),
-            QStringLiteral("该断索分析任务没有任何断索事件，结构会保持平衡（变形为 0）。\n"
+        warn(QCoreApplication::translate("CGCS", "断索动力分析"),
+            QCoreApplication::translate("CGCS", "该断索分析任务没有任何断索事件，结构会保持平衡（变形为 0）。\n"
                            "请编辑任务，在断索页用下拉或“在绘图区点选”添加要切断的索单元与断裂时刻，"
                            "或勾选“自动识别断索（应力触发）”后再运行。"));
         return false;
     }
     if (task.dynamicOptions.analysisType == QStringLiteral("driven")
         && task.dynamicOptions.cableDrives.empty()) {
-        warn(QStringLiteral("驱动动力分析"),
-            QStringLiteral("该驱动分析任务没有任何驱动计划，结构会保持平衡（变形为 0）。\n"
+        warn(QCoreApplication::translate("CGCS", "驱动动力分析"),
+            QCoreApplication::translate("CGCS", "该驱动分析任务没有任何驱动计划，结构会保持平衡（变形为 0）。\n"
                            "请编辑任务，在驱动页添加要驱动的索单元与原长变化后再运行。"));
         return false;
     }
@@ -5896,14 +5896,14 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
                                     && directionNorm > 1.0e-12);
         }
         if (!hasImpactLoad && !hasVelocityImpact) {
-            warn(QStringLiteral("冲击模拟"),
-                QStringLiteral("该冲击任务既没有冲击荷载，也没有非零初速度。\n"
+            warn(QCoreApplication::translate("CGCS", "冲击模拟"),
+                QCoreApplication::translate("CGCS", "该冲击任务既没有冲击荷载，也没有非零初速度。\n"
                                "请在冲击页至少设置一种激励；荷载冲击和速度冲击可以叠加。"));
             return false;
         }
         if (hasImpactLoad && !hasDuration) {
-            warn(QStringLiteral("冲击模拟"),
-                QStringLiteral("冲击荷载的作用时间为 0，脉冲不会施加。\n"
+            warn(QCoreApplication::translate("CGCS", "冲击模拟"),
+                QCoreApplication::translate("CGCS", "冲击荷载的作用时间为 0，脉冲不会施加。\n"
                                "请编辑任务，把冲击页的“作用时间”设为大于 0 的值后再运行。"));
             return false;
         }
@@ -5914,7 +5914,7 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
     gt::model::GuiModel baselineModel;
     QString baseResultError;
     if (!resolveStaticBaseResult(&baseResult, &baselineModel, &baseResultError)) {
-        warn(QStringLiteral("动力时程分析"),
+        warn(QCoreApplication::translate("CGCS", "动力时程分析"),
                              baseResultError.isEmpty()
                                  ? QStringLiteral("动力时程分析需要可用的分析基准模型。")
                                  : baseResultError);
@@ -5970,7 +5970,7 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
                     return true;
                 }
                 velocityError =
-                    QStringLiteral("节点/刚体 %1 在 %2 s 被多个速度冲击设置为不同速度增量。\n"
+                    QCoreApplication::translate("CGCS", "节点/刚体 %1 在 %2 s 被多个速度冲击设置为不同速度增量。\n"
                                    "已有增量：[%3, %4, %5] m/s；%6 设置：[%7, %8, %9] m/s。\n"
                                    "请删除同一时刻的重叠目标或统一速度；不同时刻可分别设置。")
                         .arg(ownerId)
@@ -6145,8 +6145,8 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
             || referencedStaticTask->runtimeStatus != QStringLiteral("completed")
             || referencedStaticTask->result.exitFlag <= 0
             || referencedStaticTask->result.solution.size() == 0) {
-            warn(QStringLiteral("动力时程分析"),
-                QStringLiteral("\"从静力工况起步\"需要一个已求解收敛的静力分析任务作为初始状态。\n"
+            warn(QCoreApplication::translate("CGCS", "动力时程分析"),
+                QCoreApplication::translate("CGCS", "\"从静力工况起步\"需要一个已求解收敛的静力分析任务作为初始状态。\n"
                                "请先创建并求解一个静力分析任务，然后在动力任务对话框的"
                                "\"初始静力工况\"中选择它；\n"
                                "若希望不解平衡直接起步（自由释放类工况），请把起步状态改为"
@@ -6170,7 +6170,7 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
             taskSnapshot.dynamicOptions.considerGroundContact = true;
             markProjectDirty();
             groundContactInheritanceNote =
-                QStringLiteral("初始静力工况“%1”考虑了地面接触，动力分析已自动继承地面接触"
+                QCoreApplication::translate("CGCS", "初始静力工况“%1”考虑了地面接触，动力分析已自动继承地面接触"
                                "（否则结构起步即失去地面支承）。")
                     .arg(referencedStaticTask->name.trimmed().isEmpty()
                              ? QStringLiteral("静力任务 %1").arg(referencedStaticTask->id)
@@ -6199,7 +6199,7 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
             if (!applyFormFindingResultForPreview(baselineModel,
                                                   referencedStaticTask->result,
                                                   &equilibriumApplyError)) {
-                warn(QStringLiteral("动力时程分析"),
+                warn(QCoreApplication::translate("CGCS", "动力时程分析"),
                     equilibriumApplyError.isEmpty()
                         ? QStringLiteral("无法把所选静力平衡状态应用到连续索模型。")
                         : equilibriumApplyError);
@@ -6216,15 +6216,15 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
                 &segmentedModel,
                 &frictionalCables,
                 &frictionError)) {
-            warn(QStringLiteral("动力时程分析"),
+            warn(QCoreApplication::translate("CGCS", "动力时程分析"),
                                  frictionError.isEmpty()
                                      ? QStringLiteral("连续索摩擦模型准备失败。")
                                      : frictionError);
             return false;
         }
         if (frictionalCables.empty()) {
-            warn(QStringLiteral("动力时程分析"),
-                QStringLiteral("已勾选连续索摩擦，但模型中没有可滑移的连续索。\n"
+            warn(QCoreApplication::translate("CGCS", "动力时程分析"),
+                QCoreApplication::translate("CGCS", "已勾选连续索摩擦，但模型中没有可滑移的连续索。\n"
                                "需要跨 3 个及以上节点的 type1 索单元（可用\"合索\"把分段索"
                                "合并为连续索）。"));
             return false;
@@ -6233,7 +6233,7 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
             const gt::analysis::AnalysisTask::StaticFrictionStepResult* frictionState = nullptr;
             if (frictionStaticBase) {
                 if (referencedStaticTask->staticResult.frictionSteps.empty()) {
-                    warn(QStringLiteral("动力时程分析"),
+                    warn(QCoreApplication::translate("CGCS", "动力时程分析"),
                         QStringLiteral("所选摩擦静力工况没有保存最终滑移状态。请重新运行该静力任务后再启动动力分析。"));
                     return false;
                 }
@@ -6251,14 +6251,14 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
                                                                 frictionRestLengthReferenceModel.has_value()
                                                                     ? &*frictionRestLengthReferenceModel
                                                                     : nullptr)) {
-                warn(QStringLiteral("动力时程分析"),
+                warn(QCoreApplication::translate("CGCS", "动力时程分析"),
                     bakeError.isEmpty()
                         ? QStringLiteral("无法将静力平衡状态写入连续索分段原长。")
                         : bakeError);
                 return false;
             }
             if (bakedSegmentCount <= 0) {
-                warn(QStringLiteral("动力时程分析"),
+                warn(QCoreApplication::translate("CGCS", "动力时程分析"),
                                      QStringLiteral("连续索分段原长烘焙未更新任何索段。"));
                 return false;
             }
@@ -6383,20 +6383,20 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
         }
         if (totalMagnitude <= 0.0) {
             if (!hasResolvedVelocityImpact) {
-                warn(QStringLiteral("冲击模拟"),
-                    QStringLiteral("所选冲击荷载工况没有可解析的节点集中力，且没有有效初速度。\n"
+                warn(QCoreApplication::translate("CGCS", "冲击模拟"),
+                    QCoreApplication::translate("CGCS", "所选冲击荷载工况没有可解析的节点集中力，且没有有效初速度。\n"
                                    "请确认荷载工况内包含节点集中力，或添加速度冲击。"));
                 return false;
             }
             if (requestedImpactLoad) {
-                inform(QStringLiteral("冲击模拟"),
-                    QStringLiteral("所选冲击荷载工况没有可解析的非零节点集中力；"
+                inform(QCoreApplication::translate("CGCS", "冲击模拟"),
+                    QCoreApplication::translate("CGCS", "所选冲击荷载工况没有可解析的非零节点集中力；"
                                    "本次将仅施加速度冲击。"));
             }
         }
         if (hasUnsupportedLoads) {
-            inform(QStringLiteral("冲击模拟"),
-                QStringLiteral("所选冲击荷载工况包含线荷载/面荷载/温度/充气等非集中力荷载，"
+            inform(QCoreApplication::translate("CGCS", "冲击模拟"),
+                QCoreApplication::translate("CGCS", "所选冲击荷载工况包含线荷载/面荷载/温度/充气等非集中力荷载，"
                                "冲击模拟当前仅施加其中的节点集中力，其余荷载类型不计入冲击脉冲。"));
         }
     }
@@ -6431,7 +6431,7 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
     solveInProgress_ = true;
     solveStopRequested_.store(false);
     updateBackgroundSolveStatusButton();
-    setStatusOverrideText(QStringLiteral("后台动力时程分析已启动：%1").arg(job.taskName));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "后台动力时程分析已启动：%1").arg(job.taskName));
 
     QPointer<MainWindow> window(this);
     std::atomic_bool* globalStop = &solveStopRequested_;
@@ -6601,8 +6601,8 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
                 window->updateBackgroundSolveStatusButton();
                 window->setStatusOverrideText(
                     completedTask->runtimeStatus == QStringLiteral("completed")
-                        ? QStringLiteral("后台动力时程分析完成：%1").arg(completedTask->name)
-                        : QStringLiteral("后台动力时程分析结束：%1 | %2")
+                        ? QCoreApplication::translate("CGCS", "后台动力时程分析完成：%1").arg(completedTask->name)
+                        : QCoreApplication::translate("CGCS", "后台动力时程分析结束：%1 | %2")
                               .arg(completedTask->name, completedTask->runtimeMessage));
             },
             Qt::QueuedConnection);
@@ -6746,17 +6746,17 @@ bool MainWindow::executeStaticAnalysisTask(gt::analysis::AnalysisTask& task) {
                 }
                 QString label = stage;
                 if (stage == QStringLiteral("build_tables")) {
-                    label = QStringLiteral("求解迭代");
+                    label = QCoreApplication::translate("CGCS", "求解迭代");
                 } else if (stage == QStringLiteral("build_casadi_system")) {
-                    label = QStringLiteral("求解迭代");
+                    label = QCoreApplication::translate("CGCS", "求解迭代");
                 } else if (stage == QStringLiteral("build_friction_options")) {
-                    label = QStringLiteral("构造摩擦接触状态");
+                    label = QCoreApplication::translate("CGCS", "构造摩擦接触状态");
                 } else if (stage == QStringLiteral("apply_load_step")) {
-                    label = QStringLiteral("求解迭代");
+                    label = QCoreApplication::translate("CGCS", "求解迭代");
                 } else if (stage == QStringLiteral("build_frictional_casadi_system")) {
-                    label = QStringLiteral("求解迭代");
+                    label = QCoreApplication::translate("CGCS", "求解迭代");
                 } else if (stage == QStringLiteral("solve")) {
-                    label = QStringLiteral("求解迭代");
+                    label = QCoreApplication::translate("CGCS", "求解迭代");
                 }
                 const QString prefixText = prefix.trimmed().isEmpty()
                                                ? QString()
@@ -7094,7 +7094,7 @@ bool MainWindow::executeStaticAnalysisTask(gt::analysis::AnalysisTask& task) {
 bool MainWindow::startBackgroundDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
     for (const BackgroundSolveJobUi& job : backgroundSolveJobs_) {
         if (job.running && job.jobKind == QStringLiteral("analysis_driven") && job.taskId == task.id) {
-            setStatusOverrideText(QStringLiteral("该驱动模拟任务已经在后台运行中。"));
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "该驱动模拟任务已经在后台运行中。"));
             return false;
         }
     }
@@ -7133,7 +7133,7 @@ bool MainWindow::startBackgroundDrivenSimulationTask(gt::analysis::AnalysisTask&
         if (task.drivenOptions.drivenInflationRanges.empty()) {
             QMessageBox::warning(this,
                                  QStringLiteral("Driven Simulation"),
-                                 QStringLiteral("空气驱动需要至少选择一个气室。"));
+                                 QCoreApplication::translate("CGCS", "空气驱动需要至少选择一个气室。"));
             return false;
         }
         for (const gt::analysis::DrivenInflationDriveRange& range : task.drivenOptions.drivenInflationRanges) {
@@ -7146,7 +7146,7 @@ bool MainWindow::startBackgroundDrivenSimulationTask(gt::analysis::AnalysisTask&
             if (membraneIds.empty()) {
                 QMessageBox::warning(this,
                                      QStringLiteral("Driven Simulation"),
-                                     QStringLiteral("空气驱动气室没有有效的膜单元区域。"));
+                                     QCoreApplication::translate("CGCS", "空气驱动气室没有有效的膜单元区域。"));
                 return false;
             }
             // Equilibrium with membrane remeshing replaces membrane element IDs;
@@ -7158,7 +7158,7 @@ bool MainWindow::startBackgroundDrivenSimulationTask(gt::analysis::AnalysisTask&
             if (missing > 0) {
                 QMessageBox::warning(this,
                                      QStringLiteral("Driven Simulation"),
-                                     QStringLiteral("空气驱动气室引用的 %1 个膜单元在当前模型中已不存在"
+                                     QCoreApplication::translate("CGCS", "空气驱动气室引用的 %1 个膜单元在当前模型中已不存在"
                                                     "（平衡态重划膜网格后单元编号会改变），请重新选择气室。")
                                          .arg(missing));
                 return false;
@@ -7173,7 +7173,7 @@ bool MainWindow::startBackgroundDrivenSimulationTask(gt::analysis::AnalysisTask&
         if (task.drivenOptions.drivenJointRanges.empty()) {
             QMessageBox::warning(this,
                                  QStringLiteral("Driven Simulation"),
-                                 QStringLiteral("关节驱动需要至少选择一个转动副或棱柱副。"));
+                                 QCoreApplication::translate("CGCS", "关节驱动需要至少选择一个转动副或棱柱副。"));
             return false;
         }
         for (const gt::analysis::DrivenJointDriveRange& range : task.drivenOptions.drivenJointRanges) {
@@ -7184,7 +7184,7 @@ bool MainWindow::startBackgroundDrivenSimulationTask(gt::analysis::AnalysisTask&
                      || (type == QStringLiteral("prismatic") && range.coordinate == QStringLiteral("translation")))) {
                 QMessageBox::warning(this,
                                      QStringLiteral("Driven Simulation"),
-                                     QStringLiteral("关节驱动包含无效的运动副，请重新选择。"));
+                                     QCoreApplication::translate("CGCS", "关节驱动包含无效的运动副，请重新选择。"));
                 return false;
             }
         }
@@ -7197,7 +7197,7 @@ bool MainWindow::startBackgroundDrivenSimulationTask(gt::analysis::AnalysisTask&
         if (task.drivenOptions.drivenSupportRanges.empty()) {
             QMessageBox::warning(this,
                                  QStringLiteral("Driven Simulation"),
-                                 QStringLiteral("位移加载需要至少选择一个支座。"));
+                                 QCoreApplication::translate("CGCS", "位移加载需要至少选择一个支座。"));
             return false;
         }
         for (const gt::analysis::DrivenSupportDriveRange& range : task.drivenOptions.drivenSupportRanges) {
@@ -7207,14 +7207,14 @@ bool MainWindow::startBackgroundDrivenSimulationTask(gt::analysis::AnalysisTask&
                 || constraint->subnodeIds.empty()) {
                 QMessageBox::warning(this,
                                      QStringLiteral("Driven Simulation"),
-                                     QStringLiteral("位移加载包含无效的支座，请重新选择。"));
+                                     QCoreApplication::translate("CGCS", "位移加载包含无效的支座，请重新选择。"));
                 return false;
             }
             if (!constraint->fixedTranslations[0] && !constraint->fixedTranslations[1]
                 && !constraint->fixedTranslations[2]) {
                 QMessageBox::warning(this,
                                      QStringLiteral("Driven Simulation"),
-                                     QStringLiteral("支座 %1 没有约束任何平动方向，无法施加位移加载。")
+                                     QCoreApplication::translate("CGCS", "支座 %1 没有约束任何平动方向，无法施加位移加载。")
                                          .arg(range.constraintId));
                 return false;
             }
@@ -7309,7 +7309,7 @@ bool MainWindow::startBackgroundDrivenSimulationTask(gt::analysis::AnalysisTask&
     solveInProgress_ = true;
     solveStopRequested_.store(false);
     updateBackgroundSolveStatusButton();
-    setStatusOverrideText(QStringLiteral("后台驱动模拟已启动：%1").arg(job.taskName));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "后台驱动模拟已启动：%1").arg(job.taskName));
 
     QPointer<MainWindow> window(this);
     std::atomic_bool* globalStop = &solveStopRequested_;
@@ -7549,8 +7549,8 @@ bool MainWindow::startBackgroundDrivenSimulationTask(gt::analysis::AnalysisTask&
                                           window->updateBackgroundSolveStatusButton();
                                           window->setStatusOverrideText(
                                               completedTask->runtimeStatus == QStringLiteral("completed")
-                                                  ? QStringLiteral("后台驱动模拟完成：%1").arg(completedTask->name)
-                                                  : QStringLiteral("后台驱动模拟结束：%1 | %2")
+                                                  ? QCoreApplication::translate("CGCS", "后台驱动模拟完成：%1").arg(completedTask->name)
+                                                  : QCoreApplication::translate("CGCS", "后台驱动模拟结束：%1 | %2")
                                                         .arg(completedTask->name, completedTask->runtimeMessage));
                                       },
                                       Qt::QueuedConnection);
@@ -7594,7 +7594,7 @@ bool MainWindow::executeDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
         if (task.drivenOptions.drivenInflationRanges.empty()) {
             QMessageBox::warning(this,
                                  QStringLiteral("Driven Simulation"),
-                                 QStringLiteral("空气驱动需要至少选择一个气室。"));
+                                 QCoreApplication::translate("CGCS", "空气驱动需要至少选择一个气室。"));
             return false;
         }
         for (const gt::analysis::DrivenInflationDriveRange& range : task.drivenOptions.drivenInflationRanges) {
@@ -7607,7 +7607,7 @@ bool MainWindow::executeDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
             if (membraneIds.empty()) {
                 QMessageBox::warning(this,
                                      QStringLiteral("Driven Simulation"),
-                                     QStringLiteral("空气驱动气室没有有效的膜单元区域。"));
+                                     QCoreApplication::translate("CGCS", "空气驱动气室没有有效的膜单元区域。"));
                 return false;
             }
             // Equilibrium with membrane remeshing replaces membrane element IDs;
@@ -7619,7 +7619,7 @@ bool MainWindow::executeDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
             if (missing > 0) {
                 QMessageBox::warning(this,
                                      QStringLiteral("Driven Simulation"),
-                                     QStringLiteral("空气驱动气室引用的 %1 个膜单元在当前模型中已不存在"
+                                     QCoreApplication::translate("CGCS", "空气驱动气室引用的 %1 个膜单元在当前模型中已不存在"
                                                     "（平衡态重划膜网格后单元编号会改变），请重新选择气室。")
                                          .arg(missing));
                 return false;
@@ -7634,7 +7634,7 @@ bool MainWindow::executeDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
         if (task.drivenOptions.drivenJointRanges.empty()) {
             QMessageBox::warning(this,
                                  QStringLiteral("Driven Simulation"),
-                                 QStringLiteral("关节驱动需要至少选择一个转动副或棱柱副。"));
+                                 QCoreApplication::translate("CGCS", "关节驱动需要至少选择一个转动副或棱柱副。"));
             return false;
         }
         for (const gt::analysis::DrivenJointDriveRange& range : task.drivenOptions.drivenJointRanges) {
@@ -7645,7 +7645,7 @@ bool MainWindow::executeDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
                      || (type == QStringLiteral("prismatic") && range.coordinate == QStringLiteral("translation")))) {
                 QMessageBox::warning(this,
                                      QStringLiteral("Driven Simulation"),
-                                     QStringLiteral("关节驱动包含无效的运动副，请重新选择。"));
+                                     QCoreApplication::translate("CGCS", "关节驱动包含无效的运动副，请重新选择。"));
                 return false;
             }
         }
@@ -7658,7 +7658,7 @@ bool MainWindow::executeDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
         if (task.drivenOptions.drivenSupportRanges.empty()) {
             QMessageBox::warning(this,
                                  QStringLiteral("Driven Simulation"),
-                                 QStringLiteral("位移加载需要至少选择一个支座。"));
+                                 QCoreApplication::translate("CGCS", "位移加载需要至少选择一个支座。"));
             return false;
         }
         for (const gt::analysis::DrivenSupportDriveRange& range : task.drivenOptions.drivenSupportRanges) {
@@ -7668,14 +7668,14 @@ bool MainWindow::executeDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
                 || constraint->subnodeIds.empty()) {
                 QMessageBox::warning(this,
                                      QStringLiteral("Driven Simulation"),
-                                     QStringLiteral("位移加载包含无效的支座，请重新选择。"));
+                                     QCoreApplication::translate("CGCS", "位移加载包含无效的支座，请重新选择。"));
                 return false;
             }
             if (!constraint->fixedTranslations[0] && !constraint->fixedTranslations[1]
                 && !constraint->fixedTranslations[2]) {
                 QMessageBox::warning(this,
                                      QStringLiteral("Driven Simulation"),
-                                     QStringLiteral("支座 %1 没有约束任何平动方向，无法施加位移加载。")
+                                     QCoreApplication::translate("CGCS", "支座 %1 没有约束任何平动方向，无法施加位移加载。")
                                          .arg(range.constraintId));
                 return false;
             }
@@ -8333,9 +8333,9 @@ bool MainWindow::executeModalAnalysisTask(gt::analysis::AnalysisTask& task) {
     QString baseResultError;
     if (!resolveStaticBaseResult(&baseResult, &baselineModel, &baseResultError)) {
         QMessageBox::warning(this,
-                             QStringLiteral("模态分析"),
+                             QCoreApplication::translate("CGCS", "模态分析"),
                              baseResultError.isEmpty()
-                                 ? QStringLiteral("模态分析需要可用的分析基准模型。")
+                                 ? QCoreApplication::translate("CGCS", "模态分析需要可用的分析基准模型。")
                                  : baseResultError);
         return false;
     }
@@ -8356,7 +8356,7 @@ bool MainWindow::executeModalAnalysisTask(gt::analysis::AnalysisTask& task) {
                              0,
                              100,
                              this);
-    progress.setWindowTitle(QStringLiteral("模态分析"));
+    progress.setWindowTitle(QCoreApplication::translate("CGCS", "模态分析"));
     progress.setWindowModality(Qt::ApplicationModal);
     progress.setMinimumDuration(0);
     progress.setAutoClose(false);
@@ -8374,7 +8374,7 @@ bool MainWindow::executeModalAnalysisTask(gt::analysis::AnalysisTask& task) {
     modalOptions.progressCallback =
         [this, &progress](const gt::analysis::ModalAnalysisProgress& snapshot) {
             progress.setRange(0, 100);
-            progress.setLabelText(QStringLiteral("%1\n阶段: %2 | 进度: %3 / %4")
+            progress.setLabelText(QCoreApplication::translate("CGCS", "%1\n阶段: %2 | 进度: %3 / %4")
                                       .arg(snapshot.message, stabilityProgressStageLabel(snapshot.stageKey))
                                       .arg(snapshot.step)
                                       .arg(snapshot.totalSteps));
@@ -8404,7 +8404,7 @@ bool MainWindow::executeModalAnalysisTask(gt::analysis::AnalysisTask& task) {
             equilibriumOptions.iterationCallback =
                 [this, &progress](const gt::analysis::FormFindingIteration& iteration) {
                     progress.setRange(0, 0);
-                    progress.setLabelText(QStringLiteral("正在求解模态分析基准平衡态 | iter %1\n%2")
+                    progress.setLabelText(QCoreApplication::translate("CGCS", "正在求解模态分析基准平衡态 | iter %1\n%2")
                                               .arg(iteration.iteration)
                                               .arg(formFindingIterationSummaryText(iteration)));
                     QCoreApplication::processEvents();
@@ -8464,8 +8464,8 @@ bool MainWindow::executeModalAnalysisTask(gt::analysis::AnalysisTask& task) {
         closeModalProgress();
         refreshTaskTreeView();
         QMessageBox::critical(this,
-                              QStringLiteral("模态分析"),
-                              QStringLiteral("模态分析失败：%1").arg(task.runtimeMessage));
+                              QCoreApplication::translate("CGCS", "模态分析"),
+                              QCoreApplication::translate("CGCS", "模态分析失败：%1").arg(task.runtimeMessage));
         return false;
     }
 
@@ -8487,13 +8487,13 @@ bool MainWindow::executeModalAnalysisTask(gt::analysis::AnalysisTask& task) {
     refreshTaskTreeView();
     refreshSceneModelBindings();
     markProjectDirty();
-    setStatusOverrideText(QStringLiteral("模态分析完成 | %1").arg(task.runtimeMessage));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "模态分析完成 | %1").arg(task.runtimeMessage));
     return true;
 }
 
 bool MainWindow::editDynamicAnalysisTask(gt::analysis::AnalysisTask& task,
                                          bool useAutomaticOutputStrideDefault) {
-    if (!ensureAnalysisPrerequisite(QStringLiteral("动力时程分析"))) {
+    if (!ensureAnalysisPrerequisite(QCoreApplication::translate("CGCS", "动力时程分析"))) {
         return false;
     }
     DynamicAnalysisTaskDialog dialog(this);
@@ -8512,19 +8512,19 @@ bool MainWindow::editDynamicAnalysisTask(gt::analysis::AnalysisTask& task,
             }
             const bool rigidBody =
                 node.kind.trimmed().compare(QStringLiteral("Single node"), Qt::CaseInsensitive) != 0;
-            QString label = rigidBody ? QStringLiteral("刚体 %1").arg(node.id)
-                                      : QStringLiteral("节点 %1").arg(node.id);
+            QString label = rigidBody ? QCoreApplication::translate("CGCS", "刚体 %1").arg(node.id)
+                                      : QCoreApplication::translate("CGCS", "节点 %1").arg(node.id);
             if (!node.name.trimmed().isEmpty()) {
                 label += QStringLiteral(" | %1").arg(node.name);
             }
             if (rigidBody) {
-                label += QStringLiteral("（整体平动）");
+                label += QCoreApplication::translate("CGCS", "（整体平动）");
             }
             velocityTargets.push_back({node.id, label});
         }
         for (const gt::model::Element& element : model->elements()) {
             if (gt::model::isLineElement(element)) {
-                cables.emplace_back(element.id, QStringLiteral("单元 %1").arg(element.id));
+                cables.emplace_back(element.id, QCoreApplication::translate("CGCS", "单元 %1").arg(element.id));
                 cableIds.push_back(element.id);
             }
         }
@@ -8640,7 +8640,7 @@ bool MainWindow::editDynamicAnalysisTask(gt::analysis::AnalysisTask& task,
     QMetaObject::Connection pickReqConn =
         connect(&dialog, &DynamicAnalysisTaskDialog::pickCableFromViewportRequested, this, [&]() {
             if (viewport_ == nullptr || cableIds.isEmpty()) {
-                setStatusOverrideText(QStringLiteral("当前模型没有可拾取的索（线）单元。"));
+                setStatusOverrideText(QCoreApplication::translate("CGCS", "当前模型没有可拾取的索（线）单元。"));
                 return;
             }
             stopDynamicPick();
@@ -8648,7 +8648,7 @@ bool MainWindow::editDynamicAnalysisTask(gt::analysis::AnalysisTask& task,
             viewport_->setElementPickFilter(cableIds);
             viewport_->beginElementPick(
                 QStringLiteral("点击索单元（可连续点选），完成后回到对话框设置参数。"));
-            setStatusOverrideText(QStringLiteral("索单元拾取中：点击索单元添加一行。"));
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "索单元拾取中：点击索单元添加一行。"));
         });
     QMetaObject::Connection velocityNodePickReqConn =
         connect(&dialog,
@@ -8680,7 +8680,7 @@ bool MainWindow::editDynamicAnalysisTask(gt::analysis::AnalysisTask& task,
                     viewport_->beginOwnerPick(
                         QStringLiteral("点击要设置速度冲击的节点或刚体（可连续点选）。"));
                     setStatusOverrideText(
-                        QStringLiteral("速度冲击拾取中：当前仅显示节点/刚体，点击添加事件。"));
+                        QCoreApplication::translate("CGCS", "速度冲击拾取中：当前仅显示节点/刚体，点击添加事件。"));
                 });
     QMetaObject::Connection elementPickedConn;
     QMetaObject::Connection ownerPickedConn;
@@ -8701,12 +8701,12 @@ bool MainWindow::editDynamicAnalysisTask(gt::analysis::AnalysisTask& task,
                 }
                 if (activePick == DynamicViewportPick::Cable) {
                     if (!cableIds.contains(elementId)) {
-                        setStatusOverrideText(QStringLiteral("只能拾取索（线）单元。"));
+                        setStatusOverrideText(QCoreApplication::translate("CGCS", "只能拾取索（线）单元。"));
                         return;
                     }
                     dialog.addPickedCable(elementId);
                     viewport_->flashHighlightedElementIds({elementId});
-                    setStatusOverrideText(QStringLiteral("已添加索单元 %1。").arg(elementId));
+                    setStatusOverrideText(QCoreApplication::translate("CGCS", "已添加索单元 %1。").arg(elementId));
                 }
             });
         ownerPickedConn = connect(
@@ -8718,7 +8718,7 @@ bool MainWindow::editDynamicAnalysisTask(gt::analysis::AnalysisTask& task,
                 dialog.addPickedVelocityNode(ownerId);
                 viewport_->flashHighlightedOwnerIds({ownerId});
                 setStatusOverrideText(
-                    QStringLiteral("已添加速度冲击节点/刚体 %1。").arg(ownerId));
+                    QCoreApplication::translate("CGCS", "已添加速度冲击节点/刚体 %1。").arg(ownerId));
             });
     }
 
@@ -8773,8 +8773,8 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         && !task.dynamicOptions.autoRuptureByStress) {
         QMessageBox::warning(
             this,
-            QStringLiteral("断索动力分析"),
-            QStringLiteral("该断索分析任务没有任何断索事件，结构会保持平衡（变形为 0）。\n"
+            QCoreApplication::translate("CGCS", "断索动力分析"),
+            QCoreApplication::translate("CGCS", "该断索分析任务没有任何断索事件，结构会保持平衡（变形为 0）。\n"
                            "请编辑任务，在断索页用下拉或“在绘图区点选”添加要切断的索单元与断裂时刻，"
                            "或勾选“自动识别断索（应力触发）”后再运行。"));
         return false;
@@ -8783,8 +8783,8 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         && task.dynamicOptions.cableDrives.empty()) {
         QMessageBox::warning(
             this,
-            QStringLiteral("驱动动力分析"),
-            QStringLiteral("该驱动分析任务没有任何驱动计划，结构会保持平衡（变形为 0）。\n"
+            QCoreApplication::translate("CGCS", "驱动动力分析"),
+            QCoreApplication::translate("CGCS", "该驱动分析任务没有任何驱动计划，结构会保持平衡（变形为 0）。\n"
                            "请编辑任务，在驱动页添加要驱动的索单元与原长变化后再运行。"));
         return false;
     }
@@ -8794,9 +8794,9 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
     QString baseResultError;
     if (!resolveStaticBaseResult(&baseResult, &baselineModel, &baseResultError)) {
         QMessageBox::warning(this,
-                             QStringLiteral("动力时程分析"),
+                             QCoreApplication::translate("CGCS", "动力时程分析"),
                              baseResultError.isEmpty()
-                                 ? QStringLiteral("动力时程分析需要可用的分析基准模型。")
+                                 ? QCoreApplication::translate("CGCS", "动力时程分析需要可用的分析基准模型。")
                                  : baseResultError);
         return false;
     }
@@ -8813,7 +8813,7 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
 
     QProgressDialog progress(QStringLiteral("正在运行动力时程分析..."),
                              QStringLiteral("停止"), 0, 100, this);
-    progress.setWindowTitle(QStringLiteral("动力时程分析"));
+    progress.setWindowTitle(QCoreApplication::translate("CGCS", "动力时程分析"));
     progress.setWindowModality(Qt::ApplicationModal);
     progress.setMinimumDuration(0);
     progress.setAutoClose(false);
@@ -8867,7 +8867,7 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         dynOptions.progressCallback =
             [this, &progress](const gt::analysis::DynamicAnalysisProgress& snapshot) {
                 progress.setRange(0, 100);
-                progress.setLabelText(QStringLiteral("时间步 %1 / %2 | t = %3 s")
+                progress.setLabelText(QCoreApplication::translate("CGCS", "时间步 %1 / %2 | t = %3 s")
                                           .arg(snapshot.step)
                                           .arg(snapshot.totalSteps)
                                           .arg(snapshot.time, 0, 'g', 4));
@@ -8904,8 +8904,8 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         closeProgress();
         refreshTaskTreeView();
         QMessageBox::critical(this,
-                              QStringLiteral("动力时程分析"),
-                              QStringLiteral("动力时程分析失败：%1").arg(task.runtimeMessage));
+                              QCoreApplication::translate("CGCS", "动力时程分析"),
+                              QCoreApplication::translate("CGCS", "动力时程分析失败：%1").arg(task.runtimeMessage));
         return false;
     }
 
@@ -9022,8 +9022,8 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         closeProgress();
         refreshTaskTreeView();
         QMessageBox::critical(this,
-                              QStringLiteral("动力时程分析"),
-                              QStringLiteral("动力后处理失败：%1").arg(framePostError));
+                              QCoreApplication::translate("CGCS", "动力时程分析"),
+                              QCoreApplication::translate("CGCS", "动力后处理失败：%1").arg(framePostError));
         return false;
     }
     staticResult.stepCount = static_cast<int>(staticResult.steps.size());
@@ -9081,14 +9081,14 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
     markProjectDirty();
     if (!task.dynamicResult.completed) {
         QMessageBox::warning(this,
-                             QStringLiteral("动力时程分析"),
+                             QCoreApplication::translate("CGCS", "动力时程分析"),
                              dynamicFailureReason.isEmpty()
-                                 ? QStringLiteral("动力时程分析未完成：%1").arg(task.runtimeMessage)
+                                 ? QCoreApplication::translate("CGCS", "动力时程分析未完成：%1").arg(task.runtimeMessage)
                                  : dynamicFailureReason);
     }
-    setStatusOverrideText(QStringLiteral("动力时程分析%1 | %2")
-                              .arg(task.dynamicResult.completed ? QStringLiteral("完成")
-                                                               : QStringLiteral("未完成"))
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "动力时程分析%1 | %2")
+                              .arg(task.dynamicResult.completed ? QCoreApplication::translate("CGCS", "完成")
+                                                               : QCoreApplication::translate("CGCS", "未完成"))
                               .arg(task.runtimeMessage));
     return true;
 }
@@ -9256,7 +9256,7 @@ bool MainWindow::editDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
         // 位移加载只能移动支座已经约束住的方向，一个平动都没约束的支座无从加载。
         if (!pickedConstraint->fixedTranslations[0] && !pickedConstraint->fixedTranslations[1]
             && !pickedConstraint->fixedTranslations[2]) {
-            setStatusOverrideText(QStringLiteral("支座 %1 没有约束任何平动自由度，无法施加位移加载。")
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "支座 %1 没有约束任何平动自由度，无法施加位移加载。")
                                       .arg(pickedConstraintId));
             return;
         }
@@ -9437,13 +9437,13 @@ bool MainWindow::editDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
                                                          .arg(skippedCables.join(QStringLiteral("、")));
                                            if (boxed.isEmpty()) {
                                                setStatusOverrideText(skippedText.isEmpty()
-                                                                         ? QStringLiteral("框选范围内没有可驱动的线单元。")
+                                                                         ? QCoreApplication::translate("CGCS", "框选范围内没有可驱动的线单元。")
                                                                          : skippedText);
                                                return;
                                            }
                                            const int added = dialog.addElementsToCurrentGroup(toDialogElementOptions(boxed));
                                            setStatusOverrideText(
-                                               QStringLiteral("已加入 %1 个驱动单元，继续拾取或按 Esc 结束。").arg(added)
+                                               QCoreApplication::translate("CGCS", "已加入 %1 个驱动单元，继续拾取或按 Esc 结束。").arg(added)
                                                + skippedText);
                                        });
         constraintConnection = connect(viewport_,
@@ -9513,21 +9513,21 @@ bool MainWindow::editDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
         if (workingTask.drivenOptions.drivenInflationRanges.empty()) {
             QMessageBox::warning(this,
                                  QStringLiteral("Driven Simulation"),
-                                 QStringLiteral("请选择至少一个气室。"));
+                                 QCoreApplication::translate("CGCS", "请选择至少一个气室。"));
             return false;
         }
     } else if (workingTask.drivenOptions.driverMode == QStringLiteral("joint")) {
         if (workingTask.drivenOptions.drivenJointRanges.empty()) {
             QMessageBox::warning(this,
                                  QStringLiteral("Driven Simulation"),
-                                 QStringLiteral("关节驱动需要至少选择一个转动副或棱柱副。"));
+                                 QCoreApplication::translate("CGCS", "关节驱动需要至少选择一个转动副或棱柱副。"));
             return false;
         }
     } else if (workingTask.drivenOptions.driverMode == QStringLiteral("support")) {
         if (workingTask.drivenOptions.drivenSupportRanges.empty()) {
             QMessageBox::warning(this,
                                  QStringLiteral("Driven Simulation"),
-                                 QStringLiteral("位移加载需要先拾取至少一个支座。"));
+                                 QCoreApplication::translate("CGCS", "位移加载需要先拾取至少一个支座。"));
             return false;
         }
         // 位移允许全为 0（支座停在基准位置），能不能填由支座约束了哪些方向决定，
@@ -9605,8 +9605,8 @@ bool MainWindow::editModalAnalysisTask(gt::analysis::AnalysisTask& task) {
     const gt::model::GuiModel* baselineModel = analysisBaselineModel();
     if (baselineModel == nullptr) {
         QMessageBox::warning(this,
-                             QStringLiteral("模态分析"),
-                             QStringLiteral("没有可用于分析的设计模型。"));
+                             QCoreApplication::translate("CGCS", "模态分析"),
+                             QCoreApplication::translate("CGCS", "没有可用于分析的设计模型。"));
         return false;
     }
     ModalAnalysisTaskDialog dialog(this);

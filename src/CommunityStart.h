@@ -1,4 +1,5 @@
 #pragma once
+#include "ui/UiLanguage.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QDesktopServices>
@@ -50,7 +51,7 @@ inline QString welcome(QWidget *parent, bool force) {
     if (!QFileInfo::exists(examplePath(exampleFiles().first()))) return {};
     QDialog dlg(parent);
     dlg.setWindowTitle(QStringLiteral("CGCS Community · ") + gt::app::kDisplayVersion);
-    dlg.setMinimumWidth(520);
+    dlg.setMinimumWidth(gt::ui::isEnglish() ? 600 : 520);
     dlg.setStyleSheet("QDialog{background:#101a26;} QLabel,QCheckBox{color:#cddbea;}"
         "QPushButton{background:#1d3043;color:#f3f7fb;border:1px solid #415369;padding:10px 15px;"
         "border-radius:7px;text-align:left;} QPushButton:hover{background:#29435d;border-color:#ff8955;}"
@@ -60,6 +61,7 @@ inline QString welcome(QWidget *parent, bool force) {
     box->setSpacing(10);
     auto *title = new QLabel(QStringLiteral("<b style='font-size:21px;color:#ff8c54'>CGCS</b>"
         "　<span style='color:white;font-size:18px'>打开第一个工程</span>"), &dlg);
+    if (gt::ui::isEnglish()) title->setText(QStringLiteral("<b style='font-size:21px;color:#ff8c54'>CGCS</b>　<span style='color:white;font-size:18px'>Open a starter project</span>"));
     box->addWidget(title);
     box->addWidget(new QLabel(QStringLiteral("三个算例都含计算结果。打开时会在文档目录创建一份副本。"), &dlg));
     const QStringList labels = {
@@ -84,7 +86,19 @@ inline QString welcome(QWidget *parent, bool force) {
     auto *guide=new QPushButton(QStringLiteral("图文教程 / Guide"),&dlg);
     actions->addWidget(guide);
     QObject::connect(guide,&QPushButton::clicked,&dlg,[](){
-        QDesktopServices::openUrl(QUrl::fromLocalFile(QDir(QCoreApplication::applicationDirPath()).filePath("START.html")));
+        auto url = QUrl::fromLocalFile(QDir(QCoreApplication::applicationDirPath()).filePath("START.html"));
+        if (gt::ui::isEnglish()) url.setFragment(QStringLiteral("en"));
+        QDesktopServices::openUrl(url);
+    });
+    auto* language = new QPushButton(gt::ui::isEnglish() ? QStringLiteral("简体中文") : QStringLiteral("English"), &dlg);
+    language->setObjectName(QStringLiteral("languageButton"));
+    actions->addWidget(language);
+    QObject::connect(language, &QPushButton::clicked, &dlg, [&] {
+        const QString code = gt::ui::isEnglish() ? QStringLiteral("zh") : QStringLiteral("en");
+        settings.setValue(QStringLiteral("ui/language"),code);
+        QMessageBox::information(&dlg,QStringLiteral("CGCS"),gt::ui::isEnglish()
+            ? QStringLiteral("下次启动 CGCS 时将使用简体中文。")
+            : QStringLiteral("CGCS will open in English the next time you start it."));
     });
     auto *empty=new QPushButton(QStringLiteral("进入工作区"),&dlg);
     actions->addWidget(empty);

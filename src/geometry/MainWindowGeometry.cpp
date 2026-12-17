@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "MainWindow.h"
 
 #include <QAbstractButton>
@@ -377,7 +378,7 @@ void MainWindow::reconcileGeometry() {
             gt::geometry::BuiltBody body = gt::geometry::buildBody(object.shape, settings, RigidTransform(), {object.id}, {object.revision});
             if (!body.ok()) {
                 geometryBodyFailureKeys_.insert(object.id, failureKey);
-                notes.push_back(QStringLiteral("%1：无法生成刚体（%2）").arg(object.name, body.error));
+                notes.push_back(QCoreApplication::translate("CGCS", "%1：无法生成刚体（%2）").arg(object.name, body.error));
                 continue;
             }
             geometryBodyFailureKeys_.remove(object.id);
@@ -432,7 +433,7 @@ void MainWindow::reconcileGeometry() {
             linkChanged = true;
             objectsToDelete.push_back(object.id);
             if (node != nullptr) {
-                notes.push_back(QStringLiteral("%1 在结构页被变形，已成为独立刚体，对应的几何实体已删除。").arg(node->name));
+                notes.push_back(QCoreApplication::translate("CGCS", "%1 在结构页被变形，已成为独立刚体，对应的几何实体已删除。").arg(node->name));
             }
         } else {
             BodyLink link = primary.link;
@@ -443,7 +444,7 @@ void MainWindow::reconcileGeometry() {
                 gt::geometry::BodySync sync = gt::geometry::syncBody(guiModel_, *node, link, oldShape, object.shape, {object.revision}, settings);
                 QString error;
                 if (!sync.ok()) {
-                    notes.push_back(QStringLiteral("%1：刚体未能更新（%2）").arg(node->name, sync.error));
+                    notes.push_back(QCoreApplication::translate("CGCS", "%1：刚体未能更新（%2）").arg(node->name, sync.error));
                 } else {
                     sync.body.link.name = link.name;
                     if (guiModel_.replaceMeshSolidGeometry(sync.nodeId, sync.body.vertices, sync.body.faces, sync.body.faceGroups,
@@ -463,14 +464,14 @@ void MainWindow::reconcileGeometry() {
                             guiModel_.setGeneralizedNodeDensity(sync.nodeId, settings.density);
                         }
                         for (const gt::geometry::BodySync::Moved& moved : sync.projected) {
-                            notes.push_back(QStringLiteral("%1 / %2（连有单元、约束或荷载）移到新外形上最近的位置，移动 %3 m")
+                            notes.push_back(QCoreApplication::translate("CGCS", "%1 / %2（连有单元、约束或荷载）移到新外形上最近的位置，移动 %3 m")
                                                 .arg(sync.nodeName,
                                                      moved.name.isEmpty() ? QStringLiteral("#%1").arg(moved.subnodeId) : moved.name,
                                                      formatDistance(moved.distance)));
                         }
                         link = sync.body.link;
                     } else {
-                        notes.push_back(QStringLiteral("%1：刚体未能更新（%2）").arg(sync.nodeName, error));
+                        notes.push_back(QCoreApplication::translate("CGCS", "%1：刚体未能更新（%2）").arg(sync.nodeName, error));
                     }
                 }
             }
@@ -487,7 +488,7 @@ void MainWindow::reconcileGeometry() {
                     geometryChanged = true;
                     linkChanged = true;
                 } else {
-                    notes.push_back(QStringLiteral("%1：几何实体未能随刚体移动（%2）").arg(object.name, moved.error));
+                    notes.push_back(QCoreApplication::translate("CGCS", "%1：几何实体未能随刚体移动（%2）").arg(object.name, moved.error));
                 }
             }
             // c) 名称：几何里改了名，刚体跟着改；建模里改了名，实体跟着改。
@@ -539,7 +540,7 @@ void MainWindow::reconcileGeometry() {
             if (!moved.ok()) {
                 guiModel_.setGeometryLink(copy.nodeId, QJsonObject());
                 linkChanged = true;
-                notes.push_back(QStringLiteral("%1：无法生成对应的几何实体（%2），已成为独立刚体。").arg(copyNode->name, moved.error));
+                notes.push_back(QCoreApplication::translate("CGCS", "%1：无法生成对应的几何实体（%2），已成为独立刚体。").arg(copyNode->name, moved.error));
                 continue;
             }
             const int newId = geometryWorkbench_->addLinkedObject(moved.shape, uniqueObjectName(*geometryWorkbench_, copyNode->name));
@@ -648,7 +649,7 @@ void MainWindow::reconcileGeometry() {
                 modelChanged = true;
                 bodiesRemoved = true;
                 if (lost > 0) {
-                    notes.push_back(QStringLiteral("%1 已删除，连在其上的单元、约束与荷载一并删除。").arg(removedName));
+                    notes.push_back(QCoreApplication::translate("CGCS", "%1 已删除，连在其上的单元、约束与荷载一并删除。").arg(removedName));
                 }
             }
         }
@@ -704,8 +705,8 @@ bool MainWindow::reconcileGeometryPathNodes() {
         if (object.shape.kind() != solid::ShapeKind::Path || !solid::pathEnds(object.shape, &start, &end)) {
             continue;
         }
-        ends.push_back({{object.id, 0}, start, QStringLiteral("%1-起点").arg(object.name)});
-        ends.push_back({{object.id, 1}, end, QStringLiteral("%1-终点").arg(object.name)});
+        ends.push_back({{object.id, 0}, start, QCoreApplication::translate("CGCS", "%1-起点").arg(object.name)});
+        ends.push_back({{object.id, 1}, end, QCoreApplication::translate("CGCS", "%1-终点").arg(object.name)});
         endPoints.insert({object.id, 0}, start);
         endPoints.insert({object.id, 1}, end);
         for (const QVector3D& point : {start, end}) {

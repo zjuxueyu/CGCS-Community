@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/CableNetTemplateDialog.h"
 
 #include "dialogs/RingBeamOptionGroup.h"
@@ -48,9 +49,9 @@ void setComboData(QComboBox* combo, const QString& value) {
 
 void addEquilibriumModes(QComboBox* combo) {
     using gt::templates::CableEquilibriumMode;
-    combo->addItem(QStringLiteral("找形"), gt::templates::cableEquilibriumModeKey(CableEquilibriumMode::FormFinding));
-    combo->addItem(QStringLiteral("找力"), gt::templates::cableEquilibriumModeKey(CableEquilibriumMode::ForceFinding));
-    combo->addItem(QStringLiteral("不求平衡"), gt::templates::cableEquilibriumModeKey(CableEquilibriumMode::None));
+    combo->addItem(QCoreApplication::translate("CGCS", "找形"), gt::templates::cableEquilibriumModeKey(CableEquilibriumMode::FormFinding));
+    combo->addItem(QCoreApplication::translate("CGCS", "找力"), gt::templates::cableEquilibriumModeKey(CableEquilibriumMode::ForceFinding));
+    combo->addItem(QCoreApplication::translate("CGCS", "不求平衡"), gt::templates::cableEquilibriumModeKey(CableEquilibriumMode::None));
     combo->setToolTip(QStringLiteral("找形：按各类索初始力求平衡形状；找力：按给定形状求自应力，最大索力取给定值。"
                                      "求得平衡后模板杆件转为 type1，未能求得平衡时按原参数建立。"));
 }
@@ -69,7 +70,7 @@ void setupEdit(gt::ui::UnitValueWidget* edit, double value, const QString& unitI
 
 CableNetTemplateDialog::CableNetTemplateDialog(QWidget* parent)
     : QDialog(parent) {
-    setWindowTitle(QStringLiteral("索网模板"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "索网模板"));
     setModal(true);
     resize(gt::ui::dp(1120), gt::ui::dp(720));
     setMinimumSize(gt::ui::dps(900, 560));
@@ -97,14 +98,14 @@ void CableNetTemplateDialog::buildUi() {
     parameterLayout->setContentsMargins(0, 0, gt::ui::dp(8), 0);
     parameterLayout->setSpacing(gt::ui::dp(10));
 
-    auto* basicGroup = new QGroupBox(QStringLiteral("几何与网格"), parameterPanel);
+    auto* basicGroup = new QGroupBox(QCoreApplication::translate("CGCS", "几何与网格"), parameterPanel);
     auto* basicForm = new QFormLayout(basicGroup);
     basicForm->setHorizontalSpacing(gt::ui::dp(12));
     basicForm->setVerticalSpacing(gt::ui::dp(8));
     nameEdit_ = new QLineEdit(basicGroup);
     boundaryShapeCombo_ = new QComboBox(basicGroup);
-    boundaryShapeCombo_->addItem(QStringLiteral("椭圆边界"), QStringLiteral("ellipse"));
-    boundaryShapeCombo_->addItem(QStringLiteral("矩形边界"), QStringLiteral("rectangle"));
+    boundaryShapeCombo_->addItem(QCoreApplication::translate("CGCS", "椭圆边界"), QStringLiteral("ellipse"));
+    boundaryShapeCombo_->addItem(QCoreApplication::translate("CGCS", "矩形边界"), QStringLiteral("rectangle"));
     spanXEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, basicGroup);
     spanYEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, basicGroup);
     divisionsXSpin_ = new QSpinBox(basicGroup);
@@ -113,17 +114,17 @@ void CableNetTemplateDialog::buildUi() {
     divisionsYSpin_->setRange(1, 300);
     riseXEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, basicGroup);
     sagYEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Length, basicGroup);
-    basicForm->addRow(QStringLiteral("名称"), nameEdit_);
-    basicForm->addRow(QStringLiteral("边界"), boundaryShapeCombo_);
-    basicForm->addRow(QStringLiteral("X 向跨度"), spanXEdit_);
-    basicForm->addRow(QStringLiteral("Y 向跨度"), spanYEdit_);
-    basicForm->addRow(QStringLiteral("X 向划分"), divisionsXSpin_);
-    basicForm->addRow(QStringLiteral("Y 向划分"), divisionsYSpin_);
-    basicForm->addRow(QStringLiteral("X 向起拱"), riseXEdit_);
-    basicForm->addRow(QStringLiteral("Y 向下垂"), sagYEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "名称"), nameEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "边界"), boundaryShapeCombo_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "X 向跨度"), spanXEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "Y 向跨度"), spanYEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "X 向划分"), divisionsXSpin_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "Y 向划分"), divisionsYSpin_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "X 向起拱"), riseXEdit_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "Y 向下垂"), sagYEdit_);
     parameterLayout->addWidget(basicGroup);
 
-    auto* forceGroup = new QGroupBox(QStringLiteral("初始力"), parameterPanel);
+    auto* forceGroup = new QGroupBox(QCoreApplication::translate("CGCS", "初始力"), parameterPanel);
     auto* forceForm = new QFormLayout(forceGroup);
     equilibriumModeCombo_ = new QComboBox(forceGroup);
     addEquilibriumModes(equilibriumModeCombo_);
@@ -131,14 +132,14 @@ void CableNetTemplateDialog::buildUi() {
     initialForceEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Force, forceGroup);
     carryingForceEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Force, forceGroup);
     stabilizingForceEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Force, forceGroup);
-    forceForm->addRow(QStringLiteral("平衡方式"), equilibriumModeCombo_);
-    forceForm->addRow(QStringLiteral("最大索力"), maxCableForceEdit_);
-    forceForm->addRow(QStringLiteral("默认初始力"), initialForceEdit_);
-    forceForm->addRow(QStringLiteral("承重索初始力"), carryingForceEdit_);
-    forceForm->addRow(QStringLiteral("稳定索初始力"), stabilizingForceEdit_);
+    forceForm->addRow(QCoreApplication::translate("CGCS", "平衡方式"), equilibriumModeCombo_);
+    forceForm->addRow(QCoreApplication::translate("CGCS", "最大索力"), maxCableForceEdit_);
+    forceForm->addRow(QCoreApplication::translate("CGCS", "默认初始力"), initialForceEdit_);
+    forceForm->addRow(QCoreApplication::translate("CGCS", "承重索初始力"), carryingForceEdit_);
+    forceForm->addRow(QCoreApplication::translate("CGCS", "稳定索初始力"), stabilizingForceEdit_);
     parameterLayout->addWidget(forceGroup);
 
-    auto* materialGroup = new QGroupBox(QStringLiteral("索材料"), parameterPanel);
+    auto* materialGroup = new QGroupBox(QCoreApplication::translate("CGCS", "索材料"), parameterPanel);
     auto* materialForm = new QFormLayout(materialGroup);
     carryingElasticModulusEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::ElasticModulus, materialGroup);
     carryingAreaEdit_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Area, materialGroup);
@@ -150,8 +151,8 @@ void CableNetTemplateDialog::buildUi() {
     auto* carryingSectionLayout = new QHBoxLayout(carryingSectionRow);
     carryingSectionLayout->setContentsMargins(0, 0, 0, 0);
     carryingSectionLayout->setSpacing(gt::ui::dp(8));
-    carryingSectionButton_ = new QPushButton(QStringLiteral("选择截面"), carryingSectionRow);
-    carryingSectionLabel_ = new QLabel(QStringLiteral("未选择截面"), carryingSectionRow);
+    carryingSectionButton_ = new QPushButton(QCoreApplication::translate("CGCS", "选择截面"), carryingSectionRow);
+    carryingSectionLabel_ = new QLabel(QCoreApplication::translate("CGCS", "未选择截面"), carryingSectionRow);
     carryingSectionLabel_->setWordWrap(true);
     carryingSectionLayout->addWidget(carryingSectionButton_);
     carryingSectionLayout->addWidget(carryingSectionLabel_, 1);
@@ -159,37 +160,37 @@ void CableNetTemplateDialog::buildUi() {
     auto* stabilizingSectionLayout = new QHBoxLayout(stabilizingSectionRow);
     stabilizingSectionLayout->setContentsMargins(0, 0, 0, 0);
     stabilizingSectionLayout->setSpacing(gt::ui::dp(8));
-    stabilizingSectionButton_ = new QPushButton(QStringLiteral("选择截面"), stabilizingSectionRow);
-    stabilizingSectionLabel_ = new QLabel(QStringLiteral("未选择截面"), stabilizingSectionRow);
+    stabilizingSectionButton_ = new QPushButton(QCoreApplication::translate("CGCS", "选择截面"), stabilizingSectionRow);
+    stabilizingSectionLabel_ = new QLabel(QCoreApplication::translate("CGCS", "未选择截面"), stabilizingSectionRow);
     stabilizingSectionLabel_->setWordWrap(true);
     stabilizingSectionLayout->addWidget(stabilizingSectionButton_);
     stabilizingSectionLayout->addWidget(stabilizingSectionLabel_, 1);
-    materialForm->addRow(QStringLiteral("承重索 E"), carryingElasticModulusEdit_);
-    materialForm->addRow(QStringLiteral("承重索 A"), carryingAreaEdit_);
-    materialForm->addRow(QStringLiteral("承重索密度"), carryingDensityEdit_);
-    materialForm->addRow(QStringLiteral("稳定索 E"), stabilizingElasticModulusEdit_);
-    materialForm->addRow(QStringLiteral("稳定索 A"), stabilizingAreaEdit_);
-    materialForm->addRow(QStringLiteral("稳定索密度"), stabilizingDensityEdit_);
-    materialForm->addRow(QStringLiteral("承重索截面"), carryingSectionRow);
-    materialForm->addRow(QStringLiteral("稳定索截面"), stabilizingSectionRow);
+    materialForm->addRow(QCoreApplication::translate("CGCS", "承重索 E"), carryingElasticModulusEdit_);
+    materialForm->addRow(QCoreApplication::translate("CGCS", "承重索 A"), carryingAreaEdit_);
+    materialForm->addRow(QCoreApplication::translate("CGCS", "承重索密度"), carryingDensityEdit_);
+    materialForm->addRow(QCoreApplication::translate("CGCS", "稳定索 E"), stabilizingElasticModulusEdit_);
+    materialForm->addRow(QCoreApplication::translate("CGCS", "稳定索 A"), stabilizingAreaEdit_);
+    materialForm->addRow(QCoreApplication::translate("CGCS", "稳定索密度"), stabilizingDensityEdit_);
+    materialForm->addRow(QCoreApplication::translate("CGCS", "承重索截面"), carryingSectionRow);
+    materialForm->addRow(QCoreApplication::translate("CGCS", "稳定索截面"), stabilizingSectionRow);
     parameterLayout->addWidget(materialGroup);
 
-    auto* supportGroup = new QGroupBox(QStringLiteral("支座"), parameterPanel);
+    auto* supportGroup = new QGroupBox(QCoreApplication::translate("CGCS", "支座"), parameterPanel);
     auto* supportForm = new QFormLayout(supportGroup);
-    includeSupportsCheck_ = new QCheckBox(QStringLiteral("生成支座约束"), supportGroup);
+    includeSupportsCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "生成支座约束"), supportGroup);
     supportModeCombo_ = new QComboBox(supportGroup);
-    supportModeCombo_->addItem(QStringLiteral("边界"), QStringLiteral("boundary"));
-    supportModeCombo_->addItem(QStringLiteral("角点"), QStringLiteral("corners"));
-    supportModeCombo_->addItem(QStringLiteral("X 向边"), QStringLiteral("x_edges"));
-    supportModeCombo_->addItem(QStringLiteral("Y 向边"), QStringLiteral("y_edges"));
-    supportModeCombo_->addItem(QStringLiteral("不生成"), QStringLiteral("none"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "边界"), QStringLiteral("boundary"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "角点"), QStringLiteral("corners"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "X 向边"), QStringLiteral("x_edges"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "Y 向边"), QStringLiteral("y_edges"));
+    supportModeCombo_->addItem(QCoreApplication::translate("CGCS", "不生成"), QStringLiteral("none"));
     supportForm->addRow(QString(), includeSupportsCheck_);
-    supportForm->addRow(QStringLiteral("支座位置"), supportModeCombo_);
+    supportForm->addRow(QCoreApplication::translate("CGCS", "支座位置"), supportModeCombo_);
     parameterLayout->addWidget(supportGroup);
 
     ringBeamGroup_ = new RingBeamOptionGroup(this);
     ringBeamGroupBox_ = ringBeamGroup_->build(parameterPanel);
-    ringBeamGroupBox_->setToolTip(QStringLiteral("仅椭圆边界支持环梁；矩形边界将忽略此设置。"));
+    ringBeamGroupBox_->setToolTip(QCoreApplication::translate("CGCS", "仅椭圆边界支持环梁；矩形边界将忽略此设置。"));
     parameterLayout->addWidget(ringBeamGroupBox_);
 
     parameterLayout->addStretch(1);
@@ -201,7 +202,7 @@ void CableNetTemplateDialog::buildUi() {
     auto* previewLayout = new QVBoxLayout(previewPanel);
     previewLayout->setContentsMargins(gt::ui::dp(10), 0, 0, 0);
     previewLayout->setSpacing(gt::ui::dp(8));
-    auto* previewTitle = new QLabel(QStringLiteral("预览"), previewPanel);
+    auto* previewTitle = new QLabel(QCoreApplication::translate("CGCS", "预览"), previewPanel);
     QFont titleFont = previewTitle->font();
     titleFont.setBold(true);
     previewTitle->setFont(titleFont);
@@ -228,10 +229,10 @@ void CableNetTemplateDialog::buildUi() {
 
     buttonBox_ = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
     if (QPushButton* okButton = buttonBox_->button(QDialogButtonBox::Ok)) {
-        okButton->setText(QStringLiteral("创建"));
+        okButton->setText(QCoreApplication::translate("CGCS", "创建"));
     }
     if (QPushButton* cancelButton = buttonBox_->button(QDialogButtonBox::Cancel)) {
-        cancelButton->setText(QStringLiteral("取消"));
+        cancelButton->setText(QCoreApplication::translate("CGCS", "取消"));
     }
     connect(buttonBox_, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttonBox_, &QDialogButtonBox::rejected, this, &QDialog::reject);
@@ -448,12 +449,12 @@ void CableNetTemplateDialog::updateSectionLabels() {
         }
         const QString kindLabel = gt::sections::sectionShapeLabel(sectionLibraryKind);
         if (kindLabel.isEmpty() && sectionName.trimmed().isEmpty()) {
-            label->setText(QStringLiteral("未选择截面"));
+            label->setText(QCoreApplication::translate("CGCS", "未选择截面"));
             return;
         }
         label->setText(sectionName.trimmed().isEmpty()
                            ? kindLabel
-                           : QStringLiteral("%1 · %2").arg(kindLabel.isEmpty() ? QStringLiteral("截面") : kindLabel,
+                           : QStringLiteral("%1 · %2").arg(kindLabel.isEmpty() ? QCoreApplication::translate("CGCS", "截面") : kindLabel,
                                                            sectionName.trimmed()));
     };
     updateLabel(carryingSectionLabel_, carryingSectionLibraryKind_, carryingSectionName_);
@@ -475,7 +476,7 @@ void CableNetTemplateDialog::refreshPreview() {
     if (estimate > kPreviewNodeLimit) {
         previewModel_.reset();
         previewViewport_->setGuiModel(nullptr);
-        previewInfoLabel_->setText(QStringLiteral("当前规模约 %1 个节点，预览已暂停；创建时仍会按当前参数生成。").arg(estimate));
+        previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "当前规模约 %1 个节点，预览已暂停；创建时仍会按当前参数生成。").arg(estimate));
         return;
     }
     // 预览只生成几何，求平衡在创建时进行。
@@ -493,7 +494,7 @@ void CableNetTemplateDialog::refreshPreview() {
     previewViewport_->setGuiModel(previewModel_.get());
     previewViewport_->fitView();
     const QJsonObject data = result.data;
-    previewInfoLabel_->setText(QStringLiteral("节点 %1 | 承重索 %2 | 稳定索 %3 | 支座 %4")
+    previewInfoLabel_->setText(QCoreApplication::translate("CGCS", "节点 %1 | 承重索 %2 | 稳定索 %3 | 支座 %4")
                                    .arg(data.value(QStringLiteral("nodeCount")).toInt())
                                    .arg(data.value(QStringLiteral("carryingCableCount")).toInt())
                                    .arg(data.value(QStringLiteral("stabilizingCableCount")).toInt())

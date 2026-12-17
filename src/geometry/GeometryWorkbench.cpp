@@ -1,3 +1,5 @@
+#include "ui/UiLanguage.h"
+#include <QCoreApplication>
 #include "geometry/GeometryWorkbench.h"
 
 #include <QAbstractItemView>
@@ -219,8 +221,7 @@ const std::vector<CommandSpec>& commandSpecs() {
          QStringLiteral("按顺序给出顶点（自动闭合），各点须共面。每行一个点：x, y, z"),
          {pointList(QStringLiteral("points"), QStringLiteral("顶点"), QStringLiteral("0, 0, 0\n2, 0, 0\n2, 1, 0\n1, 1.6, 0\n0, 1, 0"))}},
         {QStringLiteral("region"), QStringLiteral("面域"), kProfileGroup, {QStringLiteral("REG"), QStringLiteral("REGION")},
-         QStringLiteral("把首尾相连围成闭合区域的路径（直线、圆弧、多段线、样条、圆）转成平面轮廓，每个闭合环一个面域；\n"
-                        "面域可用并集/差集/交集组合（如差集挖孔），再拉伸、旋转或扫掠。"),
+         QStringLiteral("把首尾相连围成闭合区域的路径（直线、圆弧、多段线、样条、圆）转成平面轮廓，每个闭合环一个面域；\n面域可用并集/差集/交集组合（如差集挖孔），再拉伸、旋转或扫掠。"),
          {objects(QStringLiteral("paths"), QStringLiteral("路径"), kPathMask), boolean(QStringLiteral("delete"), QStringLiteral("删除源路径"), true)}},
         // —— 路径 ——
         {QStringLiteral("line"), QStringLiteral("直线"), kPathGroup, {QStringLiteral("L"), QStringLiteral("LINE")},
@@ -326,16 +327,14 @@ const std::vector<CommandSpec>& commandSpecs() {
                  {QStringLiteral("不开口（封闭空腔）"), QStringLiteral("去掉顶面（+Z 最高平面）"), QStringLiteral("去掉底面（-Z 最低平面）")}, 1)}},
         // 参数之外，交互脚本还给出 planeMode（0 平面 1 平面对象 2 剖切曲线）、planeObject、surface、dir、sidePoint。
         {QStringLiteral("slice"), QStringLiteral("剖切"), kModifyGroup, {QStringLiteral("SL"), QStringLiteral("SLICE"), QStringLiteral("裁剪")},
-         QStringLiteral("用平面或曲面裁剪实体：切面由两点、三点、Z 轴、视图、XY/YZ/ZX、平面对象或剖切曲线确定；\n"
-                        "单击要保留的部分，或回车两侧都保留（切成两个实体）。"),
+         QStringLiteral("用平面或曲面裁剪实体：切面由两点、三点、Z 轴、视图、XY/YZ/ZX、平面对象或剖切曲线确定；\n单击要保留的部分，或回车两侧都保留（切成两个实体）。"),
          {objects(QStringLiteral("solids"), QStringLiteral("实体"), kSolidMask), point(QStringLiteral("point"), QStringLiteral("平面上一点")),
           vector(QStringLiteral("normal"), QStringLiteral("平面法向"), kUp),
           choice(QStringLiteral("keep"), QStringLiteral("保留"),
                  {QStringLiteral("法向正侧"), QStringLiteral("法向负侧"), QStringLiteral("两侧都保留"), QStringLiteral("指定点所在一侧")})}},
         // 交互脚本另给出 target（{id, point} / {fence} / {corners} / {rect, crossing} / {erase} / "undo"）、cutters、workNormal、viewDir。
         {QStringLiteral("trim"), QStringLiteral("修剪"), kModifyGroup, {QStringLiteral("TR"), QStringLiteral("TRIM")},
-         QStringLiteral("修剪路径（直线、多段线、圆弧、圆、样条）：单击要剪掉的那一段，可连续修剪；\n"
-                        "快速模式以全部路径和轮廓边界为剪切边，标准模式先选剪切边；拖框或栏选一次剪多段。"),
+         QStringLiteral("修剪路径（直线、多段线、圆弧、圆、样条）：单击要剪掉的那一段，可连续修剪；\n快速模式以全部路径和轮廓边界为剪切边，标准模式先选剪切边；拖框或栏选一次剪多段。"),
          {choice(QStringLiteral("mode"), QStringLiteral("模式"), {QStringLiteral("快速"), QStringLiteral("标准")}, 0),
           choice(QStringLiteral("projection"), QStringLiteral("投影"), {QStringLiteral("无"), QStringLiteral("UCS（工作平面）"), QStringLiteral("视图")}, 1),
           boolean(QStringLiteral("extend"), QStringLiteral("剪切边延伸"), false)}},
@@ -393,7 +392,7 @@ bool parsePointList(const QString& text, QList<QVector3D>* points, QString* erro
         }
         const QStringList parts = line.split(QRegularExpression(QStringLiteral("[,\\s，]+")), Qt::SkipEmptyParts);
         if (parts.size() < 2 || parts.size() > 3) {
-            *error = QStringLiteral("无法解析点“%1”，格式应为 x, y, z").arg(line);
+            *error = QCoreApplication::translate("CGCS", "无法解析点“%1”，格式应为 x, y, z").arg(line);
             return false;
         }
         double values[3] = {0.0, 0.0, 0.0};
@@ -401,7 +400,7 @@ bool parsePointList(const QString& text, QList<QVector3D>* points, QString* erro
             bool ok = false;
             values[idx] = parts[idx].toDouble(&ok);
             if (!ok) {
-                *error = QStringLiteral("无法解析数值“%1”").arg(parts[idx]);
+                *error = QCoreApplication::translate("CGCS", "无法解析数值“%1”").arg(parts[idx]);
                 return false;
             }
         }
@@ -893,7 +892,7 @@ bool GeometryWorkbench::executeJsonCommand(const QString& commandKey, const QJso
         return false;
     };
     if (spec == nullptr) {
-        return fail(QStringLiteral("未知命令“%1”").arg(commandKey));
+        return fail(QCoreApplication::translate("CGCS", "未知命令“%1”").arg(commandKey));
     }
     if (spec->key == QStringLiteral("trim")) {
         return fail(QStringLiteral("修剪需要在视图中单击要剪掉的段，AI 无法执行；可删除后重建路径，或用 slice 剖切实体"));
@@ -905,7 +904,7 @@ bool GeometryWorkbench::executeJsonCommand(const QString& commandKey, const QJso
     const QStringList extras = spec->key == QStringLiteral("slice") ? QStringList{QStringLiteral("sidePoint")} : QStringList{};
     for (auto it = params.constBegin(); it != params.constEnd(); ++it) {
         if (!known.contains(it.key()) && !extras.contains(it.key())) {
-            return fail(QStringLiteral("%1 没有参数“%2”；可用参数：%3").arg(spec->key, it.key(), (known + extras).join(QStringLiteral(", "))));
+            return fail(QCoreApplication::translate("CGCS", "%1 没有参数“%2”；可用参数：%3").arg(spec->key, it.key(), (known + extras).join(QStringLiteral(", "))));
         }
     }
 
@@ -916,7 +915,7 @@ bool GeometryWorkbench::executeJsonCommand(const QString& commandKey, const QJso
         const QString name = QStringLiteral("%1（%2）").arg(param.key, param.label);
         if (!given) {
             if (param.type == ParamType::Object || param.type == ParamType::Objects || param.type == ParamType::PointList) {
-                return fail(QStringLiteral("缺少参数 %1").arg(name));
+                return fail(QCoreApplication::translate("CGCS", "缺少参数 %1").arg(name));
             }
             if (param.key == QStringLiteral("delete")) {
                 // 与交互命令一致：取工具条“删除源对象”开关。
@@ -933,16 +932,16 @@ bool GeometryWorkbench::executeJsonCommand(const QString& commandKey, const QJso
         case ParamType::Integer: {
             double number = 0.0;
             if (!jsonNumber(value, &number) || !std::isfinite(number)) {
-                return fail(QStringLiteral("参数 %1 应为数值").arg(name));
+                return fail(QCoreApplication::translate("CGCS", "参数 %1 应为数值").arg(name));
             }
             if (param.type == ParamType::Integer) {
                 if (std::abs(number - std::round(number)) > 1.0e-9) {
-                    return fail(QStringLiteral("参数 %1 应为整数").arg(name));
+                    return fail(QCoreApplication::translate("CGCS", "参数 %1 应为整数").arg(name));
                 }
                 number = std::round(number);
             }
             if (number < param.minimum - 1.0e-12 || number > param.maximum + 1.0e-12) {
-                return fail(QStringLiteral("参数 %1 = %2 超出范围 [%3, %4]")
+                return fail(QCoreApplication::translate("CGCS", "参数 %1 = %2 超出范围 [%3, %4]")
                                 .arg(name, formatNumber(number), formatNumber(param.minimum), formatNumber(param.maximum)));
             }
             values.insert(param.key, param.type == ParamType::Integer ? QVariant(static_cast<int>(number)) : QVariant(number));
@@ -951,7 +950,7 @@ bool GeometryWorkbench::executeJsonCommand(const QString& commandKey, const QJso
         case ParamType::Bool: {
             bool flag = false;
             if (!jsonBool(value, &flag)) {
-                return fail(QStringLiteral("参数 %1 应为 true/false").arg(name));
+                return fail(QCoreApplication::translate("CGCS", "参数 %1 应为 true/false").arg(name));
             }
             values.insert(param.key, flag);
             break;
@@ -974,7 +973,7 @@ bool GeometryWorkbench::executeJsonCommand(const QString& commandKey, const QJso
                 for (int candidate = 0; candidate < param.choices.size(); ++candidate) {
                     options.push_back(QStringLiteral("%1=%2").arg(candidate).arg(param.choices[candidate]));
                 }
-                return fail(QStringLiteral("参数 %1 应为选项序号：%2").arg(name, options.join(QStringLiteral("，"))));
+                return fail(QCoreApplication::translate("CGCS", "参数 %1 应为选项序号：%2").arg(name, options.join(QStringLiteral("，"))));
             }
             values.insert(param.key, index);
             break;
@@ -983,10 +982,10 @@ bool GeometryWorkbench::executeJsonCommand(const QString& commandKey, const QJso
         case ParamType::Vector: {
             QVector3D vector;
             if (!jsonVector(value, &vector)) {
-                return fail(QStringLiteral("参数 %1 应为 [x, y, z]").arg(name));
+                return fail(QCoreApplication::translate("CGCS", "参数 %1 应为 [x, y, z]").arg(name));
             }
             if (param.type == ParamType::Vector && param.key != QStringLiteral("delta") && vector.lengthSquared() < 1.0e-18f) {
-                return fail(QStringLiteral("参数 %1 不能是零向量").arg(name));
+                return fail(QCoreApplication::translate("CGCS", "参数 %1 不能是零向量").arg(name));
             }
             values.insert(param.key, QVariant::fromValue(vector));
             break;
@@ -998,15 +997,15 @@ bool GeometryWorkbench::executeJsonCommand(const QString& commandKey, const QJso
             for (const QJsonValue& item : array) {
                 double number = 0.0;
                 if (!jsonNumber(item, &number)) {
-                    return fail(QStringLiteral("参数 %1 应为对象 id").arg(name));
+                    return fail(QCoreApplication::translate("CGCS", "参数 %1 应为对象 id").arg(name));
                 }
                 const int id = static_cast<int>(std::round(number));
                 const WorkspaceObject* object = findObject(id);
                 if (object == nullptr) {
-                    return fail(QStringLiteral("参数 %1：对象 #%2 不存在").arg(name).arg(id));
+                    return fail(QCoreApplication::translate("CGCS", "参数 %1：对象 #%2 不存在").arg(name).arg(id));
                 }
                 if (!(maskOf(object->shape.kind()) & param.objectMask)) {
-                    return fail(QStringLiteral("参数 %1：%2 是%3，不符合要求")
+                    return fail(QCoreApplication::translate("CGCS", "参数 %1：%2 是%3，不符合要求")
                                     .arg(name, object->name, solid::kindLabel(object->shape.kind())));
                 }
                 if (!ids.contains(id)) {
@@ -1014,10 +1013,10 @@ bool GeometryWorkbench::executeJsonCommand(const QString& commandKey, const QJso
                 }
             }
             if (ids.isEmpty()) {
-                return fail(QStringLiteral("参数 %1 没有给出对象").arg(name));
+                return fail(QCoreApplication::translate("CGCS", "参数 %1 没有给出对象").arg(name));
             }
             if (param.type == ParamType::Object && ids.size() > 1) {
-                return fail(QStringLiteral("参数 %1 只接受一个对象，却给了 %2 个").arg(name).arg(ids.size()));
+                return fail(QCoreApplication::translate("CGCS", "参数 %1 只接受一个对象，却给了 %2 个").arg(name).arg(ids.size()));
             }
             values.insert(param.key, QVariant::fromValue(ids));
             break;
@@ -1027,12 +1026,12 @@ bool GeometryWorkbench::executeJsonCommand(const QString& commandKey, const QJso
             for (const QJsonValue& item : value.toArray()) {
                 QVector3D point;
                 if (!jsonVector(item, &point)) {
-                    return fail(QStringLiteral("参数 %1 应为点列 [[x, y, z], ...]").arg(name));
+                    return fail(QCoreApplication::translate("CGCS", "参数 %1 应为点列 [[x, y, z], ...]").arg(name));
                 }
                 points.push_back(point);
             }
             if (points.size() < 2) {
-                return fail(QStringLiteral("参数 %1 至少需要 2 个点").arg(name));
+                return fail(QCoreApplication::translate("CGCS", "参数 %1 至少需要 2 个点").arg(name));
             }
             values.insert(param.key, QVariant::fromValue(points));
             break;
@@ -1185,7 +1184,7 @@ GeometryWorkbench::GeometryWorkbench(GeometryViewLayer* layer, QObject* parent)
     refreshAll();
     refreshSessionPrompt();
     if (!solid::kernelAvailable()) {
-        appendLog(QStringLiteral("当前构建未启用 OpenCASCADE，几何建模命令不可用。"), true);
+        appendLog(QCoreApplication::translate("CGCS", "当前构建未启用 OpenCASCADE，几何建模命令不可用。"), true);
     }
 }
 
@@ -1378,7 +1377,7 @@ void GeometryWorkbench::buildCommandBar() {
     logView_->setFocusPolicy(Qt::NoFocus);
     layout->addWidget(logView_, 1);
 
-    promptLabel_ = new QLabel(QStringLiteral("命令:"), bar);
+    promptLabel_ = new QLabel(QCoreApplication::translate("CGCS", "命令:"), bar);
     promptLabel_->setObjectName(QStringLiteral("promptLabel"));
     promptLabel_->setTextFormat(Qt::RichText);
     promptLabel_->setWordWrap(true);
@@ -1389,7 +1388,10 @@ void GeometryWorkbench::buildCommandBar() {
     commandRow->setAlignment(Qt::AlignTop);
     // AI 按钮：按下后命令行输入全部交给建模 AI（不按也可直接输入中文描述）；下拉菜单开始新对话。
     aiButton_ = makeIconButton(bar, QStringLiteral("ai"),
-                               QStringLiteral("建模 AI：命令行可直接输入中文描述（或加前缀 AI / ?）由 AI 建模；\n"
+                               gt::ui::isEnglish()
+                                   ? QStringLiteral("Geometry AI: press AI or prefix a design request with AI or ?.\n"
+                                                    "The assistant edits geometry only. Press Esc to stop.")
+                                   : QStringLiteral("建模 AI：命令行可直接输入中文描述（或加前缀 AI / ?）由 AI 建模；\n"
                                               "按下后所有输入都交给 AI。AI 只操作几何工作区，与主界面 AI 互不影响。\n"
                                               "Esc 停止；下拉菜单可开始新对话。"),
                                true);
@@ -1399,10 +1401,10 @@ void GeometryWorkbench::buildCommandBar() {
     aiButton_->setStyleSheet(QString::fromLatin1(kToolButtonStyle)
                              + QStringLiteral("QToolButton{padding-right:12px;}QToolButton::menu-button{border:none;width:12px;}"));
     auto* aiMenu = new QMenu(aiButton_);
-    QAction* newConversation = aiMenu->addAction(QStringLiteral("新对话（清除 AI 对之前指令的记忆）"));
-    QAction* stopAi = aiMenu->addAction(QStringLiteral("停止 AI（Esc）"));
+    QAction* newConversation = aiMenu->addAction(QCoreApplication::translate("CGCS", "新对话（清除 AI 对之前指令的记忆）"));
+    QAction* stopAi = aiMenu->addAction(QCoreApplication::translate("CGCS", "停止 AI（Esc）"));
     aiMenu->addSeparator();
-    QAction* fullReasoning = aiMenu->addAction(QStringLiteral("显示完整思考过程（默认只显示一行摘要）"));
+    QAction* fullReasoning = aiMenu->addAction(QCoreApplication::translate("CGCS", "显示完整思考过程（默认只显示一行摘要）"));
     fullReasoning->setObjectName(QStringLiteral("aiFullReasoning"));
     fullReasoning->setCheckable(true);
     fullReasoning->setChecked(aiShowFullReasoning_);
@@ -1448,7 +1450,7 @@ void GeometryWorkbench::buildWorkPlaneBar() {
     planeCombo_ = new gt::ui::SmartComboBox(bar);
     planeCombo_->setObjectName(QStringLiteral("geometryPlaneCombo"));
     planeCombo_->addItems({QStringLiteral("XY"), QStringLiteral("XZ"), QStringLiteral("YZ")});
-    planeCombo_->setToolTip(QStringLiteral("工作平面：交互取点所在的平面"));
+    planeCombo_->setToolTip(QCoreApplication::translate("CGCS", "工作平面：交互取点所在的平面"));
     planeCombo_->setFixedSize(gt::ui::dps(120, 24));
     grid->addWidget(planeCombo_, 0, 0);
     elevationSpin_ = new gt::ui::SmartDoubleSpinBox(bar);
@@ -1456,10 +1458,10 @@ void GeometryWorkbench::buildWorkPlaneBar() {
     elevationSpin_->setRange(-1.0e6, 1.0e6);
     elevationSpin_->setDecimals(3);
     elevationSpin_->setSingleStep(0.1);
-    elevationSpin_->setPrefix(QStringLiteral("标高 "));
+    elevationSpin_->setPrefix(QCoreApplication::translate("CGCS", "标高 "));
     elevationSpin_->setSuffix(QStringLiteral(" m"));
     elevationSpin_->setFixedSize(gt::ui::dps(120, 24));
-    elevationSpin_->setToolTip(QStringLiteral("工作平面沿法向轴的坐标（XY 平面为 Z，XZ 平面为 Y，YZ 平面为 X）"));
+    elevationSpin_->setToolTip(QCoreApplication::translate("CGCS", "工作平面沿法向轴的坐标（XY 平面为 Z，XZ 平面为 Y，YZ 平面为 X）"));
     grid->addWidget(elevationSpin_, 1, 0);
 
     gridSnapButton_ = makeIconButton(bar, QStringLiteral("solid.snap.grid"), QStringLiteral("栅格捕捉：取点与拖动取值按网格取整"), true);
@@ -1512,9 +1514,14 @@ QStringList GeometryWorkbench::ribbonGroups() {
 std::vector<GeometryWorkbench::CommandInfo> GeometryWorkbench::ribbonCommands() {
     std::vector<CommandInfo> commands;
     for (const CommandSpec& spec : commandSpecs()) {
-        QString toolTip = QStringLiteral("%1（%2）").arg(spec.title, spec.aliases.join(QStringLiteral(" / ")));
+        QStringList aliases = spec.aliases;
+        if (gt::ui::isEnglish()) {
+            aliases.removeIf([](const QString& alias) { return QString::fromLatin1(alias.toLatin1()) != alias; });
+        }
+        QString toolTip = (gt::ui::isEnglish() ? QStringLiteral("%1 (%2)") : QStringLiteral("%1（%2）"))
+                              .arg(gt::ui::displayText(spec.title), aliases.join(QStringLiteral(" / ")));
         if (!spec.hint.isEmpty()) {
-            toolTip += QStringLiteral("\n") + spec.hint;
+            toolTip += QStringLiteral("\n") + gt::ui::displayText(spec.hint);
         }
         commands.push_back({spec.key, spec.title, spec.group, iconKeyForCommand(spec.key), toolTip});
     }
@@ -1525,14 +1532,14 @@ void GeometryWorkbench::clearWorkspace() {
     if (objects_.empty()) {
         return;
     }
-    if (QMessageBox::question(dialogParent_, QStringLiteral("几何"), QStringLiteral("清空几何工作区中的全部对象？（可撤销）"))
+    if (QMessageBox::question(dialogParent_, QCoreApplication::translate("CGCS", "几何"), QCoreApplication::translate("CGCS", "清空几何工作区中的全部对象？（可撤销）"))
         != QMessageBox::Yes) {
         return;
     }
     cancelSession();
     pushUndo();
     objects_.clear();
-    appendLog(QStringLiteral("已清空工作区。"));
+    appendLog(QCoreApplication::translate("CGCS", "已清空工作区。"));
     refreshAll();
     emit objectsChanged();
 }
@@ -1541,7 +1548,7 @@ void GeometryWorkbench::buildRigidBodySettings() {
     auto* dialog = new QDialog();
     rigidSettings_ = dialog;
     dialog->setObjectName(QStringLiteral("rigidBodySettings"));
-    dialog->setWindowTitle(QStringLiteral("刚体设置"));
+    dialog->setWindowTitle(QCoreApplication::translate("CGCS", "刚体设置"));
     dialog->setModal(false);
     auto* layout = new QVBoxLayout(dialog);
     layout->setContentsMargins(gt::ui::dp(12), gt::ui::dp(10), gt::ui::dp(12), gt::ui::dp(10));
@@ -1552,42 +1559,42 @@ void GeometryWorkbench::buildRigidBodySettings() {
     meshQualityCombo_ = new gt::ui::SmartComboBox(dialog);
     meshQualityCombo_->addItems({QStringLiteral("粗"), QStringLiteral("中"), QStringLiteral("细")});
     meshQualityCombo_->setCurrentIndex(1);
-    form->addRow(QStringLiteral("网格精度"), meshQualityCombo_);
+    form->addRow(QCoreApplication::translate("CGCS", "网格精度"), meshQualityCombo_);
     densitySpin_ = new gt::ui::SmartDoubleSpinBox(dialog);
     densitySpin_->setRange(0.0, 1.0e6);
     densitySpin_->setDecimals(2);
     densitySpin_->setValue(0.0);
     densitySpin_->setSuffix(QStringLiteral(" kg/m³"));
-    densitySpin_->setToolTip(QStringLiteral("新刚体的密度；0 表示不计质量，质量按网格体积 × 密度"));
-    form->addRow(QStringLiteral("密度"), densitySpin_);
+    densitySpin_->setToolTip(QCoreApplication::translate("CGCS", "新刚体的密度；0 表示不计质量，质量按网格体积 × 密度"));
+    form->addRow(QCoreApplication::translate("CGCS", "密度"), densitySpin_);
 
     auto* anchorsHost = new QWidget(dialog);
     auto* anchorsGrid = new QGridLayout(anchorsHost);
     anchorsGrid->setContentsMargins(0, 0, 0, 0);
     anchorsGrid->setHorizontalSpacing(gt::ui::dp(6));
     anchorsGrid->setVerticalSpacing(gt::ui::dp(2));
-    anchorVerticesCheck_ = new QCheckBox(QStringLiteral("顶点"), anchorsHost);
+    anchorVerticesCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "顶点"), anchorsHost);
     anchorVerticesCheck_->setChecked(true);
-    anchorCircleCentersCheck_ = new QCheckBox(QStringLiteral("圆心"), anchorsHost);
+    anchorCircleCentersCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "圆心"), anchorsHost);
     anchorCircleCentersCheck_->setChecked(true);
-    anchorEdgePointsCheck_ = new QCheckBox(QStringLiteral("棱边等分点"), anchorsHost);
+    anchorEdgePointsCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "棱边等分点"), anchorsHost);
     anchorEdgePointsCheck_->setChecked(true);
-    anchorFaceCentersCheck_ = new QCheckBox(QStringLiteral("平面面心"), anchorsHost);
-    anchorCentroidCheck_ = new QCheckBox(QStringLiteral("质心"), anchorsHost);
+    anchorFaceCentersCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "平面面心"), anchorsHost);
+    anchorCentroidCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "质心"), anchorsHost);
     straightDivisionsSpin_ = new gt::ui::SmartSpinBox(anchorsHost);
     straightDivisionsSpin_->setRange(1, 50);
     straightDivisionsSpin_->setValue(1);
-    straightDivisionsSpin_->setPrefix(QStringLiteral("直边 "));
-    straightDivisionsSpin_->setToolTip(QStringLiteral("直线棱边等分数（1 = 只取端点）"));
+    straightDivisionsSpin_->setPrefix(QCoreApplication::translate("CGCS", "直边 "));
+    straightDivisionsSpin_->setToolTip(QCoreApplication::translate("CGCS", "直线棱边等分数（1 = 只取端点）"));
     curvedDivisionsSpin_ = new gt::ui::SmartSpinBox(anchorsHost);
     curvedDivisionsSpin_->setRange(2, 144);
     curvedDivisionsSpin_->setValue(12);
-    curvedDivisionsSpin_->setPrefix(QStringLiteral("曲边 "));
-    curvedDivisionsSpin_->setToolTip(QStringLiteral("圆、样条等曲线棱边的等分数"));
+    curvedDivisionsSpin_->setPrefix(QCoreApplication::translate("CGCS", "曲边 "));
+    curvedDivisionsSpin_->setToolTip(QCoreApplication::translate("CGCS", "圆、样条等曲线棱边的等分数"));
     surfaceGridCombo_ = new gt::ui::SmartComboBox(anchorsHost);
     surfaceGridCombo_->addItems({QStringLiteral("曲面网格：关"), QStringLiteral("曲面网格：自动"), QStringLiteral("曲面网格：全部曲面")});
     surfaceGridCombo_->setCurrentIndex(1);
-    surfaceGridCombo_->setToolTip(QStringLiteral("自动：只对没有真实棱边的曲面（球、圆环、椭球）按 U×V 取点"));
+    surfaceGridCombo_->setToolTip(QCoreApplication::translate("CGCS", "自动：只对没有真实棱边的曲面（球、圆环、椭球）按 U×V 取点"));
     surfaceGridUSpin_ = new gt::ui::SmartSpinBox(anchorsHost);
     surfaceGridUSpin_->setRange(3, 144);
     surfaceGridUSpin_->setValue(12);
@@ -1606,7 +1613,7 @@ void GeometryWorkbench::buildRigidBodySettings() {
     anchorsGrid->addWidget(surfaceGridCombo_, 4, 0, 1, 2);
     anchorsGrid->addWidget(surfaceGridUSpin_, 5, 0);
     anchorsGrid->addWidget(surfaceGridVSpin_, 5, 1);
-    form->addRow(QStringLiteral("子节点"), anchorsHost);
+    form->addRow(QCoreApplication::translate("CGCS", "子节点"), anchorsHost);
     layout->addLayout(form);
     anchorSummaryLabel_ = new QLabel(dialog);
     anchorSummaryLabel_->setWordWrap(true);
@@ -1614,7 +1621,7 @@ void GeometryWorkbench::buildRigidBodySettings() {
     layout->addWidget(anchorSummaryLabel_);
     auto* buttons = new QHBoxLayout();
     buttons->addStretch(1);
-    auto* doneButton = new QPushButton(QStringLiteral("完成"), dialog);
+    auto* doneButton = new QPushButton(QCoreApplication::translate("CGCS", "完成"), dialog);
     doneButton->setAutoDefault(false);
     connect(doneButton, &QPushButton::clicked, dialog, &QDialog::accept);
     buttons->addWidget(doneButton);
@@ -1814,7 +1821,7 @@ void GeometryWorkbench::submitCommandLine(const QString& text) {
         sendToAi(command);
         return;
     }
-    appendLog(QStringLiteral("未知命令“%1”（自然语言描述可加前缀 AI 或 ? 交给 AI）。").arg(command), true);
+    appendLog(QCoreApplication::translate("CGCS", "未知命令“%1”（自然语言描述可加前缀 AI 或 ? 交给 AI）。").arg(command), true);
 }
 
 const GeometryWorkbench::WorkspaceObject* GeometryWorkbench::findObject(int id) const {
@@ -1900,14 +1907,14 @@ bool GeometryWorkbench::undo() {
         return undoHandler_();
     }
     if (undoStack_.empty()) {
-        appendLog(QStringLiteral("没有可撤销的操作。"));
+        appendLog(QCoreApplication::translate("CGCS", "没有可撤销的操作。"));
         return false;
     }
     redoStack_.push_back(Snapshot{objects_, nextId_});
     objects_ = undoStack_.back().objects;
     nextId_ = undoStack_.back().nextId;
     undoStack_.pop_back();
-    appendLog(QStringLiteral("已撤销。"));
+    appendLog(QCoreApplication::translate("CGCS", "已撤销。"));
     refreshAll();
     emit objectsChanged();
     return true;
@@ -1919,14 +1926,14 @@ bool GeometryWorkbench::redo() {
         return redoHandler_();
     }
     if (redoStack_.empty()) {
-        appendLog(QStringLiteral("没有可重做的操作。"));
+        appendLog(QCoreApplication::translate("CGCS", "没有可重做的操作。"));
         return false;
     }
     undoStack_.push_back(Snapshot{objects_, nextId_});
     objects_ = redoStack_.back().objects;
     nextId_ = redoStack_.back().nextId;
     redoStack_.pop_back();
-    appendLog(QStringLiteral("已重做。"));
+    appendLog(QCoreApplication::translate("CGCS", "已重做。"));
     refreshAll();
     emit objectsChanged();
     return true;
@@ -2105,11 +2112,11 @@ void GeometryWorkbench::appendAiThought(const QString& reasoning, double seconds
         }
         if (lines.size() > kHead + kTail) {
             const qsizetype omitted = lines.size() - kHead - kTail;
-            lines = lines.mid(0, kHead) + QStringList{QStringLiteral("……（略去 %1 句，AI 按钮菜单可显示完整思考过程）").arg(omitted)}
+            lines = lines.mid(0, kHead) + QStringList{QCoreApplication::translate("CGCS", "……（略去 %1 句，AI 按钮菜单可显示完整思考过程）").arg(omitted)}
                     + lines.mid(lines.size() - kTail);
         }
     }
-    appendLogLine(QStringLiteral("AI 思考 %1 s：\n%2").arg(duration, lines.join(QLatin1Char('\n'))), QStringLiteral("#8fa0ae"));
+    appendLogLine(QCoreApplication::translate("CGCS", "AI 思考 %1 s：\n%2").arg(duration, lines.join(QLatin1Char('\n'))), QStringLiteral("#8fa0ae"));
 }
 
 // —— 内置 AI ——
@@ -2141,7 +2148,7 @@ bool GeometryWorkbench::sessionAcceptsKeyword(const QString& input) const {
     }
     const QString upper = input.toUpper();
     for (const ix::StepOption& option : step->options) {
-        if (upper == option.letter.toUpper() || input == option.label) {
+        if (upper == option.letter.toUpper() || input == option.label || input.compare(gt::ui::displayText(option.label), Qt::CaseInsensitive) == 0) {
             return true;
         }
     }
@@ -2172,7 +2179,7 @@ void GeometryWorkbench::appendAiMessage(gt::ai::SolidModelingAgent::Role role, c
     using Role = gt::ai::SolidModelingAgent::Role;
     switch (role) {
     case Role::User:
-        appendLogLine(QStringLiteral("AI 指令 › %1").arg(text), QStringLiteral("#8fc1ff"));
+        appendLogLine(QCoreApplication::translate("CGCS", "AI 指令 › %1").arg(text), QStringLiteral("#8fc1ff"));
         break;
     case Role::Assistant:
         appendLogLine(QStringLiteral("AI：%1").arg(text), QStringLiteral("#a6e3b8"));
@@ -2253,8 +2260,8 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
         const int id = addObject(created.shape, spec->title);
         const solid::Properties props = solid::properties(created.shape);
         note = created.shape.kind() == solid::ShapeKind::Solid
-                   ? QStringLiteral("已创建 %1（体积 %2 m³）").arg(findObject(id)->name, formatNumber(props.volume))
-                   : QStringLiteral("已创建%1 %2").arg(solid::kindLabel(created.shape.kind()), findObject(id)->name);
+                   ? QCoreApplication::translate("CGCS", "已创建 %1（体积 %2 m³）").arg(findObject(id)->name, formatNumber(props.volume))
+                   : QCoreApplication::translate("CGCS", "已创建%1 %2").arg(solid::kindLabel(created.shape.kind()), findObject(id)->name);
         setSelectedObjectIds({id});
         lastResultIds_ = {id};
         if (layer_ != nullptr) {
@@ -2280,7 +2287,7 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
     if (key == QStringLiteral("extrude") || key == QStringLiteral("revolve")) {
         const QList<int> ids = variantIds(values, QStringLiteral("profiles"));
         if (ids.isEmpty()) {
-            return fail(QStringLiteral("请先勾选要%1的轮廓。").arg(spec->title));
+            return fail(QCoreApplication::translate("CGCS", "请先勾选要%1的轮廓。").arg(spec->title));
         }
         for (int id : ids) {
             const WorkspaceObject* object = findObject(id);
@@ -2531,7 +2538,7 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
             return fail(QStringLiteral("剖切面没有穿过所选实体。"));
         }
         if (!untouched.isEmpty()) {
-            appendLog(QStringLiteral("剖切：%1 与剖切面不相交，保持不变。").arg(untouched.join(QStringLiteral("、"))));
+            appendLog(QCoreApplication::translate("CGCS", "剖切：%1 与剖切面不相交，保持不变。").arg(untouched.join(QStringLiteral("、"))));
         }
     } else if (key == QStringLiteral("trim")) {
         // 修剪（AutoCAD TRIM）：target 为单击 {id, point}、栏选 {fence}、窗交 {corners}、拖框 {rect, crossing}、
@@ -2578,7 +2585,7 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
                     return fail(QStringLiteral("%1：%2").arg(object->name, split.pieces.error));
                 }
                 if (!trimmable(split)) {
-                    return noChange(QStringLiteral("%1 与剪切边不相交。").arg(object->name));
+                    return noChange(QCoreApplication::translate("CGCS", "%1 与剪切边不相交。").arg(object->name));
                 }
                 std::vector<bool> flags(split.pieces.pieces.size(), true);
                 flags[static_cast<std::size_t>(nearestTrimPiece(split, request.value(QStringLiteral("point")).value<QVector3D>()))] = false;
@@ -2688,7 +2695,7 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
         }
         if (regions.regions.empty()) {
             return fail(regions.rejected > 0
-                            ? QStringLiteral("已提取 %1 个环，但都不共面、自交或面积为零，未创建面域。").arg(regions.rejected)
+                            ? QCoreApplication::translate("CGCS", "已提取 %1 个环，但都不共面、自交或面积为零，未创建面域。").arg(regions.rejected)
                             : QStringLiteral("所选路径没有首尾相连围成闭合区域，未创建面域。"));
         }
         for (std::size_t index = 0; index < regions.regions.size(); ++index) {
@@ -2702,9 +2709,9 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
                 }
             }
         }
-        regionNote = QStringLiteral("已提取 %1 个环，已创建 %2 个面域").arg(regions.regions.size() + regions.rejected).arg(regions.regions.size());
+        regionNote = QCoreApplication::translate("CGCS", "已提取 %1 个环，已创建 %2 个面域").arg(regions.regions.size() + regions.rejected).arg(regions.regions.size());
         if (regions.rejected > 0) {
-            regionNote += QStringLiteral("（%1 个环不共面、自交或面积为零）").arg(regions.rejected);
+            regionNote += QCoreApplication::translate("CGCS", "（%1 个环不共面、自交或面积为零）").arg(regions.rejected);
         }
     } else if (key == QStringLiteral("erase")) {
         const QList<int> ids = variantIds(values, QStringLiteral("objects"));
@@ -2743,17 +2750,17 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
         session_.values.insert(QStringLiteral("__trims"), session_.values.value(QStringLiteral("__trims")).toInt() + 1);
     }
     if (key == QStringLiteral("erase")) {
-        note = QStringLiteral("已删除 %1 个对象").arg(change.removed.size());
+        note = QCoreApplication::translate("CGCS", "已删除 %1 个对象").arg(change.removed.size());
     } else if (key == QStringLiteral("trim") && names.isEmpty()) {
-        note = QStringLiteral("已删除 %1 个对象").arg(change.removed.size());
+        note = QCoreApplication::translate("CGCS", "已删除 %1 个对象").arg(change.removed.size());
     } else if (key == QStringLiteral("region")) {
         note = QStringLiteral("%1：%2").arg(regionNote, names.join(QStringLiteral("、")));
     } else if (names.isEmpty()) {
         note = QStringLiteral("完成");
     } else {
-        note = QStringLiteral("结果 %1").arg(names.join(QStringLiteral("、")));
+        note = QCoreApplication::translate("CGCS", "结果 %1").arg(names.join(QStringLiteral("、")));
         if (volume > 0.0) {
-            note += QStringLiteral("（实体体积合计 %1 m³）").arg(formatNumber(volume));
+            note += QCoreApplication::translate("CGCS", "（实体体积合计 %1 m³）").arg(formatNumber(volume));
         }
     }
     setSelectedObjectIds(resultIds);
@@ -2904,7 +2911,7 @@ void GeometryWorkbench::refreshStatus() {
                 anchors += solid::extractAnchors(object->shape, options).size();
             }
         }
-        anchorSummaryLabel_->setText(solids == 0 ? QString() : QStringLiteral("所选：%1 个刚体 · %2 个子节点").arg(solids).arg(anchors));
+        anchorSummaryLabel_->setText(solids == 0 ? QString() : QCoreApplication::translate("CGCS", "所选：%1 个刚体 · %2 个子节点").arg(solids).arg(anchors));
     }
     emit selectionChanged();
 }
@@ -2917,7 +2924,7 @@ QString GeometryWorkbench::selectionContext() const {
         const WorkspaceObject* object = findObject(selection_.front());
         return object != nullptr ? QStringLiteral("%1 · %2").arg(solid::kindLabel(object->shape.kind()), object->name) : QString();
     }
-    return QStringLiteral("已选 %1 个几何对象").arg(selection_.size());
+    return QCoreApplication::translate("CGCS", "已选 %1 个几何对象").arg(selection_.size());
 }
 
 QList<QPair<QString, QString>> GeometryWorkbench::selectionProperties() const {
@@ -2982,7 +2989,7 @@ void GeometryWorkbench::renameSelected() {
         return;
     }
     bool ok = false;
-    const QString name = QInputDialog::getText(dialogParent_, QStringLiteral("重命名"), QStringLiteral("名称"), QLineEdit::Normal,
+    const QString name = QInputDialog::getText(dialogParent_, QCoreApplication::translate("CGCS", "重命名"), QCoreApplication::translate("CGCS", "名称"), QLineEdit::Normal,
                                                object->name, &ok)
                              .trimmed();
     if (!ok || name.isEmpty() || name == object->name) {
@@ -3089,7 +3096,7 @@ bool GeometryWorkbench::loadState(const QJsonObject& state, QString* error) {
     }
     refreshAll();
     if (!failures.isEmpty()) {
-        const QString text = QStringLiteral("以下几何对象无法读取，已跳过：%1").arg(failures.join(QStringLiteral("、")));
+        const QString text = QCoreApplication::translate("CGCS", "以下几何对象无法读取，已跳过：%1").arg(failures.join(QStringLiteral("、")));
         appendLog(text, true);
         if (error != nullptr) {
             *error = text;
@@ -3335,7 +3342,7 @@ void GeometryWorkbench::beginSession(const QString& commandKey) {
         session_.preselectedStep = static_cast<int>(index);
         break;
     }
-    appendLog(QStringLiteral("命令：%1").arg(spec->title));
+    appendLog(QCoreApplication::translate("CGCS", "命令：%1").arg(spec->title));
     if (script->banner) {
         appendLog(script->banner(tentativeParams(false)));
     }
@@ -3384,7 +3391,7 @@ void GeometryWorkbench::advanceSession() {
                     session_.values.remove(subSteps[static_cast<std::size_t>(index)].key);
                 }
             }
-            appendLog(QStringLiteral("%1：输入无效，请重新指定").arg(option->label), true);
+            appendLog(QCoreApplication::translate("CGCS", "%1：输入无效，请重新指定").arg(option->label), true);
         }
     } else {
         const auto& steps = session_.script->steps;
@@ -3511,7 +3518,7 @@ void GeometryWorkbench::cancelSession() {
     if (!session_.active) {
         return;
     }
-    appendLog(QStringLiteral("*取消*"));
+    appendLog(QCoreApplication::translate("CGCS", "*取消*"));
     endSession();
 }
 
@@ -3566,7 +3573,7 @@ QString GeometryWorkbench::stepValueText(const ix::Step& step, const QVariant& v
     case ix::StepKind::Axis: {
         const QVector3D axis = value.value<QVector3D>();
         const QString name = ix::axisName(axis);
-        return name.isEmpty() ? QStringLiteral("方向 %1").arg(formatPoint(axis.normalized())) : name;
+        return name.isEmpty() ? QCoreApplication::translate("CGCS", "方向 %1").arg(formatPoint(axis.normalized())) : name;
     }
     case ix::StepKind::Integer:
         return QString::number(value.toInt());
@@ -3854,7 +3861,7 @@ bool GeometryWorkbench::parsePointInput(const QString& text, QVector3D* point, Q
         bool ok = false;
         numbers[index] = parts[index].toDouble(&ok);
         if (!ok) {
-            *error = QStringLiteral("无法识别的数值“%1”").arg(parts[index]);
+            *error = QCoreApplication::translate("CGCS", "无法识别的数值“%1”").arg(parts[index]);
             return false;
         }
     }
@@ -3904,7 +3911,7 @@ bool GeometryWorkbench::acceptSessionInput(const QString& text) {
     }
     if (!input.isEmpty()) {
         for (const ix::StepOption& option : step->options) {
-            if (upper != option.letter.toUpper() && input != option.label) {
+            if (upper != option.letter.toUpper() && input != option.label && input.compare(gt::ui::displayText(option.label), Qt::CaseInsensitive) != 0) {
                 continue;
             }
             if (!option.setKey.isEmpty()) {
@@ -3913,7 +3920,7 @@ bool GeometryWorkbench::acceptSessionInput(const QString& text) {
             if (!option.toggleKey.isEmpty()) {
                 const bool enabled = !tentativeParams(false).value(option.toggleKey).toBool();
                 session_.values.insert(option.toggleKey, enabled);
-                appendLog(QStringLiteral("%1：%2").arg(option.label, enabled ? QStringLiteral("开") : QStringLiteral("关")));
+                appendLog(QStringLiteral("%1：%2").arg(option.label, enabled ? QCoreApplication::translate("CGCS", "开") : QCoreApplication::translate("CGCS", "关")));
                 refreshSessionPrompt();
                 refreshSessionOverlay();
                 return true;
@@ -3934,7 +3941,7 @@ bool GeometryWorkbench::acceptSessionInput(const QString& text) {
             }
             if (option.finish) {
                 if (session_.sequence.size() < step->minCount) {
-                    appendLog(QStringLiteral("至少需要 %1 个点").arg(step->minCount), true);
+                    appendLog(QCoreApplication::translate("CGCS", "至少需要 %1 个点").arg(step->minCount), true);
                     return true;
                 }
                 session_.values.insert(QStringLiteral("closed"), option.value);
@@ -3976,14 +3983,14 @@ bool GeometryWorkbench::acceptSessionInput(const QString& text) {
                 commitStepValue(QVariant::fromValue(step->kind == ix::StepKind::SelectOne ? session_.selection.mid(0, 1)
                                                                                          : session_.selection));
             } else {
-                appendLog(QStringLiteral("请至少选择 %1 个对象").arg(std::max(1, step->minCount)), true);
+                appendLog(QCoreApplication::translate("CGCS", "请至少选择 %1 个对象").arg(std::max(1, step->minCount)), true);
             }
             return true;
         case ix::StepKind::PointSequence:
             if (session_.sequence.size() >= step->minCount) {
                 commitStepValue(QVariant::fromValue(session_.sequence));
             } else {
-                appendLog(QStringLiteral("至少需要 %1 个点").arg(step->minCount), true);
+                appendLog(QCoreApplication::translate("CGCS", "至少需要 %1 个点").arg(step->minCount), true);
             }
             return true;
         default: {
@@ -3996,7 +4003,7 @@ bool GeometryWorkbench::acceptSessionInput(const QString& text) {
             if (fallback.isValid()) {
                 commitStepValue(fallback);
             } else {
-                appendLog(QStringLiteral("请在视图中拾取或输入值"), true);
+                appendLog(QCoreApplication::translate("CGCS", "请在视图中拾取或输入值"), true);
             }
             return true;
         }
@@ -4103,7 +4110,7 @@ void GeometryWorkbench::sessionClickObject(int id) {
     }
     const WorkspaceObject* object = findObject(id);
     if (object == nullptr || !(maskOf(object->shape.kind()) & step->objectMask)) {
-        appendLog(QStringLiteral("对象类型不符"), true);
+        appendLog(QCoreApplication::translate("CGCS", "对象类型不符"), true);
         return;
     }
     if (step->kind == ix::StepKind::SelectOne) {
@@ -4419,31 +4426,31 @@ void GeometryWorkbench::updateSessionCursor(const QPointF& position) {
 QString GeometryWorkbench::currentPrompt() const {
     const ix::Step* step = currentStep();
     if (step == nullptr) {
-        return QStringLiteral("命令:");
+        return gt::ui::isEnglish() ? QStringLiteral("Command:") : QStringLiteral("命令:");
     }
     const CommandSpec* spec = findCommand(session_.command);
-    QString text = QStringLiteral("%1 %2").arg(spec != nullptr ? spec->title : session_.command, step->prompt);
+    QString text = QStringLiteral("%1 %2").arg(spec != nullptr ? gt::ui::displayText(spec->title) : session_.command, gt::ui::displayText(step->prompt));
     if (!step->options.empty()) {
         QStringList labels;
         const QHash<QString, QVariant> params = step->options.size() > 0 ? tentativeParams(false) : QHash<QString, QVariant>{};
         for (const ix::StepOption& option : step->options) {
-            QString label = option.label;
+            QString label = gt::ui::displayText(option.label);
             if (!option.toggleKey.isEmpty()) {
-                label += params.value(option.toggleKey).toBool() ? QStringLiteral(":开") : QStringLiteral(":关");
+                label += params.value(option.toggleKey).toBool() ? (gt::ui::isEnglish() ? ":On" : QStringLiteral(":开")) : (gt::ui::isEnglish() ? ":Off" : QStringLiteral(":关"));
             }
             labels.push_back(QStringLiteral("%1(%2)").arg(label, option.letter));
         }
         text += QStringLiteral(" [%1]").arg(labels.join(QLatin1Char('/')));
     }
     if (step->kind == ix::StepKind::SelectMany) {
-        text += QStringLiteral("（已选 %1 个，回车结束）").arg(session_.selection.size());
+        text += QCoreApplication::translate("CGCS", "（已选 %1 个，回车结束）").arg(session_.selection.size());
     } else if (step->kind == ix::StepKind::PointSequence) {
-        text += QStringLiteral("（已有 %1 点，回车结束）").arg(session_.sequence.size());
+        text += QCoreApplication::translate("CGCS", "（已有 %1 点，回车结束）").arg(session_.sequence.size());
     }
     if (!step->defaultOption.isEmpty()) {
         for (const ix::StepOption& option : step->options) {
             if (option.letter == step->defaultOption) {
-                text += QStringLiteral(" <%1>").arg(option.label);
+                text += QStringLiteral(" <%1>").arg(gt::ui::displayText(option.label));
             }
         }
     } else if (const QVariant fallback = stepDefault(*step); fallback.isValid()) {
@@ -4463,15 +4470,15 @@ void GeometryWorkbench::refreshSessionPrompt() {
         if (aiAgent_ != nullptr && aiAgent_->busy()) {
             const QString activity = aiActivity_.isEmpty() ? QStringLiteral("执行中…") : aiActivity_;
             promptLabel_->setText(QStringLiteral("<b>AI</b> %1").arg(activity.toHtmlEscaped()));
-            commandLine_->setPlaceholderText(QStringLiteral("AI 执行中，Esc 或右侧按钮停止"));
+            commandLine_->setPlaceholderText(QCoreApplication::translate("CGCS", "AI 执行中，Esc 或右侧按钮停止"));
         } else if (aiMode()) {
             promptLabel_->setText(QStringLiteral("<b>AI:</b>"));
             commandLine_->setPlaceholderText(
-                QStringLiteral("描述要建的模型"));
+                QCoreApplication::translate("CGCS", "描述要建的模型"));
         } else {
-            promptLabel_->setText(QStringLiteral("命令:"));
+            promptLabel_->setText(QCoreApplication::translate("CGCS", "命令:"));
             commandLine_->setPlaceholderText(
-                QStringLiteral("命令或中文描述"));
+                (gt::ui::isEnglish() ? QStringLiteral("Command or AI request") : QStringLiteral("命令或中文描述")));
         }
         return;
     }
@@ -4549,7 +4556,7 @@ void GeometryWorkbench::refreshSessionOverlay() {
     }
     overlay.cursorText.push_back(step->prompt);
     if (step->kind == ix::StepKind::SelectMany) {
-        overlay.cursorText.push_back(QStringLiteral("已选 %1 个").arg(session_.selection.size()));
+        overlay.cursorText.push_back(QCoreApplication::translate("CGCS", "已选 %1 个").arg(session_.selection.size()));
     } else if (session_.cursorValue.isValid()) {
         overlay.cursorText.push_back(stepValueText(*step, session_.cursorValue));
     }

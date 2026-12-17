@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/ElementCreationDialog.h"
 
 #include <QCheckBox>
@@ -84,7 +85,7 @@ ElementCreationDialog::ElementCreationDialog(QWidget* parent, bool batchMode)
 
     typeCombo_ = new QComboBox(this);
     typeCombo_->addItem(QStringLiteral("Type 0: Prescribed Force"), 0);
-    typeCombo_->addItem(QStringLiteral("Type 1: 初应变 + EA"), 1);
+    typeCombo_->addItem(QCoreApplication::translate("CGCS", "Type 1: 初应变 + EA"), 1);
     typeCombo_->setCurrentIndex(1);
     topFormLayout->addRow(makeLabelWidget(QStringLiteral("Analysis Type"), &analysisTypeCheck_), typeCombo_);
 
@@ -122,23 +123,23 @@ ElementCreationDialog::ElementCreationDialog(QWidget* parent, bool batchMode)
     initialStrainSpin_->setDecimals(9);
     initialStrainSpin_->setSingleStep(0.0001);
     initialStrainSpin_->setValue(0.0);
-    paramLayout->addRow(makeLabelWidget(QStringLiteral("初应变"), &initialStrainCheck_), initialStrainSpin_);
+    paramLayout->addRow(makeLabelWidget(QCoreApplication::translate("CGCS", "初应变"), &initialStrainCheck_), initialStrainSpin_);
 
     densitySpin_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Density, paramGroup);
     densitySpin_->setRange(0.0, 1.0e12);
     densitySpin_->setDecimals(6);
     densitySpin_->setSiValue(0.0);
-    paramLayout->addRow(makeLabelWidget(QStringLiteral("密度"), &densityCheck_), densitySpin_);
+    paramLayout->addRow(makeLabelWidget(QCoreApplication::translate("CGCS", "密度"), &densityCheck_), densitySpin_);
     auto* sectionRow = new QWidget(paramGroup);
     auto* sectionLayout = new QHBoxLayout(sectionRow);
     sectionLayout->setContentsMargins(0, 0, 0, 0);
     sectionLayout->setSpacing(gt::ui::dp(8));
-    sectionButton_ = new QPushButton(QStringLiteral("选择截面"), sectionRow);
-    sectionLabel_ = new QLabel(QStringLiteral("未选择截面"), sectionRow);
+    sectionButton_ = new QPushButton(QCoreApplication::translate("CGCS", "选择截面"), sectionRow);
+    sectionLabel_ = new QLabel(QCoreApplication::translate("CGCS", "未选择截面"), sectionRow);
     sectionLabel_->setWordWrap(true);
     sectionLayout->addWidget(sectionButton_);
     sectionLayout->addWidget(sectionLabel_, 1);
-    paramLayout->addRow(makeLabelWidget(QStringLiteral("截面"), &sectionCheck_), sectionRow);
+    paramLayout->addRow(makeLabelWidget(QCoreApplication::translate("CGCS", "截面"), &sectionCheck_), sectionRow);
     rootLayout->addWidget(paramGroup);
 
     auto* buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
@@ -312,5 +313,5 @@ void ElementCreationDialog::updateSectionLabel() {
         return;
     }
     const QString label = gt::sections::sectionShapeLabel(sectionLibraryKind_);
-    sectionLabel_->setText(label.isEmpty() ? QStringLiteral("未选择截面") : label);
+    sectionLabel_->setText(label.isEmpty() ? QCoreApplication::translate("CGCS", "未选择截面") : label);
 }

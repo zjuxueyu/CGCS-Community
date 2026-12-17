@@ -1,3 +1,4 @@
+#include "ui/UiLanguage.h"
 #include "ai/AiToolHelpers.h"
 
 #include <QSet>
@@ -262,7 +263,7 @@ QString referenceLabel(const gt::model::GuiModel& model, const QString& kind, in
     } else {
         return QStringLiteral("#%1").arg(id);
     }
-    return QStringLiteral("%1 #%2").arg(word).arg(id);
+    return QStringLiteral("%1 #%2").arg(gt::ui::displayText(word)).arg(id);
 }
 
 void appendUniqueMarker(QVector<SceneViewportWidget::PreviewMarker>& markers,

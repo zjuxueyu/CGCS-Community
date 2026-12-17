@@ -286,7 +286,7 @@ struct StructuralOptimizationWindow::Impl {
         activeView()->fitView();
     }
     void inform(const QString& text) {
-        QMessageBox::information(q, QStringLiteral("工程结构优化"), text);
+        QMessageBox::information(q, QCoreApplication::translate("CGCS", "工程结构优化"), text);
     }
     QJsonObject state() const;
     void publish() {
@@ -317,9 +317,9 @@ void StructuralOptimizationWindow::Impl::build() {
     auto* viewTools = new QHBoxLayout();
     viewTools->setSpacing(gt::ui::dp(4));
     structureModeButton = new QToolButton(viewArea);
-    structureModeButton->setText(QStringLiteral("结构"));
+    structureModeButton->setText(QCoreApplication::translate("CGCS", "结构"));
     compareModeButton = new QToolButton(viewArea);
-    compareModeButton->setText(QStringLiteral("优化前后对比"));
+    compareModeButton->setText(QCoreApplication::translate("CGCS", "优化前后对比"));
     auto* modeGroup = new QButtonGroup(viewArea);
     for (QToolButton* button : {structureModeButton, compareModeButton}) {
         button->setCheckable(true);
@@ -331,11 +331,11 @@ void StructuralOptimizationWindow::Impl::build() {
     caseCombo = new QComboBox(viewArea);
     caseCombo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     resultKindCombo = new QComboBox(viewArea);
-    resultKindCombo->addItem(QStringLiteral("总位移"), kTotalDisplacement);
-    resultKindCombo->addItem(QStringLiteral("X 向位移"), 0);
-    resultKindCombo->addItem(QStringLiteral("Y 向位移"), 1);
-    resultKindCombo->addItem(QStringLiteral("Z 向位移"), 2);
-    resultKindCombo->addItem(QStringLiteral("轴力"), kAxialForce);
+    resultKindCombo->addItem(QCoreApplication::translate("CGCS", "总位移"), kTotalDisplacement);
+    resultKindCombo->addItem(QCoreApplication::translate("CGCS", "X 向位移"), 0);
+    resultKindCombo->addItem(QCoreApplication::translate("CGCS", "Y 向位移"), 1);
+    resultKindCombo->addItem(QCoreApplication::translate("CGCS", "Z 向位移"), 2);
+    resultKindCombo->addItem(QCoreApplication::translate("CGCS", "轴力"), kAxialForce);
     viewTools->addWidget(caseCombo);
     viewTools->addWidget(resultKindCombo);
     viewTools->addStretch(1);
@@ -353,7 +353,7 @@ void StructuralOptimizationWindow::Impl::build() {
         });
     }
     auto* fitButton = new QToolButton(viewArea);
-    fitButton->setText(QStringLiteral("全部显示"));
+    fitButton->setText(QCoreApplication::translate("CGCS", "全部显示"));
     viewTools->addWidget(fitButton);
     viewLayout->addLayout(viewTools);
 
@@ -430,13 +430,13 @@ void StructuralOptimizationWindow::Impl::build() {
     bottom->setSpacing(gt::ui::dp(6));
     baselineLabel = new QLabel(q);
     baselineLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    rebuildButton = new QPushButton(QStringLiteral("重建基准"), q);
-    rebuildButton->setToolTip(QStringLiteral("以当前模型重建基准"));
-    runButton = new QPushButton(QStringLiteral("运行"), q);
-    stopButton = new QPushButton(QStringLiteral("停止"), q);
-    monitorButton = new QPushButton(QStringLiteral("迭代过程"), q);
-    applyButton = new QPushButton(QStringLiteral("应用到模型"), q);
-    auto* closeButton = new QPushButton(QStringLiteral("关闭"), q);
+    rebuildButton = new QPushButton(QCoreApplication::translate("CGCS", "重建基准"), q);
+    rebuildButton->setToolTip(QCoreApplication::translate("CGCS", "以当前模型重建基准"));
+    runButton = new QPushButton(QCoreApplication::translate("CGCS", "运行"), q);
+    stopButton = new QPushButton(QCoreApplication::translate("CGCS", "停止"), q);
+    monitorButton = new QPushButton(QCoreApplication::translate("CGCS", "迭代过程"), q);
+    applyButton = new QPushButton(QCoreApplication::translate("CGCS", "应用到模型"), q);
+    auto* closeButton = new QPushButton(QCoreApplication::translate("CGCS", "关闭"), q);
     bottom->addWidget(baselineLabel, 1);
     bottom->addWidget(rebuildButton);
     bottom->addSpacing(gt::ui::dp(16));
@@ -461,7 +461,7 @@ void StructuralOptimizationWindow::Impl::build() {
     QObject::connect(applyButton, &QPushButton::clicked, q, [this]() {
         QString message;
         if (!applyResult(&message) && !message.isEmpty()) {
-            QMessageBox::warning(q, QStringLiteral("工程结构优化"), message);
+            QMessageBox::warning(q, QCoreApplication::translate("CGCS", "工程结构优化"), message);
         }
     });
     QObject::connect(closeButton, &QPushButton::clicked, q, &QWidget::close);
@@ -514,7 +514,7 @@ void StructuralOptimizationWindow::Impl::build() {
 
 void StructuralOptimizationWindow::Impl::buildMonitorDialog() {
     monitorDialog = new QDialog(q);
-    monitorDialog->setWindowTitle(QStringLiteral("迭代过程"));
+    monitorDialog->setWindowTitle(QCoreApplication::translate("CGCS", "迭代过程"));
     monitorDialog->setWindowFlag(Qt::WindowMinMaxButtonsHint, true);
     monitorDialog->setModal(false);
     auto* layout = new QVBoxLayout(monitorDialog);
@@ -524,8 +524,8 @@ void StructuralOptimizationWindow::Impl::buildMonitorDialog() {
     layout->addWidget(monitor, 1);
     auto* buttons = new QHBoxLayout();
     buttons->addStretch(1);
-    monitorStopButton = new QPushButton(QStringLiteral("停止"), monitorDialog);
-    auto* closeButton = new QPushButton(QStringLiteral("关闭"), monitorDialog);
+    monitorStopButton = new QPushButton(QCoreApplication::translate("CGCS", "停止"), monitorDialog);
+    auto* closeButton = new QPushButton(QCoreApplication::translate("CGCS", "关闭"), monitorDialog);
     buttons->addWidget(monitorStopButton);
     buttons->addWidget(closeButton);
     layout->addLayout(buttons);
@@ -535,7 +535,7 @@ void StructuralOptimizationWindow::Impl::buildMonitorDialog() {
 }
 
 void StructuralOptimizationWindow::Impl::loadBaseline() {
-    baselineLabel->setText(QStringLiteral("基准：%1").arg(baselineName));
+    baselineLabel->setText(QCoreApplication::translate("CGCS", "基准：%1").arg(baselineName));
     baselineLabel->setToolTip(baselineName);
     lineElementIds.clear();
     type1ElementIds.clear();
@@ -602,7 +602,7 @@ void StructuralOptimizationWindow::Impl::restore(const QJsonObject& saved) {
     QString error;
     if (!saved.isEmpty() && !StructuralOptimizationStorage::decode(saved, stored, &error)) {
         QTimer::singleShot(0, q, [this, error]() {
-            inform(QStringLiteral("工程里保存的优化存档无法读取（%1），已按当前模型重新建立。").arg(error));
+            inform(QCoreApplication::translate("CGCS", "工程里保存的优化存档无法读取（%1），已按当前模型重新建立。").arg(error));
         });
     }
     if (stored.hasBaseline) {
@@ -719,7 +719,7 @@ void StructuralOptimizationWindow::Impl::setCompareStates(CompareStates states) 
     hasCompare = true;
     const QSignalBlocker blocker(caseCombo);
     const QSignalBlocker kindBlocker(resultKindCombo);
-    caseCombo->addItem(QStringLiteral("无荷载平衡"));
+    caseCombo->addItem(QCoreApplication::translate("CGCS", "无荷载平衡"));
     for (const Service::StateCase& stateCase : compareStates[0].cases) {
         caseCombo->addItem(stateCase.name);
     }
@@ -774,8 +774,8 @@ void StructuralOptimizationWindow::Impl::refreshCompare() {
             view->setReferenceModel(nullptr);
             view->setNodalScalarStyle({});
             view->setElementScalarStyle({});
-            compareTitles[static_cast<std::size_t>(side)]->setText(side == 0 ? QStringLiteral("优化前")
-                                                                             : QStringLiteral("优化后"));
+            compareTitles[static_cast<std::size_t>(side)]->setText(side == 0 ? QCoreApplication::translate("CGCS", "优化前")
+                                                                             : QCoreApplication::translate("CGCS", "优化后"));
         }
         return;
     }
@@ -822,7 +822,7 @@ void StructuralOptimizationWindow::Impl::refreshCompare() {
                 component ? QStringLiteral("%1　%2 %3 ~ %4 m")
                                 .arg(sideName, resultKindCombo->currentText(), number(range.first, 4),
                                      number(range.second, 4))
-                          : QStringLiteral("%1　最大位移 %2 m").arg(sideName, number(range.second)));
+                          : QCoreApplication::translate("CGCS", "%1　最大位移 %2 m").arg(sideName, number(range.second)));
         } else {
             SceneViewportWidget::ElementScalarStyle style;
             style.enabled = !values[static_cast<std::size_t>(side)].empty();
@@ -833,7 +833,7 @@ void StructuralOptimizationWindow::Impl::refreshCompare() {
             style.label = QStringLiteral("轴力");
             view->setNodalScalarStyle({});
             view->setElementScalarStyle(style);
-            compareTitles[static_cast<std::size_t>(side)]->setText(QStringLiteral("%1　轴力 %2 ~ %3 kN")
+            compareTitles[static_cast<std::size_t>(side)]->setText(QCoreApplication::translate("CGCS", "%1　轴力 %2 ~ %3 kN")
                                                                        .arg(sideName)
                                                                        .arg(number(range.first / 1000.0, 4))
                                                                        .arg(number(range.second / 1000.0, 4)));
@@ -1108,7 +1108,7 @@ void StructuralOptimizationWindow::Impl::finishRun(const Service::Result& runRes
     if (closing) {
         q->close();
     } else if (!runResult.ok && reportFailure) {
-        QMessageBox::warning(q, QStringLiteral("工程结构优化"), QStringLiteral("优化未完成：%1").arg(runResult.message));
+        QMessageBox::warning(q, QCoreApplication::translate("CGCS", "工程结构优化"), QCoreApplication::translate("CGCS", "优化未完成：%1").arg(runResult.message));
     }
 }
 
@@ -1127,16 +1127,16 @@ void StructuralOptimizationWindow::Impl::refreshResultView() {
     const auto used = [](const Service::ObjectiveConfig& config) { return config.weight > 0.0 || config.hasLimit; };
     QStringList parts;
     if (used(resultOptions.displacementNorm)) {
-        parts << QStringLiteral("整体变形 %1 → %2 m").arg(number(start.displacementNorm), number(best.displacementNorm));
+        parts << QCoreApplication::translate("CGCS", "整体变形 %1 → %2 m").arg(number(start.displacementNorm), number(best.displacementNorm));
     }
     if (used(resultOptions.maxDisplacement)) {
-        parts << QStringLiteral("最大位移 %1 → %2 m").arg(number(start.maxDisplacement), number(best.maxDisplacement));
+        parts << QCoreApplication::translate("CGCS", "最大位移 %1 → %2 m").arg(number(start.maxDisplacement), number(best.maxDisplacement));
     }
     if (used(resultOptions.forceUniformity)) {
-        parts << QStringLiteral("索力均匀性 %1 → %2 %")
+        parts << QCoreApplication::translate("CGCS", "索力均匀性 %1 → %2 %")
                      .arg(number(100.0 * start.forceUniformity), number(100.0 * best.forceUniformity));
     }
-    parts << QStringLiteral("迭代 %1 轮").arg(result.iterationCount);
+    parts << QCoreApplication::translate("CGCS", "迭代 %1 轮").arg(result.iterationCount);
     if (result.stopped) {
         parts << QStringLiteral("已停止");
     }
@@ -1172,7 +1172,7 @@ void StructuralOptimizationWindow::Impl::refreshResultView() {
         if (!state.isEmpty()) {
             // dScore per unit of the variable: what relaxing the bound would still gain.
             resultTable->item(row, 6)->setToolTip(
-                QStringLiteral("目标对该变量的梯度 %1 /%2")
+                QCoreApplication::translate("CGCS", "目标对该变量的梯度 %1 /%2")
                     .arg(number(variable.prestress ? variable.boundGradient * 1000.0 : variable.boundGradient))
                     .arg(variable.prestress ? QStringLiteral("kN") : QStringLiteral("m")));
         }
@@ -1229,8 +1229,8 @@ void StructuralOptimizationWindow::Impl::rebuildBaseline() {
     }
     if (hasResult
         && QMessageBox::question(q,
-                                 QStringLiteral("工程结构优化"),
-                                 QStringLiteral("以当前模型重建基准会清除现有优化结果。是否继续？"),
+                                 QCoreApplication::translate("CGCS", "工程结构优化"),
+                                 QCoreApplication::translate("CGCS", "以当前模型重建基准会清除现有优化结果。是否继续？"),
                                  QMessageBox::Yes | QMessageBox::No,
                                  QMessageBox::No)
                != QMessageBox::Yes) {
@@ -1247,7 +1247,7 @@ void StructuralOptimizationWindow::Impl::updateButtons() {
     stopButton->setEnabled(running);
     monitorStopButton->setEnabled(running);
     applyButton->setEnabled(!running && hasResult && hasOptimizedModel && result.ok && !applied);
-    applyButton->setText(applied ? QStringLiteral("已应用") : QStringLiteral("应用到模型"));
+    applyButton->setText(applied ? QCoreApplication::translate("CGCS", "已应用") : QCoreApplication::translate("CGCS", "应用到模型"));
     settings->setEnabled(!running);
     rebuildButton->setEnabled(!running);
     compareModeButton->setEnabled(hasResult && hasOptimizedModel);
@@ -1259,7 +1259,7 @@ StructuralOptimizationWindow::StructuralOptimizationWindow(const GuiModel& basel
                                                            QWidget* parent)
     : QDialog(parent),
       d(std::make_unique<Impl>(this)) {
-    setWindowTitle(QStringLiteral("工程结构优化"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "工程结构优化"));
     setWindowFlag(Qt::WindowMinMaxButtonsHint, true);
     d->baseline = baseline;
     d->baselineName = std::move(baselineName);

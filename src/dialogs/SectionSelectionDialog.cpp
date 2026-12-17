@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/SectionSelectionDialog.h"
 #include "model/SectionGeometry.h"
 
@@ -536,7 +537,7 @@ SectionSelectionDialog::SectionSelectionDialog(const Result& initialValue, QWidg
 }
 
 void SectionSelectionDialog::buildUi() {
-    setWindowTitle(QStringLiteral("选择截面"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "选择截面"));
     setModal(true);
     catalog_ = gt::sections::steelProfileLibrary();
 
@@ -544,14 +545,14 @@ void SectionSelectionDialog::buildUi() {
     rootLayout->setContentsMargins(gt::ui::dp(16), gt::ui::dp(16), gt::ui::dp(16), gt::ui::dp(16));
     rootLayout->setSpacing(gt::ui::dp(10));
 
-    auto* titleLabel = new QLabel(QStringLiteral("选择截面"), this);
+    auto* titleLabel = new QLabel(QCoreApplication::translate("CGCS", "选择截面"), this);
     QFont titleFont = titleLabel->font();
     titleFont.setPointSizeF(13.0 * gt::ui::UiScale::instance().fontScale());
     titleFont.setBold(true);
     titleLabel->setFont(titleFont);
     rootLayout->addWidget(titleLabel);
 
-    auto* baseGroup = new QGroupBox(QStringLiteral("基本信息"), this);
+    auto* baseGroup = new QGroupBox(QCoreApplication::translate("CGCS", "基本信息"), this);
     auto* baseLayout = new QFormLayout(baseGroup);
     baseLayout->setHorizontalSpacing(gt::ui::dp(12));
     baseLayout->setVerticalSpacing(gt::ui::dp(8));
@@ -562,12 +563,12 @@ void SectionSelectionDialog::buildUi() {
     }
     sectionTypeCombo_->addItem(gt::sections::sectionShapeLabel(QStringLiteral("cable")), QStringLiteral("cable"));
     sectionTypeCombo_->setMaxVisibleItems(16);
-    baseLayout->addRow(QStringLiteral("截面类型"), sectionTypeCombo_);
+    baseLayout->addRow(QCoreApplication::translate("CGCS", "截面类型"), sectionTypeCombo_);
 
     catalogCombo_ = new QComboBox(baseGroup);
     catalogCombo_->setMaxVisibleItems(24);
-    catalogCombo_->setToolTip(QStringLiteral("从标准型钢规格库选取尺寸；手动修改尺寸后自动切换为自定义。"));
-    baseLayout->addRow(QStringLiteral("标准规格"), catalogCombo_);
+    catalogCombo_->setToolTip(QCoreApplication::translate("CGCS", "从标准型钢规格库选取尺寸；手动修改尺寸后自动切换为自定义。"));
+    baseLayout->addRow(QCoreApplication::translate("CGCS", "标准规格"), catalogCombo_);
 
     elasticModulusSpin_ = new gt::ui::UnitValueWidget(gt::units::Quantity::ElasticModulus, baseGroup);
     elasticModulusSpin_->setRange(1.0e-12, 1.0e15);
@@ -579,7 +580,7 @@ void SectionSelectionDialog::buildUi() {
     densitySpin_->setRange(0.0, 1.0e12);
     densitySpin_->setDecimals(6);
     densitySpin_->setSiValue(7850.0, QStringLiteral("kg/m3"));
-    baseLayout->addRow(QStringLiteral("密度"), densitySpin_);
+    baseLayout->addRow(QCoreApplication::translate("CGCS", "密度"), densitySpin_);
     rootLayout->addWidget(baseGroup);
 
     auto* geometryRow = new QHBoxLayout;
@@ -588,7 +589,7 @@ void SectionSelectionDialog::buildUi() {
     diagramWidget_ = new SectionDiagramWidget(this);
     geometryRow->addWidget(diagramWidget_, 1);
 
-    auto* geometryGroup = new QGroupBox(QStringLiteral("几何参数"), this);
+    auto* geometryGroup = new QGroupBox(QCoreApplication::translate("CGCS", "几何参数"), this);
     auto* geometryGroupLayout = new QVBoxLayout(geometryGroup);
     geometryGroupLayout->setContentsMargins(gt::ui::dp(12), gt::ui::dp(12), gt::ui::dp(12), gt::ui::dp(12));
     geometryGroupLayout->setSpacing(gt::ui::dp(8));
@@ -623,8 +624,8 @@ void SectionSelectionDialog::buildUi() {
     cableFillRatioSpin_->setDecimals(4);
     cableFillRatioSpin_->setSingleStep(0.01);
     cableFillRatioSpin_->setValue(kDefaultCableFillRatio);
-    cableLayout->addRow(QStringLiteral("名义外径 D"), cableDiameterSpin_);
-    cableLayout->addRow(QStringLiteral("有效面积系数 η"), cableFillRatioSpin_);
+    cableLayout->addRow(QCoreApplication::translate("CGCS", "名义外径 D"), cableDiameterSpin_);
+    cableLayout->addRow(QCoreApplication::translate("CGCS", "有效面积系数 η"), cableFillRatioSpin_);
     geometryPageIndex_.insert(QStringLiteral("cable"), geometryStack_->addWidget(cablePage));
 
     geometryRow->addWidget(geometryGroup, 1);
@@ -645,8 +646,8 @@ void SectionSelectionDialog::buildUi() {
             || !(value.torsionConstant > 0.0)
             || value.density < 0.0) {
             QMessageBox::warning(this,
-                                 QStringLiteral("选择截面"),
-                                 QStringLiteral("截面参数无效，请检查尺寸、材料和密度。"));
+                                 QCoreApplication::translate("CGCS", "选择截面"),
+                                 QCoreApplication::translate("CGCS", "截面参数无效，请检查尺寸、材料和密度。"));
             return;
         }
         accept();
@@ -688,7 +689,7 @@ void SectionSelectionDialog::rebuildCatalogCombo() {
     const bool previous = applyingCatalog_;
     applyingCatalog_ = true;
     catalogCombo_->clear();
-    catalogCombo_->addItem(QStringLiteral("自定义尺寸"), kCustomCatalogEntry);
+    catalogCombo_->addItem(QCoreApplication::translate("CGCS", "自定义尺寸"), kCustomCatalogEntry);
     auto* model = qobject_cast<QStandardItemModel*>(catalogCombo_->model());
     const QString catalogShape = catalogShapeFor(currentKind());
     QString currentSeries;
@@ -941,17 +942,17 @@ void SectionSelectionDialog::updateComputedProperties() {
             value.sectionParameters.value(QStringLiteral("cableFillRatio")).toDouble(kDefaultCableFillRatio);
         const double equivalentDiameter =
             value.sectionParameters.value(QStringLiteral("equivalentDiameter")).toDouble(0.0);
-        computedLabel_->setText(QStringLiteral("A = %1 m^2, η = %2, 等效实心直径 = %3 mm")
+        computedLabel_->setText(QCoreApplication::translate("CGCS", "A = %1 m^2, η = %2, 等效实心直径 = %3 mm")
                                     .arg(value.area, 0, 'g', 6)
                                     .arg(fillRatio, 0, 'g', 4)
                                     .arg(equivalentDiameter * 1000.0, 0, 'g', 6));
         return;
     }
     if (!(value.area > 0.0) || !(value.torsionConstant > 0.0)) {
-        computedLabel_->setText(QStringLiteral("尺寸无效：请检查板厚是否小于对应的宽度/高度。"));
+        computedLabel_->setText(QCoreApplication::translate("CGCS", "尺寸无效：请检查板厚是否小于对应的宽度/高度。"));
         return;
     }
-    QString text = QStringLiteral("A = %1 m^2, Iy = %2 m^4, Iz = %3 m^4, J = %4 m^4, 线质量 = %5 kg/m")
+    QString text = QCoreApplication::translate("CGCS", "A = %1 m^2, Iy = %2 m^4, Iz = %3 m^4, J = %4 m^4, 线质量 = %5 kg/m")
                        .arg(value.area, 0, 'g', 6)
                        .arg(value.inertiaY, 0, 'g', 6)
                        .arg(value.inertiaZ, 0, 'g', 6)
@@ -961,7 +962,7 @@ void SectionSelectionDialog::updateComputedProperties() {
     if (!standard.isEmpty()) {
         const bool rounded = value.sectionParameters.contains(QStringLiteral("rootRadius"))
                              || value.sectionParameters.contains(QStringLiteral("cornerRadius"));
-        text += rounded ? QStringLiteral("（%1，含圆角）").arg(standard) : QStringLiteral("（%1）").arg(standard);
+        text += rounded ? QCoreApplication::translate("CGCS", "（%1，含圆角）").arg(standard) : QStringLiteral("（%1）").arg(standard);
     }
     computedLabel_->setText(text);
 }
@@ -974,31 +975,31 @@ QString SectionSelectionDialog::generatedSectionName() const {
         return mmText(spin != nullptr ? spin->siValue() : 0.0);
     };
     if (kind == QStringLiteral("cable")) {
-        return QStringLiteral("索 D%1").arg(mmText(cableDiameterSpin_ != nullptr ? cableDiameterSpin_->siValue() : 0.0));
+        return QCoreApplication::translate("CGCS", "索 D%1").arg(mmText(cableDiameterSpin_ != nullptr ? cableDiameterSpin_->siValue() : 0.0));
     }
     if (const gt::sections::SteelProfileRecord* record = activeCatalogRecord()) {
         return kind == QStringLiteral("double_angle")
-                   ? QStringLiteral("2%1 间距%2").arg(record->name, mm(QStringLiteral("gap")))
+                   ? QCoreApplication::translate("CGCS", "2%1 间距%2").arg(record->name, mm(QStringLiteral("gap")))
                    : record->name;
     }
     if (kind == QStringLiteral("circular")) {
         const bool hollow = spins.value(QStringLiteral("innerDiameter")) != nullptr
                             && spins.value(QStringLiteral("innerDiameter"))->siValue() > 0.0;
-        return hollow ? QStringLiteral("圆管 D%1-d%2").arg(mm(QStringLiteral("outerDiameter")), mm(QStringLiteral("innerDiameter")))
-                      : QStringLiteral("圆 D%1").arg(mm(QStringLiteral("outerDiameter")));
+        return hollow ? QCoreApplication::translate("CGCS", "圆管 D%1-d%2").arg(mm(QStringLiteral("outerDiameter")), mm(QStringLiteral("innerDiameter")))
+                      : QCoreApplication::translate("CGCS", "圆 D%1").arg(mm(QStringLiteral("outerDiameter")));
     }
     if (kind == QStringLiteral("rectangular")) {
         const auto positive = [&spins](const QString& key) {
             return spins.value(key) != nullptr && spins.value(key)->siValue() > 0.0;
         };
         return positive(QStringLiteral("innerWidth")) && positive(QStringLiteral("innerHeight"))
-                   ? QStringLiteral("矩形管 B%1-H%2-b%3-h%4")
+                   ? QCoreApplication::translate("CGCS", "矩形管 B%1-H%2-b%3-h%4")
                          .arg(mm(QStringLiteral("outerWidth")), mm(QStringLiteral("outerHeight")),
                               mm(QStringLiteral("innerWidth")), mm(QStringLiteral("innerHeight")))
-                   : QStringLiteral("矩形 B%1-H%2").arg(mm(QStringLiteral("outerWidth")), mm(QStringLiteral("outerHeight")));
+                   : QCoreApplication::translate("CGCS", "矩形 B%1-H%2").arg(mm(QStringLiteral("outerWidth")), mm(QStringLiteral("outerHeight")));
     }
     if (kind == QStringLiteral("double_angle")) {
-        return QStringLiteral("2L%1x%2x%3 间距%4")
+        return QCoreApplication::translate("CGCS", "2L%1x%2x%3 间距%4")
             .arg(mm(QStringLiteral("width")), mm(QStringLiteral("height")), mm(QStringLiteral("thickness")),
                  mm(QStringLiteral("gap")));
     }

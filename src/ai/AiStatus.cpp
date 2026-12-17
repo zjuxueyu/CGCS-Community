@@ -1,3 +1,5 @@
+#include "ui/UiLanguage.h"
+#include <QCoreApplication>
 #include "AiStatus.h"
 
 #include <QDialog>
@@ -133,34 +135,34 @@ void StatusState::finishRequest(bool success, int http, const TokenUsage& usage,
 }
 
 QString StatusState::usageSummary() const {
-    if (reported == 0) return QStringLiteral("Token 用量：%1").arg(attempts == 0 ? QStringLiteral("暂无请求") : QStringLiteral("尚无完整统计"));
-    return QStringLiteral("已知累计 Token：%1%2").arg(number(knownTotal), unreported > 0 ? QStringLiteral("（统计不完整）") : QString());
+    if (reported == 0) return QCoreApplication::translate("CGCS", "Token 用量：%1").arg(attempts == 0 ? QCoreApplication::translate("CGCS", "暂无请求") : QCoreApplication::translate("CGCS", "尚无完整统计"));
+    return QCoreApplication::translate("CGCS", "已知累计 Token：%1%2").arg(number(knownTotal), unreported > 0 ? QCoreApplication::translate("CGCS", "（统计不完整）") : QString());
 }
 
 QString StatusState::details() const {
     const qint64 elapsed = requestActive ? requestClock.elapsed() : requestElapsed;
     QStringList lines{
-        QStringLiteral("当前状态：%1").arg(title), detail, QString(),
-        QStringLiteral("接口：%1").arg(present(endpoint)),
-        QStringLiteral("当前配置模型：%1").arg(present(configuredModel)),
-        QStringLiteral("最近成功响应：%1").arg(lastSuccess.isValid() ? lastSuccess.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")) + QStringLiteral("  ·  ") + lastSuccessModel : QStringLiteral("当前配置尚无成功记录")),
-        QStringLiteral("成功记录仅表示当时收到有效回复，不是持续在线检测。"), QString(),
-        QStringLiteral("最近一次请求：%1").arg(attempts == 0 ? QStringLiteral("无") : requestKind),
-        QStringLiteral("请求模型：%1").arg(present(requestModel)),
-        QStringLiteral("服务端返回模型：%1").arg(present(returnedModel)),
-        QStringLiteral("请求耗时：%1%2").arg(duration(elapsed), requestActive ? QStringLiteral("（进行中）") : QString()),
-        QStringLiteral("HTTP 状态：%1").arg(httpStatus > 0 ? QString::number(httpStatus) : QStringLiteral("尚未收到"))
+        QCoreApplication::translate("CGCS", "当前状态：%1").arg(gt::ui::displayText(title)), gt::ui::displayText(detail), QString(),
+        QCoreApplication::translate("CGCS", "接口：%1").arg(present(endpoint)),
+        QCoreApplication::translate("CGCS", "当前配置模型：%1").arg(present(configuredModel)),
+        QCoreApplication::translate("CGCS", "最近成功响应：%1").arg(lastSuccess.isValid() ? lastSuccess.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")) + QStringLiteral("  ·  ") + lastSuccessModel : QCoreApplication::translate("CGCS", "当前配置尚无成功记录")),
+        QCoreApplication::translate("CGCS", "成功记录仅表示当时收到有效回复，不是持续在线检测。"), QString(),
+        QCoreApplication::translate("CGCS", "最近一次请求：%1").arg(attempts == 0 ? QCoreApplication::translate("CGCS", "无") : requestKind),
+        QCoreApplication::translate("CGCS", "请求模型：%1").arg(present(requestModel)),
+        QCoreApplication::translate("CGCS", "服务端返回模型：%1").arg(present(returnedModel)),
+        QCoreApplication::translate("CGCS", "请求耗时：%1%2").arg(duration(elapsed), requestActive ? QCoreApplication::translate("CGCS", "（进行中）") : QString()),
+        QCoreApplication::translate("CGCS", "HTTP 状态：%1").arg(httpStatus > 0 ? QString::number(httpStatus) : QCoreApplication::translate("CGCS", "尚未收到"))
     };
     if (requestActive && lastReceiveElapsed >= 0)
-        lines << QStringLiteral("距上次收到数据：%1").arg(duration(elapsed - lastReceiveElapsed));
-    lines << QString() << QStringLiteral("本次启动已发送 %1 次生成请求；%2 次有完整总量，%3 次总量未返回。")
+        lines << QCoreApplication::translate("CGCS", "距上次收到数据：%1").arg(duration(elapsed - lastReceiveElapsed));
+    lines << QString() << QCoreApplication::translate("CGCS", "本次启动已发送 %1 次生成请求；%2 次有完整总量，%3 次总量未返回。")
                  .arg(attempts).arg(reported).arg(unreported)
           << usageSummary()
-          << QStringLiteral("最近请求 Token：%1").arg(requestActive ? QStringLiteral("等待请求结束") : number(latest.totalTokens))
-          << QStringLiteral("输入：%1　输出：%2　缓存输入：%3").arg(number(latest.inputTokens), number(latest.outputTokens), number(latest.cachedInputTokens))
-          << QStringLiteral("缓存输入属于输入 Token，不额外加进总量。")
-          << QStringLiteral("统计包含连接测试、意图识别、工具后续请求和重试；清空对话不会清零本次启动统计。")
-          << QStringLiteral("仅累计服务端已返回的用量；未返回不代表用量为 0。此处不是账户余额、费用或额度。") ;
+          << QCoreApplication::translate("CGCS", "最近请求 Token：%1").arg(requestActive ? QCoreApplication::translate("CGCS", "等待请求结束") : number(latest.totalTokens))
+          << QCoreApplication::translate("CGCS", "输入：%1　输出：%2　缓存输入：%3").arg(number(latest.inputTokens), number(latest.outputTokens), number(latest.cachedInputTokens))
+          << QCoreApplication::translate("CGCS", "缓存输入属于输入 Token，不额外加进总量。")
+          << QCoreApplication::translate("CGCS", "统计包含连接测试、意图识别、工具后续请求和重试；清空对话不会清零本次启动统计。")
+          << QCoreApplication::translate("CGCS", "仅累计服务端已返回的用量；未返回不代表用量为 0。此处不是账户余额、费用或额度。") ;
     return lines.join(QLatin1Char('\n'));
 }
 
@@ -189,10 +191,10 @@ StatusWidget::StatusWidget(StatusState* state, QWidget* parent) : QWidget(parent
     usage_->setWordWrap(true);
     usage_->setStyleSheet(QStringLiteral("color: #94a8bf;"));
     bottom->addWidget(usage_, 1);
-    auto* button = new QPushButton(QStringLiteral("状态详情"), this);
+    auto* button = new QPushButton(QCoreApplication::translate("CGCS", "状态详情"), this);
     button->setObjectName(QStringLiteral("aiStatusDetailsButton"));
     button->setMinimumSize(82, 28);
-    button->setToolTip(QStringLiteral("查看当前步骤、请求耗时、连接记录和 Token 统计依据"));
+    button->setToolTip(QCoreApplication::translate("CGCS", "查看当前步骤、请求耗时、连接记录和 Token 统计依据"));
     connect(button, &QPushButton::clicked, this, &StatusWidget::showDetails);
     bottom->addWidget(button);
     root->addLayout(bottom);
@@ -204,11 +206,11 @@ StatusWidget::StatusWidget(StatusState* state, QWidget* parent) : QWidget(parent
 }
 
 void StatusWidget::refresh() {
-    title_->setText(QStringLiteral("●  ") + state_->title);
+    title_->setText(QStringLiteral("●  ") + gt::ui::displayText(state_->title));
     title_->setStyleSheet(QStringLiteral("font-weight: 600; color: %1;").arg(state_->color.name()));
     elapsed_->setText(state_->busy && state_->phaseClock.isValid() ? duration(state_->phaseClock.elapsed()) : QString());
     elapsed_->setStyleSheet(QStringLiteral("color: #94a8bf;"));
-    detail_->setText(state_->detail);
+    detail_->setText(gt::ui::displayText(state_->detail));
     usage_->setText(state_->usageSummary());
     if (details_ && details_->toPlainText() != state_->details()) {
         const auto oldCursor = details_->textCursor();
@@ -227,7 +229,7 @@ void StatusWidget::showDetails() {
     if (!dialog_) {
         dialog_ = new QDialog(this);
         dialog_->setAttribute(Qt::WA_DeleteOnClose);
-        dialog_->setWindowTitle(QStringLiteral("AI 状态详情"));
+        dialog_->setWindowTitle(QCoreApplication::translate("CGCS", "AI 状态详情"));
         dialog_->resize(640, 560);
         dialog_->setMinimumSize(460, 380);
         auto* root = new QVBoxLayout(dialog_);
@@ -235,7 +237,7 @@ void StatusWidget::showDetails() {
         details_->setReadOnly(true);
         root->addWidget(details_);
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, dialog_);
-        buttons->button(QDialogButtonBox::Close)->setText(QStringLiteral("关闭"));
+        buttons->button(QDialogButtonBox::Close)->setText(QCoreApplication::translate("CGCS", "关闭"));
         connect(buttons, &QDialogButtonBox::rejected, dialog_, &QDialog::close);
         root->addWidget(buttons);
     }

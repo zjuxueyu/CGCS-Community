@@ -1,3 +1,4 @@
+#include "ui/UiLanguage.h"
 #include "MainWindow.h"
 #include "dialogs/GlobalStabilityWindow.h"
 
@@ -271,7 +272,7 @@ public:
         : QWidget(parent) {
         setMouseTracking(true);
         setCursor(Qt::PointingHandCursor);
-        setToolTip(QStringLiteral("视图立方体：点击面、边或角点切换对应视角"));
+        setToolTip(QCoreApplication::translate("CGCS", "视图立方体：点击面、边或角点切换对应视角"));
         setAttribute(Qt::WA_TranslucentBackground, true);
     }
 
@@ -475,7 +476,11 @@ private:
         labelFont.setPointSizeF(8.5 * gt::ui::UiScale::instance().fontScale());
         painter.setFont(labelFont);
         painter.setPen(QColor(203, 213, 222));
-        painter.drawText(polygon.boundingRect(), Qt::AlignCenter, label);
+        const QString face = gt::ui::isEnglish()
+            ? (label == QStringLiteral("前") ? QStringLiteral("F") : label == QStringLiteral("右")
+                   ? QStringLiteral("R") : QStringLiteral("T"))
+            : label;
+        painter.drawText(polygon.boundingRect(), Qt::AlignCenter, face);
     }
 
     void drawActiveEdgeOrCorner(QPainter& painter, const CubeGeometry& cube) const {
@@ -771,12 +776,12 @@ QString localizedResultClearTitle(const QString& title, const QString& fallback)
     if (key.isEmpty()) {
         return fallback;
     }
-    if (key == QStringLiteral("Modify Model")) return QStringLiteral("修改模型");
-    if (key == QStringLiteral("Modify Design")) return QStringLiteral("修改设计");
-    if (key == QStringLiteral("Run Design")) return QStringLiteral("运行设计");
-    if (key == QStringLiteral("Clear Model")) return QStringLiteral("清空模型");
-    if (key == QStringLiteral("Clear Design")) return QStringLiteral("清空设计");
-    if (key == QStringLiteral("Apply Designed Model")) return QStringLiteral("应用设计模型");
+    if (key == QStringLiteral("Modify Model")) return QCoreApplication::translate("CGCS", "修改模型");
+    if (key == QStringLiteral("Modify Design")) return QCoreApplication::translate("CGCS", "修改设计");
+    if (key == QStringLiteral("Run Design")) return QCoreApplication::translate("CGCS", "运行设计");
+    if (key == QStringLiteral("Clear Model")) return QCoreApplication::translate("CGCS", "清空模型");
+    if (key == QStringLiteral("Clear Design")) return QCoreApplication::translate("CGCS", "清空设计");
+    if (key == QStringLiteral("Apply Designed Model")) return QCoreApplication::translate("CGCS", "应用设计模型");
     if (key == QStringLiteral("Import Model")) return QStringLiteral("导入模型");
     if (key == QStringLiteral("New Project")) return QStringLiteral("新建项目");
     if (key == QStringLiteral("Open Project")) return QStringLiteral("打开项目");
@@ -1156,9 +1161,9 @@ QString viewToolDescription(const QString& toolKey) {
 QString workspaceTabDescription(const QString& tabText) {
     const QString key = tabText.trimmed().toLower();
     if (key == QStringLiteral("几何")) return QStringLiteral("几何工作区：三维实体建模，生成与结构模型关联的刚体");
-    if (key == QStringLiteral("modelling")) return gt::ui::zhText(QStringLiteral("Switch to the modelling workspace"));
-    if (key == QStringLiteral("design")) return gt::ui::zhText(QStringLiteral("Switch to the design workspace"));
-    if (key == QStringLiteral("analysis")) return gt::ui::zhText(QStringLiteral("Switch to the analysis workspace"));
+    if (key == QStringLiteral("modelling") || key == QStringLiteral("结构")) return gt::ui::zhText(QStringLiteral("Switch to the modelling workspace"));
+    if (key == QStringLiteral("design") || key == QStringLiteral("形态")) return gt::ui::zhText(QStringLiteral("Switch to the design workspace"));
+    if (key == QStringLiteral("analysis") || key == QStringLiteral("分析 / 后处理")) return gt::ui::zhText(QStringLiteral("Switch to the analysis workspace"));
     if (key == QStringLiteral("agent") || key == QStringLiteral("智能体")) return QStringLiteral("打开或隐藏AI助手窗口");
     return tabText;
 }
@@ -1256,28 +1261,28 @@ QString buildModelDiagnosticSummary(const gt::model::GuiModel& model,
 
     for (const gt::model::Element& element : model.elements()) {
         if (element.subnodeIds.size() < (gt::model::isMembraneElement(element) ? 3 : 2)) {
-            addWarning(QStringLiteral("单元 %1 的节点数量不足。").arg(element.id));
+            addWarning(QCoreApplication::translate("CGCS", "单元 %1 的节点数量不足。").arg(element.id));
         }
         for (int subnodeId : element.subnodeIds) {
             if (model.findSubnode(subnodeId) == nullptr) {
-                addWarning(QStringLiteral("单元 %1 引用了不存在的子节点 %2。").arg(element.id).arg(subnodeId));
+                addWarning(QCoreApplication::translate("CGCS", "单元 %1 引用了不存在的子节点 %2。").arg(element.id).arg(subnodeId));
             }
         }
         if (gt::model::isLineElement(element) && element.analysisType == 1 && !(element.stiffness > 0.0)) {
-            addWarning(QStringLiteral("线单元 %1 的轴向刚度不大于 0。").arg(element.id));
+            addWarning(QCoreApplication::translate("CGCS", "线单元 %1 的轴向刚度不大于 0。").arg(element.id));
         }
     }
     for (const gt::model::BeamElement& beam : model.beamElements()) {
         if (model.findSubnode(beam.startSubnodeId) == nullptr || model.findSubnode(beam.endSubnodeId) == nullptr) {
-            addWarning(QStringLiteral("梁单元 %1 的端点引用无效。").arg(beam.id));
+            addWarning(QCoreApplication::translate("CGCS", "梁单元 %1 的端点引用无效。").arg(beam.id));
         }
         if (!(beam.elasticModulus > 0.0) || !(beam.area > 0.0)) {
-            addWarning(QStringLiteral("梁单元 %1 的 E 或 A 不大于 0。").arg(beam.id));
+            addWarning(QCoreApplication::translate("CGCS", "梁单元 %1 的 E 或 A 不大于 0。").arg(beam.id));
         }
     }
     for (const gt::model::PointLoad& load : model.loads()) {
         if (model.findSubnode(load.targetSubnodeId) == nullptr) {
-            addWarning(QStringLiteral("点荷载 %1 引用了不存在的子节点 %2。").arg(load.id).arg(load.targetSubnodeId));
+            addWarning(QCoreApplication::translate("CGCS", "点荷载 %1 引用了不存在的子节点 %2。").arg(load.id).arg(load.targetSubnodeId));
         }
     }
     for (const gt::model::LineLoad& load : model.lineLoads()) {
@@ -1285,18 +1290,18 @@ QString buildModelDiagnosticSummary(const gt::model::GuiModel& model,
                                   ? model.findBeamElement(load.targetElementId) != nullptr
                                   : model.findElement(load.targetElementId) != nullptr;
         if (!targetOk) {
-            addWarning(QStringLiteral("线荷载 %1 的目标单元 %2 无效。").arg(load.id).arg(load.targetElementId));
+            addWarning(QCoreApplication::translate("CGCS", "线荷载 %1 的目标单元 %2 无效。").arg(load.id).arg(load.targetElementId));
         }
     }
     for (const gt::model::SurfaceLoad& load : model.surfaceLoads()) {
         if (load.projectedHullSubnodeIds.size() < 3) {
-            addWarning(QStringLiteral("面荷载 %1 的凸包节点不足。").arg(load.id));
+            addWarning(QCoreApplication::translate("CGCS", "面荷载 %1 的凸包节点不足。").arg(load.id));
         }
     }
     for (const gt::model::Constraint& constraint : model.constraints()) {
         for (int subnodeId : constraint.subnodeIds) {
             if (model.findSubnode(subnodeId) == nullptr) {
-                addWarning(QStringLiteral("约束 %1 引用了不存在的子节点 %2。").arg(constraint.id).arg(subnodeId));
+                addWarning(QCoreApplication::translate("CGCS", "约束 %1 引用了不存在的子节点 %2。").arg(constraint.id).arg(subnodeId));
             }
         }
     }
@@ -1305,27 +1310,27 @@ QString buildModelDiagnosticSummary(const gt::model::GuiModel& model,
     if (!title.trimmed().isEmpty()) {
         lines << title.trimmed();
     }
-    lines << QStringLiteral("节点对象：%1，子节点：%2").arg(model.generalizedNodes().size()).arg(subnodeCount);
-    lines << QStringLiteral("线单元：%1，膜单元：%2，梁单元：%3，超单元：%4")
+    lines << QCoreApplication::translate("CGCS", "节点对象：%1，子节点：%2").arg(model.generalizedNodes().size()).arg(subnodeCount);
+    lines << QCoreApplication::translate("CGCS", "线单元：%1，膜单元：%2，梁单元：%3，超单元：%4")
                  .arg(lineElementCount)
                  .arg(membraneElementCount)
                  .arg(model.beamElements().size())
                  .arg(model.superElements().size());
-    lines << QStringLiteral("点荷载：%1，线荷载：%2，面荷载：%3，约束：%4，荷载组：%5")
+    lines << QCoreApplication::translate("CGCS", "点荷载：%1，线荷载：%2，面荷载：%3，约束：%4，荷载组：%5")
                  .arg(model.loads().size())
                  .arg(model.lineLoads().size())
                  .arg(model.surfaceLoads().size())
                  .arg(model.constraints().size())
                  .arg(model.loadGroups().size());
     if (warnings.isEmpty()) {
-        lines << QStringLiteral("诊断：未发现明显引用或参数风险。");
+        lines << QCoreApplication::translate("CGCS", "诊断：未发现明显引用或参数风险。");
     } else {
-        lines << QStringLiteral("诊断警告：");
+        lines << QCoreApplication::translate("CGCS", "诊断警告：");
         for (const QString& warning : warnings) {
             lines << QStringLiteral("- %1").arg(warning);
         }
         if (warnings.size() >= maxWarnings) {
-            lines << QStringLiteral("- 仅显示前 %1 条警告。").arg(maxWarnings);
+            lines << QCoreApplication::translate("CGCS", "- 仅显示前 %1 条警告。").arg(maxWarnings);
         }
     }
     return lines.join(QStringLiteral("\n"));
@@ -1604,11 +1609,11 @@ void populateSolverAlgorithmCombo(QComboBox* comboBox) {
         return;
     }
     comboBox->clear();
-    comboBox->addItem(QStringLiteral("默认(均衡)"), QStringLiteral("improved_lm"));
-    comboBox->addItem(QStringLiteral("稳定"), QStringLiteral("lm_unit_damping"));
-    comboBox->addItem(QStringLiteral("快速"), QStringLiteral("damped_newton"));
-    comboBox->addItem(QStringLiteral("索膜找形"), QStringLiteral("lm_membrane"));
-    comboBox->addItem(QStringLiteral("稳定+"), QStringLiteral("lm_qr"));
+    comboBox->addItem(QCoreApplication::translate("CGCS", "默认(均衡)"), QStringLiteral("improved_lm"));
+    comboBox->addItem(QCoreApplication::translate("CGCS", "稳定"), QStringLiteral("lm_unit_damping"));
+    comboBox->addItem(QCoreApplication::translate("CGCS", "快速"), QStringLiteral("damped_newton"));
+    comboBox->addItem(QCoreApplication::translate("CGCS", "索膜找形"), QStringLiteral("lm_membrane"));
+    comboBox->addItem(QCoreApplication::translate("CGCS", "稳定+"), QStringLiteral("lm_qr"));
 }
 
 std::vector<double> defaultMembraneHomotopyFactors() {
@@ -2637,7 +2642,7 @@ QString chooseCgcsProjectSavePath(QWidget* parent, const QString& title, const Q
             if (QFileInfo::exists(path)
                 && QMessageBox::question(parent,
                                          title,
-                                         QStringLiteral("文件已存在：\n%1\n是否替换？").arg(path),
+                                         QCoreApplication::translate("CGCS", "文件已存在：\n%1\n是否替换？").arg(path),
                                          QMessageBox::Yes | QMessageBox::No,
                                          QMessageBox::No) != QMessageBox::Yes) {
                 dialog.selectFile(path);
@@ -2671,9 +2676,9 @@ struct SaveAsTarget {
 // 另存为的文件类型由扩展名决定：.cgcs 工程，.mac/.inp/.ans/.apdl 命令流，.txt 按所选类型（TXT 模型或
 // ANSYS 命令流）。没写扩展名、或沿用建议的 .cgcs 却选了别的类型时，换成所选类型的扩展名。
 SaveAsTarget chooseSaveAsTarget(QWidget* parent, const QString& title, const QString& initialPath) {
-    const QString cgcsFilter = QStringLiteral("CGCS 工程 (*.cgcs)");
-    const QString txtFilter = QStringLiteral("TXT 模型 (*.txt)");
-    const QString apdlFilter = QStringLiteral("ANSYS APDL 命令流 (*.txt *.mac *.inp *.ans)");
+    const QString cgcsFilter = QCoreApplication::translate("CGCS", "CGCS 工程 (*.cgcs)");
+    const QString txtFilter = QCoreApplication::translate("CGCS", "TXT 模型 (*.txt)");
+    const QString apdlFilter = QCoreApplication::translate("CGCS", "ANSYS APDL 命令流 (*.txt *.mac *.inp *.ans)");
     QFileDialog dialog(parent, title);
     dialog.setAcceptMode(QFileDialog::AcceptSave);
     dialog.setFileMode(QFileDialog::AnyFile);
@@ -2706,7 +2711,7 @@ SaveAsTarget chooseSaveAsTarget(QWidget* parent, const QString& title, const QSt
         if (target.path != chosen && QFileInfo::exists(target.path)
             && QMessageBox::question(parent,
                                      title,
-                                     QStringLiteral("文件已存在：\n%1\n是否替换？").arg(target.path),
+                                     QCoreApplication::translate("CGCS", "文件已存在：\n%1\n是否替换？").arg(target.path),
                                      QMessageBox::Yes | QMessageBox::No,
                                      QMessageBox::No) != QMessageBox::Yes) {
             dialog.selectFile(target.path);
@@ -2776,7 +2781,18 @@ QToolButton* createToolbarModeIconButton(QWidget* parent,
 }
 
 QLabel* createModellingToolLabel(QWidget* parent, const QString& text) {
-    auto* label = new QLabel(gt::ui::zhText(text), parent);
+    QString caption = gt::ui::zhText(text);
+    if (gt::ui::isEnglish()) {
+        // These are legacy toolbar command IDs, not the names of the workflows.
+        static const QHash<QString, QString> labels = {
+            {"node","Node"}, {"load","Load"}, {"constraint","Constraint"}, {"divide","Split"},
+            {"topo","Topology"}, {"param","Form finding"}, {"shape","Force finding"}, {"apply","Apply"},
+            {"static","Static"}, {"dynamic","Dynamic"}, {"drive","Drive"}, {"element","Element"},
+            {"membrane","Membrane"}, {QStringLiteral("真实节点"),"Joint"}
+        };
+        caption = labels.value(text, caption);
+    }
+    auto* label = new QLabel(caption, parent);
     label->setObjectName(QStringLiteral("modellingToolLabel"));
     label->setAlignment(Qt::AlignCenter);
     label->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
@@ -2803,7 +2819,9 @@ QWidget* createModellingSingleTool(QWidget* parent,
     button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     QObject::connect(button, &QToolButton::clicked, receiver, handler);
     layout->addWidget(button, 0, Qt::AlignHCenter);
-    layout->addWidget(createModellingToolLabel(group, labelText), 0, Qt::AlignHCenter);
+    auto* caption = createModellingToolLabel(group, labelText);
+    if (gt::ui::isEnglish()) group->setFixedWidth(qMax(group->width(), caption->sizeHint().width() + gt::ui::dp(8)));
+    layout->addWidget(caption, 0, Qt::AlignHCenter);
     layout->addStretch(1);
     return group;
 }
@@ -2829,7 +2847,9 @@ QWidget* createToolbarSingleTool(QWidget* parent,
         *buttonOut = button;
     }
     layout->addWidget(button, 0, Qt::AlignHCenter);
-    layout->addWidget(createModellingToolLabel(group, labelText), 0, Qt::AlignHCenter);
+    auto* caption = createModellingToolLabel(group, labelText);
+    if (gt::ui::isEnglish()) group->setFixedWidth(qMax(group->width(), caption->sizeHint().width() + gt::ui::dp(8)));
+    layout->addWidget(caption, 0, Qt::AlignHCenter);
     layout->addStretch(1);
     return group;
 }
@@ -2960,8 +2980,8 @@ public:
         auto* closeButton = new QToolButton(this);
         closeButton->setObjectName(QStringLiteral("floatingDockCloseButton"));
         closeButton->setText(QStringLiteral("×"));
-        closeButton->setAccessibleName(QStringLiteral("关闭%1").arg(title));
-        closeButton->setToolTip(QStringLiteral("关闭"));
+        closeButton->setAccessibleName(QCoreApplication::translate("CGCS", "关闭%1").arg(title));
+        closeButton->setToolTip(QCoreApplication::translate("CGCS", "关闭"));
         closeButton->setFixedSize(gt::ui::dps(24, 24));
         connect(closeButton, &QToolButton::clicked, dock_, &QWidget::hide);
         layout->addWidget(closeButton, 0, Qt::AlignVCenter);
@@ -3368,7 +3388,7 @@ QWidget* MainWindow::buildUtilityRail() {
                                                 QStringLiteral("尺寸测量：点击线/梁单元测长，或依次点击两个节点测距（m）；Esc 退出"),
                                                 frame);
     utilityMeasureBtn_->setCheckable(true);
-    utilityMeasureBtn_->setAccessibleName(QStringLiteral("尺寸测量"));
+    utilityMeasureBtn_->setAccessibleName(QCoreApplication::translate("CGCS", "尺寸测量"));
     formatBrushBtn_ = createUtilityRailButton(
         QStringLiteral("formatbrush"),
         QStringLiteral("format_brush"),
@@ -3507,7 +3527,7 @@ QWidget* MainWindow::buildWorkspaceTabBar() {
 
     for (const auto& [text, id] : tabs) {
         QPushButton* button = createTabButton(text, id == currentWorkspaceTab_);
-        button->setFixedSize(gt::ui::dp(id == AnalysisTab ? 112 : 76), gt::ui::dp(32));
+        button->setFixedSize(gt::ui::dp(gt::ui::isEnglish() ? (id == AnalysisTab ? 138 : 88) : (id == AnalysisTab ? 112 : 76)), gt::ui::dp(32));
         workspaceTabGroup_->addButton(button, id);
         segmentLayout->addWidget(button, 0, Qt::AlignVCenter);
     }
@@ -3534,8 +3554,8 @@ QWidget* MainWindow::buildWorkspaceTabBar() {
     aiDockToggleBtn_->setIconSize(gt::ui::dps(16, 16));
     aiDockToggleBtn_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     aiDockToggleBtn_->setFixedSize(gt::ui::dps(50, 28));
-    aiDockToggleBtn_->setAccessibleName(QStringLiteral("AI 助手"));
-    aiDockToggleBtn_->setToolTip(QStringLiteral("打开AI助手"));
+    aiDockToggleBtn_->setAccessibleName(QCoreApplication::translate("CGCS", "AI 助手"));
+    aiDockToggleBtn_->setToolTip(QCoreApplication::translate("CGCS", "打开AI助手"));
     connect(aiDockToggleBtn_, &QToolButton::clicked, this, &MainWindow::toggleAiDockWindow);
     layout->addWidget(aiDockToggleBtn_, 0, Qt::AlignVCenter);
     // Owned by the toolbar, so activity remains visible when the AI dock is hidden.
@@ -3544,17 +3564,43 @@ QWidget* MainWindow::buildWorkspaceTabBar() {
         const bool busy = aiStatus_.busy;
         static_cast<gt::ui::AiActivityButton*>(aiDockToggleBtn_)->setWorking(busy);
         const QString hint = busy
-            ? QStringLiteral("AI 正在工作（关闭窗口后仍会继续）\n%1\n%2\n点击打开或隐藏 AI 助手")
-                  .arg(aiStatus_.title, aiStatus_.detail)
-            : QStringLiteral("打开或隐藏 AI 助手");
+            ? QCoreApplication::translate("CGCS", "AI 正在工作（关闭窗口后仍会继续）\n%1\n%2\n点击打开或隐藏 AI 助手")
+                  .arg(gt::ui::displayText(aiStatus_.title), gt::ui::displayText(aiStatus_.detail))
+            : QCoreApplication::translate("CGCS", "打开或隐藏 AI 助手");
         if (aiDockToggleBtn_->toolTip() != hint) {
             aiDockToggleBtn_->setToolTip(hint);
             aiDockToggleBtn_->setAccessibleName(busy
-                ? QStringLiteral("AI 助手，正在工作：%1").arg(aiStatus_.title)
-                : QStringLiteral("AI 助手"));
+                ? QCoreApplication::translate("CGCS", "AI 助手，正在工作：%1").arg(aiStatus_.title)
+                : QCoreApplication::translate("CGCS", "AI 助手"));
         }
     });
     aiActivityTimer->start(250);
+
+
+    // Keep the language switch reachable even before the user knows the UI.
+    auto* languageButton = new QToolButton(wrapper);
+    languageButton->setObjectName(QStringLiteral("languageButton"));
+    languageButton->setText(gt::ui::isEnglish() ? QStringLiteral("中文") : QStringLiteral("EN"));
+    languageButton->setToolTip(gt::ui::isEnglish() ? QStringLiteral("切换到简体中文")
+                                                   : QStringLiteral("Switch to English"));
+    languageButton->setAccessibleName(languageButton->toolTip());
+    languageButton->setFixedSize(gt::ui::dps(48, 28));
+    languageButton->setCursor(Qt::PointingHandCursor);
+    languageButton->setStyleSheet(QStringLiteral(
+        "QToolButton{color:#d8e6f3;background:#192431;border:1px solid #35475b;border-radius:5px;}"
+        "QToolButton:hover{background:#29435d;border-color:#41bde6;}"));
+    connect(languageButton, &QToolButton::clicked, this, [this] {
+        const bool toEnglish = !gt::ui::isEnglish();
+        const auto answer = QMessageBox::question(
+            this, QStringLiteral("Language / 语言"),
+            toEnglish ? QStringLiteral("Use English the next time CGCS starts?\n下次启动 CGCS 时使用英语吗？")
+                      : QStringLiteral("下次启动 CGCS 时使用简体中文吗？\nUse Simplified Chinese the next time CGCS starts?"),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+        if (answer == QMessageBox::Yes) {
+            QSettings().setValue(QStringLiteral("ui/language"), toEnglish ? QStringLiteral("en") : QStringLiteral("zh"));
+        }
+    });
+    layout->addWidget(languageButton, 0, Qt::AlignVCenter);
 
 
     utilityToolboxBtn_ = new QToolButton(wrapper);
@@ -3565,8 +3611,8 @@ QWidget* MainWindow::buildWorkspaceTabBar() {
     utilityToolboxBtn_->setIconSize(gt::ui::dps(16, 16));
     utilityToolboxBtn_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     utilityToolboxBtn_->setFixedSize(gt::ui::dps(58, 28));
-    utilityToolboxBtn_->setAccessibleName(QStringLiteral("扩展工具"));
-    utilityToolboxBtn_->setToolTip(QStringLiteral("打开拓展工具"));
+    utilityToolboxBtn_->setAccessibleName(QCoreApplication::translate("CGCS", "扩展工具"));
+    utilityToolboxBtn_->setToolTip(QCoreApplication::translate("CGCS", "打开拓展工具"));
     connect(utilityToolboxBtn_, &QToolButton::clicked, this, &MainWindow::toggleToolboxDockWindow);
     layout->addWidget(utilityToolboxBtn_, 0, Qt::AlignVCenter);
 
@@ -3672,17 +3718,17 @@ QWidget* MainWindow::buildAiToolbarPage() {
     aiApiKeyEdit_->hide();
     aiApiKeyEdit_->setEchoMode(QLineEdit::Password);
 
-    aiSettingsBtn_ = new QPushButton(QStringLiteral("配置"), strip);
-    aiSettingsBtn_->setFixedSize(gt::ui::dps(56, 30));
+    aiSettingsBtn_ = new QPushButton(QCoreApplication::translate("CGCS", "配置"), strip);
+    aiSettingsBtn_->setFixedSize(gt::ui::dps(gt::ui::isEnglish() ? 78 : 56, 30));
     connect(aiSettingsBtn_, &QPushButton::clicked, this, &MainWindow::handleAiSettingsClicked);
 
-    aiConnectBtn_ = new QPushButton(QStringLiteral("测试连接"), strip);
+    aiConnectBtn_ = new QPushButton(QCoreApplication::translate("CGCS", "测试连接"), strip);
     aiConnectBtn_->setMinimumSize(gt::ui::dps(84, 30));
     connect(aiConnectBtn_, &QPushButton::clicked, this, &MainWindow::handleAiConnectClicked);
 
     aiModelCombo_ = new QComboBox(strip);
     aiModelCombo_->setEditable(true);
-    aiModelCombo_->setPlaceholderText(QStringLiteral("模型"));
+    aiModelCombo_->setPlaceholderText(QCoreApplication::translate("CGCS", "模型"));
     aiModelCombo_->setEnabled(false);
     aiModelCombo_->setMinimumSize(gt::ui::dps(120, 30));
     aiModelCombo_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -3694,7 +3740,7 @@ QWidget* MainWindow::buildAiToolbarPage() {
         saveAiConnectionSettings();
     });
 
-    aiSendBtn_ = new QPushButton(QStringLiteral("发送"), strip);
+    aiSendBtn_ = new QPushButton(QCoreApplication::translate("CGCS", "发送"), strip);
     aiSendBtn_->setFixedSize(gt::ui::dps(56, 30));
     connect(aiSendBtn_, &QPushButton::clicked, this, [this]() {
         if (aiStatus_.busy) requestAiStop();
@@ -3836,7 +3882,7 @@ QWidget* MainWindow::buildToolboxDockContent(QWidget* parent) {
 
     toolboxSearchEdit_ = new QLineEdit(content);
     toolboxSearchEdit_->setObjectName(QStringLiteral("toolboxSearchEdit"));
-    toolboxSearchEdit_->setPlaceholderText(QStringLiteral("搜索工具、模板、优化、诊断..."));
+    toolboxSearchEdit_->setPlaceholderText(QCoreApplication::translate("CGCS", "搜索工具、模板、优化、诊断..."));
     toolboxSearchEdit_->setClearButtonEnabled(true);
     layout->addWidget(toolboxSearchEdit_, 0);
 
@@ -3866,7 +3912,7 @@ QWidget* MainWindow::buildToolboxDockContent(QWidget* parent) {
     addCategoryButton(QStringLiteral("优化"), QStringLiteral("优化"));
     addCategoryButton(QStringLiteral("分析"), QStringLiteral("分析"));
     addCategoryButton(QStringLiteral("制造"), QStringLiteral("制造"));
-    addCategoryButton(QStringLiteral("诊断"), QStringLiteral("诊断"));
+    addCategoryButton(QCoreApplication::translate("CGCS", "诊断"), QCoreApplication::translate("CGCS", "诊断"));
     categoryLayout->addStretch(1);
     layout->addWidget(categoryRow, 0);
 
@@ -3981,18 +4027,20 @@ QWidget* MainWindow::buildToolboxDockContent(QWidget* parent) {
             QStringLiteral("驱动动力分析"),
             QStringLiteral("按时间计划改变索单元原长（张拉/放松），求解主动驱动的非线性动力时程响应。"),
             QStringLiteral("driven actuation dynamic time history 驱动 主动 张拉 放松 索 原长 动力 时程"));
-    addTool(QStringLiteral("analysis.calculation_report"),
-            QStringLiteral("分析"),
-            QStringLiteral("结构计算书导出"),
-            QStringLiteral("按交付标准自动生成含三维视图、云图、曲线图表与规范验算的 Word (.docx) 结构计算书。"),
-            QStringLiteral("calculation report word docx 计算书 报告 导出 规范验算"));
+    if (!gt::ui::isEnglish()) {
+        addTool(QStringLiteral("analysis.calculation_report"),
+                QStringLiteral("分析"),
+                QStringLiteral("结构计算书导出"),
+                QStringLiteral("按交付标准自动生成含三维视图、云图、曲线图表与规范验算的 Word (.docx) 结构计算书。"),
+                QStringLiteral("calculation report word docx 计算书 报告 导出 规范验算"));
+    }
     addTool(QStringLiteral("diagnostics.model_health"),
-            QStringLiteral("诊断"),
+            QCoreApplication::translate("CGCS", "诊断"),
             QStringLiteral("模型健康检查"),
             QStringLiteral("检查几何、材料、约束、荷载和质量数据。"),
             QStringLiteral("diagnose model health 模型 健康 检查 几何 材料 约束 荷载"));
     addTool(QStringLiteral("diagnostics.nonconvergence"),
-            QStringLiteral("诊断"),
+            QCoreApplication::translate("CGCS", "诊断"),
             QStringLiteral("不收敛诊断"),
             QStringLiteral("定位求解失败任务中的残差和潜在问题。"),
             QStringLiteral("solve failure nonconverged residual 不收敛 失败 残差"));
@@ -4021,7 +4069,7 @@ QWidget* MainWindow::createToolboxToolCard(QWidget* parent,
     card->setProperty("toolboxCategory", category);
     card->setProperty("toolboxSearchText",
                       QStringLiteral("%1 %2 %3 %4")
-                          .arg(category, title, description, keywords)
+                          .arg(gt::ui::displayText(category), gt::ui::displayText(title), gt::ui::displayText(description), keywords)
                           .toLower());
     card->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     card->setCursor(Qt::PointingHandCursor);
@@ -4106,19 +4154,19 @@ QWidget* MainWindow::createToolboxToolCard(QWidget* parent,
             openModelHealthCheckTool();
             return;
         }
-        setStatusOverrideText(QStringLiteral("%1 工具入口已预留，具体功能尚未接入。").arg(title));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "%1 工具入口已预留，具体功能尚未接入。").arg(title));
     };
 
     auto* layout = new QVBoxLayout(card);
     layout->setContentsMargins(gt::ui::dp(10), gt::ui::dp(9), gt::ui::dp(10), gt::ui::dp(9));
     layout->setSpacing(gt::ui::dp(3));
 
-    auto* titleLabel = new QLabel(title, card);
+    auto* titleLabel = new QLabel(gt::ui::displayText(title), card);
     titleLabel->setObjectName(QStringLiteral("toolboxCardTitle"));
     titleLabel->setWordWrap(true);
     layout->addWidget(titleLabel, 0);
 
-    auto* descriptionLabel = new QLabel(description, card);
+    auto* descriptionLabel = new QLabel(gt::ui::displayText(description), card);
     descriptionLabel->setObjectName(QStringLiteral("toolboxCardDescription"));
     descriptionLabel->setWordWrap(true);
     layout->addWidget(descriptionLabel, 0);
@@ -4195,12 +4243,12 @@ QWidget* MainWindow::buildSolverControlPanel() {
     inputLayout->setColumnStretch(0, 0);
     inputLayout->setColumnStretch(1, 1);
 
-    auto* algorithmLabel = new QLabel(QStringLiteral("算法"), inputColumn);
+    auto* algorithmLabel = new QLabel(QCoreApplication::translate("CGCS", "算法"), inputColumn);
     algorithmLabel->setObjectName(QStringLiteral("solverControlLabel"));
     algorithmLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     algorithmLabel->setFixedWidth(gt::ui::dp(34));
 
-    auto* toleranceLabel = new QLabel(QStringLiteral("容差"), inputColumn);
+    auto* toleranceLabel = new QLabel(QCoreApplication::translate("CGCS", "容差"), inputColumn);
     toleranceLabel->setObjectName(QStringLiteral("solverControlLabel"));
     toleranceLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     toleranceLabel->setFixedWidth(gt::ui::dp(34));
@@ -4208,7 +4256,7 @@ QWidget* MainWindow::buildSolverControlPanel() {
     topSolverAlgorithmCombo_ = new QComboBox(frame);
     topSolverAlgorithmCombo_->setObjectName(QStringLiteral("solverAlgorithmCombo"));
     topSolverAlgorithmCombo_->setFixedSize(gt::ui::dps(110, 24));
-    topSolverAlgorithmCombo_->setToolTip(QStringLiteral("当前任务的求解算法"));
+    topSolverAlgorithmCombo_->setToolTip(QCoreApplication::translate("CGCS", "当前任务的求解算法"));
     populateSolverAlgorithmCombo(topSolverAlgorithmCombo_);
 
     topSolverAdvancedBtn_ = new QToolButton(frame);
@@ -4216,14 +4264,14 @@ QWidget* MainWindow::buildSolverControlPanel() {
     topSolverAdvancedBtn_->setIcon(style()->standardIcon(QStyle::SP_FileDialogDetailedView));
     topSolverAdvancedBtn_->setIconSize(gt::ui::dps(15, 15));
     topSolverAdvancedBtn_->setFixedSize(gt::ui::dps(22, 24));
-    topSolverAdvancedBtn_->setToolTip(QStringLiteral("高级求解设置"));
+    topSolverAdvancedBtn_->setToolTip(QCoreApplication::translate("CGCS", "高级求解设置"));
 
     topSolverToleranceEdit_ = new QLineEdit(frame);
     topSolverToleranceEdit_->setObjectName(QStringLiteral("solverToleranceEdit"));
     topSolverToleranceEdit_->setAlignment(Qt::AlignCenter);
     topSolverToleranceEdit_->setText(formatSolverTolerance(1.0e-6));
     topSolverToleranceEdit_->setFixedSize(gt::ui::dps(110, 24));
-    topSolverToleranceEdit_->setToolTip(QStringLiteral("当前任务的 RMS 残差容差"));
+    topSolverToleranceEdit_->setToolTip(QCoreApplication::translate("CGCS", "当前任务的 RMS 残差容差"));
     auto* toleranceValidator = new QDoubleValidator(kMinimumSolverTolerance, kMaximumSolverTolerance,
                                                     12, topSolverToleranceEdit_);
     toleranceValidator->setNotation(QDoubleValidator::ScientificNotation);
@@ -4240,9 +4288,9 @@ QWidget* MainWindow::buildSolverControlPanel() {
 
     inputLayout->addWidget(algorithmLabel, 0, 0, Qt::AlignRight | Qt::AlignVCenter);
     inputLayout->addWidget(algorithmRow, 0, 1, Qt::AlignLeft | Qt::AlignVCenter);
-    topSolverAutoToleranceCheck_ = new QCheckBox(QStringLiteral("自动"), inputColumn);
+    topSolverAutoToleranceCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "自动"), inputColumn);
     topSolverAutoToleranceCheck_->setObjectName(QStringLiteral("solverAutoToleranceCheck"));
-    topSolverAutoToleranceCheck_->setToolTip(QStringLiteral("使用根据荷载与索力自动生成的容差"));
+    topSolverAutoToleranceCheck_->setToolTip(QCoreApplication::translate("CGCS", "使用根据荷载与索力自动生成的容差"));
     topSolverAutoToleranceCheck_->setFixedHeight(gt::ui::dp(24));
 
     auto* toleranceRow = new QWidget(inputColumn);
@@ -4262,7 +4310,7 @@ QWidget* MainWindow::buildSolverControlPanel() {
     topRunBtn_->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
     topRunBtn_->setIcon(makeRunButtonIcon());
     topRunBtn_->setIconSize(gt::ui::dps(20, 20));
-    topRunBtn_->setText(QStringLiteral("运行"));
+    topRunBtn_->setText(QCoreApplication::translate("CGCS", "运行"));
     topRunBtn_->setFixedSize(gt::ui::dps(48, 50));
     topRunBtn_->setToolTip(gt::ui::zhText(QStringLiteral("Run current task")));
 
@@ -4586,8 +4634,8 @@ QWidget* MainWindow::buildGeometryToolbarPage() {
         const int columns = static_cast<int>((members.size() + 1) / 2);
         for (std::size_t index = 0; index < members.size(); ++index) {
             const auto& command = members[index];
-            QToolButton* button = makeSmallButton(section, command.iconKey, QStringLiteral("%1 · %2").arg(command.group, command.toolTip), true);
-            button->setAccessibleName(command.title);
+            QToolButton* button = makeSmallButton(section, command.iconKey, QStringLiteral("%1 · %2").arg(gt::ui::displayText(command.group), command.toolTip), true);
+            button->setAccessibleName(gt::ui::displayText(command.title));
             const QString key = command.key;
             connect(button, &QToolButton::clicked, this, [this, key, button]() {
                 if (geometryWorkbench_ == nullptr) {
@@ -4851,14 +4899,14 @@ QWidget* MainWindow::buildAnalysisToolbarPage() {
                         const gt::model::GuiModel* baselineModel = analysisBaselineModel();
                         if (baselineModel == nullptr) {
                             QMessageBox::warning(this,
-                                                 QStringLiteral("模态分析"),
-                                                 QStringLiteral("没有可用于分析的设计模型。"));
+                                                 QCoreApplication::translate("CGCS", "模态分析"),
+                                                 QCoreApplication::translate("CGCS", "没有可用于分析的设计模型。"));
                             return;
                         }
                         const int newTaskId = gt::analysis::nextTaskId(analysisTaskState_);
                         gt::analysis::AnalysisTask newTask =
                             gt::analysis::makeModalTask(newTaskId,
-                                                        QStringLiteral("模态分析 %1").arg(analysisTaskState_.tasks.size() + 1));
+                                                        QCoreApplication::translate("CGCS", "模态分析 %1").arg(analysisTaskState_.tasks.size() + 1));
                         ModalAnalysisTaskDialog dialog(this);
                         std::vector<ModalAnalysisTaskDialog::LoadGroupOption> loadOptions;
                         for (const auto& group : staticLoadGroupOptions(*baselineModel)) {
@@ -4889,14 +4937,14 @@ QWidget* MainWindow::buildAnalysisToolbarPage() {
                         }
                         if (analysisBaselineModel() == nullptr) {
                             QMessageBox::warning(this,
-                                                 QStringLiteral("动力时程分析"),
-                                                 QStringLiteral("没有可用于分析的设计模型。"));
+                                                 QCoreApplication::translate("CGCS", "动力时程分析"),
+                                                 QCoreApplication::translate("CGCS", "没有可用于分析的设计模型。"));
                             return;
                         }
                         const int newTaskId = gt::analysis::nextTaskId(analysisTaskState_);
                         gt::analysis::AnalysisTask newTask = gt::analysis::makeDynamicTask(
                             newTaskId,
-                            QStringLiteral("动力时程 %1").arg(analysisTaskState_.tasks.size() + 1));
+                            QCoreApplication::translate("CGCS", "动力时程 %1").arg(analysisTaskState_.tasks.size() + 1));
                         if (!editDynamicAnalysisTask(newTask, true)) {
                             return;
                         }
@@ -4940,7 +4988,7 @@ QWidget* MainWindow::buildLeftInfoPanel() {
     headerLayout->setContentsMargins(0, 0, 0, 0);
     headerLayout->setSpacing(0);
 
-    leftPanelTitleLabel_ = new QLabel(QStringLiteral("项目浏览器"));
+    leftPanelTitleLabel_ = new QLabel(QCoreApplication::translate("CGCS", "项目浏览器"));
     leftPanelTitleLabel_->setObjectName(QStringLiteral("navigatorHeaderTitle"));
     headerLayout->addWidget(leftPanelTitleLabel_, 0);
 
@@ -4948,7 +4996,7 @@ QWidget* MainWindow::buildLeftInfoPanel() {
 
     projectSearchEdit_ = new QLineEdit(frame);
     projectSearchEdit_->setObjectName(QStringLiteral("projectSearchEdit"));
-    projectSearchEdit_->setPlaceholderText(QStringLiteral("搜索模型、任务或结果"));
+    projectSearchEdit_->setPlaceholderText(QCoreApplication::translate("CGCS", "搜索模型、任务或结果"));
     projectSearchEdit_->setClearButtonEnabled(true);
     layout->addWidget(projectSearchEdit_, 0);
 
@@ -5044,8 +5092,8 @@ QWidget* MainWindow::buildLeftInfoPanel() {
                 return;
             }
             QMenu menu(modelTree_);
-            QAction* editSubnodesAction = canEditSubnodes ? menu.addAction(QStringLiteral("编辑子节点…")) : nullptr;
-            QAction* editGeometryAction = linked ? menu.addAction(QStringLiteral("在几何工作区中编辑")) : nullptr;
+            QAction* editSubnodesAction = canEditSubnodes ? menu.addAction(QCoreApplication::translate("CGCS", "编辑子节点…")) : nullptr;
+            QAction* editGeometryAction = linked ? menu.addAction(QCoreApplication::translate("CGCS", "在几何工作区中编辑")) : nullptr;
             QAction* chosen = menu.exec(modelTree_->viewport()->mapToGlobal(position));
             if (chosen != nullptr && chosen == editSubnodesAction && subnodeEditManager_ != nullptr) {
                 if (nodePlacementManager_ != nullptr) {
@@ -5061,7 +5109,7 @@ QWidget* MainWindow::buildLeftInfoPanel() {
             return;
         }
         QMenu menu(modelTree_);
-        QAction* renameAction = menu.addAction(QStringLiteral("重命名分组…"));
+        QAction* renameAction = menu.addAction(QCoreApplication::translate("CGCS", "重命名分组…"));
         renameAction->setShortcut(QKeySequence(Qt::Key_F2));
         if (menu.exec(modelTree_->viewport()->mapToGlobal(position)) == renameAction) {
             renameModelTreeGroup(itemRef);
@@ -5144,7 +5192,7 @@ QWidget* MainWindow::buildGeometryCommandPanel() {
     auto* header = new QHBoxLayout();
     header->setContentsMargins(0, 0, 0, 0);
     header->setSpacing(gt::ui::dp(4));
-    auto* title = new QLabel(QStringLiteral("命令"), frame);
+    auto* title = new QLabel(QCoreApplication::translate("CGCS", "命令"), frame);
     title->setObjectName(QStringLiteral("navigatorHeaderTitle"));
     header->addWidget(title, 1);
     auto* clearButton = new QToolButton(frame);
@@ -5154,7 +5202,7 @@ QWidget* MainWindow::buildGeometryCommandPanel() {
     clearButton->setFixedSize(gt::ui::dps(24, 22));
     clearButton->setAutoRaise(true);
     clearButton->setFocusPolicy(Qt::NoFocus);
-    clearButton->setToolTip(QStringLiteral("清空对话记录"));
+    clearButton->setToolTip(QCoreApplication::translate("CGCS", "清空对话记录"));
     connect(clearButton, &QToolButton::clicked, this, [this]() {
         if (geometryWorkbench_ != nullptr) {
             geometryWorkbench_->clearCommandLog();
@@ -5177,7 +5225,7 @@ QWidget* MainWindow::buildContextInspectorPanel() {
     layout->setContentsMargins(gt::ui::dp(9), gt::ui::dp(10), gt::ui::dp(9), gt::ui::dp(9));
     layout->setSpacing(gt::ui::dp(6));
 
-    auto* title = new QLabel(QStringLiteral("属性"), frame);
+    auto* title = new QLabel(QCoreApplication::translate("CGCS", "属性"), frame);
     title->setObjectName(QStringLiteral("inspectorTitle"));
     layout->addWidget(title, 0);
 
@@ -5215,7 +5263,7 @@ QWidget* MainWindow::buildContextInspectorPanel() {
     }
     layout->addWidget(inspectorPropertyCard_, 0);
 
-    inspectorEmptyLabel_ = new QLabel(QStringLiteral("未选择对象"), frame);
+    inspectorEmptyLabel_ = new QLabel(QCoreApplication::translate("CGCS", "未选择对象"), frame);
     inspectorEmptyLabel_->setObjectName(QStringLiteral("propertyEmpty"));
     inspectorEmptyLabel_->setAlignment(Qt::AlignCenter);
     inspectorEmptyLabel_->setWordWrap(true);
@@ -5224,11 +5272,11 @@ QWidget* MainWindow::buildContextInspectorPanel() {
 
     layout->addStretch(1);
 
-    inspectorEditButton_ = new QPushButton(QStringLiteral("编辑属性…"), frame);
+    inspectorEditButton_ = new QPushButton(QCoreApplication::translate("CGCS", "编辑属性…"), frame);
     inspectorEditButton_->setObjectName(QStringLiteral("propertyEditButton"));
     inspectorEditButton_->setIcon(loadSymbolIcon(QStringLiteral("edit")));
     inspectorEditButton_->setIconSize(gt::ui::dps(15, 15));
-    inspectorEditButton_->setToolTip(QStringLiteral("打开当前对象或任务的编辑器"));
+    inspectorEditButton_->setToolTip(QCoreApplication::translate("CGCS", "打开当前对象或任务的编辑器"));
     connect(inspectorEditButton_, &QPushButton::clicked, this, [this]() {
         triggerUtilityAction(QStringLiteral("edit"));
     });
@@ -5274,8 +5322,8 @@ void MainWindow::refreshContextInspector() {
             editable = constraint != nullptr && (constraintIds.size() == 1 || allSupport);
             if (editable) {
                 context = constraintIds.size() > 1
-                              ? QStringLiteral("批量编辑 · %1 个支座约束").arg(constraintIds.size())
-                              : QStringLiteral("约束 · %1")
+                              ? QCoreApplication::translate("CGCS", "批量编辑 · %1 个支座约束").arg(constraintIds.size())
+                              : QCoreApplication::translate("CGCS", "约束 · %1")
                                     .arg(namedObject(constraint->name,
                                                      QStringLiteral("#%1").arg(constraint->id)));
                 properties.push_back({QStringLiteral("约束类型"), constraint->type});
@@ -5300,8 +5348,8 @@ void MainWindow::refreshContextInspector() {
             const gt::model::BeamElement* beam = guiModel_.findBeamElement(beamIds.constFirst());
             if (beam != nullptr) {
                 context = beamIds.size() > 1
-                              ? QStringLiteral("批量编辑 · %1 个梁单元").arg(beamIds.size())
-                              : QStringLiteral("梁单元 · %1")
+                              ? QCoreApplication::translate("CGCS", "批量编辑 · %1 个梁单元").arg(beamIds.size())
+                              : QCoreApplication::translate("CGCS", "梁单元 · %1")
                                     .arg(namedObject(beam->name, QStringLiteral("#%1").arg(beam->id)));
                 properties = {
                     {QStringLiteral("截面"), beam->sectionName.trimmed().isEmpty() ? QStringLiteral("未指定") : beam->sectionName},
@@ -5323,8 +5371,8 @@ void MainWindow::refreshContextInspector() {
                                  && gt::model::isContactElement(*current);
                 }
                 context = elementIds.size() > 1
-                              ? QStringLiteral("批量编辑 · %1 个接触单元").arg(elementIds.size())
-                              : QStringLiteral("接触单元 · %1")
+                              ? QCoreApplication::translate("CGCS", "批量编辑 · %1 个接触单元").arg(elementIds.size())
+                              : QCoreApplication::translate("CGCS", "接触单元 · %1")
                                     .arg(namedObject(element->name,
                                                      QStringLiteral("#%1").arg(element->id)));
                 const double currentDistance =
@@ -5352,7 +5400,7 @@ void MainWindow::refreshContextInspector() {
                                     || gt::model::isMembraneElement(*current) != membrane;
                 }
                 context = elementIds.size() > 1
-                              ? QStringLiteral("批量编辑 · %1 个%2")
+                              ? QCoreApplication::translate("CGCS", "批量编辑 · %1 个%2")
                                     .arg(elementIds.size())
                                     .arg(membrane ? QStringLiteral("膜单元") : QStringLiteral("线单元"))
                               : QStringLiteral("%1 · %2")
@@ -5431,8 +5479,8 @@ void MainWindow::refreshContextInspector() {
                 if (ref.kind == ModelTreeModel::ItemKind::GeneralizedNode) {
                     if (const gt::model::GeneralizedNode* node = guiModel_.findGeneralizedNode(ref.id)) {
                         context = selectedCount > 1
-                                      ? QStringLiteral("批量编辑 · %1 个节点").arg(selectedCount)
-                                      : QStringLiteral("节点 · %1")
+                                      ? QCoreApplication::translate("CGCS", "批量编辑 · %1 个节点").arg(selectedCount)
+                                      : QCoreApplication::translate("CGCS", "节点 · %1")
                                             .arg(namedObject(node->name, QStringLiteral("#%1").arg(node->id)));
                         properties = {
                             {QStringLiteral("质量"), numberText(node->mass, QStringLiteral("kg"))},
@@ -5444,7 +5492,7 @@ void MainWindow::refreshContextInspector() {
                     if (selectedCount == 1) {
                         const gt::model::Subnode* node = guiModel_.findSubnode(ref.id);
                         if (node != nullptr) {
-                            context = QStringLiteral("子节点 · %1")
+                            context = QCoreApplication::translate("CGCS", "子节点 · %1")
                                           .arg(namedObject(node->name,
                                                            QStringLiteral("#%1").arg(node->id)));
                             properties = {
@@ -5460,8 +5508,8 @@ void MainWindow::refreshContextInspector() {
                 } else if (ref.kind == ModelTreeModel::ItemKind::Load) {
                     if (const gt::model::PointLoad* load = guiModel_.findLoad(ref.id)) {
                         context = selectedCount > 1
-                                      ? QStringLiteral("批量编辑 · %1 个点荷载").arg(selectedCount)
-                                      : QStringLiteral("点荷载 · %1")
+                                      ? QCoreApplication::translate("CGCS", "批量编辑 · %1 个点荷载").arg(selectedCount)
+                                      : QCoreApplication::translate("CGCS", "点荷载 · %1")
                                             .arg(namedObject(load->name, QStringLiteral("#%1").arg(load->id)));
                         if (selectedCount == 1) {
                             properties.push_back({QStringLiteral("目标节点"),
@@ -5477,7 +5525,7 @@ void MainWindow::refreshContextInspector() {
                     if (selectedCount == 1) {
                         const gt::model::LineLoad* load = guiModel_.findLineLoad(ref.id);
                         if (load != nullptr) {
-                            context = QStringLiteral("线荷载 · %1")
+                            context = QCoreApplication::translate("CGCS", "线荷载 · %1")
                                           .arg(namedObject(load->name, QStringLiteral("#%1").arg(load->id)));
                             properties = {
                                 {QStringLiteral("荷载组"), QString::number(load->groupId)},
@@ -5492,7 +5540,7 @@ void MainWindow::refreshContextInspector() {
                     if (selectedCount == 1) {
                         const gt::model::SurfaceLoad* load = guiModel_.findSurfaceLoad(ref.id);
                         if (load != nullptr) {
-                            context = QStringLiteral("面荷载 · %1")
+                            context = QCoreApplication::translate("CGCS", "面荷载 · %1")
                                           .arg(namedObject(load->name, QStringLiteral("#%1").arg(load->id)));
                             properties = {
                                 {QStringLiteral("荷载组"), QString::number(load->groupId)},
@@ -5507,7 +5555,7 @@ void MainWindow::refreshContextInspector() {
                     if (selectedCount == 1) {
                         const gt::model::TemperatureLoad* load = guiModel_.findTemperatureLoad(ref.id);
                         if (load != nullptr) {
-                            context = QStringLiteral("温度荷载 · %1")
+                            context = QCoreApplication::translate("CGCS", "温度荷载 · %1")
                                           .arg(namedObject(load->name, QStringLiteral("#%1").arg(load->id)));
                             properties = {
                                 {QStringLiteral("荷载组"), QString::number(load->groupId)},
@@ -5527,7 +5575,7 @@ void MainWindow::refreshContextInspector() {
                                 load->closureMode == gt::model::InflationClosureMode::ClosedSurface
                                     ? QStringLiteral("闭合膜壳")
                                     : QStringLiteral("自动平面封底");
-                            context = QStringLiteral("充气荷载 · %1")
+                            context = QCoreApplication::translate("CGCS", "充气荷载 · %1")
                                           .arg(namedObject(load->name, QStringLiteral("#%1").arg(load->id)));
                             properties.push_back({QStringLiteral("荷载组"), QString::number(load->groupId)});
                             properties.push_back({QStringLiteral("压力模式"), sealedGas ? QStringLiteral("封闭气体")
@@ -5549,7 +5597,7 @@ void MainWindow::refreshContextInspector() {
                     if (selectedCount == 1) {
                         const gt::model::SuperElement* element = guiModel_.findSuperElement(ref.id);
                         if (element != nullptr) {
-                            context = QStringLiteral("超级单元 · %1")
+                            context = QCoreApplication::translate("CGCS", "超级单元 · %1")
                                           .arg(namedObject(element->name, QStringLiteral("#%1").arg(element->id)));
                             properties = {
                                 {QStringLiteral("名称"), namedObject(element->name, QStringLiteral("未命名"))},
@@ -5564,7 +5612,7 @@ void MainWindow::refreshContextInspector() {
 
             if (!editable && selectedSubnodeIds_.size() == 1) {
                 if (const gt::model::Subnode* node = guiModel_.findSubnode(selectedSubnodeIds_.constFirst())) {
-                    context = QStringLiteral("子节点 · %1")
+                    context = QCoreApplication::translate("CGCS", "子节点 · %1")
                                   .arg(namedObject(node->name, QStringLiteral("#%1").arg(node->id)));
                     properties = {
                         {QStringLiteral("名称"), namedObject(node->name, QStringLiteral("未命名"))},
@@ -5579,7 +5627,7 @@ void MainWindow::refreshContextInspector() {
         }
     } else if (currentWorkspaceTab_ == DesignTab) {
         if (const gt::design::ParameterDesignTask* task = selectedParameterDesignTask()) {
-            context = QStringLiteral("设计任务 · %1").arg(task->name);
+            context = QCoreApplication::translate("CGCS", "设计任务 · %1").arg(task->name);
             properties.push_back({QStringLiteral("任务名称"), task->name});
             if (currentDesignMode_ == ParameterMode
                 && task->typeKey == QStringLiteral("initiallagrange")) {
@@ -5653,7 +5701,7 @@ void MainWindow::refreshContextInspector() {
             editable = geometryWorkbench_->selectedObjectIds().size() == 1;
         }
     } else if (const gt::analysis::AnalysisTask* task = selectedAnalysisTask()) {
-        context = QStringLiteral("分析任务 · %1").arg(task->name);
+        context = QCoreApplication::translate("CGCS", "分析任务 · %1").arg(task->name);
         properties.push_back({QStringLiteral("任务名称"), task->name});
         if (task->typeKey == QStringLiteral("drivensimulation")) {
             properties.push_back({QStringLiteral("求解步数"), QString::number(task->drivenOptions.stepCount)});
@@ -5675,8 +5723,8 @@ void MainWindow::refreshContextInspector() {
             properties.push_back({QStringLiteral("初始缺陷"),
                                   gs.imperfectionMode == QStringLiteral("first_mode")
                                       ? (gs.imperfectionAmplitude > 0.0
-                                             ? QStringLiteral("一阶屈曲模态，%1 m").arg(gs.imperfectionAmplitude, 0, 'g', 4)
-                                             : QStringLiteral("一阶屈曲模态，跨度/%1").arg(gs.imperfectionSpanDivisor, 0, 'g', 4))
+                                             ? QCoreApplication::translate("CGCS", "一阶屈曲模态，%1 m").arg(gs.imperfectionAmplitude, 0, 'g', 4)
+                                             : QCoreApplication::translate("CGCS", "一阶屈曲模态，跨度/%1").arg(gs.imperfectionSpanDivisor, 0, 'g', 4))
                                       : QStringLiteral("无")});
             properties.push_back({QStringLiteral("正负缺陷"), yesNo(gs.imperfectionBothSigns)});
             properties.push_back({QStringLiteral("最大荷载系数"),
@@ -5726,8 +5774,8 @@ void MainWindow::refreshContextInspector() {
     if (inspectorEmptyLabel_ != nullptr) {
         inspectorEmptyLabel_->setText(
             hasInspectorSelection
-                ? QStringLiteral("无可编辑属性")
-                : QStringLiteral("未选择对象"));
+                ? QCoreApplication::translate("CGCS", "无可编辑属性")
+                : QCoreApplication::translate("CGCS", "未选择对象"));
         inspectorEmptyLabel_->setVisible(!showProperties);
     }
     if (inspectorEditButton_ != nullptr) {
@@ -5759,7 +5807,7 @@ void MainWindow::refreshContextInspector() {
         selectionCount = geometryWorkbench_->selectedObjectIds().size();
     }
     if (statusSelectionLabel_ != nullptr) {
-        statusSelectionLabel_->setText(QStringLiteral("选择 %1").arg(selectionCount));
+        statusSelectionLabel_->setText(QCoreApplication::translate("CGCS", "选择 %1").arg(selectionCount));
     }
     if (statusSourceLabel_ != nullptr) {
         QString sourceText = QStringLiteral("建模模型");
@@ -5780,7 +5828,7 @@ void MainWindow::refreshContextInspector() {
                 sourceText = QStringLiteral("分析基准：建模模型");
             }
         }
-        statusSourceLabel_->setText(sourceText);
+        statusSourceLabel_->setText(gt::ui::displayText(sourceText));
     }
 }
 
@@ -5921,9 +5969,9 @@ QWidget* MainWindow::buildViewportPanel() {
     animationLayout->addWidget(viewportAnimationLabel_, 0);
     viewportAnimationResultCombo_ = new QComboBox(viewportAnimationPanel_);
     viewportAnimationResultCombo_->setObjectName(QStringLiteral("viewportAnimationSpeedCombo"));
-    viewportAnimationResultCombo_->setToolTip(QStringLiteral("动力动画云图结果"));
-    viewportAnimationResultCombo_->addItem(QStringLiteral("位移"), QStringLiteral("displacement"));
-    viewportAnimationResultCombo_->addItem(QStringLiteral("内力"), QStringLiteral("force"));
+    viewportAnimationResultCombo_->setToolTip(QCoreApplication::translate("CGCS", "动力动画云图结果"));
+    viewportAnimationResultCombo_->addItem(QCoreApplication::translate("CGCS", "位移"), QStringLiteral("displacement"));
+    viewportAnimationResultCombo_->addItem(QCoreApplication::translate("CGCS", "内力"), QStringLiteral("force"));
     viewportAnimationResultCombo_->setFixedWidth(gt::ui::dp(70));
     viewportAnimationResultCombo_->hide();
     animationLayout->addWidget(viewportAnimationResultCombo_, 0);
@@ -5961,7 +6009,7 @@ QWidget* MainWindow::buildViewportPanel() {
     viewportAnimationScaleCombo_ = new QComboBox(viewportAnimationPanel_);
     viewportAnimationScaleCombo_->setObjectName(QStringLiteral("viewportAnimationSpeedCombo"));
     viewportAnimationScaleCombo_->setToolTip(
-        gt::ui::zhText(QStringLiteral("位移放大倍数（动力时程动画）")));
+        gt::ui::zhText(QCoreApplication::translate("CGCS", "位移放大倍数（动力时程动画）")));
     for (double factor : {1.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0}) {
         viewportAnimationScaleCombo_->addItem(QStringLiteral("×%1").arg(factor, 0, 'g', 4), factor);
     }
@@ -6039,13 +6087,13 @@ QWidget* MainWindow::buildViewportPanel() {
     viewportExportImageButton_ = new QToolButton(viewportExportPanel_);
     viewportExportImageButton_->setObjectName(QStringLiteral("viewportExportButton"));
     viewportExportImageButton_->setText(QStringLiteral("PNG"));
-    viewportExportImageButton_->setToolTip(QStringLiteral("导出当前云图图片"));
+    viewportExportImageButton_->setToolTip(QCoreApplication::translate("CGCS", "导出当前云图图片"));
     viewportExportImageButton_->setFixedWidth(gt::ui::dp(54));
     exportLayout->addWidget(viewportExportImageButton_);
     viewportExportMp4Button_ = new QToolButton(viewportExportPanel_);
     viewportExportMp4Button_->setObjectName(QStringLiteral("viewportExportButton"));
     viewportExportMp4Button_->setText(QStringLiteral("MP4"));
-    viewportExportMp4Button_->setToolTip(QStringLiteral("导出当前结果动画 MP4"));
+    viewportExportMp4Button_->setToolTip(QCoreApplication::translate("CGCS", "导出当前结果动画 MP4"));
     viewportExportMp4Button_->setFixedWidth(gt::ui::dp(54));
     exportLayout->addWidget(viewportExportMp4Button_);
     viewportExportPanel_->hide();
@@ -6105,7 +6153,7 @@ QWidget* MainWindow::buildViewportPanel() {
     viewportActualSectionButton_->setToolTip(viewportOverlayDescription(QStringLiteral("SEC")));
     viewportActualSectionButton_->setAccessibleName(viewportOverlayDescription(QStringLiteral("SEC")));
     auto* threeDimensionalMenu = new QMenu(viewportActualSectionButton_);
-    QAction* rigidBody3dAction = threeDimensionalMenu->addAction(QStringLiteral("刚体 3D"));
+    QAction* rigidBody3dAction = threeDimensionalMenu->addAction(QCoreApplication::translate("CGCS", "刚体 3D"));
     rigidBody3dAction->setCheckable(true);
     rigidBody3dAction->setChecked(true);
     rigidBody3dAction->setProperty("threeDimensionalMode", QStringLiteral("rigidBody"));
@@ -6122,11 +6170,11 @@ QWidget* MainWindow::buildViewportPanel() {
         updateViewportDisplayOptions();
     });
     QAction* actualSection3dAction =
-        threeDimensionalMenu->addAction(QStringLiteral("单元实际截面 3D"));
+        threeDimensionalMenu->addAction(QCoreApplication::translate("CGCS", "单元实际截面 3D"));
     actualSection3dAction->setCheckable(true);
     actualSection3dAction->setChecked(true);
     actualSection3dAction->setProperty("threeDimensionalMode", QStringLiteral("actualSection"));
-    actualSection3dAction->setToolTip(QStringLiteral("按实际截面尺寸显示线单元和梁单元"));
+    actualSection3dAction->setToolTip(QCoreApplication::translate("CGCS", "按实际截面尺寸显示线单元和梁单元"));
     connect(actualSection3dAction, &QAction::triggered, this, [this](bool checked) {
         if (viewportActualSectionButton_ == nullptr) {
             return;
@@ -6242,17 +6290,17 @@ QWidget* MainWindow::buildStatusBarPanel() {
     statusContentLayout->setContentsMargins(0, 0, 0, 0);
     statusContentLayout->setSpacing(gt::ui::dp(4));
 
-    statusIconLabel_ = new QLabel(QStringLiteral("● 就绪"), statusContent);
+    statusIconLabel_ = new QLabel(QCoreApplication::translate("CGCS", "● 就绪"), statusContent);
     statusIconLabel_->setObjectName(QStringLiteral("statusIcon"));
     statusIconLabel_->setMinimumHeight(gt::ui::dp(18));
 
-    statusSelectionLabel_ = new QLabel(QStringLiteral("选择 0"), statusContent);
+    statusSelectionLabel_ = new QLabel(QCoreApplication::translate("CGCS", "选择 0"), statusContent);
     statusSelectionLabel_->setObjectName(QStringLiteral("statusMetric"));
 
-    statusUnitsLabel_ = new QLabel(QStringLiteral("单位 kN · m"), statusContent);
+    statusUnitsLabel_ = new QLabel(QCoreApplication::translate("CGCS", "单位 kN · m"), statusContent);
     statusUnitsLabel_->setObjectName(QStringLiteral("statusMetric"));
 
-    statusSourceLabel_ = new QLabel(QStringLiteral("当前模型：建模模型"), statusContent);
+    statusSourceLabel_ = new QLabel(QCoreApplication::translate("CGCS", "当前模型：建模模型"), statusContent);
     statusSourceLabel_->setObjectName(QStringLiteral("statusMetric"));
 
     statusTextLabel_ = new QLabel(statusContent);
@@ -6262,13 +6310,13 @@ QWidget* MainWindow::buildStatusBarPanel() {
     backgroundSolveStatusBtn_ = new QToolButton(statusContent);
     backgroundSolveStatusBtn_->setObjectName(QStringLiteral("backgroundSolveStatusButton"));
     backgroundSolveStatusBtn_->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    backgroundSolveStatusBtn_->setText(QStringLiteral("后台计算"));
+    backgroundSolveStatusBtn_->setText(QCoreApplication::translate("CGCS", "后台计算"));
     backgroundSolveStatusBtn_->setVisible(false);
     backgroundSolveStatusBtn_->setFixedHeight(gt::ui::dp(18));
     backgroundSolveStatusBtn_->setMinimumWidth(0);
     backgroundSolveStatusBtn_->setFixedWidth(gt::ui::dp(kBackgroundSolveStatusWidthDp));
     backgroundSolveStatusBtn_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    backgroundSolveStatusBtn_->setToolTip(QStringLiteral("查看后台求解监视曲线"));
+    backgroundSolveStatusBtn_->setToolTip(QCoreApplication::translate("CGCS", "查看后台求解监视曲线"));
     backgroundSolveStatusBtn_->setStyleSheet(QStringLiteral(R"(
         QToolButton#backgroundSolveStatusButton {
             background: transparent;
@@ -6293,11 +6341,11 @@ QWidget* MainWindow::buildStatusBarPanel() {
     membraneProgressBar_ = new QProgressBar(statusContent);
     membraneProgressBar_->setObjectName(QStringLiteral("membraneProgressBar"));
     membraneProgressBar_->setFixedSize(gt::ui::dp(200), gt::ui::dp(16));
-    membraneProgressBar_->setFormat(QStringLiteral("创建膜片 %v/%m"));
+    membraneProgressBar_->setFormat(QCoreApplication::translate("CGCS", "创建膜片 %v/%m"));
     membraneProgressBar_->setVisible(false);
     membraneCancelBtn_ = new QToolButton(statusContent);
-    membraneCancelBtn_->setText(QStringLiteral("取消"));
-    membraneCancelBtn_->setToolTip(QStringLiteral("停止后台创建膜片，模型保持不变"));
+    membraneCancelBtn_->setText(QCoreApplication::translate("CGCS", "取消"));
+    membraneCancelBtn_->setToolTip(QCoreApplication::translate("CGCS", "停止后台创建膜片，模型保持不变"));
     membraneCancelBtn_->setFixedHeight(gt::ui::dp(18));
     membraneCancelBtn_->setVisible(false);
     connect(membraneCancelBtn_, &QToolButton::clicked, this, [this]() {
@@ -6315,8 +6363,8 @@ QWidget* MainWindow::buildStatusBarPanel() {
     modelOpenProgressBar_->setVisible(false);
     modelOpenCancelBtn_ = new QToolButton(statusContent);
     modelOpenCancelBtn_->setObjectName(QStringLiteral("modelOpenCancelButton"));
-    modelOpenCancelBtn_->setText(QStringLiteral("取消"));
-    modelOpenCancelBtn_->setToolTip(QStringLiteral("停止导入，当前工程保持不变"));
+    modelOpenCancelBtn_->setText(QCoreApplication::translate("CGCS", "取消"));
+    modelOpenCancelBtn_->setToolTip(QCoreApplication::translate("CGCS", "停止导入，当前工程保持不变"));
     modelOpenCancelBtn_->setFixedHeight(gt::ui::dp(18));
     modelOpenCancelBtn_->setVisible(false);
     connect(modelOpenCancelBtn_, &QToolButton::clicked, this, &MainWindow::cancelBackgroundModelOpen);
@@ -6451,7 +6499,7 @@ void MainWindow::populateTaskTree() {
                     task.modalResult.frequencyHz.size() > 0 ? task.modalResult.frequencyHz(0) : 0.0;
                 auto* summaryItem = new QTreeWidgetItem(
                     taskItem,
-                    {QStringLiteral("模态阶数 %1 | 一阶频率 %2 Hz | %3")
+                    {QCoreApplication::translate("CGCS", "模态阶数 %1 | 一阶频率 %2 Hz | %3")
                          .arg(count)
                          .arg(firstHz, 0, 'g', 6)
                          .arg(task.modalResult.massModelUsed)});
@@ -6469,7 +6517,7 @@ void MainWindow::populateTaskTree() {
                     const double residual = task.modalResult.modalResidualNorms(modeIdx);
                     auto* modeItem = new QTreeWidgetItem(
                         resultItem,
-                        {QStringLiteral("第 %1 阶 | 频率 %2 Hz | 周期 %3 s | ω² %4 | 残差 %5")
+                        {QCoreApplication::translate("CGCS", "第 %1 阶 | 频率 %2 Hz | 周期 %3 s | ω² %4 | 残差 %5")
                              .arg(modeIdx + 1)
                              .arg(freq, 0, 'g', 6)
                              .arg(period, 0, 'g', 6)
@@ -6581,7 +6629,7 @@ void MainWindow::populateTaskTree() {
                                : QStringLiteral("newmark"));
                 auto* summaryItem = new QTreeWidgetItem(
                     taskItem,
-                    {QStringLiteral("帧数 %1 | 步长 %2 s | %3")
+                    {QCoreApplication::translate("CGCS", "帧数 %1 | 步长 %2 s | %3")
                          .arg(frameCount)
                          .arg(task.dynamicResult.timeStepUsed > 0.0
                                   ? task.dynamicResult.timeStepUsed
@@ -6736,17 +6784,17 @@ void MainWindow::populateTaskTree() {
             const auto& topology = task.topologyFindingResult;
             auto* topologySummaryItem = new QTreeWidgetItem(
                 taskItem,
-                {QStringLiteral("候选 %1 | 结果 %2 根 | 自应力 %3 | 机构 %4 | 内力比 %5%7%6")
+                {QCoreApplication::translate("CGCS", "候选 %1 | 结果 %2 根 | 自应力 %3 | 机构 %4 | 内力比 %5%7%6")
                      .arg(topology.initialCandidateCount)
                      .arg(topology.finalElementCount)
                      .arg(topology.finalSelfStressCount)
                      .arg(topology.finalMechanismCount)
                      .arg(topology.finalForceRatio, 0, 'f', 2)
                      .arg(topology.fixedStrutCount + topology.fixedCableCount > 0
-                              ? QStringLiteral(" | 保留撑杆 %1、索 %2").arg(topology.fixedStrutCount).arg(topology.fixedCableCount)
+                              ? QCoreApplication::translate("CGCS", " | 保留撑杆 %1、索 %2").arg(topology.fixedStrutCount).arg(topology.fixedCableCount)
                               : QString())
                      .arg(std::isfinite(topology.finalDirectionUniformity)
-                              ? QStringLiteral(" | 方向均匀性 %1").arg(topology.finalDirectionUniformity, 0, 'f', 3)
+                              ? QCoreApplication::translate("CGCS", " | 方向均匀性 %1").arg(topology.finalDirectionUniformity, 0, 'f', 3)
                               : QString())});
             topologySummaryItem->setFlags(topologySummaryItem->flags() & ~Qt::ItemIsSelectable);
             applyTaskNoteAppearance(topologySummaryItem);
@@ -7154,7 +7202,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     }
     if (constructionSimulationRunning()) {
         constructionSimulationDialog_->close();
-        setStatusOverrideText(QStringLiteral("正在停止施工过程计算，请等待安全退出后再关闭工程。"));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "正在停止施工过程计算，请等待安全退出后再关闭工程。"));
         event->ignore();
         return;
     }
@@ -7167,7 +7215,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         } else if (!backgroundSolveJobs_.isEmpty()) {
             showBackgroundSolveMonitor();
         }
-        setStatusOverrideText(QStringLiteral("正在请求停止当前计算，请等待求解安全退出。"));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "正在请求停止当前计算，请等待求解安全退出。"));
         event->ignore();
         return;
     }
@@ -7274,7 +7322,7 @@ void MainWindow::handleViewportStyleSettings() {
     auto* dialog = new QDialog(this);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setObjectName(QStringLiteral("viewportStyleDialog"));
-    dialog->setWindowTitle(QStringLiteral("显示设置"));
+    dialog->setWindowTitle(QCoreApplication::translate("CGCS", "显示设置"));
     auto* rootLayout = new QVBoxLayout(dialog);
     rootLayout->setSizeConstraint(QLayout::SetFixedSize);
     rootLayout->setContentsMargins(gt::ui::dp(14), gt::ui::dp(12), gt::ui::dp(14), gt::ui::dp(12));
@@ -7297,9 +7345,9 @@ void MainWindow::handleViewportStyleSettings() {
     interfaceScaleCombo->setFixedWidth(settingsFieldWidth);
 
     auto* backgroundModeCombo = new QComboBox(dialog);
-    backgroundModeCombo->addItem(QStringLiteral("渐变背景"),
+    backgroundModeCombo->addItem(QCoreApplication::translate("CGCS", "渐变背景"),
                                  static_cast<int>(SceneViewportWidget::BackgroundMode::DefaultGradient));
-    backgroundModeCombo->addItem(QStringLiteral("纯色背景"),
+    backgroundModeCombo->addItem(QCoreApplication::translate("CGCS", "纯色背景"),
                                  static_cast<int>(SceneViewportWidget::BackgroundMode::SolidColor));
     backgroundModeCombo->setFixedWidth(settingsFieldWidth);
 
@@ -7343,44 +7391,44 @@ void MainWindow::handleViewportStyleSettings() {
     membranePercent->setRange(-1, 100);
     membranePercent->setSuffix(QStringLiteral("%"));
     membranePercent->setSpecialValueText(QStringLiteral("自动"));
-    membranePercent->setToolTip(QStringLiteral("自动时沿用当前显示模式的膜面效果。0% 为全透明，100% 为不透明。"));
+    membranePercent->setToolTip(QCoreApplication::translate("CGCS", "自动时沿用当前显示模式的膜面效果。0% 为全透明，100% 为不透明。"));
     auto* membraneRow = new QHBoxLayout();
     membraneRow->addWidget(membraneSlider);
     membraneRow->addWidget(membranePercent);
     connect(membraneSlider, &QSlider::valueChanged, membranePercent, &QSpinBox::setValue);
     connect(membranePercent, &QSpinBox::valueChanged, membraneSlider, &QSlider::setValue);
 
-    nodeSizeModeCombo->addItem(QStringLiteral("随缩放自适应"), true);
-    nodeSizeModeCombo->addItem(QStringLiteral("固定像素"), false);
+    nodeSizeModeCombo->addItem(QCoreApplication::translate("CGCS", "随缩放自适应"), true);
+    nodeSizeModeCombo->addItem(QCoreApplication::translate("CGCS", "固定像素"), false);
     nodeSizeModeCombo->setFixedWidth(settingsFieldWidth);
-    nodeSizeModeCombo->setToolTip(QStringLiteral("自适应：节点及支座、荷载符号按节点间距随缩放变化，缩小看全局时一起变小，避免密集符号遮住构件。"));
+    nodeSizeModeCombo->setToolTip(QCoreApplication::translate("CGCS", "自适应：节点及支座、荷载符号按节点间距随缩放变化，缩小看全局时一起变小，避免密集符号遮住构件。"));
     nodeSizeSpin->setDecimals(1);
     nodeSizeSpin->setRange(2.0, 30.0);
     nodeSizeSpin->setSingleStep(0.5);
     nodeSizeSpin->setSuffix(QStringLiteral(" px"));
     nodeSizeSpin->setButtonSymbols(QAbstractSpinBox::UpDownArrows);
     nodeSizeSpin->setFixedWidth(settingsFieldWidth);
-    nodeSizeSpin->setToolTip(QStringLiteral("节点直径；自适应模式下为放大时的最大直径。"));
-    formLayout->addRow(QStringLiteral("界面缩放"), interfaceScaleCombo);
+    nodeSizeSpin->setToolTip(QCoreApplication::translate("CGCS", "节点直径；自适应模式下为放大时的最大直径。"));
+    formLayout->addRow(QCoreApplication::translate("CGCS", "界面缩放"), interfaceScaleCombo);
 
-    formLayout->addRow(QStringLiteral("背景模式"), backgroundModeCombo);
-    formLayout->addRow(QStringLiteral("背景颜色"), backgroundColorButton);
-    formLayout->addRow(QStringLiteral("索颜色"), cableColorButton);
-    formLayout->addRow(QStringLiteral("索粗细"), cableWidthSpin);
-    formLayout->addRow(QStringLiteral("杆颜色"), rodColorButton);
-    formLayout->addRow(QStringLiteral("杆粗细"), rodWidthSpin);
-    formLayout->addRow(QStringLiteral("梁颜色"), beamColorButton);
-    formLayout->addRow(QStringLiteral("梁粗细"), beamWidthSpin);
-    formLayout->addRow(QStringLiteral("刚体颜色"), rigidColorButton);
-    formLayout->addRow(QStringLiteral("刚体不透明度"), rigidOpacitySpin);
-    formLayout->addRow(QStringLiteral("膜面不透明度"), membraneRow);
-    formLayout->addRow(QStringLiteral("节点尺寸"), nodeSizeModeCombo);
-    formLayout->addRow(QStringLiteral("节点大小"), nodeSizeSpin);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "背景模式"), backgroundModeCombo);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "背景颜色"), backgroundColorButton);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "索颜色"), cableColorButton);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "索粗细"), cableWidthSpin);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "杆颜色"), rodColorButton);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "杆粗细"), rodWidthSpin);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "梁颜色"), beamColorButton);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "梁粗细"), beamWidthSpin);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "刚体颜色"), rigidColorButton);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "刚体不透明度"), rigidOpacitySpin);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "膜面不透明度"), membraneRow);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "节点尺寸"), nodeSizeModeCombo);
+    formLayout->addRow(QCoreApplication::translate("CGCS", "节点大小"), nodeSizeSpin);
 
     auto* buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
-    auto* restoreDefaultsButton = buttonBox->addButton(QStringLiteral("恢复默认"), QDialogButtonBox::ResetRole);
+    auto* restoreDefaultsButton = buttonBox->addButton(QCoreApplication::translate("CGCS", "恢复默认"), QDialogButtonBox::ResetRole);
     rootLayout->addWidget(buttonBox);
-    restoreDefaultsButton->setText(QStringLiteral("恢复默认"));
+    restoreDefaultsButton->setText(QCoreApplication::translate("CGCS", "恢复默认"));
 
     auto updateColorButton = [settingsFieldWidth](QPushButton* button,
                                                   const QColor& color,
@@ -7492,7 +7540,7 @@ void MainWindow::handleViewportStyleSettings() {
             const QColor oldColor = current.*field;
             const bool wasDefault = useDefault && current.*useDefault;
             QColorDialog picker(wasDefault ? Style{}.*field : oldColor, dialog);
-            picker.setWindowTitle(QStringLiteral("选择颜色"));
+            picker.setWindowTitle(QCoreApplication::translate("CGCS", "选择颜色"));
             picker.setOption(QColorDialog::ShowAlphaChannel);
             const auto updateColor = [&](const QColor& color) {
                 current.*field = color;
@@ -7553,8 +7601,8 @@ void MainWindow::handleViewportStyleSettings() {
         const QString scale = interfaceScaleCombo->currentData().toString();
         if (scale.compare(savedInterfaceScale, Qt::CaseInsensitive) != 0) {
             QSettings().setValue(QStringLiteral("ui/interfaceScale"), scale);
-            QMessageBox::information(this, QStringLiteral("界面缩放"),
-                                     QStringLiteral("界面缩放设置已保存。请重启 CGCS 以保证界面尺寸一致。"));
+            QMessageBox::information(this, QCoreApplication::translate("CGCS", "界面缩放"),
+                                     QCoreApplication::translate("CGCS", "界面缩放设置已保存。请重启 CGCS 以保证界面尺寸一致。"));
         }
     });
     applyStyleToControls(savedInterfaceScale);
@@ -7665,12 +7713,12 @@ void MainWindow::handleListOutput() {
     dialog.setWindowTitle(QStringLiteral("List"));
     dialog.setMinimumWidth(gt::ui::dp(420));
 
-    dialog.setWindowTitle(QStringLiteral("高级求解设置"));
+    dialog.setWindowTitle(QCoreApplication::translate("CGCS", "高级求解设置"));
     auto* layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(gt::ui::dp(18), gt::ui::dp(16), gt::ui::dp(18), gt::ui::dp(14));
     layout->setSpacing(gt::ui::dp(10));
 
-    auto* title = new QLabel(QStringLiteral("选择需要列出的结构信息"), &dialog);
+    auto* title = new QLabel(QCoreApplication::translate("CGCS", "选择需要列出的结构信息"), &dialog);
     QFont titleFont = title->font();
     titleFont.setFamily(QStringLiteral("Microsoft YaHei"));
     titleFont.setPointSizeF(10.5 * gt::ui::UiScale::instance().fontScale());
@@ -7678,13 +7726,13 @@ void MainWindow::handleListOutput() {
     title->setFont(titleFont);
     layout->addWidget(title);
 
-    auto* modelNodesCheck = new QCheckBox(QStringLiteral("建模区：节点信息"), &dialog);
-    auto* modelElementsCheck = new QCheckBox(QStringLiteral("建模区：单元信息"), &dialog);
-    auto* designNodesCheck = new QCheckBox(QStringLiteral("设计区：节点坐标"), &dialog);
-    auto* designElementsCheck = new QCheckBox(QStringLiteral("设计区：单元内力"), &dialog);
-    auto* analysisDisplacementsCheck = new QCheckBox(QStringLiteral("求解区：节点三向位移"), &dialog);
-    auto* analysisForcesCheck = new QCheckBox(QStringLiteral("求解区：单元内力"), &dialog);
-    auto* allStepsCheck = new QCheckBox(QStringLiteral("多步结果按全部求解步列出"), &dialog);
+    auto* modelNodesCheck = new QCheckBox(QCoreApplication::translate("CGCS", "建模区：节点信息"), &dialog);
+    auto* modelElementsCheck = new QCheckBox(QCoreApplication::translate("CGCS", "建模区：单元信息"), &dialog);
+    auto* designNodesCheck = new QCheckBox(QCoreApplication::translate("CGCS", "设计区：节点坐标"), &dialog);
+    auto* designElementsCheck = new QCheckBox(QCoreApplication::translate("CGCS", "设计区：单元内力"), &dialog);
+    auto* analysisDisplacementsCheck = new QCheckBox(QCoreApplication::translate("CGCS", "求解区：节点三向位移"), &dialog);
+    auto* analysisForcesCheck = new QCheckBox(QCoreApplication::translate("CGCS", "求解区：单元内力"), &dialog);
+    auto* allStepsCheck = new QCheckBox(QCoreApplication::translate("CGCS", "多步结果按全部求解步列出"), &dialog);
 
     modelNodesCheck->setChecked(true);
     modelElementsCheck->setChecked(true);
@@ -7716,8 +7764,8 @@ void MainWindow::handleListOutput() {
     }
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    buttons->button(QDialogButtonBox::Ok)->setText(QStringLiteral("生成"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(QStringLiteral("取消"));
+    buttons->button(QDialogButtonBox::Ok)->setText(QCoreApplication::translate("CGCS", "生成"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(QCoreApplication::translate("CGCS", "取消"));
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addWidget(buttons);
@@ -7740,7 +7788,7 @@ void MainWindow::handleListOutput() {
     if (text.trimmed().isEmpty()) {
         QMessageBox::information(this,
                                  QStringLiteral("List"),
-                                 QStringLiteral("没有选择可列出的内容。"));
+                                 QCoreApplication::translate("CGCS", "没有选择可列出的内容。"));
         return;
     }
     showListOutputText(text);
@@ -8066,8 +8114,8 @@ void MainWindow::showListOutputText(const QString& text) {
 
     auto* buttonRow = new QHBoxLayout();
     buttonRow->addStretch(1);
-    auto* exportButton = new QPushButton(QStringLiteral("导出 TXT"), dialog);
-    auto* closeButton = new QPushButton(QStringLiteral("鍏抽棴"), dialog);
+    auto* exportButton = new QPushButton(QCoreApplication::translate("CGCS", "导出 TXT"), dialog);
+    auto* closeButton = new QPushButton(QCoreApplication::translate("CGCS", "鍏抽棴"), dialog);
     buttonRow->addWidget(exportButton);
     buttonRow->addWidget(closeButton);
     layout->addLayout(buttonRow);
@@ -8374,7 +8422,7 @@ void MainWindow::handleBackgroundSolveProgress(int jobId,
                 solveMonitorDialog_->clearStopRequested();
                 solveMonitorDialog_->setCloseStopsRunning(false);
                 solveMonitorDialog_->setMonitorTitle(job.monitorTitle.trimmed().isEmpty()
-                                                         ? QStringLiteral("后台求解 | %1").arg(job.taskName)
+                                                         ? QCoreApplication::translate("CGCS", "后台求解 | %1").arg(job.taskName)
                                                          : job.monitorTitle);
                 configureBackgroundMonitorPlot(solveMonitorDialog_.get(),
                                                job.xLabel,
@@ -8509,7 +8557,7 @@ void MainWindow::showBackgroundSolveMonitor() {
     monitor->resetMonitor();
     monitor->setCloseStopsRunning(false);
     monitor->setMonitorTitle(job->monitorTitle.trimmed().isEmpty()
-                                 ? QStringLiteral("后台求解 | %1").arg(job->taskName)
+                                 ? QCoreApplication::translate("CGCS", "后台求解 | %1").arg(job->taskName)
                                  : job->monitorTitle);
     configureBackgroundMonitorPlot(monitor, job->xLabel, job->yLabel, job->rightYLabel, job->logScale, job->multiSeries);
     monitor->setStatusText(job->statusText);
@@ -8552,7 +8600,7 @@ void MainWindow::updateBackgroundSolveStatusButton() {
         }
         if (statusIconLabel_ != nullptr) {
             statusIconLabel_->setVisible(true);
-            statusIconLabel_->setText(QStringLiteral("● 就绪"));
+            statusIconLabel_->setText(QCoreApplication::translate("CGCS", "● 就绪"));
             statusIconLabel_->setStyleSheet(QString());
         }
         solveInProgress_ = false;
@@ -8628,14 +8676,14 @@ void MainWindow::updateBackgroundSolveStatusButton() {
             sectionOptimizationActive
                 ? QStringLiteral("%1 | %2")
                       .arg(runningCount > 1
-                               ? QStringLiteral("%1个任务，满应力截面选配").arg(runningCount)
+                               ? QCoreApplication::translate("CGCS", "%1个任务，满应力截面选配").arg(runningCount)
                                : QStringLiteral("满应力截面选配"))
                       .arg(sectionOptimizationStatusText_.trimmed().isEmpty()
                                ? QStringLiteral("运行中")
                                : sectionOptimizationStatusText_.simplified())
                 : QStringLiteral("%1 | %2 | %3")
                       .arg(runningCount > 1
-                               ? QStringLiteral("%1个任务").arg(runningCount)
+                               ? QCoreApplication::translate("CGCS", "%1个任务").arg(runningCount)
                                : taskName)
                       .arg(status.isEmpty() ? QStringLiteral("运行中") : status)
                       .arg(summary.isEmpty() ? QStringLiteral("等待迭代信息") : summary);
@@ -8647,8 +8695,8 @@ void MainWindow::updateBackgroundSolveStatusButton() {
                                                                 statusButtonWidth - gt::ui::dp(8)));
         backgroundSolveStatusBtn_->setToolTip(
             sectionOptimizationActive
-                ? QStringLiteral("%1\n点击查看满应力截面选配监控").arg(statusButtonText)
-                : QStringLiteral("%1\n有 %2 个任务正在后台运行，点击查看监视曲线")
+                ? QCoreApplication::translate("CGCS", "%1\n点击查看满应力截面选配监控").arg(statusButtonText)
+                : QCoreApplication::translate("CGCS", "%1\n有 %2 个任务正在后台运行，点击查看监视曲线")
                       .arg(statusButtonText)
                       .arg(runningCount));
     } else {
@@ -8658,7 +8706,7 @@ void MainWindow::updateBackgroundSolveStatusButton() {
         }
         if (statusIconLabel_ != nullptr) {
             statusIconLabel_->setVisible(true);
-            statusIconLabel_->setText(QStringLiteral("● 就绪"));
+            statusIconLabel_->setText(QCoreApplication::translate("CGCS", "● 就绪"));
             statusIconLabel_->setStyleSheet(QString());
         }
         solveInProgress_ = false;
@@ -9028,7 +9076,7 @@ void MainWindow::handleOpenProject() {
         this,
         QStringLiteral("Open Project"),
         QString(),
-        QStringLiteral("CGCS 支持的文件 (%1);;"
+        QCoreApplication::translate("CGCS", "CGCS 支持的文件 (%1);;"
                        "CGCS 工程 (*.cgcs);;TXT 模型 (*.txt);;MIDAS MGT (*.mgt);;CAD IGES (*.igs *.iges);;"
                        "ANSYS APDL (*.mac *.apdl *.ans *.inp *.cdb *.dat *.lgw *.txt);;"
                        "Legacy JSON (*.gtmodel *.gtjson *.json);;All Files (*.*)").arg(modelFilePatterns().join(QLatin1Char(' '))),
@@ -9064,7 +9112,7 @@ void MainWindow::openModelFileInBackground(const QString& filePath, bool forceAp
         const QMessageBox::StandardButton choice = QMessageBox::question(
             this,
             QStringLiteral("Open Project"),
-            QStringLiteral("正在导入 %1。是否取消它并改为打开 %2？")
+            QCoreApplication::translate("CGCS", "正在导入 %1。是否取消它并改为打开 %2？")
                 .arg(QFileInfo(backgroundModelOpen_->filePath).fileName(), QFileInfo(filePath).fileName()),
             QMessageBox::Yes | QMessageBox::No,
             QMessageBox::No);
@@ -9081,7 +9129,7 @@ void MainWindow::openModelFileInBackground(const QString& filePath, bool forceAp
     if (modelOpenProgressBar_ != nullptr) {
         const QString name = modelOpenProgressBar_->fontMetrics().elidedText(
             QFileInfo(filePath).fileName(), Qt::ElideMiddle, gt::ui::dp(160));
-        modelOpenProgressBar_->setFormat(QStringLiteral("导入 %1  %p%").arg(name));
+        modelOpenProgressBar_->setFormat(QCoreApplication::translate("CGCS", "导入 %1  %p%").arg(name));
         modelOpenProgressBar_->setToolTip(QDir::toNativeSeparators(filePath));
     }
     if (modelOpenProgressTimer_ == nullptr) {
@@ -9183,7 +9231,7 @@ void MainWindow::finishBackgroundModelOpen(const std::shared_ptr<BackgroundModel
     if (projectDirty_ && modellingModelVersion_ != job->startVersion
         && QMessageBox::question(this,
                                  QStringLiteral("Open Project"),
-                                 QStringLiteral("%1 已读取完成。当前工程在导入期间有未保存的修改，打开后这些修改将丢失。是否继续打开？")
+                                 QCoreApplication::translate("CGCS", "%1 已读取完成。当前工程在导入期间有未保存的修改，打开后这些修改将丢失。是否继续打开？")
                                      .arg(fileName),
                                  QMessageBox::Yes | QMessageBox::No,
                                  QMessageBox::No) != QMessageBox::Yes) {
@@ -9201,7 +9249,7 @@ void MainWindow::finishBackgroundModelOpen(const std::shared_ptr<BackgroundModel
     }
     const QString title = gt::io::ModelFileReader::importTitle(job->kind);
     if (!title.isEmpty()) {
-        QString report = buildModelDiagnosticSummary(guiModel_, QStringLiteral("模型导入完成：%1").arg(fileName));
+        QString report = buildModelDiagnosticSummary(guiModel_, QCoreApplication::translate("CGCS", "模型导入完成：%1").arg(fileName));
         if (!job->message.trimmed().isEmpty()) {
             report += QStringLiteral("\n\n导入日志：\n") + job->message;
         }
@@ -9377,7 +9425,7 @@ void MainWindow::handleAutoGroup() {
     if (availableTargets.isEmpty()) {
         QMessageBox::information(this,
                                  QStringLiteral("Create Node"),
-                                 QStringLiteral("请先选择需要分组的节点、单元或梁单元。"));
+                                 QCoreApplication::translate("CGCS", "请先选择需要分组的节点、单元或梁单元。"));
         return;
     }
     // 惰性求解：只计算用户当前查看的对象类型，切换下拉时再算下一种。
@@ -9441,7 +9489,7 @@ void MainWindow::handleAutoGroup() {
     if (!dialogResult.hasCandidate || dialogResult.candidateIndex < 0) {
         QMessageBox::information(this,
                                  QStringLiteral("Create Element"),
-                                 QStringLiteral("当前选择没有可用分组方案。"));
+                                 QCoreApplication::translate("CGCS", "当前选择没有可用分组方案。"));
         return;
     }
 
@@ -9452,9 +9500,9 @@ void MainWindow::handleAutoGroup() {
                                                                                        : selectedOwnerNodeIdsStd;
     if (normalizedTarget != QStringLiteral("nodes") && memberIds.empty()) {
         QMessageBox::information(this,
-                                 QStringLiteral("自动分组"),
-                                 normalizedTarget == QStringLiteral("beams") ? QStringLiteral("请先选择需要分组的梁单元。")
-                                                                             : QStringLiteral("请先选择需要分组的单元。"));
+                                 QCoreApplication::translate("CGCS", "自动分组"),
+                                 normalizedTarget == QStringLiteral("beams") ? QCoreApplication::translate("CGCS", "请先选择需要分组的梁单元。")
+                                                                             : QCoreApplication::translate("CGCS", "请先选择需要分组的单元。"));
         return;
     }
     // 先在副本上试写：名称重复等问题在改动模型之前报出。
@@ -9464,7 +9512,7 @@ void MainWindow::handleAutoGroup() {
         if (gt::model::GroupingService::applyGroups(probe, normalizedTarget, memberIds, candidate.groups,
                                                     dialogResult.name, &error)
                 .empty()) {
-            QMessageBox::warning(this, QStringLiteral("自动分组"), error);
+            QMessageBox::warning(this, QCoreApplication::translate("CGCS", "自动分组"), error);
             return;
         }
     }
@@ -9479,7 +9527,7 @@ void MainWindow::handleAutoGroup() {
     resetAnalysisTaskState();
     refreshModelTreeView();
     markProjectDirty();
-    setStatusOverrideText(QStringLiteral("自动分组完成：生成 %1 个分组。").arg(candidate.groupCount));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "自动分组完成：生成 %1 个分组。").arg(candidate.groupCount));
 }
 
 void MainWindow::renameModelTreeGroup(const ModelTreeModel::ItemRef& itemRef) {
@@ -9499,7 +9547,7 @@ void MainWindow::renameModelTreeGroup(const ModelTreeModel::ItemRef& itemRef) {
         return;
     }
     if (group == nullptr) {
-        setStatusOverrideText(QStringLiteral("建模模型中没有这个分组；请在结构页重命名。"));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "建模模型中没有这个分组；请在结构页重命名。"));
         return;
     }
     const int groupId = group->id;
@@ -9507,8 +9555,8 @@ void MainWindow::renameModelTreeGroup(const ModelTreeModel::ItemRef& itemRef) {
     const QString summary = group->summary;
     bool accepted = false;
     const QString name = QInputDialog::getText(this,
-                                               QStringLiteral("重命名分组"),
-                                               QStringLiteral("%1 #%2 的新名称：")
+                                               QCoreApplication::translate("CGCS", "重命名分组"),
+                                               QCoreApplication::translate("CGCS", "%1 #%2 的新名称：")
                                                    .arg(gt::model::GroupingService::defaultGroupPrefix(targetType))
                                                    .arg(groupId),
                                                QLineEdit::Normal,
@@ -9522,7 +9570,7 @@ void MainWindow::renameModelTreeGroup(const ModelTreeModel::ItemRef& itemRef) {
         gt::model::GuiModel probe = guiModel_;
         QString error;
         if (!gt::model::GroupingService::renameGroup(probe, targetType, groupId, name, &error)) {
-            QMessageBox::warning(this, QStringLiteral("重命名分组"), error);
+            QMessageBox::warning(this, QCoreApplication::translate("CGCS", "重命名分组"), error);
             return;
         }
     }
@@ -9541,7 +9589,7 @@ void MainWindow::renameModelTreeGroup(const ModelTreeModel::ItemRef& itemRef) {
     }
     markProjectDirty();
     refreshModelTreeView();
-    setStatusOverrideText(QStringLiteral("分组已重命名：%1 → %2").arg(oldName, name));
+    setStatusOverrideText(QCoreApplication::translate("CGCS", "分组已重命名：%1 → %2").arg(oldName, name));
 }
 
 void MainWindow::handleSaveProject() {
@@ -9701,9 +9749,9 @@ void MainWindow::handleFormatBrush() {
     }
     clearViewportSelection();
     setStatusOverrideText(formatBrushBeamSource_
-                              ? QStringLiteral("格式刷已激活（样板：梁 %1，复制截面/弹性模量/密度）。点选或框选目标梁应用，Esc 退出。")
+                              ? QCoreApplication::translate("CGCS", "格式刷已激活（样板：梁 %1，复制截面/弹性模量/密度）。点选或框选目标梁应用，Esc 退出。")
                                     .arg(formatBrushSourceId_)
-                              : QStringLiteral("格式刷已激活（样板：单元 %1，复制截面/弹性模量/密度/类型/%2）。点选或框选目标索杆应用，Esc 退出。")
+                              : QCoreApplication::translate("CGCS", "格式刷已激活（样板：单元 %1，复制截面/弹性模量/密度/类型/%2）。点选或框选目标索杆应用，Esc 退出。")
                                     .arg(formatBrushSourceId_)
                                     .arg(formatBrushLineUpdate_.analysisType == 0
                                              ? QStringLiteral("初始内力")
@@ -9721,7 +9769,7 @@ void MainWindow::deactivateFormatBrush(bool announce) {
         formatBrushBtn_->setChecked(false);
     }
     if (announce) {
-        setStatusOverrideText(QStringLiteral("格式刷已退出。"));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "格式刷已退出。"));
     }
 }
 
@@ -9744,7 +9792,7 @@ void MainWindow::applyFormatBrushToPicked(const QVector<int>& elementIds,
             }
         }
         if (targets.empty()) {
-            setStatusOverrideText(QStringLiteral("格式刷：请点选或框选目标梁单元（样板为梁）。"));
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "格式刷：请点选或框选目标梁单元（样板为梁）。"));
             return;
         }
         if (!confirmAndPrepareModellingMutation(QStringLiteral("格式刷"))) {
@@ -9754,7 +9802,7 @@ void MainWindow::applyFormatBrushToPicked(const QVector<int>& elementIds,
         const int updatedCount = guiModel_.updateBeamElementsBatch(targets, formatBrushBeamUpdate_, &failedCount);
         if (updatedCount <= 0) {
             discardLatestModellingUndoSnapshot();
-            setStatusOverrideText(QStringLiteral("格式刷：目标梁单元无法更新。"));
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "格式刷：目标梁单元无法更新。"));
             return;
         }
         resetTopologyDesignState();
@@ -9770,10 +9818,10 @@ void MainWindow::applyFormatBrushToPicked(const QVector<int>& elementIds,
         }
         markProjectDirty();
         setStatusOverrideText(failedCount > 0
-                                  ? QStringLiteral("格式刷：已刷 %1 根梁，%2 根失败。继续刷其他单元，Esc 退出。")
+                                  ? QCoreApplication::translate("CGCS", "格式刷：已刷 %1 根梁，%2 根失败。继续刷其他单元，Esc 退出。")
                                         .arg(updatedCount)
                                         .arg(failedCount)
-                                  : QStringLiteral("格式刷：已刷 %1 根梁。继续刷其他单元，Esc 退出。")
+                                  : QCoreApplication::translate("CGCS", "格式刷：已刷 %1 根梁。继续刷其他单元，Esc 退出。")
                                         .arg(updatedCount));
         return;
     }
@@ -9790,7 +9838,7 @@ void MainWindow::applyFormatBrushToPicked(const QVector<int>& elementIds,
         }
     }
     if (targets.empty()) {
-        setStatusOverrideText(QStringLiteral("格式刷：请点选或框选目标索/杆单元（样板为索/杆）。"));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "格式刷：请点选或框选目标索/杆单元（样板为索/杆）。"));
         return;
     }
     if (!confirmAndPrepareModellingMutation(QStringLiteral("格式刷"))) {
@@ -9802,7 +9850,7 @@ void MainWindow::applyFormatBrushToPicked(const QVector<int>& elementIds,
         guiModel_.updateLineElementsBatch(targets, formatBrushLineUpdate_, &failedCount, &updatedElementIds);
     if (updatedCount <= 0) {
         discardLatestModellingUndoSnapshot();
-        setStatusOverrideText(QStringLiteral("格式刷：目标单元无法更新。"));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "格式刷：目标单元无法更新。"));
         return;
     }
     resetTopologyDesignState();
@@ -9818,10 +9866,10 @@ void MainWindow::applyFormatBrushToPicked(const QVector<int>& elementIds,
     }
     markProjectDirty();
     setStatusOverrideText(failedCount > 0
-                              ? QStringLiteral("格式刷：已刷 %1 个单元，%2 个失败。继续刷其他单元，Esc 退出。")
+                              ? QCoreApplication::translate("CGCS", "格式刷：已刷 %1 个单元，%2 个失败。继续刷其他单元，Esc 退出。")
                                     .arg(updatedCount)
                                     .arg(failedCount)
-                              : QStringLiteral("格式刷：已刷 %1 个单元。继续刷其他单元，Esc 退出。")
+                              : QCoreApplication::translate("CGCS", "格式刷：已刷 %1 个单元。继续刷其他单元，Esc 退出。")
                                     .arg(updatedCount));
 }
 
@@ -9852,7 +9900,7 @@ void MainWindow::handleViewportBoxSelectionRequested(const QVector<int>& subnode
         if (!subnodeIds.isEmpty()) {
             addSuperElementPickedSubnodes(subnodeIds, modifiers);
         } else {
-            setStatusOverrideText(QStringLiteral("超级单元：请点选或框选节点。"));
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "超级单元：请点选或框选节点。"));
         }
         return;
     }
@@ -9961,15 +10009,15 @@ void MainWindow::handleViewportBoxSelectionRequested(const QVector<int>& subnode
             if (!partition.lineElementIds.empty()) {
                 setLargeElementSelection(toQVector(partition.lineElementIds),
                                          *currentModel,
-                                         QStringLiteral("已框选索杆单元：%1 个"));
+                                         QCoreApplication::translate("CGCS", "已框选索杆单元：%1 个"));
             } else if (!partition.membraneElementIds.empty()) {
                 setLargeElementSelection(toQVector(partition.membraneElementIds),
                                          *currentModel,
-                                         QStringLiteral("已框选膜单元：%1 个"));
+                                         QCoreApplication::translate("CGCS", "已框选膜单元：%1 个"));
             } else {
                 setLargeElementSelection(toQVector(partition.contactElementIds),
                                          *currentModel,
-                                         QStringLiteral("已框选接触单元：%1 个"));
+                                         QCoreApplication::translate("CGCS", "已框选接触单元：%1 个"));
             }
             return;
         }
@@ -10005,7 +10053,7 @@ void MainWindow::handleViewportBoxSelectionRequested(const QVector<int>& subnode
             }
         }
         setLargeViewportBeamSelection(beamElementIds, beamSubnodeIds);
-        setStatusOverrideText(QStringLiteral("已框选梁单元：%1 个").arg(largeSelectedBeamElementIds_.size()));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "已框选梁单元：%1 个").arg(largeSelectedBeamElementIds_.size()));
         return;
     }
 
@@ -10120,21 +10168,21 @@ void MainWindow::handleViewportBoxSelectionRequested(const QVector<int>& subnode
     if (categories.size() > 1) {
         QStringList labels;
         labels.reserve(categories.size() + 1);
-        labels.push_back(QStringLiteral("全部（%1）").arg(allRefs.size()));
+        labels.push_back(QCoreApplication::translate("CGCS", "全部（%1）").arg(allRefs.size()));
         for (const auto& category : categories) {
             labels.push_back(QStringLiteral("%1（%2）").arg(category.first).arg(category.second.size()));
         }
 
         QMessageBox prompt(this);
-        prompt.setWindowTitle(QStringLiteral("选择对象"));
-        prompt.setText(QStringLiteral("框选范围内包含多种对象类型，请选择要选中的类型。"));
+        prompt.setWindowTitle(QCoreApplication::translate("CGCS", "选择对象"));
+        prompt.setText(QCoreApplication::translate("CGCS", "框选范围内包含多种对象类型，请选择要选中的类型。"));
         prompt.setIcon(QMessageBox::Question);
         QVector<QAbstractButton*> buttons;
         buttons.reserve(labels.size() + 1);
         for (const QString& label : labels) {
             buttons.push_back(prompt.addButton(label, QMessageBox::AcceptRole));
         }
-        QAbstractButton* cancelButton = prompt.addButton(QStringLiteral("取消"), QMessageBox::RejectRole);
+        QAbstractButton* cancelButton = prompt.addButton(QCoreApplication::translate("CGCS", "取消"), QMessageBox::RejectRole);
         prompt.exec();
         if (prompt.clickedButton() == nullptr || prompt.clickedButton() == cancelButton) {
             return;
@@ -10296,13 +10344,13 @@ void MainWindow::handleViewportBoxSelectionRequested(const QVector<int>& subnode
             }
         }
         setLargeViewportSelection(selectedOwnerIds, {}, {}, selectedSubnodes);
-        setStatusOverrideText(QStringLiteral("已框选节点：%1 个").arg(selectedOwnerIds.size()));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "已框选节点：%1 个").arg(selectedOwnerIds.size()));
         return;
     }
 
     if (useAll && selectedCategoryRefs.size() > kLargeMixedBoxSelectionThreshold) {
         if (setLargeViewportSelectionFromRefs(selectedCategoryRefs,
-                                              QStringLiteral("已框选对象：%1 个"))) {
+                                              QCoreApplication::translate("CGCS", "已框选对象：%1 个"))) {
             return;
         }
     }
@@ -10318,7 +10366,7 @@ void MainWindow::handleViewportBoxSelectionRequested(const QVector<int>& subnode
     // Keep that multi-selection in the viewport instead of materializing every row in the tree.
     if (pointPick && selectedElementOnly && selectedCategoryRefs.size() > 1) {
         if (setLargeViewportSelectionFromRefs(selectedCategoryRefs,
-                                              QStringLiteral("已点选单元：%1 个"))) {
+                                              QCoreApplication::translate("CGCS", "已点选单元：%1 个"))) {
             return;
         }
     }
@@ -10340,15 +10388,15 @@ void MainWindow::handleViewportBoxSelectionRequested(const QVector<int>& subnode
             if (!partition.lineElementIds.empty()) {
                 setLargeElementSelection(toQVector(partition.lineElementIds),
                                          *currentModel,
-                                         QStringLiteral("已框选索杆单元：%1 个"));
+                                         QCoreApplication::translate("CGCS", "已框选索杆单元：%1 个"));
             } else if (!partition.membraneElementIds.empty()) {
                 setLargeElementSelection(toQVector(partition.membraneElementIds),
                                          *currentModel,
-                                         QStringLiteral("已框选膜单元：%1 个"));
+                                         QCoreApplication::translate("CGCS", "已框选膜单元：%1 个"));
             } else {
                 setLargeElementSelection(toQVector(partition.contactElementIds),
                                          *currentModel,
-                                         QStringLiteral("已框选接触单元：%1 个"));
+                                         QCoreApplication::translate("CGCS", "已框选接触单元：%1 个"));
             }
             return;
         }
@@ -10363,7 +10411,7 @@ void MainWindow::handleViewportBoxSelectionRequested(const QVector<int>& subnode
                        });
     if (pointPick && selectedBeamOnly && selectedCategoryRefs.size() > 1) {
         if (setLargeViewportSelectionFromRefs(selectedCategoryRefs,
-                                              QStringLiteral("已点选梁单元：%1 个"))) {
+                                              QCoreApplication::translate("CGCS", "已点选梁单元：%1 个"))) {
             return;
         }
     }
@@ -10396,12 +10444,12 @@ void MainWindow::handleViewportBoxSelectionRequested(const QVector<int>& subnode
             }
         }
         setLargeViewportBeamSelection(selectedBeamIds, beamSubnodeIds);
-        setStatusOverrideText(QStringLiteral("已框选梁单元：%1 个").arg(largeSelectedBeamElementIds_.size()));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "已框选梁单元：%1 个").arg(largeSelectedBeamElementIds_.size()));
         return;
     }
     if (selectedCategoryRefs.size() > kLargeMixedBoxSelectionThreshold
         && setLargeViewportSelectionFromRefs(selectedCategoryRefs,
-                                             QStringLiteral("已框选对象：%1 个"))) {
+                                             QCoreApplication::translate("CGCS", "已框选对象：%1 个"))) {
         return;
     }
     selectModelTreeItems(selectedCategoryRefs, clearExisting, true);
@@ -10798,7 +10846,7 @@ void MainWindow::handleRunDesignTask() {
         || (currentDesignMode_ == ParameterMode && task->typeKey == QStringLiteral("formfinding"))
         || (currentDesignMode_ == ShapeMode
             && task->typeKey == QStringLiteral("forcefinding"));
-    const QString confirmationTitle = QStringLiteral("运行设计");
+    const QString confirmationTitle = QCoreApplication::translate("CGCS", "运行设计");
     const QString confirmationMessage =
         currentDesignMode_ == TopologyMode
             ? QStringLiteral("运行该任务会清除当前基于拓扑的设计模型及其下游结果，并从建模模型重新开始。是否继续？")
@@ -11098,7 +11146,7 @@ void MainWindow::handleTopSolverAdvancedSettings() {
     };
 
     QDialog dialog(this);
-    dialog.setWindowTitle(QStringLiteral("\u9ad8\u7ea7\u6c42\u89e3\u8bbe\u7f6e"));
+    dialog.setWindowTitle(QCoreApplication::translate("CGCS", "\u9ad8\u7ea7\u6c42\u89e3\u8bbe\u7f6e"));
     auto* layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(gt::ui::dp(16), gt::ui::dp(14), gt::ui::dp(16), gt::ui::dp(12));
     layout->setSpacing(gt::ui::dp(10));
@@ -11117,14 +11165,14 @@ void MainWindow::handleTopSolverAdvancedSettings() {
     initialLambdaEdit->setValidator(scientificValidator);
     initialLambdaEdit->setText(formatScientificText(topSolverAdvancedOverrides_.initialLambda));
     initialLambdaEdit->setMinimumWidth(gt::ui::dp(180));
-    initialLambdaEdit->setToolTip(QStringLiteral("LM \u963b\u5c3c\u53c2\u6570\u521d\u59cb\u503c"));
+    initialLambdaEdit->setToolTip(QCoreApplication::translate("CGCS", "LM \u963b\u5c3c\u53c2\u6570\u521d\u59cb\u503c"));
     initialLambdaEdit->setVisible(showLmParameters);
 
     auto* minLambdaEdit = new QLineEdit(&dialog);
     minLambdaEdit->setValidator(scientificValidator);
     minLambdaEdit->setText(formatScientificText(topSolverAdvancedOverrides_.minLambda));
     minLambdaEdit->setMinimumWidth(gt::ui::dp(180));
-    minLambdaEdit->setToolTip(QStringLiteral("LM \u963b\u5c3c\u53c2\u6570\u6700\u5c0f\u503c"));
+    minLambdaEdit->setToolTip(QCoreApplication::translate("CGCS", "LM \u963b\u5c3c\u53c2\u6570\u6700\u5c0f\u503c"));
     minLambdaEdit->setVisible(showLmParameters);
 
     const std::vector<double> homotopyFactors =
@@ -11134,10 +11182,10 @@ void MainWindow::handleTopSolverAdvancedSettings() {
     auto* homotopyEdit = new QLineEdit(&dialog);
     homotopyEdit->setText(formatHomotopyFactorsText(homotopyFactors));
     homotopyEdit->setMinimumWidth(gt::ui::dp(280));
-    homotopyEdit->setToolTip(QStringLiteral("\u7d22\u819c\u627e\u5f62\u540c\u4f26 k \u7cfb\u6570\uff0c\u9017\u53f7\u6216\u7a7a\u683c\u5206\u9694\uff1b\u672b\u5c3e\u4f1a\u81ea\u52a8\u8865 0"));
+    homotopyEdit->setToolTip(QCoreApplication::translate("CGCS", "\u7d22\u819c\u627e\u5f62\u540c\u4f26 k \u7cfb\u6570\uff0c\u9017\u53f7\u6216\u7a7a\u683c\u5206\u9694\uff1b\u672b\u5c3e\u4f1a\u81ea\u52a8\u8865 0"));
     homotopyEdit->setVisible(showHomotopyParameters);
 
-    auto* remeshCheck = new QCheckBox(QStringLiteral("重划膜网格"), &dialog);
+    auto* remeshCheck = new QCheckBox(QCoreApplication::translate("CGCS", "重划膜网格"), &dialog);
     remeshCheck->setObjectName(QStringLiteral("remeshMembranesBetweenHomotopyStages"));
     remeshCheck->setToolTip(QStringLiteral(
         "同伦阶段之间，仅重划质量变差或出现翻折的 type0 膜区域；质量良好的区域保留原网格。\n"
@@ -11147,25 +11195,25 @@ void MainWindow::handleTopSolverAdvancedSettings() {
     remeshCheck->setVisible(showRemeshOption);
 
     if (showLmParameters) {
-        form->addRow(QStringLiteral("LM \u521d\u59cb lambda"), initialLambdaEdit);
-        form->addRow(QStringLiteral("LM \u6700\u5c0f lambda"), minLambdaEdit);
+        form->addRow(QCoreApplication::translate("CGCS", "LM \u521d\u59cb lambda"), initialLambdaEdit);
+        form->addRow(QCoreApplication::translate("CGCS", "LM \u6700\u5c0f lambda"), minLambdaEdit);
     }
     if (showHomotopyParameters) {
-        form->addRow(QStringLiteral("\u540c\u4f26 k"), homotopyEdit);
+        form->addRow(QCoreApplication::translate("CGCS", "\u540c\u4f26 k"), homotopyEdit);
     }
     if (showRemeshOption) {
         form->addRow(QString(), remeshCheck);
     }
     if (!showLmParameters && !showHomotopyParameters) {
-        auto* emptyLabel = new QLabel(QStringLiteral("\u5f53\u524d\u7b97\u6cd5\u6ca1\u6709\u53ef\u8bbe\u7f6e\u7684\u9ad8\u7ea7\u53c2\u6570\u3002"), &dialog);
+        auto* emptyLabel = new QLabel(QCoreApplication::translate("CGCS", "\u5f53\u524d\u7b97\u6cd5\u6ca1\u6709\u53ef\u8bbe\u7f6e\u7684\u9ad8\u7ea7\u53c2\u6570\u3002"), &dialog);
         emptyLabel->setStyleSheet(QStringLiteral("color: #8a97a4;"));
         layout->addWidget(emptyLabel);
     }
     layout->addLayout(form);
 
-    auto* note = new QLabel(QStringLiteral("\u8fd9\u4e9b\u8bbe\u7f6e\u53ea\u5f71\u54cd\u4e0b\u4e00\u6b21\u9876\u90e8\u8fd0\u884c\uff0c\u6c42\u89e3\u7ed3\u675f\u540e\u81ea\u52a8\u6062\u590d\u9ed8\u8ba4\u3002"), &dialog);
+    auto* note = new QLabel(QCoreApplication::translate("CGCS", "\u8fd9\u4e9b\u8bbe\u7f6e\u53ea\u5f71\u54cd\u4e0b\u4e00\u6b21\u9876\u90e8\u8fd0\u884c\uff0c\u6c42\u89e3\u7ed3\u675f\u540e\u81ea\u52a8\u6062\u590d\u9ed8\u8ba4\u3002"), &dialog);
     if (showRemeshOption) {
-        note->setText(QStringLiteral("LM、同伦参数：仅下次运行\n膜网格重划：随工程保存"));
+        note->setText(QCoreApplication::translate("CGCS", "LM、同伦参数：仅下次运行\n膜网格重划：随工程保存"));
     }
     note->setWordWrap(true);
     note->setStyleSheet(QStringLiteral("color: #8a97a4;"));
@@ -11178,7 +11226,7 @@ void MainWindow::handleTopSolverAdvancedSettings() {
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     if (QPushButton* restoreButton = buttons->button(QDialogButtonBox::RestoreDefaults)) {
-        restoreButton->setText(QStringLiteral("\u9ed8\u8ba4"));
+        restoreButton->setText(QCoreApplication::translate("CGCS", "\u9ed8\u8ba4"));
         connect(restoreButton, &QPushButton::clicked, &dialog, [&]() {
             initialLambdaEdit->setText(formatScientificText(1.0e-3));
             minLambdaEdit->setText(formatScientificText(gt::analysis::defaultLmMinLambda()));
@@ -11200,8 +11248,8 @@ void MainWindow::handleTopSolverAdvancedSettings() {
         minLambdaValue = QLocale::c().toDouble(minLambdaEdit->text().trimmed(), &minOk);
         if (!initialOk || !minOk || !(initialLambdaValue > 0.0) || !(minLambdaValue > 0.0)) {
             QMessageBox::warning(this,
-                                 QStringLiteral("\u9ad8\u7ea7\u6c42\u89e3\u8bbe\u7f6e"),
-                                 QStringLiteral("LM lambda \u53c2\u6570\u683c\u5f0f\u65e0\u6548\uff0c\u8bf7\u8f93\u5165\u6b63\u6570\uff0c\u652f\u6301 1e-3 \u8fd9\u6837\u7684\u79d1\u5b66\u8ba1\u6570\u6cd5\u3002"));
+                                 QCoreApplication::translate("CGCS", "\u9ad8\u7ea7\u6c42\u89e3\u8bbe\u7f6e"),
+                                 QCoreApplication::translate("CGCS", "LM lambda \u53c2\u6570\u683c\u5f0f\u65e0\u6548\uff0c\u8bf7\u8f93\u5165\u6b63\u6570\uff0c\u652f\u6301 1e-3 \u8fd9\u6837\u7684\u79d1\u5b66\u8ba1\u6570\u6cd5\u3002"));
             return;
         }
     }
@@ -11212,8 +11260,8 @@ void MainWindow::handleTopSolverAdvancedSettings() {
         parsedHomotopy = parseHomotopyFactorsText(homotopyEdit->text(), &homotopyOk);
         if (!homotopyOk) {
             QMessageBox::warning(this,
-                                 QStringLiteral("\u9ad8\u7ea7\u6c42\u89e3\u8bbe\u7f6e"),
-                                 QStringLiteral("\u540c\u4f26 k \u53c2\u6570\u683c\u5f0f\u65e0\u6548\uff0c\u8bf7\u8f93\u5165\u975e\u8d1f\u6570\u5b57\uff0c\u5e76\u7528\u9017\u53f7\u3001\u5206\u53f7\u6216\u7a7a\u683c\u5206\u9694\u3002"));
+                                 QCoreApplication::translate("CGCS", "\u9ad8\u7ea7\u6c42\u89e3\u8bbe\u7f6e"),
+                                 QCoreApplication::translate("CGCS", "\u540c\u4f26 k \u53c2\u6570\u683c\u5f0f\u65e0\u6548\uff0c\u8bf7\u8f93\u5165\u975e\u8d1f\u6570\u5b57\uff0c\u5e76\u7528\u9017\u53f7\u3001\u5206\u53f7\u6216\u7a7a\u683c\u5206\u9694\u3002"));
             return;
         }
     }
@@ -11239,18 +11287,18 @@ void MainWindow::handleTopSolverAdvancedSettings() {
     topSolverAdvancedOverrides_.custom = true;
     if (topSolverAdvancedBtn_ != nullptr) {
         topSolverAdvancedBtn_->setChecked(true);
-        topSolverAdvancedBtn_->setToolTip(QStringLiteral("高级求解设置（临时参数已设置）"));
+        topSolverAdvancedBtn_->setToolTip(QCoreApplication::translate("CGCS", "高级求解设置（临时参数已设置）"));
     }
     setStatusOverrideText(showRemeshOption
-        ? QStringLiteral("膜网格设置已保存；LM 与同伦参数仅下次运行生效。")
-        : QStringLiteral("高级求解设置已设置，仅下次运行生效。"));
+        ? QCoreApplication::translate("CGCS", "膜网格设置已保存；LM 与同伦参数仅下次运行生效。")
+        : QCoreApplication::translate("CGCS", "高级求解设置已设置，仅下次运行生效。"));
 }
 
 void MainWindow::resetTopSolverAdvancedOverrides() {
     topSolverAdvancedOverrides_ = SolverAdvancedOverrides{};
     if (topSolverAdvancedBtn_ != nullptr) {
         topSolverAdvancedBtn_->setChecked(false);
-        topSolverAdvancedBtn_->setToolTip(QStringLiteral("高级求解设置"));
+        topSolverAdvancedBtn_->setToolTip(QCoreApplication::translate("CGCS", "高级求解设置"));
     }
 }
 
@@ -11369,9 +11417,9 @@ void MainWindow::updateTopSolverControls() {
         topSolverAdvancedBtn_->setEnabled(supportsSolverControls);
         topSolverAdvancedBtn_->setToolTip(supportsSolverControls
                                               ? (advancedAppliesToCurrentAlgorithm
-                             ? QStringLiteral("高级求解设置（临时参数已设置）")
-                                                      : QStringLiteral("高级求解设置"))
-                                              : QStringLiteral("\u5f53\u524d\u4efb\u52a1\u4e0d\u4f7f\u7528\u9ad8\u7ea7\u6c42\u89e3\u8bbe\u7f6e"));
+                             ? QCoreApplication::translate("CGCS", "高级求解设置（临时参数已设置）")
+                                                      : QCoreApplication::translate("CGCS", "高级求解设置"))
+                                              : QCoreApplication::translate("CGCS", "\u5f53\u524d\u4efb\u52a1\u4e0d\u4f7f\u7528\u9ad8\u7ea7\u6c42\u89e3\u8bbe\u7f6e"));
     }
     topRunBtn_->setEnabled((currentWorkspaceTab_ == DesignTab || currentWorkspaceTab_ == AnalysisTab)
                            && (hasRunnableTask || solveInProgress_));
@@ -11380,9 +11428,9 @@ void MainWindow::updateTopSolverControls() {
                                            : QStringLiteral("play")));
     topRunBtn_->setIconSize(gt::ui::dps(solveInProgress_ ? 18 : 20,
                                         solveInProgress_ ? 18 : 20));
-    topRunBtn_->setText(solveInProgress_ ? QStringLiteral("停止") : QStringLiteral("运行"));
+    topRunBtn_->setText(solveInProgress_ ? QCoreApplication::translate("CGCS", "停止") : QCoreApplication::translate("CGCS", "运行"));
     topRunBtn_->setToolTip(solveInProgress_
-                               ? QStringLiteral("停止当前求解")
+                               ? QCoreApplication::translate("CGCS", "停止当前求解")
                                : gt::ui::zhText(QStringLiteral("Run current task")));
     if (topRunBtn_->property("solveStop").toBool() != solveInProgress_) {
         // 求解期间按钮切为红色调，强化“停止”语义。
@@ -11392,11 +11440,11 @@ void MainWindow::updateTopSolverControls() {
     }
 
     if (supportsSolverControls) {
-        topSolverAlgorithmCombo_->setToolTip(QStringLiteral("当前任务的求解算法"));
-        topSolverToleranceEdit_->setToolTip(QStringLiteral("当前任务的 RMS 残差容差；数值越大，收敛判定越宽松"));
+        topSolverAlgorithmCombo_->setToolTip(QCoreApplication::translate("CGCS", "当前任务的求解算法"));
+        topSolverToleranceEdit_->setToolTip(QCoreApplication::translate("CGCS", "当前任务的 RMS 残差容差；数值越大，收敛判定越宽松"));
     } else {
-        topSolverAlgorithmCombo_->setToolTip(QStringLiteral("当前任务不使用此求解控制参数"));
-        topSolverToleranceEdit_->setToolTip(QStringLiteral("当前任务不使用此求解控制参数"));
+        topSolverAlgorithmCombo_->setToolTip(QCoreApplication::translate("CGCS", "当前任务不使用此求解控制参数"));
+        topSolverToleranceEdit_->setToolTip(QCoreApplication::translate("CGCS", "当前任务不使用此求解控制参数"));
     }
     syncingTopSolverControls_ = false;
 }
@@ -11523,7 +11571,7 @@ void MainWindow::handleTopRunTask() {
             solveMonitorDialog_->requestStop();
         }
         updateTopSolverControls();
-        setStatusOverrideText(QStringLiteral("已请求停止当前求解，等待安全中断点..."));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "已请求停止当前求解，等待安全中断点..."));
         return;
     }
     if (refuseSolveWhileConstructionRunning()) {
@@ -11602,7 +11650,7 @@ void MainWindow::triggerUtilityAction(const QString& actionKey) {
             viewport_->endPickMode();
         } else if (viewport_ == nullptr || !viewport_->beginMeasurement()) {
             if (utilityMeasureBtn_ != nullptr) utilityMeasureBtn_->setChecked(false);
-            setStatusOverrideText(QStringLiteral("请先结束当前拾取操作，再开始尺寸测量。"));
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "请先结束当前拾取操作，再开始尺寸测量。"));
         } else {
             clearStatusOverrideText();
             viewport_->setFocus();
@@ -11727,7 +11775,7 @@ void MainWindow::updateDesignModeUi() {
 
 void MainWindow::updateWorkspaceChrome() {
     if (leftPanelTitleLabel_ != nullptr) {
-        leftPanelTitleLabel_->setText(QStringLiteral("项目浏览器"));
+        leftPanelTitleLabel_->setText(QCoreApplication::translate("CGCS", "项目浏览器"));
     }
     updateTopContextBar();
     refreshContextInspector();
@@ -12060,7 +12108,7 @@ void MainWindow::refreshViewportPreviewOnly() {
 
 bool MainWindow::saveProjectToPath(const QString& filePath) {
     if (!filePath.endsWith(QStringLiteral(".cgcs"), Qt::CaseInsensitive)) {
-        setStatusOverrideText(QStringLiteral("工程请保存为 .cgcs。"));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "工程请保存为 .cgcs。"));
         return false;
     }
     if (projectSaveInProgress_) {
@@ -12292,7 +12340,7 @@ bool MainWindow::prepareModellingMutation(ModellingMutationImpact impact,
                                           const QString& title,
                                           bool skipConfirmation) {
     if (constructionSimulationRunning()) {
-        setStatusOverrideText(QStringLiteral("施工过程正在计算，请先停止计算再修改模型。"));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "施工过程正在计算，请先停止计算再修改模型。"));
         return false;
     }
     if (impact == ModellingMutationImpact::AnalysisInputOnly
@@ -12316,7 +12364,7 @@ bool MainWindow::prepareModellingMutation(ModellingMutationImpact impact,
 
 bool MainWindow::confirmStructuralModellingChange(const QString& title) {
     if (constructionSimulationRunning()) {
-        setStatusOverrideText(QStringLiteral("施工过程正在计算，请先停止计算再修改模型。"));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "施工过程正在计算，请先停止计算再修改模型。"));
         return false;
     }
     if (!hasAnyDesignResultData() && !hasAnyAnalysisResultData()) {
@@ -12324,8 +12372,8 @@ bool MainWindow::confirmStructuralModellingChange(const QString& title) {
     }
     const QMessageBox::StandardButton choice =
         QMessageBox::question(this,
-                              localizedResultClearTitle(title, QStringLiteral("修改设计")),
-                              QStringLiteral("该操作会修改设计模型，并清除已有分析结果。是否继续？"),
+                              localizedResultClearTitle(title, QCoreApplication::translate("CGCS", "修改设计")),
+                              QCoreApplication::translate("CGCS", "该操作会修改设计模型，并清除已有分析结果。是否继续？"),
                               QMessageBox::Yes | QMessageBox::No,
                               QMessageBox::No);
     return choice == QMessageBox::Yes;
@@ -12340,8 +12388,8 @@ bool MainWindow::confirmAndPrepareDesignMutation(const QString& title, bool skip
     if (shouldClearAnalysisResults && !skipConfirmation) {
         const QMessageBox::StandardButton choice =
             QMessageBox::question(this,
-                                  localizedResultClearTitle(title, QStringLiteral("修改设计")),
-                                  QStringLiteral("该操作会修改设计模型，并清除已有分析结果。是否继续？"),
+                                  localizedResultClearTitle(title, QCoreApplication::translate("CGCS", "修改设计")),
+                                  QCoreApplication::translate("CGCS", "该操作会修改设计模型，并清除已有分析结果。是否继续？"),
                                   QMessageBox::Yes | QMessageBox::No,
                                   QMessageBox::No);
         if (choice != QMessageBox::Yes) {
@@ -12913,8 +12961,8 @@ void MainWindow::updateViewportDisplayOptions() {
                     action->setEnabled(actualSectionAvailable);
                     action->setToolTip(
                         actualSectionAvailable
-                            ? QStringLiteral("按实际截面尺寸显示线单元和梁单元")
-                            : QStringLiteral("当前后处理结果不支持单元实际截面 3D"));
+                            ? QCoreApplication::translate("CGCS", "按实际截面尺寸显示线单元和梁单元")
+                            : QCoreApplication::translate("CGCS", "当前后处理结果不支持单元实际截面 3D"));
                     break;
                 }
             }
@@ -12930,18 +12978,18 @@ void MainWindow::updateViewportDisplayOptions() {
                                      && showActualSections3d;
         QStringList enabledModes;
         if (showRigidBody3d) {
-            enabledModes.push_back(QStringLiteral("刚体 3D"));
+            enabledModes.push_back(QCoreApplication::translate("CGCS", "刚体 3D"));
         }
         if (showActualSections3d) {
             enabledModes.push_back(actualSectionAvailable
-                                       ? QStringLiteral("单元实际截面 3D")
-                                       : QStringLiteral("单元实际截面 3D（当前不可用）"));
+                                       ? QCoreApplication::translate("CGCS", "单元实际截面 3D")
+                                       : QCoreApplication::translate("CGCS", "单元实际截面 3D（当前不可用）"));
         }
         viewportActualSectionButton_->setToolTip(
             enabledModes.isEmpty()
-                ? QStringLiteral("3D 显示：请从下拉菜单选择显示内容")
-                : QStringLiteral("3D 显示：%1").arg(enabledModes.join(QStringLiteral("、"))));
-        viewportActualSectionButton_->setAccessibleName(QStringLiteral("3D 显示模式"));
+                ? QCoreApplication::translate("CGCS", "3D 显示：请从下拉菜单选择显示内容")
+                : QCoreApplication::translate("CGCS", "3D 显示：%1").arg(enabledModes.join(gt::ui::isEnglish() ? QStringLiteral(", ") : QStringLiteral("、"))));
+        viewportActualSectionButton_->setAccessibleName(QCoreApplication::translate("CGCS", "3D 显示模式"));
     }
     if (viewportLoadDisplayButton_ != nullptr) {
         const bool slidingAvailable = selectedAnalysisTaskHasSlidingResults();
@@ -12964,7 +13012,7 @@ void MainWindow::rebuildGroundDisplayMenu() {
     QSignalBlocker menuBlocker(viewportGroundDisplayMenu_);
     viewportGroundDisplayMenu_->clear();
 
-    QAction* reactionAction = viewportGroundDisplayMenu_->addAction(QStringLiteral("显示地面反力"));
+    QAction* reactionAction = viewportGroundDisplayMenu_->addAction(QCoreApplication::translate("CGCS", "显示地面反力"));
     reactionAction->setCheckable(true);
     reactionAction->setChecked(showViewportGroundReactions_);
     connect(reactionAction, &QAction::triggered, this, [this](bool checked) {
@@ -12976,8 +13024,8 @@ void MainWindow::rebuildGroundDisplayMenu() {
         viewportGroundDisplayButton_->setText(QStringLiteral("GD"));
         viewportGroundDisplayButton_->setToolTip(
             showViewportGroundReactions_
-                ? QStringLiteral("显示地面：显示地面反力")
-                : QStringLiteral("显示地面：隐藏地面反力"));
+                ? QCoreApplication::translate("CGCS", "显示地面：显示地面反力")
+                : QCoreApplication::translate("CGCS", "显示地面：隐藏地面反力"));
     }
 }
 
@@ -12994,9 +13042,9 @@ void MainWindow::rebuildMembraneDisplayMenu() {
     const bool membraneIsN12 =
         viewportMembraneContourComponentKey_.compare(QStringLiteral("N12"), Qt::CaseInsensitive) == 0;
 
-    QAction* forceN1Action = viewportMembraneDisplayMenu_->addAction(QStringLiteral("云图 N1"));
+    QAction* forceN1Action = viewportMembraneDisplayMenu_->addAction(QCoreApplication::translate("CGCS", "云图 N1"));
     viewportMembraneDisplayMenu_->setToolTipsVisible(true);
-    forceN1Action->setToolTip(QStringLiteral("类型 1：参考材料方向 1 的 PK2 应力（膜力除以参考厚度）"));
+    forceN1Action->setToolTip(QCoreApplication::translate("CGCS", "类型 1：参考材料方向 1 的 PK2 应力（膜力除以参考厚度）"));
     forceN1Action->setCheckable(true);
     forceN1Action->setChecked(!membraneIsN2 && !membraneIsN12);
     connect(forceN1Action, &QAction::triggered, this, [this]() {
@@ -13005,8 +13053,8 @@ void MainWindow::rebuildMembraneDisplayMenu() {
         updateViewportDisplayOptions();
     });
 
-    QAction* forceN2Action = viewportMembraneDisplayMenu_->addAction(QStringLiteral("云图 N2"));
-    forceN2Action->setToolTip(QStringLiteral("类型 1：参考材料方向 2 的 PK2 应力（膜力除以参考厚度）"));
+    QAction* forceN2Action = viewportMembraneDisplayMenu_->addAction(QCoreApplication::translate("CGCS", "云图 N2"));
+    forceN2Action->setToolTip(QCoreApplication::translate("CGCS", "类型 1：参考材料方向 2 的 PK2 应力（膜力除以参考厚度）"));
     forceN2Action->setCheckable(true);
     forceN2Action->setChecked(membraneIsN2);
     connect(forceN2Action, &QAction::triggered, this, [this]() {
@@ -13015,8 +13063,8 @@ void MainWindow::rebuildMembraneDisplayMenu() {
         updateViewportDisplayOptions();
     });
 
-    QAction* forceN12Action = viewportMembraneDisplayMenu_->addAction(QStringLiteral("云图 N12（剪力）"));
-    forceN12Action->setToolTip(QStringLiteral("类型 1：参考材料方向的 PK2 剪应力（膜力除以参考厚度）"));
+    QAction* forceN12Action = viewportMembraneDisplayMenu_->addAction(QCoreApplication::translate("CGCS", "云图 N12（剪力）"));
+    forceN12Action->setToolTip(QCoreApplication::translate("CGCS", "类型 1：参考材料方向的 PK2 剪应力（膜力除以参考厚度）"));
     forceN12Action->setCheckable(true);
     forceN12Action->setChecked(membraneIsN12);
     connect(forceN12Action, &QAction::triggered, this, [this]() {
@@ -13027,7 +13075,7 @@ void MainWindow::rebuildMembraneDisplayMenu() {
 
     viewportMembraneDisplayMenu_->addSeparator();
 
-    QAction* directionAction = viewportMembraneDisplayMenu_->addAction(QStringLiteral("显示膜主方向"));
+    QAction* directionAction = viewportMembraneDisplayMenu_->addAction(QCoreApplication::translate("CGCS", "显示膜主方向"));
     directionAction->setCheckable(true);
     directionAction->setChecked(showViewportMembranePrincipalDirections_);
     connect(directionAction, &QAction::triggered, this, [this](bool checked) {
@@ -13039,8 +13087,8 @@ void MainWindow::rebuildMembraneDisplayMenu() {
         viewportMembraneDisplayButton_->setText(QStringLiteral("MEM"));
         viewportMembraneDisplayButton_->setToolTip(
             showViewportMembranePrincipalDirections_
-                ? QStringLiteral("显示膜面：云图 %1，主方向已显示").arg(viewportMembraneContourComponentKey_)
-                : QStringLiteral("显示膜面：云图 %1").arg(viewportMembraneContourComponentKey_));
+                ? QCoreApplication::translate("CGCS", "显示膜面：云图 %1，主方向已显示").arg(viewportMembraneContourComponentKey_)
+                : QCoreApplication::translate("CGCS", "显示膜面：云图 %1").arg(viewportMembraneContourComponentKey_));
     }
 }
 
@@ -13107,11 +13155,11 @@ void MainWindow::rebuildLoadDisplayMenu() {
         for (const gt::model::LoadGroup& group : model->loadGroups()) {
             if (group.id == groupId) {
                 return group.name.isEmpty()
-                           ? QStringLiteral("荷载组 %1").arg(groupId)
+                           ? QCoreApplication::translate("CGCS", "荷载组 %1").arg(groupId)
                            : group.name;
             }
         }
-        return groupId > 0 ? QStringLiteral("荷载组 %1").arg(groupId) : QStringLiteral("未分组");
+        return groupId > 0 ? QCoreApplication::translate("CGCS", "荷载组 %1").arg(groupId) : QStringLiteral("未分组");
     };
 
     auto* panel = new QWidget(viewportLoadDisplayMenu_);
@@ -13147,7 +13195,7 @@ void MainWindow::rebuildLoadDisplayMenu() {
     addDisplayCheck(QStringLiteral("参考模型"), "showReference");
     // 荷载主开关不走通用 addDisplayCheck：它必须和下面的分组勾选保持同一状态，
     // 否则会出现"列表里全未勾选、视口却画出全部荷载"的错位（见下方 syncLoadGroupChecks）。
-    auto* loadCheck = new QCheckBox(QStringLiteral("荷载"), panel);
+    auto* loadCheck = new QCheckBox(QCoreApplication::translate("CGCS", "荷载"), panel);
     loadCheck->setObjectName(QStringLiteral("viewportDisplayPopupCheck"));
     loadCheck->setChecked(viewportLoadDisplayButton_->property("showLoads").toBool());
     panelLayout->addWidget(loadCheck);
@@ -13184,7 +13232,7 @@ void MainWindow::rebuildLoadDisplayMenu() {
     loadList->setAlternatingRowColors(false);
     loadList->setEnabled(loadCheck->isChecked() && !groupIds.isEmpty());
     if (groupIds.isEmpty()) {
-        auto* emptyItem = new QListWidgetItem(QStringLiteral("当前模型没有荷载组"), loadList);
+        auto* emptyItem = new QListWidgetItem(QCoreApplication::translate("CGCS", "当前模型没有荷载组"), loadList);
         emptyItem->setFlags(Qt::NoItemFlags);
     } else {
         for (int groupId : groupIds) {
@@ -13195,9 +13243,9 @@ void MainWindow::rebuildLoadDisplayMenu() {
     }
     panelLayout->addWidget(loadList);
 
-    auto* selfWeightCheck = new QCheckBox(QStringLiteral("自重荷载"), panel);
+    auto* selfWeightCheck = new QCheckBox(QCoreApplication::translate("CGCS", "自重荷载"), panel);
     selfWeightCheck->setObjectName(QStringLiteral("viewportDisplayPopupCheck"));
-    selfWeightCheck->setToolTip(QStringLiteral("自动生成的自重荷载：每个有质量的节点一支箭头，默认不显示。"));
+    selfWeightCheck->setToolTip(QCoreApplication::translate("CGCS", "自动生成的自重荷载：每个有质量的节点一支箭头，默认不显示。"));
     selfWeightCheck->setChecked(viewportLoadDisplayButton_->property("showSelfWeight").toBool());
     panelLayout->addWidget(selfWeightCheck);
     const auto syncSelfWeightCheckEnabled = [selfWeightCheck, hasSelfWeightLoads](bool showLoads) {
@@ -13304,7 +13352,7 @@ void MainWindow::rebuildLoadDisplayMenu() {
 
     addDisplayCheck(QStringLiteral("约束"), "showConstraints");
     QCheckBox* groundCheck = addDisplayCheck(QStringLiteral("地面"), "showGround");
-    auto* reactionCheck = new QCheckBox(QStringLiteral("    地面反力"), panel);
+    auto* reactionCheck = new QCheckBox(QCoreApplication::translate("CGCS", "    地面反力"), panel);
     reactionCheck->setChecked(showViewportGroundReactions_);
     reactionCheck->setEnabled(groundCheck->isChecked());
     panelLayout->addWidget(reactionCheck);
@@ -13319,12 +13367,12 @@ void MainWindow::rebuildLoadDisplayMenu() {
     auto* membraneOptionsLayout = new QVBoxLayout(membraneOptions);
     membraneOptionsLayout->setContentsMargins(gt::ui::dp(20), 0, 0, 0);
     membraneOptionsLayout->setSpacing(gt::ui::dp(2));
-    auto* membraneN1 = new QRadioButton(QStringLiteral("云图 N1"), membraneOptions);
-    auto* membraneN2 = new QRadioButton(QStringLiteral("云图 N2"), membraneOptions);
-    auto* membraneN12 = new QRadioButton(QStringLiteral("云图 N12（剪力）"), membraneOptions);
-    membraneN1->setToolTip(QStringLiteral("类型 1：参考材料方向 1 的 PK2 应力（膜力除以参考厚度）"));
-    membraneN2->setToolTip(QStringLiteral("类型 1：参考材料方向 2 的 PK2 应力（膜力除以参考厚度）"));
-    membraneN12->setToolTip(QStringLiteral("类型 1：参考材料方向的 PK2 剪应力（膜力除以参考厚度）"));
+    auto* membraneN1 = new QRadioButton(QCoreApplication::translate("CGCS", "云图 N1"), membraneOptions);
+    auto* membraneN2 = new QRadioButton(QCoreApplication::translate("CGCS", "云图 N2"), membraneOptions);
+    auto* membraneN12 = new QRadioButton(QCoreApplication::translate("CGCS", "云图 N12（剪力）"), membraneOptions);
+    membraneN1->setToolTip(QCoreApplication::translate("CGCS", "类型 1：参考材料方向 1 的 PK2 应力（膜力除以参考厚度）"));
+    membraneN2->setToolTip(QCoreApplication::translate("CGCS", "类型 1：参考材料方向 2 的 PK2 应力（膜力除以参考厚度）"));
+    membraneN12->setToolTip(QCoreApplication::translate("CGCS", "类型 1：参考材料方向的 PK2 剪应力（膜力除以参考厚度）"));
     const QString membraneComponent = viewportMembraneContourComponentKey_.trimmed().toUpper();
     membraneN1->setChecked(membraneComponent != QStringLiteral("N2")
                            && membraneComponent != QStringLiteral("N12"));
@@ -13347,7 +13395,7 @@ void MainWindow::rebuildLoadDisplayMenu() {
             [selectMembraneComponent]() { selectMembraneComponent(QStringLiteral("N2")); });
     connect(membraneN12, &QRadioButton::clicked, this,
             [selectMembraneComponent]() { selectMembraneComponent(QStringLiteral("N12")); });
-    auto* directionCheck = new QCheckBox(QStringLiteral("    膜主方向"), panel);
+    auto* directionCheck = new QCheckBox(QCoreApplication::translate("CGCS", "    膜主方向"), panel);
     directionCheck->setChecked(showViewportMembranePrincipalDirections_);
     directionCheck->setEnabled(membraneCheck->isChecked());
     panelLayout->addWidget(directionCheck);
@@ -13362,8 +13410,8 @@ void MainWindow::rebuildLoadDisplayMenu() {
                                               "showSliding",
                                               slidingAvailable);
     slidingCheck->setToolTip(slidingAvailable
-                                 ? QStringLiteral("显示摩擦滑动方向")
-                                 : QStringLiteral("当前任务没有可显示的滑动结果"));
+                                 ? QCoreApplication::translate("CGCS", "显示摩擦滑动方向")
+                                 : QCoreApplication::translate("CGCS", "当前任务没有可显示的滑动结果"));
 
     auto* panelAction = new QWidgetAction(viewportLoadDisplayMenu_);
     panelAction->setDefaultWidget(panel);
@@ -13378,7 +13426,7 @@ void MainWindow::rebuildLoadDisplayMenu() {
         + (viewportLoadDisplayButton_->property("showMembranes").toBool() ? 1 : 0)
         + (viewportLoadDisplayButton_->property("showSliding").toBool() ? 1 : 0);
     viewportLoadDisplayButton_->setToolTip(
-        QStringLiteral("显示内容：已启用 %1 项").arg(enabledCount));
+        QCoreApplication::translate("CGCS", "显示内容：已启用 %1 项").arg(enabledCount));
 }
 
 void MainWindow::applyPostImportViewportDefaults() {
@@ -14390,7 +14438,7 @@ bool MainWindow::prepareDesignTaskExecution(gt::design::ParameterDesignTask& tas
     }
 
     if (hasExistingWorkflowData || clearAnalysisResults) {
-        const QString title = localizedResultClearTitle(confirmationTitle, QStringLiteral("运行设计"));
+        const QString title = localizedResultClearTitle(confirmationTitle, QCoreApplication::translate("CGCS", "运行设计"));
         QString message;
         if (hasExistingWorkflowData && resetDesignedModelToModelling) {
             message = confirmationMessage.isEmpty()
@@ -14645,13 +14693,13 @@ bool MainWindow::startSelectedDesignTasksInBackground(const QVector<int>& taskId
             started = startBackgroundDesignFormFindingTask(*task,
                                                            workflowKey,
                                                            *designState,
-                                                           QStringLiteral("%1平衡求解").arg(monitorTitle),
+                                                           QCoreApplication::translate("CGCS", "%1平衡求解").arg(monitorTitle),
                                                            statusPrefix);
         } else if (task->typeKey == QStringLiteral("stabilityanalysis")) {
             started = startBackgroundDesignStabilityTask(*task,
                                                          workflowKey,
                                                          *designState,
-                                                         QStringLiteral("%1稳定性分析").arg(monitorTitle),
+                                                         QCoreApplication::translate("CGCS", "%1稳定性分析").arg(monitorTitle),
                                                          statusPrefix);
         } else {
             ++skippedCount;
@@ -14665,17 +14713,17 @@ bool MainWindow::startSelectedDesignTasksInBackground(const QVector<int>& taskId
     }
 
     if (startedCount > 0) {
-        setStatusOverrideText(QStringLiteral("已将 %1 个设计后台任务加入求解队列。").arg(startedCount));
+        setStatusOverrideText(QCoreApplication::translate("CGCS", "已将 %1 个设计后台任务加入求解队列。").arg(startedCount));
         if (skippedCount > 0) {
-            setStatusOverrideText(QStringLiteral("已将 %1 个设计后台任务加入求解队列，%2 个任务跳过。")
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "已将 %1 个设计后台任务加入求解队列，%2 个任务跳过。")
                                       .arg(startedCount)
                                       .arg(skippedCount));
         }
         return true;
     }
     QMessageBox::information(this,
-                             QStringLiteral("批量运行"),
-                             QStringLiteral("选中的设计任务中，只有平衡求解和稳定性分析支持批量后台运行。"));
+                             QCoreApplication::translate("CGCS", "批量运行"),
+                             QCoreApplication::translate("CGCS", "选中的设计任务中，只有平衡求解和稳定性分析支持批量后台运行。"));
     return false;
 }
 

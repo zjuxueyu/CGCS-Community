@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "construction/ConstructionSimulationService.h"
 #include "construction/ConstructionStageLoads.h"
 
@@ -37,11 +38,11 @@ MemberKey memberKey(const QString& text, const GuiModel& model) {
     bool ok = false;
     const int id = parts.size() == 2 ? parts[1].toInt(&ok) : 0;
     if (!ok || id <= 0 || (parts[0] != QStringLiteral("element") && parts[0] != QStringLiteral("beam"))) {
-        fail(QStringLiteral("施工构件标识无效：%1").arg(text));
+        fail(QCoreApplication::translate("CGCS", "施工构件标识无效：%1").arg(text));
     }
     const bool beam = parts[0] == QStringLiteral("beam");
     if ((beam && !model.findBeamElement(id)) || (!beam && !model.findElement(id))) {
-        fail(QStringLiteral("施工构件不存在：%1").arg(text));
+        fail(QCoreApplication::translate("CGCS", "施工构件不存在：%1").arg(text));
     }
     return {beam, id};
 }
@@ -49,14 +50,14 @@ MemberKey memberKey(const QString& text, const GuiModel& model) {
 double finiteValue(const QJsonObject& value, const QString& key, double fallback = 0.0) {
     if (!value.contains(key)) return fallback;
     if (!value.value(key).isDouble() || !std::isfinite(value.value(key).toDouble())) {
-        fail(QStringLiteral("施工参数 %1 必须为有限数值。").arg(key));
+        fail(QCoreApplication::translate("CGCS", "施工参数 %1 必须为有限数值。").arg(key));
     }
     return value.value(key).toDouble();
 }
 
 QJsonArray arrayValue(const QJsonObject& value, const QString& key) {
     if (!value.contains(key)) return {};
-    if (!value.value(key).isArray()) fail(QStringLiteral("施工参数 %1 必须为列表。").arg(key));
+    if (!value.value(key).isArray()) fail(QCoreApplication::translate("CGCS", "施工参数 %1 必须为列表。").arg(key));
     return value.value(key).toArray();
 }
 
@@ -207,7 +208,7 @@ Vector inheritedGuess(const SolverTables& tables,
 
 Vector3 currentCoord(const GuiModel& model, int id, const std::unordered_map<int, BodyState>& states) {
     const Subnode* subnode = model.findSubnode(id);
-    if (!subnode) fail(QStringLiteral("施工构件引用不存在的节点 %1。").arg(id));
+    if (!subnode) fail(QCoreApplication::translate("CGCS", "施工构件引用不存在的节点 %1。").arg(id));
     const auto found = states.find(model.ownerNodeIdForSubnode(id));
     return found == states.end() ? subnode->preciseLocalCoord
                                : Vector3(found->second.rotation * subnode->preciseLocalCoord + found->second.translation);
@@ -217,7 +218,7 @@ double currentLength(const GuiModel& model, const Element& element, const std::u
     double length = 0.0;
     for (std::size_t index = 1; index < element.subnodeIds.size(); ++index)
         length += (currentCoord(model, element.subnodeIds[index], states) - currentCoord(model, element.subnodeIds[index - 1], states)).norm();
-    if (!(length > 1.0e-12) || !std::isfinite(length)) fail(QStringLiteral("构件 %1 当前长度无效。").arg(element.id));
+    if (!(length > 1.0e-12) || !std::isfinite(length)) fail(QCoreApplication::translate("CGCS", "构件 %1 当前长度无效。").arg(element.id));
     return length;
 }
 
@@ -284,13 +285,13 @@ GuiModel workingModel(const GuiModel& baseline,
         std::map<int, double> totalLineThermalStrain;
         for (const auto& load : temperatures) {
             const double strain = load.deltaTemperature * load.thermalExpansionCoefficient;
-            if (!std::isfinite(strain)) fail(QStringLiteral("温度荷载 %1 的热应变无效。").arg(load.id));
+            if (!std::isfinite(strain)) fail(QCoreApplication::translate("CGCS", "温度荷载 %1 的热应变无效。").arg(load.id));
             for (const auto& target : load.targets)
                 if (target.kind == TemperatureLoadTargetKind::LineElement) totalLineThermalStrain[target.elementId] += strain;
         }
         for (const auto& [id, strain] : totalLineThermalStrain)
             if (!std::isfinite(strain) || 1.0 + strain <= 1.0e-12)
-                fail(QStringLiteral("索杆 %1 的总热应变导致非正原长，请调整温度荷载或系数。").arg(id));
+                fail(QCoreApplication::translate("CGCS", "索杆 %1 的总热应变导致非正原长，请调整温度荷载或系数。").arg(id));
     }
     auto inflation = baseline.inflationLoads();
     // A cavity pressure is installed only once the entire associated skin is
@@ -305,7 +306,7 @@ GuiModel workingModel(const GuiModel& baseline,
             const bool hasPresent = std::any_of(load.targetSubnodeIds.begin(), load.targetSubnodeIds.end(),
                 [&](int id) { return presentSubnodes.contains(id); });
             if (hasPresent && !load.preciseLoad.isZero(0.0) && validateSelectedLoads)
-                fail(QStringLiteral("面荷载 %1（%2）跨越已出现和未出现的刚体，不能自动分摊；请按施工批次拆分面荷载。").arg(load.id).arg(load.name));
+                fail(QCoreApplication::translate("CGCS", "面荷载 %1（%2）跨越已出现和未出现的刚体，不能自动分摊；请按施工批次拆分面荷载。").arg(load.id).arg(load.name));
             return true;
         }
         if (load.preciseLoad.isZero(0.0)) return false;
@@ -351,7 +352,7 @@ GuiModel workingModel(const GuiModel& baseline,
         }
         if (!activeKeys.empty() && !inactiveKeys.empty()) {
             if (!validateSelectedLoads) return false;
-            fail(QStringLiteral("面荷载 %1（%2）覆盖区域处于部分安装状态：已安装 %3；未安装 %4。原面荷载没有分构件面积，不能安全分摊。请按各安装批次拆分为独立面荷载，或使覆盖构件同时安装/拆除。")
+            fail(QCoreApplication::translate("CGCS", "面荷载 %1（%2）覆盖区域处于部分安装状态：已安装 %3；未安装 %4。原面荷载没有分构件面积，不能安全分摊。请按各安装批次拆分为独立面荷载，或使覆盖构件同时安装/拆除。")
                      .arg(load.id).arg(load.name).arg(activeKeys.join(QStringLiteral(", "))).arg(inactiveKeys.join(QStringLiteral(", "))));
         }
         return !inactiveKeys.empty();
@@ -395,7 +396,7 @@ void installStressFree(const GuiModel& baseline, const MemberKey& key,
         if (load.deltaTemperature * load.thermalExpansionCoefficient == 0.0) continue;
         for (const auto& target : load.targets) {
             if (target.elementId == key.id && (target.kind == TemperatureLoadTargetKind::BeamElement) == key.beam)
-                fail(QStringLiteral("构件 %1 带非零温度荷载，暂不支持无应力安装；请使用保留参考构形安装。").arg(key.id));
+                fail(QCoreApplication::translate("CGCS", "构件 %1 带非零温度荷载，暂不支持无应力安装；请使用保留参考构形安装。").arg(key.id));
         }
     }
     if (key.beam) {
@@ -404,24 +405,24 @@ void installStressFree(const GuiModel& baseline, const MemberKey& key,
             const auto state = states.find(baseline.ownerNodeIdForSubnode(id));
             if (state != states.end() && ((state->second.rotation - Matrix3::Identity()).norm() > 1.0e-9
                                         || state->second.angles.norm() > 1.0e-9))
-                fail(QStringLiteral("梁 %1 的安装节点已有非零转角；当前梁模型尚无安装转角参考字段，暂不支持该状态下无应力安装。请选择保留参考构形。").arg(key.id));
+                fail(QCoreApplication::translate("CGCS", "梁 %1 的安装节点已有非零转角；当前梁模型尚无安装转角参考字段，暂不支持该状态下无应力安装。请选择保留参考构形。").arg(key.id));
         }
         found->referenceStart = currentCoord(baseline, found->startSubnodeId, states);
         found->referenceEnd = currentCoord(baseline, found->endSubnodeId, states);
-        if ((found->referenceEnd - found->referenceStart).norm() <= 1.0e-12) fail(QStringLiteral("梁 %1 安装长度为零。").arg(key.id));
+        if ((found->referenceEnd - found->referenceStart).norm() <= 1.0e-12) fail(QCoreApplication::translate("CGCS", "梁 %1 安装长度为零。").arg(key.id));
         return;
     }
     auto found = std::find_if(elements.begin(), elements.end(), [&](const Element& element) { return element.id == key.id; });
-    if (found->analysisType != 1) fail(QStringLiteral("构件 %1 不是弹性单元，不能无应力安装。").arg(key.id));
+    if (found->analysisType != 1) fail(QCoreApplication::translate("CGCS", "构件 %1 不是弹性单元，不能无应力安装。").arg(key.id));
     if (isLineElement(*found)) {
         found->restLength = currentLength(baseline, *found, states);
     } else if (isMembraneElement(*found) && found->subnodeIds.size() == 3) {
         const Vector3 a = currentCoord(baseline, found->subnodeIds[0], states);
         const Vector3 u = currentCoord(baseline, found->subnodeIds[1], states) - a;
         const Vector3 v = currentCoord(baseline, found->subnodeIds[2], states) - a;
-        if (u.cross(v).norm() <= 1.0e-12) fail(QStringLiteral("膜 %1 安装几何退化。").arg(key.id));
+        if (u.cross(v).norm() <= 1.0e-12) fail(QCoreApplication::translate("CGCS", "膜 %1 安装几何退化。").arg(key.id));
         found->referenceMetric = {u.dot(u), u.dot(v), v.dot(v)};
-    } else fail(QStringLiteral("构件 %1 不支持无应力安装。").arg(key.id));
+    } else fail(QCoreApplication::translate("CGCS", "构件 %1 不支持无应力安装。").arg(key.id));
 }
 
 } // namespace
@@ -486,7 +487,7 @@ ConstructionRunResult ConstructionSimulationService::run(
         if (baseline.groundContactOptions().enabled) fail(QStringLiteral("施工模拟暂不支持地面接触历史继承，请先关闭接触。"));
         for (const auto& element : baseline.elements()) {
             if (isContactElement(element) || element.frictionEnabled)
-                fail(QStringLiteral("施工模拟暂不支持接触单元或连续索摩擦历史继承（构件 %1）。").arg(element.id));
+                fail(QCoreApplication::translate("CGCS", "施工模拟暂不支持接触单元或连续索摩擦历史继承（构件 %1）。").arg(element.id));
         }
         const QJsonArray stages = arrayValue(settings, QStringLiteral("stages"));
         if (stages.size() > 1000) fail(QStringLiteral("施工阶段数量超过 1000。"));
@@ -535,8 +536,8 @@ ConstructionRunResult ConstructionSimulationService::run(
             status.iteration = 0;
             status.residualNorm = 0.0;
             status.message = status.substepCount > 1
-                ? QStringLiteral("%1 · 子步 %2/%3").arg(status.stageName).arg(status.substepIndex).arg(status.substepCount)
-                : QStringLiteral("%1 · 求解平衡").arg(status.stageName);
+                ? QCoreApplication::translate("CGCS", "%1 · 子步 %2/%3").arg(status.stageName).arg(status.substepIndex).arg(status.substepCount)
+                : QCoreApplication::translate("CGCS", "%1 · 求解平衡").arg(status.stageName);
             if (progress && progress(status)) { run.cancelled = true; return false; }
             options.considerSelfWeight = loadState.value(QStringLiteral("considerSelfWeight")).toBool();
             options.activeLoadGroupIds.clear();
@@ -577,7 +578,7 @@ ConstructionRunResult ConstructionSimulationService::run(
             // unscaled and must not be tested against that scaled tolerance.
             if (result.exitFlag <= 0 || !result.solution.allFinite() || !result.residual.allFinite()
                 || !std::isfinite(residual)) {
-                run.message = QStringLiteral("%1 未收敛（退出码 %2，残差 %3，容差 %4）；已停止后续阶段，保留此前成功帧。")
+                run.message = QCoreApplication::translate("CGCS", "%1 未收敛（退出码 %2，残差 %3，容差 %4）；已停止后续阶段，保留此前成功帧。")
                                   .arg(status.message).arg(result.exitFlag).arg(reportedResidual, 0, 'g', 8).arg(effectiveOptions.residualTolerance, 0, 'g', 8);
                 return false;
             }
@@ -615,7 +616,7 @@ ConstructionRunResult ConstructionSimulationService::run(
         for (int stageIndex = 0; stageIndex < stages.size(); ++stageIndex) {
             const QJsonObject stage = stages[stageIndex].toObject();
             status.stageIndex = stageIndex;
-            status.stageName = stage.value(QStringLiteral("name")).toString(QStringLiteral("阶段 %1").arg(stageIndex + 1));
+            status.stageName = stage.value(QStringLiteral("name")).toString(QCoreApplication::translate("CGCS", "阶段 %1").arg(stageIndex + 1));
             status.substepCount = stageSubstepCount(stage);
             QJsonObject targetLoadState = currentLoadState;
             if (stage.contains(QStringLiteral("loads"))) {
@@ -630,21 +631,21 @@ ConstructionRunResult ConstructionSimulationService::run(
                 const auto change = value.toObject();
                 const QString keyString = change.value(QStringLiteral("key")).toString();
                 const auto key = memberKey(keyString, baseline);
-                if (changedMembers.contains(keyString)) fail(QStringLiteral("同一阶段重复设置构件 %1。").arg(keyString));
+                if (changedMembers.contains(keyString)) fail(QCoreApplication::translate("CGCS", "同一阶段重复设置构件 %1。").arg(keyString));
                 changedMembers.insert(keyString);
                 if (!change.value(QStringLiteral("active")).isBool()) fail(QStringLiteral("构件安装状态必须为布尔值。"));
                 const bool active = change.value(QStringLiteral("active")).toBool();
                 if (active == !inactive.contains(keyString))
-                    fail(active ? QStringLiteral("构件 %1 已安装，本阶段不能重复安装；请删除重复操作，或使用张拉设置调整原长。").arg(keyString)
-                                : QStringLiteral("构件 %1 尚未安装或已拆除，本阶段不能重复拆除；请删除重复操作。").arg(keyString));
+                    fail(active ? QCoreApplication::translate("CGCS", "构件 %1 已安装，本阶段不能重复安装；请删除重复操作，或使用张拉设置调整原长。").arg(keyString)
+                                : QCoreApplication::translate("CGCS", "构件 %1 尚未安装或已拆除，本阶段不能重复拆除；请删除重复操作。").arg(keyString));
                 const QString installation = change.value(QStringLiteral("installation")).toString(QStringLiteral("preserve"));
                 const bool customLength = installation == QStringLiteral("custom_length");
                 if (installation != QStringLiteral("preserve") && installation != QStringLiteral("stress_free") && !customLength)
-                    fail(QStringLiteral("无效的构件安装方式：%1").arg(installation));
+                    fail(QCoreApplication::translate("CGCS", "无效的构件安装方式：%1").arg(installation));
                 if (active && customLength) {
                     const auto* element = key.beam ? nullptr : baseline.findElement(key.id);
                     if (!element || !isLineElement(*element) || element->analysisType != 1)
-                        fail(QStringLiteral("构件 %1 的自定义安装长度仅支持弹性索杆。").arg(key.id));
+                        fail(QCoreApplication::translate("CGCS", "构件 %1 的自定义安装长度仅支持弹性索杆。").arg(key.id));
                 }
                 if (active && inactive.contains(keyString) && (installation == QStringLiteral("stress_free") || customLength)) {
                     const double delta = customLength ? finiteValue(change, QStringLiteral("installationLengthDelta")) : 0.0;
@@ -653,7 +654,7 @@ ConstructionRunResult ConstructionSimulationService::run(
                         auto found = std::find_if(elements.begin(), elements.end(), [&](const Element& element) { return element.id == key.id; });
                         const double target = found->restLength + delta;
                         if (!(target > 1.0e-12) || !std::isfinite(target))
-                            fail(QStringLiteral("构件 %1 的安装长度加增量后必须大于零，请调整长度增量。").arg(key.id));
+                            fail(QCoreApplication::translate("CGCS", "构件 %1 的安装长度加增量后必须大于零，请调整长度增量。").arg(key.id));
                         found->restLength = target;
                     }
                 }
@@ -673,8 +674,8 @@ ConstructionRunResult ConstructionSimulationService::run(
                 const int id = change.value(QStringLiteral("elementId")).toInt();
                 const auto* element = model.findElement(id);
                 if (!element || !isLineElement(*element) || element->analysisType != 1)
-                    fail(QStringLiteral("原长调整仅支持本阶段已安装的弹性索杆（构件 %1）。").arg(id));
-                if (changedLines.contains(id)) fail(QStringLiteral("同一阶段重复调整索杆 %1。").arg(id));
+                    fail(QCoreApplication::translate("CGCS", "原长调整仅支持本阶段已安装的弹性索杆（构件 %1）。").arg(id));
+                if (changedLines.contains(id)) fail(QCoreApplication::translate("CGCS", "同一阶段重复调整索杆 %1。").arg(id));
                 changedLines.insert(id);
                 const double start = element->restLength;
                 const double amount = finiteValue(change, QStringLiteral("value"));
@@ -685,8 +686,8 @@ ConstructionRunResult ConstructionSimulationService::run(
                 else if (mode == QStringLiteral("initial_strain")) {
                     if (amount <= -1.0) fail(QStringLiteral("初应变必须大于 -1。"));
                     target = currentLength(baseline, *element, bodyStates) / (1.0 + amount);
-                } else fail(QStringLiteral("无效的索杆调整方式：%1").arg(mode));
-                if (!(start > 0.0) || !(target > 1.0e-12) || !std::isfinite(target)) fail(QStringLiteral("索杆 %1 的目标原长必须大于零。").arg(id));
+                } else fail(QCoreApplication::translate("CGCS", "无效的索杆调整方式：%1").arg(mode));
+                if (!(start > 0.0) || !(target > 1.0e-12) || !std::isfinite(target)) fail(QCoreApplication::translate("CGCS", "索杆 %1 的目标原长必须大于零。").arg(id));
                 lengths.push_back({id, start, target});
             }
             struct SupportChange { int id; int dof; double start; double increment; };
@@ -698,14 +699,14 @@ ConstructionRunResult ConstructionSimulationService::run(
                 const int id = change.value(QStringLiteral("constraintId")).toInt();
                 const auto* constraint = baseline.findConstraint(id);
                 if (!constraint || constraint->type.compare(QStringLiteral("support"), Qt::CaseInsensitive) != 0)
-                    fail(QStringLiteral("支座 %1 不存在。").arg(id));
-                if (changedSupports.contains(id)) fail(QStringLiteral("同一阶段重复调整支座 %1。").arg(id));
+                    fail(QCoreApplication::translate("CGCS", "支座 %1 不存在。").arg(id));
+                if (changedSupports.contains(id)) fail(QCoreApplication::translate("CGCS", "同一阶段重复调整支座 %1。").arg(id));
                 changedSupports.insert(id);
                 const QString keys[] = {QStringLiteral("dx"), QStringLiteral("dy"), QStringLiteral("dz")};
                 for (int dof = 0; dof < 3; ++dof) {
                     const double increment = finiteValue(change, keys[dof]);
                     if (!constraint->fixedTranslations[static_cast<std::size_t>(dof)]) {
-                        if (increment != 0.0) fail(QStringLiteral("支座 %1 的 %2 方向未约束，不能施加支座位移。").arg(id).arg(keys[dof]));
+                        if (increment != 0.0) fail(QCoreApplication::translate("CGCS", "支座 %1 的 %2 方向未约束，不能施加支座位移。").arg(id).arg(keys[dof]));
                         continue;
                     }
                     const auto existing = supportTargets.find({id, dof});
@@ -738,9 +739,9 @@ ConstructionRunResult ConstructionSimulationService::run(
             currentLoadState = targetLoadState;
         }
         run.success = true;
-        run.message = QStringLiteral("施工模拟完成：%1 个阶段，%2 个平衡帧。").arg(stages.size()).arg(run.frames.size());
+        run.message = QCoreApplication::translate("CGCS", "施工模拟完成：%1 个阶段，%2 个平衡帧。").arg(stages.size()).arg(run.frames.size());
     } catch (const std::exception& error) {
-        run.message = QStringLiteral("施工模拟停止：%1").arg(QString::fromUtf8(error.what()));
+        run.message = QCoreApplication::translate("CGCS", "施工模拟停止：%1").arg(QString::fromUtf8(error.what()));
     }
     return run;
 }

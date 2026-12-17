@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "templates/SphericalShellTemplateService.h"
 
 #include "templates/TemplateMemberGroups.h"
@@ -709,14 +710,14 @@ SphericalShellTemplateResult createSphericalShell(gt::model::GuiModel& model,
     }
     TemplateMemberGroups beamGroups(QStringLiteral("beams"));
     for (int ring = 1; ring <= ringCount; ++ring) {
-        beamGroups.add(QStringLiteral("环向杆%1").arg(ring), hoopMembers[static_cast<std::size_t>(ring)]);
+        beamGroups.add(QCoreApplication::translate("CGCS", "环向杆%1").arg(ring), hoopMembers[static_cast<std::size_t>(ring)]);
     }
     for (int ring = 1; ring <= ringCount; ++ring) {
-        beamGroups.add(QStringLiteral("径/斜杆%1").arg(ring), crossMembers[static_cast<std::size_t>(ring)]);
+        beamGroups.add(QCoreApplication::translate("CGCS", "径/斜杆%1").arg(ring), crossMembers[static_cast<std::size_t>(ring)]);
     }
     if (!ringed) {
         for (int band = 1; band <= bandCount; ++band) {
-            beamGroups.add(QStringLiteral("杆件%1").arg(band), bandMembers[static_cast<std::size_t>(band)]);
+            beamGroups.add(QCoreApplication::translate("CGCS", "杆件%1").arg(band), bandMembers[static_cast<std::size_t>(band)]);
         }
     }
     QJsonArray groupSummary;

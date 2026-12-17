@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "dialogs/GlobalStabilityWindow.h"
 #include "dialogs/SolveMonitorDialog.h"
 #include "SceneViewportWidget.h"
@@ -48,7 +49,7 @@ QString number(double value, int digits = 5) {
 
 QString directionName(const gt::analysis::GlobalStabilityNonlinearRun& run) {
     if (run.imperfectionAmplitude == 0.0) return QStringLiteral("完善结构");
-    return run.imperfectionSign > 0.0 ? QStringLiteral("正向缺陷") : QStringLiteral("负向缺陷");
+    return run.imperfectionSign > 0.0 ? QCoreApplication::translate("CGCS", "正向缺陷") : QCoreApplication::translate("CGCS", "负向缺陷");
 }
 
 void emphasize(QTreeWidgetItem* item) {
@@ -112,7 +113,7 @@ const QColor kRunColors[] = {QColor(86, 148, 235), QColor(52, 190, 146)};
 
 GlobalStabilityWindow::GlobalStabilityWindow(const gt::analysis::AnalysisTaskState& state, QWidget* parent)
     : QDialog(parent), state_(state) {
-    setWindowTitle(QStringLiteral("整体稳定分析"));
+    setWindowTitle(QCoreApplication::translate("CGCS", "整体稳定分析"));
     setWindowFlag(Qt::WindowMinMaxButtonsHint, true);
     setWindowFlag(Qt::WindowMaximizeButtonHint, true);
     resize(gt::ui::dps(1140, 710));
@@ -251,7 +252,7 @@ GlobalStabilityWindow::GlobalStabilityWindow(const gt::analysis::AnalysisTaskSta
     };
 
     // Group A: 设计荷载工况 (λ = 1)
-    auto* loadsBox = new QGroupBox(QStringLiteral("设计荷载工况 (λ = 1)"), settingsHost_);
+    auto* loadsBox = new QGroupBox(QCoreApplication::translate("CGCS", "设计荷载工况 (λ = 1)"), settingsHost_);
     auto* loadsLayout = new QVBoxLayout(loadsBox);
     loadsLayout->setContentsMargins(gt::ui::dp(10), gt::ui::dp(8), gt::ui::dp(10), gt::ui::dp(10));
     loadsLayout->setSpacing(gt::ui::dp(6));
@@ -260,11 +261,11 @@ GlobalStabilityWindow::GlobalStabilityWindow(const gt::analysis::AnalysisTaskSta
     loadsTopRow->setSpacing(gt::ui::dp(4));
     auto* checkAllBtn = new QToolButton(loadsBox);
     checkAllBtn->setObjectName(QStringLiteral("inlineLinkBtn"));
-    checkAllBtn->setText(QStringLiteral("全选"));
+    checkAllBtn->setText(QCoreApplication::translate("CGCS", "全选"));
     checkAllBtn->setCursor(Qt::PointingHandCursor);
     auto* clearAllBtn = new QToolButton(loadsBox);
     clearAllBtn->setObjectName(QStringLiteral("inlineLinkBtn"));
-    clearAllBtn->setText(QStringLiteral("清空"));
+    clearAllBtn->setText(QCoreApplication::translate("CGCS", "清空"));
     clearAllBtn->setCursor(Qt::PointingHandCursor);
     loadsTopRow->addStretch(1);
     loadsTopRow->addWidget(checkAllBtn);
@@ -275,59 +276,59 @@ GlobalStabilityWindow::GlobalStabilityWindow(const gt::analysis::AnalysisTaskSta
     loadGroupList_->setSelectionMode(QAbstractItemView::NoSelection);
     loadGroupList_->setMinimumHeight(gt::ui::dp(96));
     loadGroupList_->setMaximumHeight(gt::ui::dp(176));
-    loadGroupList_->setToolTip(QStringLiteral("勾选参与整体稳定分析的设计荷载组（在 λ = 1 时代表设计基准荷载）。"));
+    loadGroupList_->setToolTip(QCoreApplication::translate("CGCS", "勾选参与整体稳定分析的设计荷载组（在 λ = 1 时代表设计基准荷载）。"));
     loadsLayout->addWidget(loadGroupList_);
     settingsLayout->addWidget(loadsBox);
 
     // Group B: 线性屈曲
-    auto* linearBox = new QGroupBox(QStringLiteral("线性屈曲"), settingsHost_);
+    auto* linearBox = new QGroupBox(QCoreApplication::translate("CGCS", "线性屈曲"), settingsHost_);
     auto* linearForm = new QFormLayout(linearBox);
     tuneForm(linearForm);
     modeCountSpin_ = new gt::ui::SmartSpinBox(linearBox);
     modeCountSpin_->setRange(1, 100);
     modeCountSpin_->setValue(6);
     modeCountSpin_->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    linearForm->addRow(QStringLiteral("模态阶数"), modeCountSpin_);
+    linearForm->addRow(QCoreApplication::translate("CGCS", "模态阶数"), modeCountSpin_);
 
     eigenSolverCombo_ = new gt::ui::SmartComboBox(linearBox);
-    eigenSolverCombo_->addItem(QStringLiteral("自动"), QStringLiteral("auto"));
-    eigenSolverCombo_->addItem(QStringLiteral("稀疏 Lanczos"), QStringLiteral("sparse"));
-    eigenSolverCombo_->addItem(QStringLiteral("稠密分解"), QStringLiteral("dense"));
+    eigenSolverCombo_->addItem(QCoreApplication::translate("CGCS", "自动"), QStringLiteral("auto"));
+    eigenSolverCombo_->addItem(QCoreApplication::translate("CGCS", "稀疏 Lanczos"), QStringLiteral("sparse"));
+    eigenSolverCombo_->addItem(QCoreApplication::translate("CGCS", "稠密分解"), QStringLiteral("dense"));
     eigenSolverCombo_->setToolTip(
-        QStringLiteral("自动：投影自由度 ≤ %1 时用稠密广义特征分解，否则用稀疏 Lanczos。")
+        QCoreApplication::translate("CGCS", "自动：投影自由度 ≤ %1 时用稠密广义特征分解，否则用稀疏 Lanczos。")
             .arg(gt::analysis::kGlobalStabilityAutoDenseDofLimit));
-    linearForm->addRow(QStringLiteral("特征求解"), eigenSolverCombo_);
+    linearForm->addRow(QCoreApplication::translate("CGCS", "特征求解"), eigenSolverCombo_);
     settingsLayout->addWidget(linearBox);
 
     // Group C: 非线性全过程（含初始缺陷 + 加载控制）
-    nonlinearBox_ = new QGroupBox(QStringLiteral("非线性全过程分析"), settingsHost_);
+    nonlinearBox_ = new QGroupBox(QCoreApplication::translate("CGCS", "非线性全过程分析"), settingsHost_);
     nonlinearBox_->setCheckable(true);
     nonlinearBox_->setChecked(true);
-    nonlinearBox_->setToolTip(QStringLiteral("勾选后同时进行考虑初始几何缺陷的弧长法非线性全过程稳定跟踪。"));
+    nonlinearBox_->setToolTip(QCoreApplication::translate("CGCS", "勾选后同时进行考虑初始几何缺陷的弧长法非线性全过程稳定跟踪。"));
     auto* nonlinearForm = new QFormLayout(nonlinearBox_);
     tuneForm(nonlinearForm);
 
     imperfectionModeCombo_ = new gt::ui::SmartComboBox(nonlinearBox_);
-    imperfectionModeCombo_->addItem(QStringLiteral("一阶模态 · 跨度比例"), QStringLiteral("span_ratio"));
-    imperfectionModeCombo_->addItem(QStringLiteral("一阶模态 · 指定幅值"), QStringLiteral("custom_amplitude"));
-    imperfectionModeCombo_->addItem(QStringLiteral("无缺陷（完善结构）"), QStringLiteral("none"));
-    nonlinearForm->addRow(QStringLiteral("初始缺陷"), imperfectionModeCombo_);
+    imperfectionModeCombo_->addItem(QCoreApplication::translate("CGCS", "一阶模态 · 跨度比例"), QStringLiteral("span_ratio"));
+    imperfectionModeCombo_->addItem(QCoreApplication::translate("CGCS", "一阶模态 · 指定幅值"), QStringLiteral("custom_amplitude"));
+    imperfectionModeCombo_->addItem(QCoreApplication::translate("CGCS", "无缺陷（完善结构）"), QStringLiteral("none"));
+    nonlinearForm->addRow(QCoreApplication::translate("CGCS", "初始缺陷"), imperfectionModeCombo_);
 
-    defectValueLabel_ = new QLabel(QStringLiteral("缺陷幅值"), nonlinearBox_);
+    defectValueLabel_ = new QLabel(QCoreApplication::translate("CGCS", "缺陷幅值"), nonlinearBox_);
     defectValueStack_ = new QStackedWidget(nonlinearBox_);
     spanDivisorSpin_ = makeDoubleSpin(defectValueStack_, 1.0, 100000.0, 0, 300.0);
-    spanDivisorSpin_->setPrefix(QStringLiteral("跨度 / "));
-    spanDivisorSpin_->setToolTip(QStringLiteral("缺陷最大值按结构跨度比例取值（默认跨度 / 300）。"));
+    spanDivisorSpin_->setPrefix(QCoreApplication::translate("CGCS", "跨度 / "));
+    spanDivisorSpin_->setToolTip(QCoreApplication::translate("CGCS", "缺陷最大值按结构跨度比例取值（默认跨度 / 300）。"));
     amplitudeSpin_ = makeDoubleSpin(defectValueStack_, 0.0001, 1000.0, 4, 0.02);
     amplitudeSpin_->setSuffix(QStringLiteral(" m"));
-    amplitudeSpin_->setToolTip(QStringLiteral("直接指定一阶屈曲模态的最大节点位移幅值（m）。"));
+    amplitudeSpin_->setToolTip(QCoreApplication::translate("CGCS", "直接指定一阶屈曲模态的最大节点位移幅值（m）。"));
     defectValueStack_->addWidget(spanDivisorSpin_);
     defectValueStack_->addWidget(amplitudeSpin_);
     nonlinearForm->addRow(defectValueLabel_, defectValueStack_);
 
-    bothSignsCheck_ = new QCheckBox(QStringLiteral("正、负双向缺陷包络"), nonlinearBox_);
+    bothSignsCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "正、负双向缺陷包络"), nonlinearBox_);
     bothSignsCheck_->setChecked(true);
-    bothSignsCheck_->setToolTip(QStringLiteral("分别沿一阶模态正、负两个方向施加缺陷求解，取较小的临界稳定系数 K。"));
+    bothSignsCheck_->setToolTip(QCoreApplication::translate("CGCS", "分别沿一阶模态正、负两个方向施加缺陷求解，取较小的临界稳定系数 K。"));
     nonlinearForm->addRow(QString(), bothSignsCheck_);
 
     auto* divider = new QFrame(nonlinearBox_);
@@ -337,32 +338,32 @@ GlobalStabilityWindow::GlobalStabilityWindow(const gt::analysis::AnalysisTaskSta
 
     maxFactorSpin_ = makeDoubleSpin(nonlinearBox_, 0.0, 10000.0, 3, 0.0);
     maxFactorSpin_->setSpecialValueText(QStringLiteral("自动"));
-    maxFactorSpin_->setToolTip(QStringLiteral("0 表示自动估计荷载系数搜索上限。"));
-    nonlinearForm->addRow(QStringLiteral("最大 λ"), maxFactorSpin_);
+    maxFactorSpin_->setToolTip(QCoreApplication::translate("CGCS", "0 表示自动估计荷载系数搜索上限。"));
+    nonlinearForm->addRow(QCoreApplication::translate("CGCS", "最大 λ"), maxFactorSpin_);
 
     initialIncrementSpin_ = makeDoubleSpin(nonlinearBox_, 0.0, 1000.0, 4, 0.0);
     initialIncrementSpin_->setSpecialValueText(QStringLiteral("自动"));
-    initialIncrementSpin_->setToolTip(QStringLiteral("0 表示自动：取最大荷载系数的 1/15 作为初始加载步长。"));
-    nonlinearForm->addRow(QStringLiteral("初始步长"), initialIncrementSpin_);
+    initialIncrementSpin_->setToolTip(QCoreApplication::translate("CGCS", "0 表示自动：取最大荷载系数的 1/15 作为初始加载步长。"));
+    nonlinearForm->addRow(QCoreApplication::translate("CGCS", "初始步长"), initialIncrementSpin_);
 
     toleranceSpin_ = makeDoubleSpin(nonlinearBox_, 0.01, 20.0, 2, 1.0);
     toleranceSpin_->setSuffix(QStringLiteral(" %"));
-    toleranceSpin_->setToolTip(QStringLiteral("临界峰值附近荷载系数的相对收敛精度。"));
-    nonlinearForm->addRow(QStringLiteral("峰值精度"), toleranceSpin_);
+    toleranceSpin_->setToolTip(QCoreApplication::translate("CGCS", "临界峰值附近荷载系数的相对收敛精度。"));
+    nonlinearForm->addRow(QCoreApplication::translate("CGCS", "峰值精度"), toleranceSpin_);
 
     maxSolvesSpin_ = new gt::ui::SmartSpinBox(nonlinearBox_);
     maxSolvesSpin_->setRange(5, 1000);
     maxSolvesSpin_->setValue(80);
     maxSolvesSpin_->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    maxSolvesSpin_->setToolTip(QStringLiteral("每个缺陷方向允许的最大平衡步求解次数。"));
-    nonlinearForm->addRow(QStringLiteral("步数上限"), maxSolvesSpin_);
+    maxSolvesSpin_->setToolTip(QCoreApplication::translate("CGCS", "每个缺陷方向允许的最大平衡步求解次数。"));
+    nonlinearForm->addRow(QCoreApplication::translate("CGCS", "步数上限"), maxSolvesSpin_);
 
     settingsLayout->addWidget(nonlinearBox_);
 
     auto* resetRow = new QHBoxLayout;
-    auto* resetDefaultsBtn = new QPushButton(QStringLiteral("恢复默认参数"), settingsHost_);
+    auto* resetDefaultsBtn = new QPushButton(QCoreApplication::translate("CGCS", "恢复默认参数"), settingsHost_);
     resetDefaultsBtn->setAutoDefault(false);
-    resetDefaultsBtn->setToolTip(QStringLiteral("恢复默认参数并勾选全部荷载组"));
+    resetDefaultsBtn->setToolTip(QCoreApplication::translate("CGCS", "恢复默认参数并勾选全部荷载组"));
     resetRow->addWidget(resetDefaultsBtn);
     resetRow->addStretch(1);
     settingsLayout->addLayout(resetRow);
@@ -378,10 +379,10 @@ GlobalStabilityWindow::GlobalStabilityWindow(const gt::analysis::AnalysisTaskSta
     actionsLayout->setSpacing(gt::ui::dp(4));
 
     auto* baselineRow = new QHBoxLayout;
-    baselineLabel_ = new QLabel(QStringLiteral("基准 · 当前模型"), actionsFrame);
+    baselineLabel_ = new QLabel(QCoreApplication::translate("CGCS", "基准 · 当前模型"), actionsFrame);
     baselineLabel_->setObjectName(QStringLiteral("baselineTitle"));
     baselineLabel_->setMinimumWidth(1);
-    statusBadge_ = new QLabel(QStringLiteral("就绪"), actionsFrame);
+    statusBadge_ = new QLabel(QCoreApplication::translate("CGCS", "就绪"), actionsFrame);
     statusBadge_->setObjectName(QStringLiteral("statusBadge"));
     statusBadge_->setProperty("tone", QStringLiteral("neutral"));
     baselineRow->addWidget(baselineLabel_, 1);
@@ -390,18 +391,18 @@ GlobalStabilityWindow::GlobalStabilityWindow(const gt::analysis::AnalysisTaskSta
 
     auto* buttonRow = new QHBoxLayout;
     buttonRow->setSpacing(gt::ui::dp(4));
-    monitorBtn_ = new QPushButton(QStringLiteral("监控"), actionsFrame);
+    monitorBtn_ = new QPushButton(QCoreApplication::translate("CGCS", "监控"), actionsFrame);
     monitorBtn_->setAutoDefault(false);
-    monitorBtn_->setToolTip(QStringLiteral("查看后台静力平衡迭代残差"));
-    stop_ = new QPushButton(QStringLiteral("停止"), actionsFrame);
+    monitorBtn_->setToolTip(QCoreApplication::translate("CGCS", "查看后台静力平衡迭代残差"));
+    stop_ = new QPushButton(QCoreApplication::translate("CGCS", "停止"), actionsFrame);
     stop_->setObjectName(QStringLiteral("stopSolveBtn"));
     stop_->setAutoDefault(false);
     stop_->setEnabled(false);
-    stop_->setToolTip(QStringLiteral("停止当前整体稳定分析"));
-    run_ = new QPushButton(QStringLiteral("运行"), actionsFrame);
+    stop_->setToolTip(QCoreApplication::translate("CGCS", "停止当前整体稳定分析"));
+    run_ = new QPushButton(QCoreApplication::translate("CGCS", "运行"), actionsFrame);
     run_->setObjectName(QStringLiteral("primaryRunBtn"));
     run_->setDefault(true);
-    run_->setToolTip(QStringLiteral("按当前参数计算稳定系数"));
+    run_->setToolTip(QCoreApplication::translate("CGCS", "按当前参数计算稳定系数"));
     buttonRow->addWidget(monitorBtn_);
     buttonRow->addWidget(stop_);
     buttonRow->addWidget(run_, 1);
@@ -444,11 +445,11 @@ GlobalStabilityWindow::GlobalStabilityWindow(const gt::analysis::AnalysisTaskSta
     // ---- Preview Control Strip ----
     auto* previewControls = new QHBoxLayout;
     previewControls->setSpacing(gt::ui::dp(6));
-    caption_ = new QLabel(QStringLiteral("分析基准构形"), rightHost);
+    caption_ = new QLabel(QCoreApplication::translate("CGCS", "分析基准构形"), rightHost);
     caption_->setWordWrap(true);
     previewControls->addWidget(caption_, 1);
 
-    auto* scaleLabel = new QLabel(QStringLiteral("变形放大"), rightHost);
+    auto* scaleLabel = new QLabel(QCoreApplication::translate("CGCS", "变形放大"), rightHost);
     deformationScale_ = new QDoubleSpinBox(rightHost);
     deformationScale_->setObjectName(QStringLiteral("stabilityDeformationScale"));
     deformationScale_->setDecimals(2);
@@ -457,7 +458,7 @@ GlobalStabilityWindow::GlobalStabilityWindow(const gt::analysis::AnalysisTaskSta
     deformationScale_->setSuffix(QStringLiteral(" ×"));
     deformationScale_->setKeyboardTracking(false);
     deformationScale_->setEnabled(false);
-    deformationScale_->setToolTip(QStringLiteral("相对于本方向的零荷载构形放大动画变形。1× 为真实比例。"));
+    deformationScale_->setToolTip(QCoreApplication::translate("CGCS", "相对于本方向的零荷载构形放大动画变形。1× 为真实比例。"));
     scaleLabel->setBuddy(deformationScale_);
     previewControls->addWidget(scaleLabel);
     previewControls->addWidget(deformationScale_);
@@ -478,8 +479,8 @@ GlobalStabilityWindow::GlobalStabilityWindow(const gt::analysis::AnalysisTaskSta
     }
     auto* fitBtn = new QToolButton(rightHost);
     fitBtn->setObjectName(QStringLiteral("viewPresetBtn"));
-    fitBtn->setText(QStringLiteral("适配"));
-    fitBtn->setToolTip(QStringLiteral("缩放视图以完整显示当前结构"));
+    fitBtn->setText(QCoreApplication::translate("CGCS", "适配"));
+    fitBtn->setToolTip(QCoreApplication::translate("CGCS", "缩放视图以完整显示当前结构"));
     connect(fitBtn, &QToolButton::clicked, this, [this] { view_->fitView(); });
     previewControls->addWidget(fitBtn);
     rightLayout->addLayout(previewControls);
@@ -493,7 +494,7 @@ GlobalStabilityWindow::GlobalStabilityWindow(const gt::analysis::AnalysisTaskSta
 
     // Middle Upper: 分析结果树
     tree_ = new QTreeWidget(resultCurveSplitter_);
-    tree_->setHeaderLabels({QStringLiteral("结果"), QStringLiteral("数值")});
+    tree_->setHeaderLabels({QCoreApplication::translate("CGCS", "结果"), QCoreApplication::translate("CGCS", "数值")});
     tree_->setHeaderHidden(true);
     tree_->header()->setStretchLastSection(false);
     tree_->header()->setSectionResizeMode(0, QHeaderView::Stretch);
@@ -509,7 +510,7 @@ GlobalStabilityWindow::GlobalStabilityWindow(const gt::analysis::AnalysisTaskSta
     auto* pathLayout = new QVBoxLayout(pathHost);
     pathLayout->setContentsMargins(0, gt::ui::dp(4), 0, 0);
     pathLayout->setSpacing(gt::ui::dp(4));
-    curveLabel_ = new QLabel(QStringLiteral("荷载–位移全过程曲线"), pathHost);
+    curveLabel_ = new QLabel(QCoreApplication::translate("CGCS", "荷载–位移全过程曲线"), pathHost);
     curveLabel_->setTextFormat(Qt::RichText);
     curve_ = new ResponseCurvePlot(pathHost);
     curve_->setPlotMinimumSize(gt::ui::dps(195, 150));
@@ -533,18 +534,18 @@ GlobalStabilityWindow::GlobalStabilityWindow(const gt::analysis::AnalysisTaskSta
     auto* playbackRow = new QHBoxLayout(playbackBar);
     playbackRow->setContentsMargins(gt::ui::dp(6), gt::ui::dp(4), gt::ui::dp(8), gt::ui::dp(4));
     playbackRow->setSpacing(gt::ui::dp(8));
-    play_ = new QPushButton(QStringLiteral("播放"), playbackBar);
+    play_ = new QPushButton(QCoreApplication::translate("CGCS", "播放"), playbackBar);
     play_->setObjectName(QStringLiteral("stabilityPlay"));
     play_->setAutoDefault(false);
     play_->setDefault(false);
     play_->setEnabled(false);
-    play_->setToolTip(QStringLiteral("沿非线性加载路径播放结构变形，曲线上的高亮点同步移动"));
+    play_->setToolTip(QCoreApplication::translate("CGCS", "沿非线性加载路径播放结构变形，曲线上的高亮点同步移动"));
     playbackSlider_ = new QSlider(Qt::Horizontal, playbackBar);
     playbackSlider_->setObjectName(QStringLiteral("stabilityPlaybackPosition"));
-    playbackSlider_->setAccessibleName(QStringLiteral("动画进度"));
+    playbackSlider_->setAccessibleName(QCoreApplication::translate("CGCS", "动画进度"));
     playbackSlider_->setEnabled(false);
     playbackSlider_->setMinimumWidth(gt::ui::dp(120));
-    playbackSlider_->setToolTip(QStringLiteral("拖动滑块定位到加载路径上的任一平衡点"));
+    playbackSlider_->setToolTip(QCoreApplication::translate("CGCS", "拖动滑块定位到加载路径上的任一平衡点"));
     playbackRow->addWidget(play_);
     playbackRow->addWidget(playbackSlider_, 1);
     viewportOverlay->addWidget(playbackBar, 0, 0, Qt::AlignBottom | Qt::AlignRight);
@@ -645,10 +646,10 @@ void GlobalStabilityWindow::setBaselineContext(const gt::model::GuiModel* baseli
     const QString cleanedName = cleanBaselineLabel(baselineName);
     const QString labelText = cleanedName.isEmpty()
                                   ? QStringLiteral("分析基准：当前模型")
-                                  : QStringLiteral("分析基准：%1").arg(cleanedName);
+                                  : QCoreApplication::translate("CGCS", "分析基准：%1").arg(cleanedName);
     const QString modelLabel = cleanedName.section(QStringLiteral(" · "), -1).trimmed();
-    baselineLabel_->setText(modelLabel.isEmpty() ? QStringLiteral("基准 · 当前模型")
-                                                : QStringLiteral("基准 · %1").arg(modelLabel));
+    baselineLabel_->setText(modelLabel.isEmpty() ? QCoreApplication::translate("CGCS", "基准 · 当前模型")
+                                                : QCoreApplication::translate("CGCS", "基准 · %1").arg(modelLabel));
     baselineLabel_->setToolTip(labelText);
 
     const bool hadNoBaseline = !hasBaselineModel_;
@@ -741,7 +742,7 @@ void GlobalStabilityWindow::rebuildLoadGroupList(const std::vector<int>& checked
     const QSignalBlocker blocker(loadGroupList_);
     loadGroupList_->clear();
     if (loadGroups_.empty()) {
-        auto* empty = new QListWidgetItem(QStringLiteral("当前模型暂无荷载组（请先在建模中添加荷载或开启自重）"), loadGroupList_);
+        auto* empty = new QListWidgetItem(QCoreApplication::translate("CGCS", "当前模型暂无荷载组（请先在建模中添加荷载或开启自重）"), loadGroupList_);
         empty->setFlags(Qt::NoItemFlags);
         return;
     }
@@ -751,7 +752,7 @@ void GlobalStabilityWindow::rebuildLoadGroupList(const std::vector<int>& checked
             group.name.trimmed().compare(QStringLiteral("self-weight"), Qt::CaseInsensitive) == 0;
         const QString display = selfWeight
                                     ? QStringLiteral("自重（自动）")
-                                    : (group.autoGenerated ? QStringLiteral("%1（自动）").arg(group.name) : group.name);
+                                    : (group.autoGenerated ? QCoreApplication::translate("CGCS", "%1（自动）").arg(group.name) : group.name);
         auto* item = new QListWidgetItem(display, loadGroupList_);
         item->setData(Qt::UserRole, group.id);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
@@ -901,15 +902,15 @@ void GlobalStabilityWindow::triggerRun() {
 
     if (loadGroups_.empty()) {
         QMessageBox::warning(this,
-                             QStringLiteral("整体稳定分析"),
-                             QStringLiteral("当前模型没有可用的荷载组。\n请先在建模工作区创建设计荷载或开启构件自重后再运行分析。"));
+                             QCoreApplication::translate("CGCS", "整体稳定分析"),
+                             QCoreApplication::translate("CGCS", "当前模型没有可用的荷载组。\n请先在建模工作区创建设计荷载或开启构件自重后再运行分析。"));
         return;
     }
     const std::vector<int> checked = checkedLoadGroupIds();
     if (checked.empty()) {
         QMessageBox::warning(this,
-                             QStringLiteral("整体稳定分析"),
-                             QStringLiteral("请在左侧「设计荷载工况」中至少勾选一个荷载组。"));
+                             QCoreApplication::translate("CGCS", "整体稳定分析"),
+                             QCoreApplication::translate("CGCS", "请在左侧「设计荷载工况」中至少勾选一个荷载组。"));
         return;
     }
 
@@ -950,14 +951,14 @@ void GlobalStabilityWindow::updateStatusBanner(const gt::analysis::AnalysisTask*
     const bool running = task && task->runtimeStatus == QStringLiteral("running");
 
     if (running) {
-        statusBadge_->setText(QStringLiteral("求解中"));
+        statusBadge_->setText(QCoreApplication::translate("CGCS", "求解中"));
         setDynamicProperty(statusBadge_, "tone", QStringLiteral("running"));
         statusBadge_->setToolTip(task->runtimeMessage.trimmed());
         return;
     }
 
     if (task && task->runtimeStatus == QStringLiteral("failed")) {
-        statusBadge_->setText(QStringLiteral("求解失败"));
+        statusBadge_->setText(QCoreApplication::translate("CGCS", "求解失败"));
         setDynamicProperty(statusBadge_, "tone", QStringLiteral("failed"));
         statusBadge_->setToolTip(task->runtimeMessage.trimmed());
         return;
@@ -966,11 +967,11 @@ void GlobalStabilityWindow::updateStatusBanner(const gt::analysis::AnalysisTask*
     if (task && task->hasResult) {
         QStringList notes;
         if (settingsDirtySinceSolve_) {
-            statusBadge_->setText(QStringLiteral("参数已更改"));
+            statusBadge_->setText(QCoreApplication::translate("CGCS", "参数已更改"));
             setDynamicProperty(statusBadge_, "tone", QStringLiteral("warning"));
             notes.append(QStringLiteral("当前显示上次计算结果，点击「运行」更新结果"));
         } else {
-            statusBadge_->setText(QStringLiteral("计算完成"));
+            statusBadge_->setText(QCoreApplication::translate("CGCS", "计算完成"));
             setDynamicProperty(statusBadge_, "tone", QStringLiteral("completed"));
         }
         for (const auto& warning : task->globalStabilityResult.warnings) notes.append(warning);
@@ -979,13 +980,13 @@ void GlobalStabilityWindow::updateStatusBanner(const gt::analysis::AnalysisTask*
     }
 
     if (task && !task->runtimeMessage.trimmed().isEmpty()) {
-        statusBadge_->setText(QStringLiteral("已停止"));
+        statusBadge_->setText(QCoreApplication::translate("CGCS", "已停止"));
         setDynamicProperty(statusBadge_, "tone", QStringLiteral("warning"));
         statusBadge_->setToolTip(task->runtimeMessage.trimmed());
         return;
     }
 
-    statusBadge_->setText(QStringLiteral("就绪"));
+    statusBadge_->setText(QCoreApplication::translate("CGCS", "就绪"));
     setDynamicProperty(statusBadge_, "tone", QStringLiteral("neutral"));
     statusBadge_->setToolTip({});
 }
@@ -1033,11 +1034,11 @@ void GlobalStabilityWindow::displayTask() {
     auto* linear = new QTreeWidgetItem(tree_, {QStringLiteral("线性屈曲"), QString()});
     emphasize(linear);
     for (int i = 0; i < result.bucklingFactors.size(); ++i) {
-        auto* item = addRow(linear, QStringLiteral("第 %1 阶").arg(i + 1), number(result.bucklingFactors(i)));
+        auto* item = addRow(linear, QCoreApplication::translate("CGCS", "第 %1 阶").arg(i + 1), number(result.bucklingFactors(i)));
         item->setData(0, ModeRole, i);
     }
     if (result.bucklingFactors.size() == 0 && !result.linearMessage.isEmpty()) {
-        auto* note = addRow(linear, QStringLiteral("屈曲"), QStringLiteral("无结果"));
+        auto* note = addRow(linear, QCoreApplication::translate("CGCS", "屈曲"), QCoreApplication::translate("CGCS", "无结果"));
         note->setToolTip(0, result.linearMessage);
         note->setToolTip(1, result.linearMessage);
     }
@@ -1059,7 +1060,7 @@ void GlobalStabilityWindow::displayTask() {
             const int frame = criticalFrame(run);
             if (frame >= 0) branch->setData(0, FrameRole, frame);
             const QString reason = gt::analysis::globalStabilityTerminationText(run.terminationReason);
-            const QString details = governing ? QStringLiteral("控制方向 · %1").arg(reason) : reason;
+            const QString details = governing ? QCoreApplication::translate("CGCS", "控制方向 · %1").arg(reason) : reason;
             branch->setToolTip(0, details);
             branch->setToolTip(1, details);
         }
@@ -1091,13 +1092,13 @@ void GlobalStabilityWindow::displayTask() {
 
 void GlobalStabilityWindow::showProgress(const QString& status, const QVector<QPointF>& points, int direction) {
     stopPlayback();
-    statusBadge_->setText(QStringLiteral("求解中"));
+    statusBadge_->setText(QCoreApplication::translate("CGCS", "求解中"));
     setDynamicProperty(statusBadge_, "tone", QStringLiteral("running"));
     if (!status.trimmed().isEmpty()) {
         statusBadge_->setToolTip(status.trimmed());
     }
     if (direction > 0) {
-        curveLabel_->setText(QStringLiteral("正在跟踪方向 %1 的荷载–位移路径").arg(direction));
+        curveLabel_->setText(QCoreApplication::translate("CGCS", "正在跟踪方向 %1 的荷载–位移路径").arg(direction));
         curve_->setSeries(points, QStringLiteral("位移 (m)"), QStringLiteral("λ"));
     }
 }
@@ -1113,14 +1114,14 @@ void GlobalStabilityWindow::togglePlayback() {
         renderPlaybackFrame();
     }
     playbackPaused_ = false;
-    play_->setText(QStringLiteral("暂停"));
+    play_->setText(QCoreApplication::translate("CGCS", "暂停"));
     playbackTimer_->start(180);
 }
 
 void GlobalStabilityWindow::pausePlayback() {
     playbackPaused_ = true;
     if (playbackTimer_ != nullptr) playbackTimer_->stop();
-    play_->setText(QStringLiteral("播放"));
+    play_->setText(QCoreApplication::translate("CGCS", "播放"));
 }
 
 void GlobalStabilityWindow::stopPlayback() {
@@ -1224,14 +1225,14 @@ void GlobalStabilityWindow::renderPlaybackFrame() {
 
     QString caption = directionName(active);
     if (shown != nullptr) {
-        caption += QStringLiteral("    λ = %1    位移 %2 m")
+        caption += QCoreApplication::translate("CGCS", "    λ = %1    位移 %2 m")
                        .arg(number(shown->loadFactor, 4), number(shown->maxDisplacement, 4));
         if (playbackFrame_ == criticalFrame(active)) caption += QStringLiteral("    ·  临界");
     }
     if (!physical) caption = QStringLiteral("无构形");
     caption_->setText(caption);
-    caption_->setToolTip(shown ? QStringLiteral("位移为相对本方向零荷载平衡构形的最大节点位移") : QString());
-    curveLabel_->setText(legend.isEmpty() ? QStringLiteral("荷载–位移全过程曲线")
+    caption_->setToolTip(shown ? QCoreApplication::translate("CGCS", "位移为相对本方向零荷载平衡构形的最大节点位移") : QString());
+    curveLabel_->setText(legend.isEmpty() ? QCoreApplication::translate("CGCS", "荷载–位移全过程曲线")
                                           : legend.join(QStringLiteral("&nbsp;&nbsp;")));
     curve_->setRuns(runs, playbackRun_, playbackFrame_, QStringLiteral("位移 (m)"), QStringLiteral("λ"));
     if (playbackSlider_->value() != playbackFrame_) {
@@ -1256,7 +1257,7 @@ void GlobalStabilityWindow::displaySelection() {
     QString caption = fallbackModel == nullptr
                           ? QStringLiteral("暂无模型")
                           : (task && task->hasResult ? QStringLiteral("初始平衡构形") : QStringLiteral("分析基准构形"));
-    QString pathLabel = QStringLiteral("荷载–位移全过程曲线（运行后显示）");
+    QString pathLabel = QCoreApplication::translate("CGCS", "荷载–位移全过程曲线（运行后显示）");
 
     if (task && task->hasResult) {
         const auto& r = task->globalStabilityResult;
@@ -1281,14 +1282,14 @@ void GlobalStabilityWindow::displaySelection() {
                           .arg(color.name(), mark, directionName(run));
         }
         if (!legend.isEmpty()) pathLabel = legend.join(QStringLiteral("&nbsp;&nbsp;"));
-        else pathLabel = QStringLiteral("无非线性加载曲线");
+        else pathLabel = QCoreApplication::translate("CGCS", "无非线性加载曲线");
 
         if (item && item->data(0, ModeRole).isValid()) {
             modeSelected = true;
             stopPlayback();
             const int mode = item->data(0, ModeRole).toInt();
             if (mode < int(r.bucklingModeNodeTables.size())) table = &r.bucklingModeNodeTables[mode];
-            caption = QStringLiteral("线性屈曲 · %1    λ = %2").arg(item->text(0), item->text(1));
+            caption = QCoreApplication::translate("CGCS", "线性屈曲 · %1    λ = %2").arg(item->text(0), item->text(1));
             highlight = -1;
         } else if (runIndex >= 0 && runIndex < int(r.nonlinearRuns.size())
                    && !r.nonlinearRuns[runIndex].acceptedNodeTables.empty()) {
@@ -1307,7 +1308,7 @@ void GlobalStabilityWindow::displaySelection() {
     if (deformed && fallbackModel != nullptr) emit previewChanged(preview_, *fallbackModel);
     if (!deformed && item && modeSelected) caption = QStringLiteral("无模态构形");
     caption_->setText(caption);
-    caption_->setToolTip(modeSelected && deformed ? QStringLiteral("屈曲振型按参考尺寸的 4% 归一化显示") : QString());
+    caption_->setToolTip(modeSelected && deformed ? QCoreApplication::translate("CGCS", "屈曲振型按参考尺寸的 4% 归一化显示") : QString());
     curveLabel_->setText(pathLabel);
     if (runs.isEmpty()) curve_->setSeries({}, QStringLiteral("位移 (m)"), QStringLiteral("λ"));
     else curve_->setRuns(runs, activeRun, highlight, QStringLiteral("位移 (m)"), QStringLiteral("λ"));
@@ -1318,7 +1319,7 @@ void GlobalStabilityWindow::ensureConvergenceMonitor() {
     convergence_ = new SolveMonitorDialog(this);
     convergence_->setAttribute(Qt::WA_DeleteOnClose, false);
     convergence_->setCloseStopsRunning(false);
-    convergence_->setMonitorTitle(QStringLiteral("求解收敛监控"));
+    convergence_->setMonitorTitle(QCoreApplication::translate("CGCS", "求解收敛监控"));
     convergence_->installEventFilter(this);
     connect(convergence_, &SolveMonitorDialog::stopRequestedByUser, this, [this] {
         emit stopRequested(taskId_);
@@ -1338,10 +1339,10 @@ void GlobalStabilityWindow::beginSolverConvergence() {
     convergenceDismissed_ = false;
     convergence_->resetMonitor();
     convergence_->setCloseStopsRunning(false);
-    convergence_->setMonitorTitle(QStringLiteral("求解收敛监控"));
+    convergence_->setMonitorTitle(QCoreApplication::translate("CGCS", "求解收敛监控"));
     convergence_->configurePlot(QStringLiteral("迭代"), QStringLiteral("残差"), true, false);
     convergence_->setPlotEmptyText(QStringLiteral("等待求解器迭代"));
-    convergence_->setStatusText(QStringLiteral("后台求解启动中"));
+    convergence_->setStatusText(QCoreApplication::translate("CGCS", "后台求解启动中"));
     convergence_->setTaskRunning(true);
     convergence_->resize(gt::ui::dps(680, 480));
     const QRect frame = frameGeometry();

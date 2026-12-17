@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "managers/ElementCreationManager.h"
 
 #include <QCheckBox>
@@ -436,7 +437,7 @@ void ElementCreationManager::buildDialog() {
 
     typeCombo_ = new QComboBox(dialog_);
     typeCombo_->addItem(QStringLiteral("Type 0: Prescribed Force"), 0);
-    typeCombo_->addItem(QStringLiteral("Type 1: 初应变 + EA"), 1);
+    typeCombo_->addItem(QCoreApplication::translate("CGCS", "Type 1: 初应变 + EA"), 1);
     typeCombo_->setCurrentIndex(1);
     topFormLayout->addRow(QStringLiteral("Analysis Type"), typeCombo_);
 
@@ -474,23 +475,23 @@ void ElementCreationManager::buildDialog() {
     initialStrainSpin_->setDecimals(9);
     initialStrainSpin_->setSingleStep(0.0001);
     initialStrainSpin_->setValue(0.0);
-    paramLayout->addRow(QStringLiteral("初应变"), initialStrainSpin_);
+    paramLayout->addRow(QCoreApplication::translate("CGCS", "初应变"), initialStrainSpin_);
 
     densitySpin_ = new gt::ui::UnitValueWidget(gt::units::Quantity::Density, paramGroup);
     densitySpin_->setRange(0.0, 1.0e12);
     densitySpin_->setDecimals(6);
     densitySpin_->setSiValue(0.0);
-    paramLayout->addRow(QStringLiteral("密度"), densitySpin_);
+    paramLayout->addRow(QCoreApplication::translate("CGCS", "密度"), densitySpin_);
     auto* sectionRow = new QWidget(paramGroup);
     auto* sectionLayout = new QHBoxLayout(sectionRow);
     sectionLayout->setContentsMargins(0, 0, 0, 0);
     sectionLayout->setSpacing(gt::ui::dp(8));
-    sectionButton_ = new QPushButton(QStringLiteral("选择截面"), sectionRow);
-    sectionLabel_ = new QLabel(QStringLiteral("未选择截面"), sectionRow);
+    sectionButton_ = new QPushButton(QCoreApplication::translate("CGCS", "选择截面"), sectionRow);
+    sectionLabel_ = new QLabel(QCoreApplication::translate("CGCS", "未选择截面"), sectionRow);
     sectionLabel_->setWordWrap(true);
     sectionLayout->addWidget(sectionButton_);
     sectionLayout->addWidget(sectionLabel_, 1);
-    paramLayout->addRow(QStringLiteral("截面"), sectionRow);
+    paramLayout->addRow(QCoreApplication::translate("CGCS", "截面"), sectionRow);
     rootLayout->addWidget(paramGroup);
 
     auto* batchGroup = new QGroupBox(QStringLiteral("Auto Create Two-Node Elements"), dialog_);
@@ -725,11 +726,11 @@ void ElementCreationManager::refreshPreview() {
         QString prompt;
         int anchorSubnodeId = 0;
         if (batchMode) {
-            prompt = QStringLiteral("选择节点");
+            prompt = QCoreApplication::translate("CGCS", "选择节点");
         } else if (selectedTargets_.isEmpty()) {
-            prompt = QStringLiteral("指定起点");
+            prompt = QCoreApplication::translate("CGCS", "指定起点");
         } else if (!strut || selectedTargets_.size() < 2) {
-            prompt = strut ? QStringLiteral("指定终点") : QStringLiteral("指定下一点");
+            prompt = strut ? QCoreApplication::translate("CGCS", "指定终点") : QCoreApplication::translate("CGCS", "指定下一点");
             anchorSubnodeId = selectedTargets_.back().subnodeId;
         }
         viewport_->setSubnodePickGuide(prompt, anchorSubnodeId);
@@ -1381,7 +1382,7 @@ void ElementCreationManager::chooseSection() {
     }
     if (sectionLabel_ != nullptr) {
         const QString label = gt::sections::sectionShapeLabel(sectionLibraryKind_);
-        sectionLabel_->setText(label.isEmpty() ? QStringLiteral("未选择截面") : label);
+        sectionLabel_->setText(label.isEmpty() ? QCoreApplication::translate("CGCS", "未选择截面") : label);
     }
 }
 

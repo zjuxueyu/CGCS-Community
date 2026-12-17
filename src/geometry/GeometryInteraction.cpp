@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "geometry/GeometryInteraction.h"
 
 #include <QHash>
@@ -995,7 +996,7 @@ QHash<QString, Script> buildScripts() {
         };
         script.banner = [](const Values& p) {
             const int projection = p.value(QStringLiteral("projection"), 1).toInt();
-            return QStringLiteral("当前设置：投影=%1，边=%2，模式=%3")
+            return QCoreApplication::translate("CGCS", "当前设置：投影=%1，边=%2，模式=%3")
                 .arg(projection == 0 ? QStringLiteral("无") : projection == 2 ? QStringLiteral("视图") : QStringLiteral("UCS"),
                      p.value(QStringLiteral("extend")).toBool() ? QStringLiteral("延伸") : QStringLiteral("不延伸"),
                      p.value(QStringLiteral("mode")).toInt() == 1 ? QStringLiteral("标准") : QStringLiteral("快速"));
@@ -1057,7 +1058,7 @@ QString axisName(const QVector3D& axis) {
     static const char* names[3] = {"X", "Y", "Z"};
     for (int index = 0; index < 3; ++index) {
         if (std::abs(n[index]) > 0.99999f) {
-            return QStringLiteral("%1%2 轴").arg(n[index] < 0.0f ? QStringLiteral("-") : QString(), QLatin1String(names[index]));
+            return QCoreApplication::translate("CGCS", "%1%2 轴").arg(n[index] < 0.0f ? QStringLiteral("-") : QString(), QLatin1String(names[index]));
         }
     }
     return QString();

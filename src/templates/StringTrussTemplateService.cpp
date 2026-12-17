@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "templates/StringTrussTemplateService.h"
 
 #include "templates/TemplateMemberGroups.h"
@@ -532,7 +533,7 @@ StringTrussTemplateResult createStringTruss(gt::model::GuiModel& model,
                                 : 0;
     const int estimatedNodes = options.trussCount * nodesPerTruss + bracingBays * options.divisions;
     if (estimatedNodes <= 0 || estimatedNodes > 120000) {
-        result.message = QStringLiteral("模板节点规模超出支持上限（约 %1 个节点）。").arg(estimatedNodes);
+        result.message = QCoreApplication::translate("CGCS", "模板节点规模超出支持上限（约 %1 个节点）。").arg(estimatedNodes);
         return result;
     }
 
@@ -551,7 +552,7 @@ StringTrussTemplateResult createStringTruss(gt::model::GuiModel& model,
                             static_cast<float>(point.z()));
         const int nodeId = model.addSingleNode(label, qpt, 0.0f);
         if (nodeId <= 0) {
-            appendError(QStringLiteral("无法创建节点 %1。").arg(label));
+            appendError(QCoreApplication::translate("CGCS", "无法创建节点 %1。").arg(label));
             return 0;
         }
         result.nodeIds.push_back(nodeId);
@@ -605,7 +606,7 @@ StringTrussTemplateResult createStringTruss(gt::model::GuiModel& model,
             }
             ids->push_back(id);
         } else {
-            appendError(QStringLiteral("无法创建梁单元 %1。").arg(label));
+            appendError(QCoreApplication::translate("CGCS", "无法创建梁单元 %1。").arg(label));
         }
         return id;
     };
@@ -664,7 +665,7 @@ StringTrussTemplateResult createStringTruss(gt::model::GuiModel& model,
             result.cableElementIds.push_back(id);
             ++totalCableSegmentCount;
         } else {
-            appendError(error.isEmpty() ? QStringLiteral("无法创建拉索单元 %1。").arg(label) : error);
+            appendError(error.isEmpty() ? QCoreApplication::translate("CGCS", "无法创建拉索单元 %1。").arg(label) : error);
         }
         return id;
     };
@@ -678,16 +679,16 @@ StringTrussTemplateResult createStringTruss(gt::model::GuiModel& model,
             const int a = chainNodes[idx - 1];
             const int b = chainNodes[idx];
             if (a <= 0 || b <= 0 || a == b) {
-                appendError(QStringLiteral("无法创建滑动连续索 %1：节点序列无效。").arg(label));
+                appendError(QCoreApplication::translate("CGCS", "无法创建滑动连续索 %1：节点序列无效。").arg(label));
                 return 0;
             }
             const double segLen = (positionOf(b) - positionOf(a)).norm();
             if (!(segLen > 1.0e-5)) {
-                appendError(QStringLiteral("无法创建滑动连续索 %1：存在零长索段。").arg(label));
+                appendError(QCoreApplication::translate("CGCS", "无法创建滑动连续索 %1：存在零长索段。").arg(label));
                 return 0;
             }
             if (!usedEdges.insert(std::minmax(a, b)).second) {
-                appendError(QStringLiteral("无法创建滑动连续索 %1：索段与已有杆件重合。").arg(label));
+                appendError(QCoreApplication::translate("CGCS", "无法创建滑动连续索 %1：索段与已有杆件重合。").arg(label));
                 return 0;
             }
             totalLength += segLen;
@@ -720,7 +721,7 @@ StringTrussTemplateResult createStringTruss(gt::model::GuiModel& model,
             result.cableElementIds.push_back(id);
             totalCableSegmentCount += static_cast<int>(chainNodes.size() - 1);
         } else {
-            appendError(error.isEmpty() ? QStringLiteral("无法创建滑动连续索 %1。").arg(label) : error);
+            appendError(error.isEmpty() ? QCoreApplication::translate("CGCS", "无法创建滑动连续索 %1。").arg(label) : error);
         }
         return id;
     };
@@ -751,7 +752,7 @@ StringTrussTemplateResult createStringTruss(gt::model::GuiModel& model,
             }
             result.strutElementIds.push_back(id);
         } else {
-            appendError(error.isEmpty() ? QStringLiteral("无法创建撑杆单元 %1。").arg(label) : error);
+            appendError(error.isEmpty() ? QCoreApplication::translate("CGCS", "无法创建撑杆单元 %1。").arg(label) : error);
         }
         return id;
     };
@@ -1256,7 +1257,7 @@ StringTrussTemplateResult createStringTruss(gt::model::GuiModel& model,
 
     result.ok = !allBeamIds.empty() && !result.cableElementIds.empty() && !result.strutElementIds.empty();
     result.message = result.ok
-                         ? QStringLiteral("已创建张弦桁架模板：%1 榀，节点 %2，桁架梁 %3，下弦索 %4，撑杆 %5，支座 %6。")
+                         ? QCoreApplication::translate("CGCS", "已创建张弦桁架模板：%1 榀，节点 %2，桁架梁 %3，下弦索 %4，撑杆 %5，支座 %6。")
                                .arg(options.trussCount)
                                .arg(result.nodeIds.size())
                                .arg(allBeamIds.size())

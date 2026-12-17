@@ -1,3 +1,4 @@
+#include <QCoreApplication>
 #include "templates/TransmissionTowerTemplateService.h"
 
 #include "templates/TemplateMemberGroups.h"
@@ -1160,7 +1161,7 @@ TransmissionTowerTemplateResult createTransmissionLine(gt::model::GuiModel& mode
     const std::vector<std::vector<int>>& towerBeams = builder.towerBeamIds();
     TemplateMemberGroups beamGroups(QStringLiteral("beams"));
     for (std::size_t i = 0; i < towerBeams.size() && static_cast<int>(i) < o.towerCount; ++i) {
-        beamGroups.add(QStringLiteral("铁塔%1").arg(i + 1), towerBeams[i]);
+        beamGroups.add(QCoreApplication::translate("CGCS", "铁塔%1").arg(i + 1), towerBeams[i]);
     }
     TemplateMemberGroups elementGroups(QStringLiteral("elements"));
     elementGroups.add(QStringLiteral("导线"), result.conductorElementIds);
