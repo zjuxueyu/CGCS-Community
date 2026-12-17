@@ -3,6 +3,7 @@ import base64
 import json
 import re
 import sys
+import zipfile
 from pathlib import Path
 
 root = Path(__file__).resolve().parent
@@ -38,8 +39,17 @@ def registry(offline):
 
 
 def build():
+    projects = ("art", "both", "drop", "findforce", "frame", "hall", "hallScene",
+                "park", "raise10", "tune", "umbrella")
+    archive = root / "CGCS-Projects.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        for key in projects:
+            data = (root / "projects" / (key + ".cgcs")).read_bytes()
+            z.writestr(zipfile.ZipInfo("CGCS-Projects/" + key + ".cgcs"), data,
+                       compress_type=zipfile.ZIP_DEFLATED)
     (root / "media.js").write_text(registry(False), encoding="utf-8")
     html = read("index.html").replace("mark.svg", embed(root / "mark.svg"))
+    html = html.replace('href="CGCS-Projects.zip"', 'href="' + embed(archive) + '"')
     for css in re.findall(r'<link rel="stylesheet" href="(.*?)">', html):
         html = html.replace(
             f'<link rel="stylesheet" href="{css}">', "<style>" + read(css) + "</style>"

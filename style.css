@@ -572,8 +572,21 @@ button[aria-pressed="true"] svg {
   background: white;
 }
 footer .wrap {
+  flex-wrap: wrap;
   gap: 26px;
   padding-block: 33px;
+}
+footer #projectsZip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #cde3f6;
+}
+footer #projectsZip:hover { color: #fff; text-decoration: underline; }
+@media (max-width: 610px) {
+  footer #projectsZip { order: 1; width: 100%; }
 }
 footer button,
 footer #top {

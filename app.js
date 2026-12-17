@@ -177,6 +177,7 @@ function view() {
   action("menu", "menu", t("菜单", "Menu"));
   $("getApp").textContent = t("下载 Windows 版","Download for Windows");
   $("firstRun").textContent = t("新手算例","Examples ZIP");
+  $("projectsZip").innerHTML = icon("export") + t("下载全部 11 个演示工程", "Download all 11 demo projects");
   $("intro").innerHTML = t(introZh, "Nonlinear analysis<br>&amp; optimization<em>.</em>");
   $("scope").innerHTML = t(scopeZh, "Model structures, machines and robots with cables (including continuous cables), bars, beams, membranes and rigid bodies. Run nonlinear static and dynamic analyses and optimize the design.");
   document.querySelector('meta[name="description"]').content = $("scope").textContent;
