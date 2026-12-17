@@ -2,13 +2,13 @@
 
 [简体中文](../README.md) · [Website and demos](https://zjuxueyu.github.io/CGCS-Community/?lang=en) · [Download for Windows](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe) · [Source guide](SOURCE.md)
 
-**CGCS** (Constrained General Cable Structures) is a desktop application for nonlinear analysis and optimization in structural engineering, mechanical engineering and robotics. It combines cables, including continuous cables, with bars, beams, membranes and rigid bodies in a single model for static and dynamic analysis.
+**CGCS** (Constrained General Cable Structures) is a desktop application for nonlinear analysis and optimization in structural engineering, mechanical engineering and robotics. You can combine cables, including continuous cables, with bars, beams, membranes and rigid bodies in a single 3D model, solve for static equilibrium and dynamic response, and replay the results.
 
-Engineers can build a model in the 3D view, edit the design and replay the results. Researchers can start from the same example and trace the calculation to its C++ implementation and numerical tests.
+CGCS uses **generalized degrees of freedom** to describe nodal translations, rotations of beam cross-sections and rigid-body motion. A **single energy functional** combines element strain energies, the potential of external loads and constraint terms. **Automatic differentiation** yields the equilibrium and constraint equations and their Jacobian. CGCS solves this nonlinear system iteratively using methods such as Levenberg–Marquardt and damped Newton.
 
 **[Rigid–flexible modeling](https://zjuxueyu.github.io/CGCS-Community/?lang=en#coupled)**　CGCS solves rigid-body motion and cable sliding together. In a cable-driven arm, for example, you can study how joint rotation and friction at guides affect tension in each segment.
 
-**[Nonlinear analysis](https://zjuxueyu.github.io/CGCS-Community/?lang=en#solver)**　The solver uses automatic differentiation and handles large displacements, slack cables and contact. Simulate a cable dome being lifted and tensioned in stages, or a robot hitting the ground and rebounding.
+**[Nonlinear analysis](https://zjuxueyu.github.io/CGCS-Community/?lang=en#solver)**　Lifting and tensioning a cable dome in stages can produce large displacements and abrupt changes in stiffness as slack cables become taut. CGCS uses variable scaling and adaptive damping to improve convergence in such highly nonlinear problems. When simulating a robot falling and rebounding, the solver automatically halves the time step and retries if Newton iterations fail to converge at impact.
 
 **[Form design and optimization](https://zjuxueyu.github.io/CGCS-Community/?lang=en#design)**　Find an equilibrium surface for a prescribed membrane tension, compute self-stress modes for a given geometry and constraints, or select a cable and strut layout from a ground structure. Response gradients let you optimize node positions and prestress together.
 

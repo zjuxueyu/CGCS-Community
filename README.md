@@ -2,13 +2,13 @@
 
 [English](docs/README.en.md) · [项目主页与演示](https://zjuxueyu.github.io/CGCS-Community/) · [下载 Windows 版](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe) · [源码导览](docs/SOURCE.md)
 
-**CGCS**（Constrained General Cable Structures）是一款面向结构工程、机械工程与机器人领域的非线性分析与优化软件。用户可以在同一模型中组合索（含连续索）、杆、梁、膜和刚体，求解结构的静力平衡与动力响应。
+**CGCS**（Constrained General Cable Structures）是一款面向结构工程、机械工程与机器人领域的非线性分析与优化软件。用户可以在三维视图中组合索（含连续索）、杆、梁、膜和刚体，求解结构的静力平衡与动力响应，并回放分析结果。
 
-工程师可以在三维视图中建模、修改设计并回放结果。研究者可以从同一算例追溯到 C++ 实现和数值测试。
+CGCS 用**广义自由度**描述节点平移、梁截面转动和刚体运动，将单元应变能、外力势能和约束项写成**统一的能量表达式**。求解器通过**自动微分**建立平衡方程和约束方程，计算相应的雅可比矩阵，再用 Levenberg–Marquardt 法、阻尼牛顿法等非线性数值方法迭代求解。
 
 **[刚柔耦合建模](https://zjuxueyu.github.io/CGCS-Community/#coupled)**　以索驱动机械臂为例，CGCS 能同时求解刚体运动与连续索滑移，分析关节转动和导向点摩擦对各段索力的影响。
 
-**[非线性分析](https://zjuxueyu.github.io/CGCS-Community/#solver)**　基于自动微分的求解器可处理大位移、索松弛与接触问题，例如索穹顶的分阶段提升与张拉、机器人跌落时的触地与回弹。
+**[非线性分析](https://zjuxueyu.github.io/CGCS-Community/#solver)**　索穹顶在分阶段提升与张拉中会发生大位移。松弛的索一旦张紧，结构刚度就可能突变。CGCS 通过变量缩放和自适应阻尼改善这类强非线性问题的收敛性。模拟机器人跌落与回弹时，若触地时的牛顿迭代不收敛，求解器会自动将时间步减半后重试。
 
 **[形态设计与优化](https://zjuxueyu.github.io/CGCS-Community/#design)**　给定膜力求平衡曲面，在复杂约束下求自应力模态，从基结构中筛选索杆拓扑。利用响应梯度，还能联合优化节点位置与预应力。
 
