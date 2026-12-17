@@ -1964,7 +1964,7 @@ QString rootStyleSheet() {
             background: transparent;
             border-bottom: 2px solid #2f6fed;
         }
-        QToolButton#utilityRailButton {
+        QToolButton#utilityRailButton, QToolButton#languageButton {
             background: transparent;
             border: 1px solid transparent;
             border-radius: %14px;
@@ -1974,7 +1974,7 @@ QString rootStyleSheet() {
             font-size: %6px;
             font-weight: 400;
         }
-        QToolButton#utilityRailButton:hover {
+        QToolButton#utilityRailButton:hover, QToolButton#languageButton:hover {
             background: #232a32;
             border-color: #35414b;
         }
@@ -3437,6 +3437,27 @@ QWidget* MainWindow::buildUtilityRail() {
     utilityRailLayout_->addStretch(1);
     utilityRailLayout_->addWidget(utilityViewSettingsBtn_, 0, Qt::AlignHCenter);
 
+    auto* languageButton = new QToolButton(frame);
+    languageButton->setObjectName(QStringLiteral("languageButton"));
+    languageButton->setText(QStringLiteral("中/EN"));
+    languageButton->setToolTip(gt::ui::isEnglish() ? QStringLiteral("切换到简体中文")
+                                                   : QStringLiteral("Switch to English"));
+    languageButton->setAccessibleName(languageButton->toolTip());
+    languageButton->setFixedSize(gt::ui::dps(34, 28));
+    languageButton->setCursor(Qt::PointingHandCursor);
+    connect(languageButton, &QToolButton::clicked, this, [this] {
+        const bool toEnglish = !gt::ui::isEnglish();
+        const auto answer = QMessageBox::question(
+            this, QStringLiteral("Language / 语言"),
+            toEnglish ? QStringLiteral("Use English the next time CGCS starts?\n下次启动 CGCS 时使用英语吗？")
+                      : QStringLiteral("下次启动 CGCS 时使用简体中文吗？\nUse Simplified Chinese the next time CGCS starts?"),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
+        if (answer == QMessageBox::Yes) {
+            QSettings().setValue(QStringLiteral("ui/language"), toEnglish ? QStringLiteral("en") : QStringLiteral("zh"));
+        }
+    });
+    utilityRailLayout_->addWidget(languageButton, 0, Qt::AlignHCenter);
+
     return frame;
 }
 
@@ -3575,33 +3596,6 @@ QWidget* MainWindow::buildWorkspaceTabBar() {
         }
     });
     aiActivityTimer->start(250);
-
-
-    // Keep the language switch reachable even before the user knows the UI.
-    auto* languageButton = new QToolButton(wrapper);
-    languageButton->setObjectName(QStringLiteral("languageButton"));
-    languageButton->setText(gt::ui::isEnglish() ? QStringLiteral("中文") : QStringLiteral("EN"));
-    languageButton->setToolTip(gt::ui::isEnglish() ? QStringLiteral("切换到简体中文")
-                                                   : QStringLiteral("Switch to English"));
-    languageButton->setAccessibleName(languageButton->toolTip());
-    languageButton->setFixedSize(gt::ui::dps(48, 28));
-    languageButton->setCursor(Qt::PointingHandCursor);
-    languageButton->setStyleSheet(QStringLiteral(
-        "QToolButton{color:#d8e6f3;background:#192431;border:1px solid #35475b;border-radius:5px;}"
-        "QToolButton:hover{background:#29435d;border-color:#41bde6;}"));
-    connect(languageButton, &QToolButton::clicked, this, [this] {
-        const bool toEnglish = !gt::ui::isEnglish();
-        const auto answer = QMessageBox::question(
-            this, QStringLiteral("Language / 语言"),
-            toEnglish ? QStringLiteral("Use English the next time CGCS starts?\n下次启动 CGCS 时使用英语吗？")
-                      : QStringLiteral("下次启动 CGCS 时使用简体中文吗？\nUse Simplified Chinese the next time CGCS starts?"),
-            QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes);
-        if (answer == QMessageBox::Yes) {
-            QSettings().setValue(QStringLiteral("ui/language"), toEnglish ? QStringLiteral("en") : QStringLiteral("zh"));
-        }
-    });
-    layout->addWidget(languageButton, 0, Qt::AlignVCenter);
-
 
     utilityToolboxBtn_ = new QToolButton(wrapper);
     utilityToolboxBtn_->setObjectName(QStringLiteral("topToolboxActionButton"));

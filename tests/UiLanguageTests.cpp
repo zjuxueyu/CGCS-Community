@@ -8,6 +8,7 @@
 
 #include <QApplication>
 #include <QDir>
+#include <QLayout>
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
@@ -61,9 +62,20 @@ int main(int argc, char** argv) {
     window.resize(1540, 924);
     window.show();
     app.processEvents();
-    auto* language = window.findChild<QToolButton*>("languageButton");
-    require(language && language->text() == (english ? QStringLiteral("中文") : QStringLiteral("EN")),
-            "language switch");
+    const auto switches = window.findChildren<QToolButton*>("languageButton");
+    require(switches.size() == 1, "one language switch in the main window");
+    auto* language = switches.first();
+    require(language->isVisible() && language->text() == QStringLiteral("中/EN"), "language switch");
+    auto* rail = window.findChild<QWidget*>("utilityRail");
+    require(rail && rail->layout() && language->parentWidget() == rail, "language switch in left rail");
+    const int index = rail->layout()->indexOf(language);
+    require(index > 0 && index == rail->layout()->count() - 1, "language switch at bottom of rail");
+    auto* gear = rail->layout()->itemAt(index - 1)->widget();
+    require(gear && gear->property("utilityAction").toString() == "viewsettings" &&
+                gear->geometry().bottom() < language->geometry().top(),
+            "language switch directly below display settings");
+    require(language->fontMetrics().horizontalAdvance(language->text()) <= language->contentsRect().width(),
+            "language switch label fits");
     auto* run = window.findChild<QToolButton*>("topRunButton");
     require(run && run->text() == (english ? QStringLiteral("Run") : QStringLiteral("运行")), "run button");
     QTimer::singleShot(0, [] {

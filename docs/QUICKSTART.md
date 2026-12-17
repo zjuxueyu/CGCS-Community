@@ -4,7 +4,7 @@
 
 Windows x64 用户可运行 `CGCS_Setup.exe`，或完整解压 `CGCS-portable.zip` 后启动 `cgcs.exe`。两种版本都内置算例，无需另装 Python。
 
-点击主窗口顶部的 **EN** 或 **中文**，确认后重启即可切换语言。也可在程序目录中双击 `CGCS-English.cmd`，仅本次使用英文界面。英文界面暂不提供计算书和报告导出。
+点击左下角设置按钮下方的 **中/EN**，确认后重启即可切换语言。也可在程序目录中双击 `CGCS-English.cmd`，仅本次使用英文界面。英文界面暂不提供计算书和报告导出。
 
 按 **F1** 选择工程。软件会在“文档 / CGCS / Examples”下创建副本。以下结果已保存，无需重新求解或配置 AI。
 
@@ -32,7 +32,7 @@ Windows x64 用户可运行 `CGCS_Setup.exe`，或完整解压 `CGCS-portable.zi
 
 ## English
 
-Run the installer or extract the portable ZIP and open `cgcs.exe`. For a single session in English, open `CGCS-English.cmd` in the application folder or run `cgcs.exe --lang=en`. To save your preference, select **EN** or **中文** at the top of the main window and restart CGCS. Calculation books and report exports are available in Chinese only.
+Run the installer or extract the portable ZIP and open `cgcs.exe`. For a single session in English, open `CGCS-English.cmd` in the application folder or run `cgcs.exe --lang=en`. To save your preference, click **中/EN** below the settings icon in the lower-left corner, confirm and restart CGCS. Calculation books and report exports are available in Chinese only.
 
 Press **F1** to open a copy in Documents / CGCS / Examples. All three projects include saved results.
 
