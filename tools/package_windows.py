@@ -58,8 +58,9 @@ def files(crt):
             tree(binary / name, name)
     for name in ("sections", "docs/ai", "docs/images", "examples", "licenses"):
         tree(root / name, name)
-    for name in ("START.html", "README.md", "README.en.md", "BUILDING.md", "LICENSE.md",
-                 "THIRD_PARTY_NOTICES.md", "CONTRIBUTING.md", "SECURITY.md", "docs/QUICKSTART.md", "docs/SOURCE.md"):
+    for name in ("START.html", "README.md", "BUILDING.md", "LICENSE.md", "THIRD_PARTY_NOTICES.md",
+                 "docs/README.en.md", "docs/CONTRIBUTING.md", "docs/SECURITY.md",
+                 "docs/QUICKSTART.md", "docs/SOURCE.md"):
         add(root / name, name)
     tree(reader, "tools/import-reader")
     for key in ("platforms/qwindows.dll", "Qt6Core.dll", "casadi.dll", "TKernel.dll", "licenses/oneMKL/license.rtf",

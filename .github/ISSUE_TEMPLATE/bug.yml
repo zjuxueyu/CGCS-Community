@@ -5,7 +5,7 @@ labels: ["bug"]
 body:
   - type: markdown
     attributes:
-      value: 请移除私密工程、用户路径与密钥。安全问题参阅 SECURITY.md。Remove private data. Use a private channel for security issues.
+      value: 请移除私密工程、用户路径与密钥。安全问题参阅 docs/SECURITY.md。Remove private data. Report security issues privately.
   - type: input
     id: version
     attributes:
