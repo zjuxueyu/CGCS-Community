@@ -1,39 +1,46 @@
-# Windows x64 · 从源码编译
+# 在 Windows x64 上从源码编译 CGCS
 
-1. [下载源码](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/main.zip)，完整解压到较短的可写路径，如 `D:\CGCS`。
-2. 双击 **`build.bat`**。若缺少微软 C++ 工具，阅读许可条款后输入 `y` 并确认安装。若提示重启，重启后再运行一次。
-3. 看到 **Build succeeded** 后，打开 `build\Release\cgcs.exe`。修改代码后再次双击即可增量编译。
+首次编译需要联网，建议预留数十 GB 磁盘空间。脚本会优先使用已有工具，按需下载依赖。没有缓存时，整个过程可能需要数小时。
 
-首次构建需要联网，建议预留数十 GB。脚本会复用已有工具，按需下载依赖。没有缓存时可能需要数小时。
+1. [下载源码](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/main.zip)，完整解压到路径较短、可写的目录，例如 `D:\CGCS`。
+2. 双击 **`build.bat`**。如果缺少微软 C++ 编译工具，请阅读许可条款，确认同意后输入 `y`，按提示完成安装。若系统要求重启，请在重启后再次运行脚本。
+3. 看到 **构建完成** 后，打开 `build\Release\cgcs.exe`。修改源码后，再次双击 `build.bat` 即可增量编译。
 
-**English**　Extract the [source ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/main.zip) to a short, writable path. Double-click **`build.bat`**. If prompted, review the Microsoft terms and approve installation. Restart and rerun if needed. The first build may take several hours and tens of GB. After **Build succeeded**, open `build\Release\cgcs.exe`.
+## 常用命令
 
-| 命令 / Command | 用途 / Purpose |
+在源码根目录打开命令提示符，按需运行以下命令。
+
+| 命令 | 用途 |
 |---|---|
-| `build.bat --check` | 仅检查环境 / Detect tools without installing |
-| `build.bat --jobs 2` | 限制并行编译任务数 / Limit parallel jobs |
-| `build.bat --tests` | 加测文档导入、地面接触和共旋梁 / Reader, contact and beam tests |
-| `build.bat --package` | 在 `dist` 生成安装包和免安装版 / Create both packages |
-| `build.bat --no-pause` | 脚本调用 / Skip the final keypress |
+| `build.bat --check` | 只检查环境，不安装工具或编译程序 |
+| `build.bat --jobs 2` | 最多同时运行两个编译任务，适合内存有限的电脑 |
+| `build.bat --tests` | 编译后额外测试文档导入、地面接触和共旋梁 |
+| `build.bat --package` | 编译后在 `dist` 目录生成安装包和免安装压缩包 |
+| `build.bat --no-pause` | 结束时不等待按键，适合从其他脚本调用 |
 
 <details>
-<summary>遇到问题 / Troubleshooting</summary>
+<summary>常见问题</summary>
 
-- 查看窗口或 `build\build.log` 末尾的错误。网络中断后保留 `build` 并重试。<br>
-  Check the console or the end of `build\build.log`. Keep `build` when retrying downloads.
-- 缺少 SDK 时，在 Visual Studio Installer 中添加“使用 C++ 的桌面开发”、MSVC v143 和 Windows SDK。<br>
-  In Visual Studio Installer, add Desktop development with C++, MSVC v143 and the Windows SDK.
-- 移动源码或更换工具链后，保留旧构建目录的备份，在新路径重新构建。<br>
-  After moving the project or switching toolchains, set the old `build` directory aside and rebuild.
+- **编译失败**　查看命令窗口或 `build\build.log` 末尾的错误信息。
+- **下载中断**　保留 `build` 目录，网络恢复后重新运行 `build.bat`。
+- **缺少编译器或 Windows SDK**　打开 Visual Studio 安装程序，勾选“使用 C++ 的桌面开发”，确认已选择 MSVC v143 和 Windows SDK。
+- **移动了源码或更换了编译工具**　将原来的 `build` 目录改名备份，再运行 `build.bat` 重新编译。
 
 </details>
 
 <details>
-<summary>自定义环境与手动编译 / Advanced setup</summary>
+<summary>自定义环境与手动编译</summary>
 
-Optional overrides for `build.bat` include `QT_ROOT_DIR` (Qt 6.8.3 MSVC x64), `VCPKG_ROOT` (bootstrapped checkout at the manifest baseline), `CGCS_TOOLS_DIR` (trusted tool cache) and `CGCS_PORTABLE_PYTHON=1` (private Python 3.12).
+使用 `build.bat` 时，以下环境变量均为可选项。
 
-For a manual build, use the VS 2022 x64 developer prompt with MSVC, Windows SDK, Git, CMake 3.25+, Ninja and Python 3.10–3.14. Set `QT_ROOT_DIR` to the kit with Qt SVG and `VCPKG_ROOT` to a bootstrapped [vcpkg](https://github.com/microsoft/vcpkg) checkout. Run from the repository root.
+| 环境变量 | 用途 |
+|---|---|
+| `QT_ROOT_DIR` | 指向含 Qt SVG 的 Qt 6.8.3 安装目录，选择 MSVC 2022 x64 版本 |
+| `VCPKG_ROOT` | 指向已初始化的 [vcpkg](https://github.com/microsoft/vcpkg) 目录，当前提交须与 `vcpkg.json` 中的 `builtin-baseline` 一致 |
+| `CGCS_TOOLS_DIR` | 指定可信的工具缓存目录，默认使用 `build\tools` |
+| `CGCS_PORTABLE_PYTHON=1` | 强制使用构建脚本管理的独立 Python 3.12 环境 |
+
+如需手动编译，请打开 Visual Studio 2022 的 x64 开发人员命令提示符，确认已安装 MSVC、Windows SDK、Git、CMake 3.25 或更高版本、Ninja 和 64 位 Python 3.10 至 3.14。按上表设置 `QT_ROOT_DIR` 和 `VCPKG_ROOT`，然后在源码根目录依次执行以下命令。
 
 ```bat
 set "PATH=%QT_ROOT_DIR%\bin;%PATH%"
@@ -48,17 +55,22 @@ build\Release\cgcs.exe --verify-examples
 build\py\Scripts\python tools\check_examples.py
 ```
 
-The Release preset enables Intel oneMKL / PARDISO. To use Eigen alone, configure a clean build with `-DCGCS_ENABLE_MKL=OFF`. The package tests require MKL. To relink CasADi, replace its headers, import library and DLLs together under `external/include`, `external/lib` and `external/bin`, then rebuild.
+- **计算后端**　`msvc-release` 预设默认启用 Intel oneMKL 和 PARDISO。若只使用 Eigen，请在全新的构建目录中配置 CMake，并添加 `-DCGCS_ENABLE_MKL=OFF`。打包验证需要启用 MKL。
+- **更换 CasADi 版本**　请同时替换 `external/include` 中的头文件、`external/lib` 中的导入库和 `external/bin` 中的动态链接库，确保版本一致，然后重新编译。
 
 </details>
 
 <details>
-<summary>分发与验证 / Packaging and verification</summary>
+<summary>打包与验证</summary>
 
-Packaging needs the offline reader, Visual C++ x64 redistributable files and the .NET Framework 4.8 C# compiler. See `tools/package_windows.py --help` for the CRT override.
+打包前需准备好离线文档读取器、Visual C++ x64 可再发行组件和 .NET Framework 4.8 的 C# 编译器。如需指定运行库目录，请运行 `python tools\package_windows.py --help` 查看 `--crt` 参数。
 
-Keep `CGCS_USE_GMSH_DLL=OFF`. The standalone Gmsh 4.15.2 program exchanges GEO and MSH files with CGCS. TQMesh is the fallback. Ship the matching Gmsh source from `dist` alongside the packages. See [third-party notices](THIRD_PARTY_NOTICES.md).
+请保留 `CGCS_USE_GMSH_DLL=OFF`。CGCS 通过 GEO 和 MSH 文件与独立运行的 Gmsh 4.15.2 交换数据，备用网格划分工具为 TQMesh。分发安装包和免安装版时，请一并提供 `dist` 目录中对应版本的 Gmsh 源码包，详见[第三方组件说明](THIRD_PARTY_NOTICES.md)。
 
-`--verify-examples` checks file loading. `check_examples.py` checks saved results. For solver tests see the [source guide](docs/SOURCE.md).
+默认构建会执行以下检查。求解器测试见[源码导览](docs/SOURCE.md)。
+
+- `cgcs.exe --verify-backends` 检查计算后端和 Gmsh 是否可用。
+- `cgcs.exe --verify-examples` 检查内置算例能否正常打开。
+- `tools\check_examples.py` 核对算例中保存的计算结果。
 
 </details>
