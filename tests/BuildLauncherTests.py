@@ -51,6 +51,24 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(build.get_vcpkg("git"), self.folder.resolve())
             run.assert_not_called()
 
+    def test_reuse_requires_all_gmsh_files_and_source(self):
+        installed = self.folder / "gmsh"
+        installed.mkdir()
+        source = self.folder / gmsh.SOURCE
+        source.write_bytes(b"test source")
+        expected = {name: hashlib.sha256(name.encode()).hexdigest() for name in gmsh.STAGED}
+        for name in expected:
+            (installed / name).write_bytes(name.encode())
+        with patch.object(gmsh, "STAGED", expected), patch.object(gmsh, "fetch", return_value=source) as fetch:
+            gmsh.prepare(self.folder, installed, self.folder / "dist")
+            fetch.assert_called_once_with("src/" + gmsh.SOURCE, self.folder)
+            self.assertEqual((self.folder / "dist" / gmsh.SOURCE).read_bytes(), b"test source")
+            (installed / "LICENSE.txt").unlink()
+            self.assertFalse(gmsh.verified_install(installed))
+            (installed / "LICENSE.txt").write_bytes(b"LICENSE.txt")
+            (installed / "gmsh.exe").write_bytes(b"unexpected")
+            self.assertFalse(gmsh.verified_install(installed))
+
     def test_resume_or_restart_gmsh(self):
         content = b"abcdef"
         for status, data in [(206, b"def"), (200, content)]:

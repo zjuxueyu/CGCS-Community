@@ -17,6 +17,13 @@ DIGESTS = {
     "src/" + SOURCE: "be3f66f225d27ba9fa014f07e83169285da8a051b0e8ab7103d88066b39bdd3e",
 }
 EXE_SHA = "317c43391e5b1fab3a1dd80dc5245dad6e2d087910f4b8ebc234bd6d4b8f41a1"
+STAGED = {
+    "gmsh.exe": EXE_SHA,
+    "LICENSE.txt": "7fefa67a6c607068a33ba27e0a18aaf8596aa051f7cf2abcca094a3a484c5870",
+    "CREDITS.txt": "424b87009450302d59eda4d29a9e6f960f6c2e94d434c639c29bcfd80b7ca36f",
+    "README.txt": "4ab117dbb4c16edcd30c23d49726b345756acec90d82cb808eb8a8651acdca11",
+    "CHANGELOG.txt": "38dfffad6fdc0380cc30104fd71fd4827be5725d40ef2f4a0c55fc47f89a1266",
+}
 
 
 def fetch(path, cache):
@@ -58,16 +65,27 @@ def fetch(path, cache):
             time.sleep(3)
 
 
+def verified_install(dest):
+    return all((dest / name).is_file() and not (dest / name).is_symlink()
+               and hashlib.sha256((dest / name).read_bytes()).hexdigest() == digest
+               for name, digest in STAGED.items())
+
+
 def prepare(cache, dest, dist):
     cache.mkdir(parents=True, exist_ok=True)
-    archive, source = (fetch(path, cache) for path in DIGESTS)
     dest.mkdir(parents=True, exist_ok=True)
     dist.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(archive) as z:
-        for name in ("gmsh.exe", "LICENSE.txt", "CREDITS.txt", "README.txt", "CHANGELOG.txt"):
-            (dest / name).write_bytes(z.read(NAME + "/" + name))
-    if hashlib.sha256((dest / "gmsh.exe").read_bytes()).hexdigest() != EXE_SHA:
-        raise ValueError("Unexpected Gmsh executable")
+    source = fetch("src/" + SOURCE, cache)
+    if not verified_install(dest):
+        archive = fetch("bin/Windows/" + NAME + ".zip", cache)
+        with zipfile.ZipFile(archive) as z:
+            for name in STAGED:
+                target = dest / name
+                if target.is_symlink():
+                    raise ValueError(f"Unexpected symlink: {target}")
+                target.write_bytes(z.read(NAME + "/" + name))
+        if not verified_install(dest):
+            raise ValueError("Unexpected Gmsh installation")
     if source.resolve() != (dist / SOURCE).resolve():
         shutil.copyfile(source, dist / SOURCE)
     print("Verified Gmsh 4.15.2 CLI and matching source archive")

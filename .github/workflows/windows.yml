@@ -1,5 +1,8 @@
 name: Windows x64 candidate
 on:
+  push:
+    branches: [main]
+    paths: ['src/AppVersion.h']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,12 +25,26 @@ jobs:
         run: |
           call build.bat --jobs 3 --tests --package
           exit /b %errorlevel%
+      - name: Collect matching sources, examples and SHA-256 checksums
+        run: |
+          git archive --format=zip --prefix=CGCS/ --output=dist/CGCS-Source.zip HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git archive --format=zip --prefix=examples/ --output=dist/CGCS-Examples.zip HEAD:examples
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $files = 'CGCS_Setup.exe', 'CGCS-portable.zip', 'CGCS-Source.zip', 'CGCS-Examples.zip', 'gmsh-4.15.2-source.tgz'
+          $files | ForEach-Object {
+            $hash = Get-FileHash -LiteralPath (Join-Path 'dist' $_) -Algorithm SHA256 -ErrorAction Stop
+            $hash.Hash.ToLowerInvariant() + '  ' + $_
+          } | Set-Content -LiteralPath dist/SHA256SUMS.txt -Encoding ascii
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: CGCS-Windows-x64
+          name: CGCS-Windows-x64-${{ github.sha }}
           path: |
             dist/CGCS_Setup.exe
             dist/CGCS-portable.zip
+            dist/CGCS-Source.zip
+            dist/CGCS-Examples.zip
+            dist/SHA256SUMS.txt
             dist/gmsh-4.15.2-source.tgz
           if-no-files-found: error
           retention-days: 7
