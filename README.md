@@ -31,7 +31,7 @@ CGCS 用**广义自由度**描述节点平移、梁截面转动和刚体运动�
 
 ## 安装与编译
 
-**Windows x64**　运行[安装程序](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe)，或完整解压[免安装版](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-portable.zip) 后运行 `cgcs.exe`。两者均包含 Intel oneMKL / PARDISO 和 Gmsh。
+**Windows x64**　运行[安装程序](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe)，或完整解压[免安装版](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-portable.zip) 后运行 `cgcs.exe`。
 
 **从源码编译**　解压[源码 ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/main.zip)，双击 `build.bat`。首次构建需要联网。详见[构建与测试](BUILDING.md)。
 
