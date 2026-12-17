@@ -37,6 +37,60 @@ To try the agent, select several lower cables in the space frame, right-click an
 
 ## Contributing
 
+If CGCS helps with your research or design work, consider starring the project or sharing an example you can make public.
+
 [Report an issue](https://github.com/zjuxueyu/CGCS-Community/issues) · [Contribution guide](CONTRIBUTING.md) · [Security and privacy](SECURITY.md)
 
-The [draft terms](../LICENSE.md) restrict commercial redistribution only for releases that explicitly adopt them with the rights holder’s approval. [Third-party components](../THIRD_PARTY_NOTICES.md) retain their own licenses.
+## License and contact
+
+The [CGCS Community terms](../LICENSE.md) apply to official releases that explicitly adopt them with the rights holder’s approval. Under these terms, commercial redistribution requires separate written permission. [Third-party components](../THIRD_PARTY_NOTICES.md) retain their own licenses.
+
+For research collaborations, engineering questions or commercial licensing, contact [xueyu@bjut.edu.cn](mailto:xueyu@bjut.edu.cn).
+
+## Key publications
+
+If you use these methods for form-finding or stability analysis in your research, please cite the relevant papers.
+
+**[A unified energy-based framework for form-finding of general tensegrity structures with sliding cables and rigid bodies](https://doi.org/10.1016/j.engstruct.2025.120259)**<br>
+Yu Xue, Yafeng Wang, Wei Wang, Guojun Sun, Jinzhi Wu, Yaozhi Luo. *Engineering Structures* **334**, 120259 (2025).
+
+<details>
+<summary>BibTeX</summary>
+
+```bibtex
+@article{Xue2025SlidingCables,
+  author  = {Xue, Yu and Wang, Yafeng and Wang, Wei and
+             Sun, Guojun and Wu, Jinzhi and Luo, Yaozhi},
+  title   = {A unified energy-based framework for form-finding of general tensegrity structures
+             with sliding cables and rigid bodies},
+  journal = {Engineering Structures},
+  year    = {2025},
+  volume  = {334},
+  pages   = {120259},
+  doi     = {10.1016/j.engstruct.2025.120259}
+}
+```
+
+</details>
+
+**[Form-finding and stability analysis of tensegrity with interconnected rigid bodies](https://doi.org/10.1016/j.ijmecsci.2025.110890)**<br>
+Yu Xue, Guojun Sun, Yafeng Wang, Ziheng Li, Jinzhi Wu, Yaozhi Luo. *International Journal of Mechanical Sciences* **307**, 110890 (2025).
+
+<details>
+<summary>BibTeX</summary>
+
+```bibtex
+@article{Xue2025InterconnectedRigidBodies,
+  author  = {Xue, Yu and Sun, Guojun and Wang, Yafeng and
+             Li, Ziheng and Wu, Jinzhi and Luo, Yaozhi},
+  title   = {Form-finding and stability analysis of tensegrity
+             with interconnected rigid bodies},
+  journal = {International Journal of Mechanical Sciences},
+  year    = {2025},
+  volume  = {307},
+  pages   = {110890},
+  doi     = {10.1016/j.ijmecsci.2025.110890}
+}
+```
+
+</details>
