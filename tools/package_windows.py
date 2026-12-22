@@ -63,7 +63,7 @@ def files(crt):
                  "docs/QUICKSTART.md", "docs/SOURCE.md", "docs/ROBOTICS.md"):
         add(root / name, name)
     tree(reader, "tools/import-reader")
-    for name in ("robot.py", "viewer.html", "setup.cmd", "requirements.txt", "lever.urdf", "Jump.cgcs"):
+    for name in ("viewer.html", "lever.urdf", "Jump.cgcs"):
         add(binary / "tools/robotics" / name, "tools/robotics/" + name)
     for key in ("platforms/qwindows.dll", "Qt6Core.dll", "casadi.dll", "TKernel.dll", "licenses/oneMKL/license.rtf",
                 "tools/import-reader/cgcs_document_reader.exe", "examples/01-Robot.cgcs"):

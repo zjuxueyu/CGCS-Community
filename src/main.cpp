@@ -75,6 +75,7 @@
 #include "io/MidasMgtFileService.h"
 #include "io/ProjectFileService.h"
 #include "analysis/CableJumpProject.h"
+#include "analysis/ArticulatedDynamics.h"
 #include "io/TxtModelFileService.h"
 #include <cstdio>
 
@@ -11209,6 +11210,8 @@ int main(int argc, char* argv[]) {
             << " boundary=6 embedded=2" << Qt::endl;
         return 0;
     }
+    if (args.size() >= 2 && args.at(1) == QStringLiteral("--robot-dynamics"))
+        return gt::analysis::runRobotAnalysis(args);
     if (args.size() >= 2 && args.at(1) == QStringLiteral("--cable-jump")) {
         return gt::analysis::runCableJumpProject(args);
     }

@@ -13,7 +13,7 @@ button,select{font:inherit;background:#223d53;color:inherit;border:0;border-radi
 #plot{width:100%;height:86px;background:#101f30;border-radius:7px}nav{margin:10px 0}output{font-family:monospace}
 p{color:#a8bbc9;font-size:13px}#warning{color:#f6bc80}
 </style><main>
-<header><h2><strong>CGCS</strong>　<span id="title"></span></h2><small>MuJoCo 3.3.7　·　SI　　<a href="history.csv">CSV</a>　 <a href="result.json">JSON</a></small></header>
+<header><h2><strong>CGCS</strong>　<span id="title"></span></h2><small>CGCS · Lagrange / AD　·　SI　　<a href="history.csv">CSV</a>　 <a href="result.json">JSON</a></small></header>
 <section id="metrics"></section>
 <canvas id="view"></canvas>
 <nav><button id="play"></button><output id="clock"></output><input id="seek" type="range" min="0" value="0" step="1" aria-label="Time"><select id="speed" aria-label="Playback rate"><option>0.1</option><option selected>0.5</option><option>1</option><option>2</option></select>× <button id="home"></button></nav>
@@ -27,8 +27,8 @@ $("title").textContent=L("机器人动力学","Robot dynamics")+"　/　"+({hopp
 let stats=[[L("质心最大升高","Peak COM rise"),m.peakRise,"m"],[L("最长腾空","Flight"),m.flight,"s"],[L("驱动绝对功","Absolute work"),m.absWork,"J"],[L("驱动峰值功率","Peak drive power"),m.maxPower,"W"]];
 if(data.profile==="flip") stats[2]=[L("俯仰累计圈数","Pitch turns"),m.pitchTurns,""];
 for(let [label,value,unit] of stats){let a=document.createElement("article"),b=document.createElement("b");a.textContent=label;b.textContent=value.toFixed(unit==="m"||unit==="s"?3:1)+" "+unit;a.append(b);$("metrics").append(a)}
-$("note").textContent=L("曲线为质心高度，金色区间表示对地接触。拖动旋转，滚轮缩放。显示碰撞几何与刚体连线，网格按包围球示意。","Center of mass height. Gold marks ground contact. Drag to orbit, scroll to zoom. Collision shapes and body links, meshes shown as bounding spheres.");
-if(["go2","hopper","flip"].includes(data.profile)&&(!m.landing||m.finalVelocityNorm>.5||m.finalTilt>.25||data.profile==="flip"&&Math.abs(m.pitchTurns+1)>.08||m.finalRise<-.07))$("warning").textContent=L("未通过落地稳定性检查","Landing check failed");
+$("note").textContent=L("曲线为质心高度，金色区间表示对地接触。拖动旋转，滚轮缩放。显示碰撞几何与刚体连线。","Center of mass height. Gold marks ground contact. Drag to orbit, scroll to zoom. Collision shapes and body links.");
+if(["go2","hopper","flip"].includes(data.profile)&&(!m.landing||m.finalVelocityNorm>.5||m.finalTilt>.25||data.profile==="flip"&&Math.abs(m.pitchTurns+1)>.08||m.nonFootContactTime>0||m.finalRise<-.07))$("warning").textContent=L("未通过落地稳定性检查","Landing check failed");
 if(data.history.length)$("history").textContent=L("优化目标值　","Objective   ")+data.history.map(r=>r.score.toFixed(4)).join(" → ");
 $("seek").max=last;$("home").textContent=L("复位视角","Reset view");
 let az=-1.12,el=.28,zoom=1,index=0,playing=true,t0=0;

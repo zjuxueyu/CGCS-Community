@@ -50,7 +50,6 @@ void showRobotWorkbench(QWidget *parent) {
     mode->addItem(tr("导入 URDF / MJCF · 自定义控制", "Import URDF / MJCF · custom control"), "passive");
     form->addRow(tr("仿真任务", "Simulation"), mode);
     const QDir app(QCoreApplication::applicationDirPath());
-    const auto tools = app.absoluteFilePath("tools/robotics");
     auto *file = new QLineEdit;
     auto *browse = new QPushButton(tr("选择文件…", "Browse…"));
     auto *fileRow = new QHBoxLayout;
@@ -112,24 +111,24 @@ void showRobotWorkbench(QWidget *parent) {
         const auto key = mode->currentData().toString();
         bool flip = key == "flip", go = key == "go2" || flip, custom = key == "passive",
              leg = key == "hopper";
-        const bool native = key == "cables";
-        file->setEnabled(go || custom || native);
-        duration->setEnabled(!native);
-        step->setEnabled(!native);
-        steps->setMaximum(native ? 12 : 32);
+        const bool cableTask = key == "cables";
+        file->setEnabled(go || custom || cableTask);
+        duration->setEnabled(!cableTask);
+        step->setEnabled(!cableTask);
+        steps->setMaximum(cableTask ? 12 : 32);
         hint->setText(
-            native ? tr("使用 CGCS 原生能量方程求解。按所选工程的时间步与总时长复算，结果另存至新工程。",
+            cableTask ? tr("使用 CGCS 原生能量方程求解。按所选工程的时间步与总时长复算，结果另存至新工程。",
                         "CGCS energy solver. Uses the project time grid and saves a new copy.")
-                   : tr("独立 MuJoCo 仿真，模型和结果保存在本机。",
-                        "Standalone MuJoCo simulation. Inputs and results stay on this computer."));
-        browse->setEnabled(go || custom || native);
+                   : tr("CGCS 广义拉格朗日动力学 · 自动微分组装质量矩阵、惯性力与接触雅可比。",
+                        "CGCS Lagrangian dynamics with automatic differentiation of mass, inertia and contact kinematics."));
+        browse->setEnabled(go || custom || cableTask);
         floating->setEnabled(custom);
         floor->setEnabled(custom);
         floor->setChecked(true);
         floating->setChecked(false);
-        steps->setEnabled(native || leg || (go && !flip));
+        steps->setEnabled(cableTask || leg || (go && !flip));
         steps->setValue(0);
-        if (native) {
+        if (cableTask) {
             const auto local = app.absoluteFilePath("tools/robotics/Jump.cgcs");
             file->setText(QFileInfo::exists(local) ? local : QString());
             notes->setText(tr("使用首个从当前构形起步的驱动任务。优化各索驱动幅值（±20%"
@@ -146,7 +145,7 @@ void showRobotWorkbench(QWidget *parent) {
         } else
             file->clear();
         notes->setText(
-            flip     ? tr("模型需为官方 Go2 单文件 XML，使用 1 ms 步长。默认参数只用于仿真。",
+            flip     ? tr("模型需为官方 Go2 单文件 XML，建议 1 ms 步长。默认参数只用于仿真。",
                           "Use the official standalone Go2 XML at 1 ms. Simulation only.")
             : go     ? tr("Go2 单文件 XML。参数依次为膝关节前馈力矩、伸腿时间、前后腿分配系数。",
                           "Standalone Go2 XML. Knee torque, extension time and front/rear bias.")
@@ -158,7 +157,7 @@ void showRobotWorkbench(QWidget *parent) {
                      : tr("双摆自由释放，记录机械能漂移。",
                           "Double pendulum released from rest. Records energy drift."));
         input->setPlainText(flip     ? "{}"
-                            : go     ? R"({"parameters":[12,0.14,0.9]})"
+                            : go     ? R"({"parameters":[12,0.15,0.9]})"
                             : leg    ? R"({"parameters":[0.08,0.065,360]})"
                             : custom ? R"({"servos":{}})"
                                      : "{}");
@@ -207,17 +206,7 @@ void showRobotWorkbench(QWidget *parent) {
         });
     QObject::connect(solve, &QPushButton::clicked, dlg, [=] {
         log->clear();
-        QString python = qEnvironmentVariable("CGCS_ROBOT_PYTHON");
-        if (python.isEmpty())
-            python = app.absoluteFilePath("../robot-env/Scripts/python.exe");
-        if (!QFileInfo::exists(python))
-            python = QDir(qEnvironmentVariable("LOCALAPPDATA")).filePath("CGCS/robot-env/Scripts/python.exe");
-        const bool native = mode->currentData() == "cables";
-        if (!native && (!QFileInfo::exists(python) || !QFileInfo::exists(tools + "/robot.py"))) {
-            log->setPlainText(tr("需先运行机器人环境安装脚本　", "Run the environment setup first   ") +
-                              tools + "/setup.cmd");
-            return;
-        }
+        const bool cableTask = mode->currentData() == "cables";
         const auto key = mode->currentData().toString();
         bool builtin = key == "hopper" || key == "pendulum";
         if (!builtin && !QFileInfo(file->text()).isFile()) {
@@ -248,21 +237,21 @@ void showRobotWorkbench(QWidget *parent) {
             return;
         }
         folder->setProperty("path", base);
-        replay->setProperty("path", base + (native ? "/Robot.cgcs" : "/run/index.html"));
+        replay->setProperty("path", base + (cableTask ? "/Robot.cgcs" : "/run/index.html"));
         log->setPlainText(tr("计算中…　", "Running…   ") + base);
         solve->setEnabled(false);
         stop->setEnabled(true);
         replay->setEnabled(false);
         folder->setEnabled(false);
-        if (native) {
+        if (cableTask) {
             process->start(QCoreApplication::applicationFilePath(),
                            {"--cable-jump", cfg["model"].toString(), base + "/Robot.cgcs",
                             QString::number(cfg["targetTime"].toDouble(), 'g', 12),
                             QString::number(steps->value())});
             return;
         }
-        process->start(python,
-                       {"-I", "-X", "utf8", "-B", tools + "/robot.py", base + "/config.json", base + "/run"});
+        process->start(QCoreApplication::applicationFilePath(),
+                       {"--robot-dynamics", base + "/config.json", base + "/run"});
     });
     dlg->show();
 }

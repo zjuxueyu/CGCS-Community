@@ -5,7 +5,7 @@
 | 任务 | 求解器 | 输出与用途 |
 | --- | --- | --- |
 | 索驱动跳跃与梯度优化 | CGCS 原生 | 可继续编辑的 `.cgcs` 工程、索力与几何时程 |
-| 弹簧单腿、双摆、Go2、导入模型 | 独立 MuJoCo 进程 | 本地三维回放、指标、时程和复算参数 |
+| 弹簧单腿、双摆、Go2、导入模型 | CGCS 关节树动力学 | 本地三维回放、指标、时程和复算参数 |
 
 ## 先试六杆张拉整体
 
@@ -55,11 +55,12 @@
 
 ## 四足机器人和外部模型
 
-在已配置的开发机上直接选任务。换电脑时，可在安装了 64 位 Python 3.10 或 3.11 的 Windows 上运行 `tools/robotics/setup.cmd` 以创建专用环境并联网安装依赖。也可用 `CGCS_ROBOT_PYTHON` 指向已安装 `requirements.txt` 中各包的 Python 可执行文件。计算过程在本机运行。
+这些任务由桌面程序的 C++ 动力分析服务直接计算。运行只需要 CGCS 本身和输入模型。URDF、MJCF 在这里是描述连杆和关节的文件格式。
 
-- **Go2** 使用 [宇树官方模型 go2.xml](https://github.com/unitreerobotics/unitree_mujoco/blob/main/unitree_robots/go2/go2.xml)。选择独立模型文件，不选引用其他文件的场景。仓库未附带厂商模型。本开发机可自动读取 `build/robot-models/go2.xml`。推荐仿真 2.2 s，步长 1 ms。跳跃可试 3 轮优化，后空翻用内置控制时程。
+- **Go2** 选择 [宇树模型 go2.xml](https://github.com/unitreerobotics/unitree_mujoco/blob/main/unitree_robots/go2/go2.xml)。选择独立模型文件，跳过引用其他文件的场景。开发机可自动读取 `build/robot-models/go2.xml`，发行包未包含厂商文件。推荐时长 2.2 s，步长 1 ms。第一个跳跃算例可用 2 轮优化，后空翻用内置关节控制时程。
 - **弹簧单腿** 只允许竖向平移，适合研究行程、伸腿时间和弹簧刚度对跳高和驱动做功的影响。**双摆** 可观察无阻尼系统的机械能漂移。
-- **自定义模型** 支持单文件 URDF 和 MJCF。URDF 需使用基本几何体，可选浮动基座。MJCF 可用同目录或子目录中的本地碰撞网格。暂不支持 include、插件、完整 ROS 包或直接转为可编辑的 CGCS 单元。已有地面的自定义模型可关闭添加地面。回放以简化几何显示，外观可能与 CAD 模型不同。
+- **自定义模型** 支持单文件树形刚体，含固定连接、单轴转动副和移动副。URDF 可选浮动基座。MJCF 需要弧度制、显式质心惯量、零参考关节和四元数定向。每个活动连杆支持一个关节。输入动力学由 CGCS 自己解释，支持的设置是两个格式的子集。核对关节名称、质量、惯量和坐标原点后再使用。
+- **接触范围** 支持球、箱体、圆柱和胶囊与水平地面的接触，忽略显示网格。不支持碰撞网格、自碰撞、地形、多文件引用、闭环机构和插件。导入的关节树暂不能转换为可编辑的 CGCS 索杆工程。
 
 例如选择 `tools/robotics/lever.urdf`，保留固定基座，在参数框输入以下内容。关节名与 URDF 对应。
 
@@ -74,15 +75,39 @@
 }
 ```
 
-在结果目录的 `run` 文件夹打开 `index.html` 查看三维回放。用 `history.csv` 检查时程，`result.json` 查看指标与迭代记录，`input.json` 和 `replay.json` 分别记录初始和最终参数。若出现落地或稳定性警告，请检查回放和时程。
+可选参数包括 `qpos`、`qvel`、`gravity`、`groundStiffness`、`groundDamping` 和 `friction`。采用 SI 单位。浮动基座的初始位置依次为根连杆原点的世界坐标、wxyz 四元数、关节坐标，速度依次为根原点的世界线速度、机身局部角速度、关节速度。内部积分使用整机质心平移坐标。关节的列编号见结果 JSON。
 
-Go2 浮动基座采用四元数。控制器通过关节力矩驱动，采用本项目编写的时序控制和反馈，功率及速度限制是简化假设。仿真中按关节设置 550 W 和 30 rad/s 上限，超速时允许制动。跳跃与单腿参数优化使用中心差分和有界搜索。回放中质心升高以初始质心为基准，腾空取最长连续无地面支撑时段，绝对机械功按各自由度功率绝对值累计，不能直接换算电池耗电量。
+### 动力学原理
 
-这些示例仅限离线仿真，未做真机参数辨识、控制器部署或实机验证。
+六杆工程和关节树共用 [LagrangianAD.h](../src/analysis/LagrangianAD.h) 的广义惯性项。关节树由 [ArticulatedModel.cpp](../src/analysis/ArticulatedModel.cpp) 建模，进入 [DynamicAnalysisService::analyzeArticulated](../src/analysis/ArticulatedDynamics.cpp)。Go2 的独立广义坐标有 18 个，包括整机质心平移 3 个、基座局部转动 3 个和关节角 12 个。
+
+对各刚体的质心速度、角速度和关节转速构建动能 $T$，重力和弹簧构建势能 $V$。记 $v=\dot q$，CasADi 自动微分给出
+
+$$
+M=T_{vv},\qquad h=T_{vq}v-T_q,\qquad M\dot v+h+V_q=Q_{\mathrm{drive}}+Q_{\mathrm{diss}}+J_c^T f_c.
+$$
+
+转动导数在当前姿态的局部坐标中计算，积分后用旋转增量更新单位四元数。平移按中点速度推进，角动量按地面冲量对质心的力矩更新。每一步用连杆的轨道角动量与自旋角动量独立核对。仅关节接受电机力矩，机身没有起跳推力或指定轨迹。飞行中关节运动能改变机身姿态，整机质心只受重力作用。
+
+接触雅可比由自动微分得到的刚体速度映射和接触力臂构造。法向使用单侧弹簧与阻尼，切向冲量投影到库仑摩擦圆盘。用速度层的半隐式时间步推进关节树，允许少量接触压入。双摆无接触时用四阶 Runge–Kutta。原有带约束乘子的结构工程沿用 Newmark 积分，原生结构工程的欧拉角约束仍然适用。
+
+### 复算与结果
+
+在结果目录的 `run` 文件夹打开 `index.html` 查看三维回放。用 `history.csv` 检查时程，`result.json` 查看指标和迭代记录。`input.json`、`replay.json` 分别记录初始和最终参数。可在程序目录从命令行复算，输出目录须尚未存在。
+
+```powershell
+.\cgcs.exe --robot-dynamics .\replay.json .\new-run
+```
+
+- `peakRise` 是相对初始整机质心的最大升高，`flight` 是开始支撑之后最长的连续无对地接触时间。两者均与足端净空有区别。
+- `nonFootContactTime` 是 Go2 非足端几何触地的累计秒数。`maxPenetration` 是接触几何的最大地面压入量，单位为米。建议至少减半一次步长复算。
+- `ballisticError` 衡量最长腾空段末端质心与理想抛体轨迹的距离。`angularMomentumError` 是浮动系统每步用各连杆重算的总角动量与外冲量矩平衡值之间的最大范数差，单位为 kg·m²/s。
+- Go2 和单腿外层参数搜索使用有界试算及中心差分。六杆索驱动时程使用隐式微分。接触分支、控制器饱和与落地判据具有非光滑性。
+- Go2 示例使用自编时序和 PD 反馈，驱动力矩受模型上限约束。550 W 和 30 rad/s 是仿真假设的单关节功率上限和停止继续加速的阈值。控制时序、接触参数与真机有差异，仅用于离线仿真，未做硬件验证。
 
 ## 回归验证
 
-在源码根目录运行。C++ 测试复用 Release 构建目录，需配置 `VCVARS64` 和 `QT_ROOT_DIR`。Python 测试使用上面配置的环境，设置 `CGCS_GO2_XML` 后才会运行 Go2 的多步长对比。
+从源码根目录运行。以下 Python 脚本只负责组织测试和核对输出，机器人计算全部在编译后的 CGCS 进程中完成。C++ 测试复用 Release 构建目录，需配置 `VCVARS64` 和 `QT_ROOT_DIR`。有本地 Go2 文件时会额外执行四足仿真的多步长对比。
 
 ```powershell
 python tests/run_native_dynamic_ground_contact_tests.py --robot --work-dir build/robot-native
@@ -92,4 +117,4 @@ $env:CGCS_GO2_XML = (Resolve-Path build/robot-models/go2.xml).Path
 python tests/RobotWorkbenchTests.py -v
 ```
 
-原生自由刚体用理论角加速度和短时动能守恒核验。六杆示例将 24 列驱动梯度沿同时增大各索幅值的方向求和，与中心差分对照。Go2 分别以 0.5、1、2 ms 步长对比腾空、着地和姿态。步长敏感性只反映数值结果的一致程度。
+回归覆盖自由刚体越过竖直姿态、非主轴转动、内部电机作用下质心守恒、双摆能量、单腿优化与复算、异常输入和 Go2 的 0.5、1、2 ms 步长对比。数值一致性检查不代表实机精度。

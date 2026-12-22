@@ -441,6 +441,8 @@ add_executable(general_tensegrity_native
     src/analysis/DrivenSimulationService.cpp
     src/analysis/DrivenSimulationService.h
     src/analysis/DrivenSimulationTypes.h
+    src/analysis/ArticulatedModel.cpp
+    src/analysis/ArticulatedDynamics.cpp
     src/analysis/CableJumpProject.cpp
     src/analysis/DynamicAnalysisService.cpp
     src/analysis/DynamicAnalysisService.h
@@ -873,8 +875,8 @@ add_custom_command(TARGET general_tensegrity_native POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/START.html" "$<TARGET_FILE_DIR:general_tensegrity_native>/START.html"
     VERBATIM)
 
-# Optional offline robot workbench. No Python on the core application path.
-set(CGCS_ROBOT_FILES robot.py viewer.html setup.cmd requirements.txt lever.urdf Jump.cgcs)
+# Data for the built-in CGCS robot workbench.
+set(CGCS_ROBOT_FILES viewer.html lever.urdf Jump.cgcs)
 list(TRANSFORM CGCS_ROBOT_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/tools/robotics/")
 add_custom_target(cgcs_robot_files
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:general_tensegrity_native>/tools/robotics"

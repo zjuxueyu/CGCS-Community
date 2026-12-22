@@ -1,3 +1,4 @@
+#include "analysis/LagrangianAD.h"
 #include "analysis/ModalMassMatrixBuilder.h"
 
 #include <casadi/casadi.hpp>
@@ -1519,15 +1520,14 @@ ModalMassSystem ModalMassMatrixBuilder::build(const SolverTables& tables,
     }
     const casadi::SX remainingKineticEnergy =
         kinetic + buildRemainingKineticEnergy(tables, q, qdot, nodeCoords, skipPlan, consistent, &warnings);
-    const casadi::SX remainingMassMatrix = casadi::SX::hessian(remainingKineticEnergy, qdot);
+    const casadi::SX remainingMassMatrix = gt::analysis::lagrangian::mass(remainingKineticEnergy, qdot);
     // Constant local matrices are already assembled by the sparse cache. Only
     // configuration-dependent kinetic energy contributes to the bias term.
     if (options.buildDynamics &&
         (SX::depends_on(remainingMassMatrix, q) || !config["motors"].toArray().isEmpty())) {
         const SX acc = SX::sym("acc", system.dofNumber);
         const SX time = SX::sym("time"), dv = SX::sym("dv");
-        const SX momentum = SX::gradient(remainingKineticEnergy, qdot);
-        SX bias = SX::jtimes(momentum, q, qdot) - SX::gradient(remainingKineticEnergy, q);
+        SX bias = gt::analysis::lagrangian::bias(remainingKineticEnergy, q, qdot);
         for (const QJsonValue &item : config["motors"].toArray())
             bias -= motorLoad(bodies, item.toObject(), q, qdot, time);
         const SX tangent =

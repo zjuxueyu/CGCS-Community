@@ -4020,8 +4020,8 @@ QWidget* MainWindow::buildToolboxDockContent(QWidget* parent) {
     addTool(QStringLiteral("analysis.robots"),
             QStringLiteral("分析"),
             gt::ui::isEnglish() ? QStringLiteral("Robot dynamics") : QStringLiteral("机器人动力学"),
-            gt::ui::isEnglish() ? QStringLiteral("CGCS cable jump optimization. MuJoCo simulation for URDF and MJCF models.")
-                                : QStringLiteral("在 CGCS 中优化索驱动跳跃，或用 MuJoCo 仿真 URDF / MJCF 机器人。"),
+            gt::ui::isEnglish() ? QStringLiteral("CGCS Lagrangian dynamics, automatic differentiation and cable drive optimization.")
+                                : QStringLiteral("广义拉格朗日动力学与自动微分。索驱动优化、机器人跳跃、URDF 和 MJCF 模型导入。"),
             QStringLiteral("Go2 robot URDF MJCF motors jump 机器人 跳跃 电机 优化"));
     addTool(QStringLiteral("analysis.driven_dynamic"),
             QStringLiteral("分析"),
