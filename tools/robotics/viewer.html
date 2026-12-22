@@ -1,0 +1,87 @@
+<!doctype html><html lang="zh"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CGCS · Robot dynamics</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0c1521;color:#dfebf5;font:15px system-ui,"Microsoft Yahei",sans-serif}
+main{margin:auto;max-width:1260px;padding:22px 3vw}header,nav,section{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:16px}
+strong{color:#8bddda;font-weight:650}a{color:#a1d7ff}small{color:#91a8bf}h2{font-size:22px;margin:0;font-weight:550}
+section{gap:1px;background:#2c4052;overflow:hidden;border:1px solid #2c4052;border-radius:12px}
+article{background:#142334;flex:1 1 135px;padding:13px 20px}b{font:600 22px ui-monospace,monospace;display:block;margin-top:5px}
+#view{width:100%;height:clamp(270px,55vh,650px);display:block;touch-action:none;cursor:grab;background:radial-gradient(ellipse at 50% 55%,#20364a,#0c1521 80%)}
+button,select{font:inherit;background:#223d53;color:inherit;border:0;border-radius:6px;padding:8px 13px;cursor:pointer}button:hover{background:#376079}
+#play{background:#74ddcf;color:#132f39;font-weight:600;min-width:75px}input{flex:1;min-width:115px;accent-color:#79dfce}
+#plot{width:100%;height:86px;background:#101f30;border-radius:7px}nav{margin:10px 0}output{font-family:monospace}
+p{color:#a8bbc9;font-size:13px}#warning{color:#f6bc80}
+</style><main>
+<header><h2><strong>CGCS</strong>　<span id="title"></span></h2><small>MuJoCo 3.3.7　·　SI　　<a href="history.csv">CSV</a>　 <a href="result.json">JSON</a></small></header>
+<section id="metrics"></section>
+<canvas id="view"></canvas>
+<nav><button id="play"></button><output id="clock"></output><input id="seek" type="range" min="0" value="0" step="1" aria-label="Time"><select id="speed" aria-label="Playback rate"><option>0.1</option><option selected>0.5</option><option>1</option><option>2</option></select>× <button id="home"></button></nav>
+<canvas id="plot"></canvas><p id="note"></p><p id="warning"></p><p id="history"></p></main>
+<script>
+"use strict";
+const data=__PAYLOAD__;
+const $=id=>document.getElementById(id), L=(a,b)=>data.en?b:a, f=data.frames,m=data.metrics,last=f.length-1;
+document.documentElement.lang=data.en?"en":"zh";
+$("title").textContent=L("机器人动力学","Robot dynamics")+"　/　"+({hopper:L("弹簧单腿","Spring leg"),go2:"Go2",flip:"Go2 · Flip",pendulum:L("双摆","Double pendulum")}[data.profile]||L("自定义模型","Custom model"));
+let stats=[[L("质心最大升高","Peak COM rise"),m.peakRise,"m"],[L("最长腾空","Flight"),m.flight,"s"],[L("驱动绝对功","Absolute work"),m.absWork,"J"],[L("驱动峰值功率","Peak drive power"),m.maxPower,"W"]];
+if(data.profile==="flip") stats[2]=[L("俯仰累计圈数","Pitch turns"),m.pitchTurns,""];
+for(let [label,value,unit] of stats){let a=document.createElement("article"),b=document.createElement("b");a.textContent=label;b.textContent=value.toFixed(unit==="m"||unit==="s"?3:1)+" "+unit;a.append(b);$("metrics").append(a)}
+$("note").textContent=L("曲线为质心高度，金色区间表示对地接触。拖动旋转，滚轮缩放。显示碰撞几何与刚体连线，网格按包围球示意。","Center of mass height. Gold marks ground contact. Drag to orbit, scroll to zoom. Collision shapes and body links, meshes shown as bounding spheres.");
+if(["go2","hopper","flip"].includes(data.profile)&&(!m.landing||m.finalVelocityNorm>.5||m.finalTilt>.25||data.profile==="flip"&&Math.abs(m.pitchTurns+1)>.08||m.finalRise<-.07))$("warning").textContent=L("未通过落地稳定性检查","Landing check failed");
+if(data.history.length)$("history").textContent=L("优化目标值　","Objective   ")+data.history.map(r=>r.score.toFixed(4)).join(" → ");
+$("seek").max=last;$("home").textContent=L("复位视角","Reset view");
+let az=-1.12,el=.28,zoom=1,index=0,playing=true,t0=0;
+const add=(a,b)=>a.map((v,k)=>v+b[k]),mul=(a,s)=>a.map(v=>v*s);
+const lo=[Infinity,Infinity,Infinity],hi=lo.map(x=>-x);
+for(const row of f)for(const p of row[1].slice(1))p.forEach((x,i)=>{lo[i]=Math.min(lo[i],x);hi[i]=Math.max(hi[i],x)});
+lo[2]=Math.min(lo[2],0);
+const mid=lo.map((v,i)=>(v+hi[i])/2),span=Math.max(.3,...hi.map((v,i)=>v-lo[i]));
+function canvas(id){
+ const e=$(id),w=e.clientWidth,h=e.clientHeight,r=window.devicePixelRatio||1;
+ if(e.width!==Math.round(w*r)||e.height!==Math.round(h*r)){e.width=Math.round(w*r);e.height=Math.round(h*r)}
+ const c=e.getContext("2d");c.setTransform(r,0,0,r,0,0);c.clearRect(0,0,w,h);return [c,w,h];
+}
+function draw(){
+ const [c,w,h]=canvas("view"),s=Math.min(w,h)*.74*zoom/span;
+ const ca=Math.cos(az),sa=Math.sin(az),ce=Math.cos(el),se=Math.sin(el);
+ function proj(p){const [x,y,z]=p.map((v,i)=>v-mid[i]),u=x*ca+y*sa;return [w/2+s*(x*-sa+y*ca),h/2+s*(u*se-z*ce),u*ce+z*se]}
+ function line(a,b,col,width=1){c.beginPath();c.strokeStyle=col;c.lineWidth=width;c.moveTo(a[0],a[1]);c.lineTo(b[0],b[1]);c.stroke()}
+ const r=span*2,grid=(i,j)=>proj([mid[0]+r*i,mid[1]+r*j,0]);
+ for(let i=-12;i<=12;i++){let x=i/12;line(grid(x,-1),grid(x,1),"#38536280");line(grid(-1,x),grid(1,x),"#38536280")}
+ let [t,bodies,pos,rot,com,contact]=f[index],queue=[];
+ for(let k=1;k<bodies.length;k++){let parent=data.parents[k];if(parent>0)line(proj(bodies[k]),proj(bodies[parent]),"#76c6d0",3)}
+ function circle(p,r,color){c.fillStyle=color;c.beginPath();c.arc(p[0],p[1],Math.max(2,r),0,Math.PI*2);c.fill()}
+ for(let [i,[type,sz,body,bound]] of data.geoms.entries()){
+  if(type===0||body===0&&bound>span*5)continue;
+  const p=proj(pos[i]),R=rot[i],local=a=>proj(add(pos[i],[0,3,6].map(k=>R[k]*a[0]+R[k+1]*a[1]+R[k+2]*a[2])));
+  if(type===6){
+   let corners=Array.from({length:8},(_,j)=>local(sz.map((v,k)=>j&(1<<k)?v:-v)));
+   [[0,1,3,2],[4,5,7,6],[0,1,5,4],[2,3,7,6],[0,4,6,2],[1,5,7,3]].forEach((face,j)=>{
+    const pts=face.map(k=>corners[k]);queue.push([pts.reduce((a,x)=>a+x[2]/4,0),()=>{
+     c.beginPath();for(const z of pts)c.lineTo(z[0],z[1]);c.closePath();c.fillStyle=["#447887","#a3e8e7","#62adb2","#6ec1bb","#528b9e","#558ea6"][j];c.fill();c.strokeStyle="#bedee5";c.lineWidth=.7;c.stroke()
+    }])
+   })
+  }else if(type===3||type===5){
+   let a=local([0,0,-sz[1]]),b=local([0,0,sz[1]]);
+   queue.push([p[2],()=>{c.lineCap=type===3?"round":"butt";line(a,b,"#83d0cb",Math.max(2,s*2*sz[0]));c.lineCap="butt"}])
+  }else queue.push([p[2],()=>circle(p,(type===2?sz[0]:bound)*s,type===2?"#ffc584":"#82bbd3")])
+ }
+ queue.sort((a,b)=>a[0]-b[0]).forEach(x=>x[1]());
+ for(let p of bodies.slice(1))circle(proj(p),2.8,"#effaff");
+ for(let i=1;i<=index;i++)line(proj(f[i-1][4]),proj(f[i][4]),"#ffe1ada0",1.6);
+ circle(proj(com),4.5,"#ffae60");c.fillStyle=contact?"#ffc584":"#a0e2e1";c.font="14px system-ui";c.fillText(contact?L("对地接触","Ground contact"):L("无对地接触","No ground contact"),16,30);
+ $("clock").textContent=t.toFixed(3)+" s";$("seek").value=index;$("play").textContent=playing?L("暂停","Pause"):L("播放","Play");
+ let [p,pw,ph]=canvas("plot"),z=f.map(r=>r[4][2]),mn=Math.min(...z),mx=Math.max(...z);
+ p.beginPath();p.strokeStyle="#7ee3d4";p.lineWidth=2;
+ f.forEach((v,i)=>{let x=pw*i/last;if(v[5]){p.fillStyle="#e8ac58";p.fillRect(x,ph-4,pw/last+1,4)}p.lineTo(x,ph-14-(ph-25)*(z[i]-mn)/Math.max(1e-9,mx-mn))});p.stroke();p.fillStyle="#e6f6ff";p.fillRect(index/last*pw,0,2,ph)
+}
+$("play").onclick=()=>{playing=!playing;t0=0;draw()};
+$("seek").oninput=e=>{playing=false;index=+e.target.value;draw()};
+$("home").onclick=()=>{az=-1.12;el=.28;zoom=1;draw()};
+$("view").onpointerdown=e=>e.target.setPointerCapture(e.pointerId);
+$("view").onpointermove=e=>{if(e.target.hasPointerCapture(e.pointerId)){az-=.01*e.movementX;el=Math.max(-1.5,Math.min(1.5,el+.01*e.movementY));draw()}};
+$("view").onwheel=e=>{e.preventDefault();zoom=Math.max(.2,Math.min(7,zoom*Math.exp(-e.deltaY*.001)));draw()};
+function tick(now){if(playing){const step=1000*f[last][0]/last/+$("speed").value;if(!t0)t0=now;const n=Math.floor((now-t0)/step);if(n>0){index=(index+n)%(last+1);t0+=n*step;draw()}}requestAnimationFrame(tick)}
+window.addEventListener("resize",draw);draw();requestAnimationFrame(tick);
+</script></html>

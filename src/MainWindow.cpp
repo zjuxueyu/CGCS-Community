@@ -30,6 +30,7 @@
 #include "dialogs/TopologyFindingTaskDialog.h"
 #include "dialogs/DrivenSimulationTaskDialog.h"
 #include "dialogs/DynamicAnalysisTaskDialog.h"
+#include "dialogs/RobotWorkbench.h"
 #include "dialogs/DynamicResponseCurveDialog.h"
 #include "dialogs/DrivenResponseCurveDialog.h"
 #include "dialogs/InflatableCapsuleTemplateDialog.h"
@@ -4016,6 +4017,12 @@ QWidget* MainWindow::buildToolboxDockContent(QWidget* parent) {
             QStringLiteral("断索动力分析"),
             QStringLiteral("在指定时刻切断索单元，求解断索引起的非线性动力时程响应。"),
             QStringLiteral("cable rupture break dynamic time history 断索 断缆 失效 动力 时程 冲击"));
+    addTool(QStringLiteral("analysis.robots"),
+            QStringLiteral("分析"),
+            gt::ui::isEnglish() ? QStringLiteral("Robot dynamics") : QStringLiteral("机器人动力学"),
+            gt::ui::isEnglish() ? QStringLiteral("CGCS cable jump optimization. MuJoCo simulation for URDF and MJCF models.")
+                                : QStringLiteral("在 CGCS 中优化索驱动跳跃，或用 MuJoCo 仿真 URDF / MJCF 机器人。"),
+            QStringLiteral("Go2 robot URDF MJCF motors jump 机器人 跳跃 电机 优化"));
     addTool(QStringLiteral("analysis.driven_dynamic"),
             QStringLiteral("分析"),
             QStringLiteral("驱动动力分析"),
@@ -4126,6 +4133,10 @@ QWidget* MainWindow::createToolboxToolCard(QWidget* parent,
         }
         if (toolId == QStringLiteral("analysis.construction")) {
             openConstructionSimulationTool();
+            return;
+        }
+        if (toolId == QStringLiteral("analysis.robots")) {
+            gt::ui::showRobotWorkbench(this);
             return;
         }
         if (toolId == QStringLiteral("analysis.driven_dynamic")) {

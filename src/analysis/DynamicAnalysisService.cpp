@@ -1,3 +1,5 @@
+#include "analysis/CableTrajectoryDerivative.h"
+#include <QJsonArray>
 #include "analysis/DynamicAnalysisService.h"
 
 #include <algorithm>
@@ -324,10 +326,10 @@ void scaleSparseRows(SparseMatrix* matrix, const Vector& rowScale) {
 
 } // namespace
 
-DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables,
-                                                      const Vector& equilibriumState,
-                                                      const DynamicAnalysisOptions& options,
-                                                      const std::unordered_set<int>* stressRuptureCableIds) {
+static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
+        const Vector& equilibriumState, const DynamicAnalysisOptions& options,
+        const std::unordered_set<int>* stressRuptureCableIds,
+        const CableTrajectoryDerivative* requested) {
     DynamicAnalysisResult result;
     if (!std::isfinite(options.timeStep) || !(options.timeStep > 0.0)
         || !std::isfinite(options.totalTime) || options.totalTime < options.timeStep
@@ -367,11 +369,24 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
             }
         }
     }
+    std::unordered_set<int> tensionOnly;
+    for (const auto& value : options.robotDynamics.value("tensionOnly").toArray()) {
+        if (value.toInt()<=0) throw std::invalid_argument("Invalid tension-only id.");
+        tensionOnly.insert(value.toInt());
+    }
+    if (useCableFriction && !tensionOnly.empty())
+        throw std::invalid_argument("Tension-only override cannot be combined with sliding friction.");
+    detail::LengthPartials partials;
+    if (requested && (requested->directions.empty() || !requested->sample ||
+            useCableFriction || options.autoRuptureByStress || !options.cableRuptures.empty() ||
+            !options.resolvedVelocityImpulses.empty())) {
+        throw std::invalid_argument("Drive derivatives require smooth schedules without rupture or slip events.");
+    }
     const auto buildEquilibriumSystem = [&](const SolverTables& sourceTables) {
         return useCableFriction
                    ? FrictionalCasadiEquilibriumSystemBuilder::build(sourceTables,
                                                                      cableFrictionOptions)
-                   : CasadiEquilibriumSystemBuilder::build(sourceTables);
+                   : detail::buildParametric(sourceTables,tensionOnly,requested ? &partials : nullptr);
     };
     CasadiEquilibriumSystem system = buildEquilibriumSystem(tables);
     const int dofNumber = system.dofNumber;
@@ -498,6 +513,8 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
 
     // 2) 质量矩阵 M（dof×dof，在 q0 处取值，时程内视为常量——绕平衡态的标准做法）。
     ModalMassOptions massOptions;
+    massOptions.buildDynamics = true;
+    massOptions.robotDynamics = options.robotDynamics;
     massOptions.massModel = options.massModel.trimmed().toLower() == QStringLiteral("lumped")
                                 ? QStringLiteral("lumped")
                                 : QStringLiteral("consistent");
@@ -518,12 +535,14 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
     mass = 0.5 * (SparseMatrix(mass.transpose()) + mass); // 对称化
     mass.makeCompressed();
 
-    const auto constrainedMassMatrix = [&](const SparseMatrix& jacobian, int count) {
+    const bool movingMass = static_cast<bool>(massSystem.velocityBias);
+    const auto constrainedMassMatrix = [&](const SparseMatrix& jacobian, int count,
+                                           const SparseMatrix& inertia) {
         const SparseMatrix g = jacobian.block(dofNumber, 0, count, dofNumber);
         std::vector<Triplet> terms;
-        terms.reserve(static_cast<std::size_t>(mass.nonZeros() + 2 * g.nonZeros()));
-        for (int col = 0; col < mass.outerSize(); ++col) {
-            for (SparseMatrix::InnerIterator it(mass, col); it; ++it)
+        terms.reserve(static_cast<std::size_t>(inertia.nonZeros() + 2 * g.nonZeros()));
+        for (int col = 0; col < inertia.outerSize(); ++col) {
+            for (SparseMatrix::InnerIterator it(inertia, col); it; ++it)
                 terms.emplace_back(it.row(), it.col(), it.value());
         }
         for (int col = 0; col < g.outerSize(); ++col) {
@@ -595,7 +614,7 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
                     : SparseMatrix(system.jacobianFunction(x0).sparseView());
             if (equilibriumJacobian.rows() == unknownNumber
                 && equilibriumJacobian.cols() == unknownNumber) {
-                contactProjectionMatrix = constrainedMassMatrix(equilibriumJacobian, constraintNumber);
+                contactProjectionMatrix = constrainedMassMatrix(equilibriumJacobian, constraintNumber, mass);
                 contactProjectionSize = unknownNumber;
                 constrainedMassProjection = true;
             } else {
@@ -1209,7 +1228,8 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
 
     SparseMatrix effMassDamp;
     const auto rebuildEffectiveMassDamping = [&]() {
-        SparseMatrix dofBlock = a0 * mass;
+        SparseMatrix dofBlock(dofNumber,dofNumber);
+        if (!movingMass) dofBlock = a0 * mass;
         if (useDamping) {
             dofBlock = dofBlock + a1 * damping;
         }
@@ -1269,9 +1289,20 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
             }
             influence(record.baseIndex + dir) = 1.0;
         }
-        seismicInfluenceMass.push_back(mass * influence);
+        if (movingMass) seismicInfluenceMass.push_back(influence);
+        else seismicInfluenceMass.push_back(mass * influence);
     }
 
+    // With moving inertia include base acceleration inside M(q) so that
+    // its derivative participates in the same Newton linearization.
+    const auto groundInput = [&](double t) {
+        Vector f = Vector::Zero(dofNumber);
+        for (std::size_t i=0;i<options.groundMotions.size();++i) {
+            const auto& gm=options.groundMotions[i];
+            f += gm.scale*interpolateGroundAccel(gm.accelTable,t)*seismicInfluenceMass[i];
+        }
+        return f;
+    };
     const auto externalForce = [&](double t) {
         Vector f = Vector::Zero(dofNumber);
         for (std::size_t idx = 0; idx < options.loadCases.size(); ++idx) {
@@ -1280,14 +1311,7 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
                 f += scale * loadPatterns[idx];
             }
         }
-        // 地震有效荷载 F_eff = -M·ι·a_g(t)。
-        for (std::size_t idx = 0; idx < options.groundMotions.size(); ++idx) {
-            const double ag = options.groundMotions[idx].scale
-                              * interpolateGroundAccel(options.groundMotions[idx].accelTable, t);
-            if (ag != 0.0) {
-                f -= ag * seismicInfluenceMass[idx];
-            }
-        }
+        if (!movingMass && !options.groundMotions.empty()) f -= groundInput(t);
         return f;
     };
 
@@ -1427,19 +1451,38 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
     // 初始加速度：a₀ = M⁻¹(F_ext(0) − r(x₀) − C·v₀)。从平衡态、零外载出发时 ≈0（跳过求解，
     // 与旧行为一致）；非平衡起步（"以当前状态直接起步"、模态初位移自由振动等）时初始
     // 不平衡力即动力激励来源，须解出真实 a₀，否则头几步响应失真。
-    gt::math::SparseLUSolver massSolver; // 质量常量 → 初始加速度/断索瞬间重算复用一次分解
+    gt::math::SparseLUSolver massSolver;
     bool massFactorized = false;
-    // 从静止起步时 G·a=0，需同时求约束反力，避免地震初值或断索使固定支座
-    // 获得虚假加速度。非零速度下非线性约束还有 G_dot·v 项，不套用静止条件。
-    const auto projectAtRest = [&](const Vector& rhs) {
+    SparseMatrix eventMass;
+    const auto& currentMass = movingMass ? eventMass : mass;
+    const auto eventBias = [&](double t) -> Vector {
+        if (!movingMass) return Vector::Zero(dofNumber);
+        const Vector pos=x.head(dofNumber);
+        eventMass=massSystem.sparseMassMatrixFunction(pos);
+        massFactorized=false;
+        Vector h=massSystem.velocityBias(pos,velocity,Vector::Zero(dofNumber),t,0.0,nullptr);
+        if (!options.groundMotions.empty()) h+=eventMass*groundInput(t);
+        return h;
+    };
+    // At nonzero velocity the acceleration constraint is G a = -Gdot v.
+    const auto projectAcceleration = [&](const Vector& rhs) {
         const int kinematicRows = constraintNumber - slipNumber;
-        if (kinematicRows <= 0 || !velocity.isZero(1.e-12)) return false;
-        const SparseMatrix kkt = constrainedMassMatrix(currentJacobian(x), kinematicRows);
+        if (kinematicRows <= 0) return false;
+        const SparseMatrix kkt = constrainedMassMatrix(currentJacobian(x), kinematicRows, currentMass);
         gt::math::SparseLUSolver solver;
         solver.compute(kkt);
         if (solver.info() == Eigen::Success) {
             Vector load = Vector::Zero(kkt.rows());
             load.head(dofNumber) = rhs;
+            if (!velocity.isZero(1.e-12)) {
+                const double dtProbe = 6.e-6/std::max(1.0,velocity.lpNorm<Eigen::Infinity>());
+                Vector shifted=x;
+                shifted.head(dofNumber)+=dtProbe*velocity;
+                Vector speed=currentJacobian(shifted).block(dofNumber,0,kinematicRows,dofNumber)*velocity;
+                shifted.head(dofNumber)-=2*dtProbe*velocity;
+                speed-=currentJacobian(shifted).block(dofNumber,0,kinematicRows,dofNumber)*velocity;
+                load.tail(kinematicRows)=-speed/(2*dtProbe);
+            }
             const Vector solution = solver.solve(load);
             if (solver.info() == Eigen::Success && solution.allFinite()) {
                 accel = solution.head(dofNumber);
@@ -1447,7 +1490,7 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
                 return true;
             }
         }
-        result.warnings.push_back(QStringLiteral("静止状态的约束质量矩阵求解失败，加速度回退到未投影的质量矩阵近似，请检查冗余约束。"));
+        result.warnings.push_back(QStringLiteral("约束质量矩阵求解失败，加速度回退到未投影的质量矩阵近似，请检查冗余约束。"));
         return false;
     };
     {
@@ -1464,24 +1507,22 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
                                    normalContactNowParams, normalContactDamping,
                                    &normalContact0, nullptr);
         }
-        Vector imbalanceVector = r0 - f0 - friction0 - normalContact0;
+        Vector imbalanceVector = r0 - f0 - friction0 - normalContact0 + eventBias(0.0);
         if (useDamping) {
             imbalanceVector += damping * velocity;
         }
         const double imbalance = imbalanceVector.norm();
         const double scale = std::max(1.0, f0.norm());
-        if (imbalance > 1.0e-3 * scale && projectAtRest(-imbalanceVector)) {
+        const bool solveInitial = movingMass ? imbalance > 1.e-12 * scale : imbalance > 1.e-3 * scale;
+        if ((solveInitial || hasNonzeroInitialVelocity) && projectAcceleration(-imbalanceVector)) {
             result.warnings.push_back(
                 QStringLiteral("起步不平衡力范数 %1，已计入运动学约束求解初始加速度与反力。").arg(imbalance));
-        } else if (imbalance > 1.0e-3 * scale) {
-            massSolver.analyzePattern(mass);
-            massSolver.factorize(mass);
+        } else if (solveInitial) {
+            massSolver.analyzePattern(currentMass);
+            massSolver.factorize(currentMass);
             massFactorized = massSolver.info() == Eigen::Success;
             if (massFactorized) {
-                Vector rhs = f0 - r0 + friction0 + normalContact0;
-                if (useDamping) {
-                    rhs -= damping * velocity;
-                }
+                Vector rhs = -imbalanceVector;
                 accel = massSolver.solve(rhs);
                 if (massSolver.info() != Eigen::Success || !accel.allFinite())
                     throw std::runtime_error("动力初始加速度求解失败，请检查节点质量和约束。");
@@ -1658,6 +1699,23 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
     }
     const bool hasRuptures = !ruptureStages.empty();
     const bool hasDrives = !drives.empty();
+    const int pCount=requested ? static_cast<int>(requested->directions.size()) : 0;
+    Matrix dq=Matrix::Zero(dofNumber,pCount), dv=dq, da=dq;
+    Matrix dLength=Matrix::Zero(partials.columnByRow.size(),pCount);
+    std::unordered_map<int,int> driveColumns;
+    if (requested) {
+        if (dampingUsesTangent || !partials.evaluate)
+            throw std::invalid_argument("Use frozen or zero Rayleigh damping and tension-only drive ids for gradients.");
+        for (const auto& drive : drives) {
+            if (partials.columnByRow.contains(drive.row)) {
+                driveColumns[drive.schedule.elementId]=partials.columnByRow.at(drive.row);
+            }
+        }
+        for (const auto& group:requested->directions)
+            for (const auto& d:group)
+                if (!driveColumns.contains(d.elementId) || drivenCableDeltaAt(d,0.0)!=0.0)
+                    throw std::invalid_argument("Invalid drive derivative id or nonzero initial perturbation.");
+    }
     // 自动应力断索：仅断索分析、开启开关且阈值 >0 时启用。启用后即便没有手动断索事件也需要
     // 可变副本 workTables（运行期把触发的索置零）。
     const bool autoRuptureByStress =
@@ -1798,10 +1856,11 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
         if (useDamping) {
             rhs -= damping * velocity;
         }
-        if (projectAtRest(rhs)) return;
+        rhs -= eventBias(tCut);
+        if (projectAcceleration(rhs)) return;
         if (!massFactorized) {
-            massSolver.analyzePattern(mass);
-            massSolver.factorize(mass);
+            massSolver.analyzePattern(currentMass);
+            massSolver.factorize(currentMass);
             massFactorized = massSolver.info() == Eigen::Success;
         }
         if (!massFactorized) {
@@ -1818,16 +1877,6 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
     // 速度跳变保持位移连续，但速度相关的阻尼、接触和摩擦力会同步跳变；因此必须在
     // 事件帧用当前 q/v 与该帧外载重新建立 a=M^-1(F-r-Cv+F_contact/friction)。
     const auto recomputeAccelAfterVelocityImpulse = [&](double eventFrameTime) {
-        if (!massFactorized) {
-            massSolver.analyzePattern(mass);
-            massSolver.factorize(mass);
-            massFactorized = massSolver.info() == Eigen::Success;
-        }
-        if (!massFactorized) {
-            result.warnings.push_back(
-                QStringLiteral("速度冲击：质量矩阵分解失败，事件帧加速度沿用冲击前数值（近似）。"));
-            return;
-        }
         Vector rhs = externalForce(eventFrameTime)
                      - system.residualFunction(x).head(dofNumber);
         if (useGroundFriction) {
@@ -1845,6 +1894,18 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
         }
         if (useDamping) {
             rhs -= damping * velocity;
+        }
+        rhs -= eventBias(eventFrameTime);
+        if (projectAcceleration(rhs)) return;
+        if (!massFactorized) {
+            massSolver.analyzePattern(currentMass);
+            massSolver.factorize(currentMass);
+            massFactorized = massSolver.info() == Eigen::Success;
+        }
+        if (!massFactorized) {
+            result.warnings.push_back(
+                QStringLiteral("速度冲击：质量矩阵分解失败，事件帧加速度沿用冲击前数值（近似）。"));
+            return;
         }
         const Vector updatedAccel = massSolver.solve(rhs);
         if (massSolver.info() != Eigen::Success || !updatedAccel.allFinite()) {
@@ -1893,6 +1954,7 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
             double target = drive.baseRestLength + drivenCableDeltaAt(drive.schedule, t);
             const double minLength = 1.0e-6 * drive.baseRestLength;
             if (!(target > minLength)) {
+                if (requested) throw std::runtime_error("Cannot differentiate a clamped cable drive.");
                 if (!drive.clampWarned) {
                     result.warnings.push_back(
                         QStringLiteral("驱动：索单元 id=%1 在 t=%2s 的目标原长 %3 过小，已钳位到 %4。")
@@ -2002,7 +2064,9 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
         state.newtonIterations = newtonIters;
         state.residualNorm = residualNorm;
         state.converged = converged;
-        state.kineticEnergy = kineticEnergy(mass, velocity);
+        state.kineticEnergy = movingMass
+            ? kineticEnergy(massSystem.sparseMassMatrixFunction(x.head(dofNumber)), velocity)
+            : kineticEnergy(mass, velocity);
         state.displacement = x.head(dofNumber);
         state.velocity = velocity;
         state.acceleration = accel;
@@ -2249,6 +2313,8 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
             // 本步残差装配（迭代头部与摩擦线搜索共用同一口径）：静力残差（含约束行）
             // + dof 行的惯性/阻尼/外载/摩擦贡献。摩擦是施加于结构的广义力（非保守，
             // 进不了能量框架），残差取 −F；力与 dF/dq 同一次求值拿到。
+            SparseMatrix inertiaTangent;
+            const Vector baseAccel = movingMass ? groundInput(piece.tEnd) : Vector();
             SparseMatrix frictionJacobianBlock;
             SparseMatrix normalContactJacobianBlock;
             const auto assembleStepResidual = [&](const Vector& xTrial,
@@ -2260,7 +2326,17 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
                 const Vector aTrial = a0 * (qTrial - qPrev) - a2 * vPrev - a3 * aPrev;
                 const Vector vTrial = vPrev + a6 * aPrev + a7 * aTrial;
                 Vector residual = system.residualFunction(xTrial);
-                Vector dofResidual = mass * aTrial;
+                Vector dofResidual;
+                if (movingMass) {
+                    const SparseMatrix M = massSystem.sparseMassMatrixFunction(qTrial);
+                    const Vector absAccel = aTrial + baseAccel;
+                    const bool linearize = aOut && (!options.modifiedNewton || !factorized);
+                    dofResidual = M*absAccel + massSystem.velocityBias(qTrial,vTrial,absAccel,
+                        piece.tEnd,a1,linearize ? &inertiaTangent : nullptr);
+                    if (linearize) inertiaTangent = inertiaTangent + a0*M;
+                } else {
+                    dofResidual = mass * aTrial;
+                }
                 if (useDamping) {
                     dofResidual += damping * vTrial;
                 }
@@ -2321,6 +2397,7 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
                 if (needFactorize) {
                     SparseMatrix jacobian = currentJacobian(x);
                     SparseMatrix jeff = jacobian + effMassDamp;
+                    if (movingMass) jeff = jeff + embedDofBlock(inertiaTangent, unknownNumber);
                     if (useGroundFriction && frictionJacobianBlock.rows() == dofNumber) {
                         // 残差含 −F_fric → 雅可比并入 −dF/dq（含 ∂F/∂v·γ/(βΔt) 项，非对称）。
                         jeff = jeff - embedDofBlock(frictionJacobianBlock, unknownNumber);
@@ -2571,6 +2648,56 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
             const Vector qFinal = x.head(dofNumber);
             accel = a0 * (qFinal - qPrev) - a2 * vPrev - a3 * aPrev;
             velocity = vPrev + a6 * aPrev + a7 * accel;
+            if (requested) {
+                // Differentiate the converged Newmark residual, not the Newton iterates.
+                // a'=a0*q'+aHist, v'=a1*q'+vHist. Contact Jacobians with velocity
+                // slope 0 and 1 give the independent configuration/velocity blocks.
+                const Matrix aHist = -a0 * dq - a2 * dv - a3 * da;
+                const Matrix vHist = dv + a6 * da + a7 * aHist;
+                const SparseMatrix M = movingMass ? massSystem.sparseMassMatrixFunction(qFinal) : mass;
+                const auto localSlope = [&](double slope) {
+                    SparseMatrix block(dofNumber, dofNumber);
+                    if (movingMass)
+                        massSystem.velocityBias(qFinal, velocity, accel + baseAccel, piece.tEnd, slope,
+                                                &block);
+                    if (useDamping)
+                        block = block + slope * damping;
+                    SparseMatrix J;
+                    Vector force;
+                    if (useGroundFriction) {
+                        std::array<double, 7> params{1., 0., 0., 0., slope, frictionMu, frictionV0};
+                        groundFriction.evaluate(x, qFinal, velocity, frictionZeroDof, params, &force, &J);
+                        block = block - J;
+                    }
+                    if (useNormalContactDamping && normalContact.evaluate) {
+                        std::array<double, 5> params{1., 0., 0., 0., slope};
+                        normalContact.evaluate(x, qFinal, velocity, frictionZeroDof, params,
+                                               normalContactDamping, &force, &J);
+                        block = block - J;
+                    }
+                    return block;
+                };
+                const SparseMatrix Kq = localSlope(0.), Kv = localSlope(1.) - Kq;
+                const SparseMatrix tangent =
+                    currentJacobian(x) + embedDofBlock(SparseMatrix(a0 * M + Kq + a1 * Kv), unknownNumber);
+                dLength.setZero();
+                for (int col = 0; col < pCount; ++col)
+                    for (const auto &d : requested->directions[col])
+                        dLength(driveColumns.at(d.elementId), col) += drivenCableDeltaAt(d, piece.tEnd);
+                Matrix rhs = -(partials.evaluate(x) * dLength);
+                rhs.topRows(dofNumber) -= M * aHist + Kv * vHist;
+                gt::math::SparseLUSolver linear;
+                linear.compute(tangent);
+                if (linear.info() != Eigen::Success)
+                    throw std::runtime_error("Singular drive sensitivity system.");
+                const Matrix update = linear.solve(rhs);
+                if (linear.info() != Eigen::Success || !update.allFinite())
+                    throw std::runtime_error("Invalid drive sensitivity.");
+                dq = update.topRows(dofNumber);
+                da = a0 * dq + aHist;
+                dv = a1 * dq + vHist;
+                requested->sample(piece.tEnd, qFinal, dq);
+            }
             pieceCommitted = true;
             stepDeepestDepth = std::max(stepDeepestDepth, piece.depth);
         }
@@ -2697,6 +2824,19 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
 
     result.completed = !aborted && result.completedSteps == totalSteps;
     return result;
+}
+
+DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables,
+                                                      const Vector& equilibriumState,
+                                                      const DynamicAnalysisOptions& options,
+                                                      const std::unordered_set<int>* stressRuptureCableIds) {
+    return integrateTimeHistory(tables, equilibriumState, options, stressRuptureCableIds, nullptr);
+}
+
+DynamicAnalysisResult differentiateCableTrajectory(const SolverTables& tables,
+        const Vector& initial, const DynamicAnalysisOptions& options,
+        const CableTrajectoryDerivative& derivative) {
+    return integrateTimeHistory(tables, initial, options, nullptr, &derivative);
 }
 
 bool DynamicAnalysisService::buildFrictionFrameRowMap(

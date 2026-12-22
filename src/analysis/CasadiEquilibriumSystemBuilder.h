@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <unordered_set>
 #include <functional>
 
 #include "analysis/FormFindingTypes.h"
@@ -20,7 +21,7 @@ struct CasadiEquilibriumSystem {
     std::function<gt::math::SparseMatrix(const gt::math::Vector&)> sparseJacobianFunction;
     // 原位热更新某根弹性索（elementTable type1 行）的原长参数，供驱动动力分析每步调用。
     // 命中元素 AD 覆盖的线单元时更新参数并返回 true（残差/雅可比立即生效，无需重建）；
-    // 该行未被元素 AD 覆盖（如端点挂刚体）或非 type1 时返回 false，调用方需整体重建系统。
+    // 同时支持连接刚体的全局 AD 索。非参数化行返回 false。
     // 注意：调用后调用方须自行失效已缓存的雅可比。
     std::function<bool(int elementTableRow, double restLength)> setLineRestLength;
 };
@@ -79,7 +80,8 @@ struct CasadiNormalContactForce {
 
 class CasadiEquilibriumSystemBuilder {
 public:
-    static CasadiEquilibriumSystem build(const SolverTables& tables);
+    static CasadiEquilibriumSystem build(const SolverTables& tables,
+        const std::unordered_set<int>& tensionOnlyIds = {});
     static CasadiGroundFrictionForce buildGroundFriction(const SolverTables& tables);
     static CasadiNormalContactForce buildNormalContact(const SolverTables& tables);
 };

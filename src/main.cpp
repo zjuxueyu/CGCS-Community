@@ -74,6 +74,7 @@
 #include "io/AnsysApdlFileService.h"
 #include "io/MidasMgtFileService.h"
 #include "io/ProjectFileService.h"
+#include "analysis/CableJumpProject.h"
 #include "io/TxtModelFileService.h"
 #include <cstdio>
 
@@ -11207,6 +11208,9 @@ int main(int argc, char* argv[]) {
         log << "OK Gmsh  area=" << area << " triangles=" << result.triangles.size()
             << " boundary=6 embedded=2" << Qt::endl;
         return 0;
+    }
+    if (args.size() >= 2 && args.at(1) == QStringLiteral("--cable-jump")) {
+        return gt::analysis::runCableJumpProject(args);
     }
     if (args.size() == 2 && args.at(1) == QStringLiteral("--verify-examples")) {
         for (const auto &name : cgcs::community::exampleFiles()) {

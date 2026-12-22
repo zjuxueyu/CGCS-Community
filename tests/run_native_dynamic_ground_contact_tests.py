@@ -20,6 +20,7 @@ def main():
                         default=Path(os.environ.get("VCVARS64", "vcvars64.bat")))
     parser.add_argument("--qt-plugins", type=Path,
                         default=Path(os.environ.get("QT_ROOT_DIR", ".")) / "plugins")
+    parser.add_argument("--robot", action="store_true", help="Run rigid-body and servo regression tests")
     args = parser.parse_args()
     build, work = args.build_dir.resolve(), args.work_dir.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -36,6 +37,9 @@ def main():
                if not path.endswith("\\main.cpp.obj")]
     source = root / "tests/DynamicGroundContactTests.cpp"
     obj, exe = work / "dynamic-ground-contact-tests.obj", work / "dynamic-ground-contact-tests.exe"
+    if args.robot:
+        source = root / "tests/RobotDynamicsTests.cpp"
+        obj, exe = work / "robot-tests.obj", work / "robot-tests.exe"
     compile_response, link_response = work / "compile.rsp", work / "link.rsp"
     flags = "\n".join(setting(compile_start, key) for key in ("DEFINES", "FLAGS", "INCLUDES"))
     compile_response.write_text(flags + "\n" + subprocess.list2cmdline(

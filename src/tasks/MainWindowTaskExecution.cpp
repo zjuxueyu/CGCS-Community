@@ -218,6 +218,15 @@ using namespace gt::mainwindow_tasks;
 using gt::util::decodeExceptionText;
 
 namespace {
+void enforceUnilateralForces(gt::analysis::FormFindingResult& frame,
+                             const gt::analysis::DynamicAnalysisOptions& options) {
+    const auto ids = options.robotDynamics.value("tensionOnly").toArray();
+    if (ids.isEmpty()) return;
+    const auto& numbers = frame.tables.modelElementIds;
+    for (size_t i=0; i<std::min(numbers.size(),frame.elementForces.size()); ++i)
+        if (ids.contains(numbers[i]) && frame.elementForces[i]<0.) frame.elementForces[i]=0.;
+}
+
 
 QVector<DrivenSimulationTaskDialog::BaseTaskOption> toDialogBaseTaskOptions(
     const QVector<MainWindow::DrivenBaseTaskRef>& refs) {
@@ -1846,6 +1855,7 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
                 frameTablesAt(dynStep), system.coordinateFunction, dynStep.displacement,
                 output.dynamicResult.dofNumber);
             zeroRupturedFrameForces(fullFrame, dynStep.time);
+            enforceUnilateralForces(fullFrame,dynOptions);
 
             gt::analysis::AnalysisTask::StaticFrictionStepResult frictionFrame;
             frictionFrame.parentStepIndex = frameNo;
@@ -5845,7 +5855,8 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
         return false;
     }
     if (task.dynamicOptions.analysisType == QStringLiteral("driven")
-        && task.dynamicOptions.cableDrives.empty()) {
+        && task.dynamicOptions.cableDrives.empty()
+        && task.dynamicOptions.robotDynamics.value(QStringLiteral("motors")).toArray().isEmpty()) {
         warn(QCoreApplication::translate("CGCS", "驱动动力分析"),
             QCoreApplication::translate("CGCS", "该驱动分析任务没有任何驱动计划，结构会保持平衡（变形为 0）。\n"
                            "请编辑任务，在驱动页添加要驱动的索单元与原长变化后再运行。"));
@@ -8780,7 +8791,8 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         return false;
     }
     if (task.dynamicOptions.analysisType == QStringLiteral("driven")
-        && task.dynamicOptions.cableDrives.empty()) {
+        && task.dynamicOptions.cableDrives.empty()
+        && task.dynamicOptions.robotDynamics.value(QStringLiteral("motors")).toArray().isEmpty()) {
         QMessageBox::warning(
             this,
             QCoreApplication::translate("CGCS", "驱动动力分析"),
@@ -9011,6 +9023,7 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         gt::analysis::FormFindingResult fullFrame = gt::analysis::buildResultFrame(
             *frameTables, system.coordinateFunction, dynStep.displacement, dynResult.dofNumber);
         zeroRupturedFrameForces(fullFrame, dynStep.time);
+        enforceUnilateralForces(fullFrame,task.dynamicOptions);
         frameStep.formFindingResult = gt::analysis::makeRuntimeResultFrame(fullFrame);
         staticResult.steps.push_back(std::move(frameStep));
         staticResult.responseXAxisValues.push_back(dynStep.time);

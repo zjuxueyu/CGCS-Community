@@ -441,6 +441,7 @@ add_executable(general_tensegrity_native
     src/analysis/DrivenSimulationService.cpp
     src/analysis/DrivenSimulationService.h
     src/analysis/DrivenSimulationTypes.h
+    src/analysis/CableJumpProject.cpp
     src/analysis/DynamicAnalysisService.cpp
     src/analysis/DynamicAnalysisService.h
     src/analysis/DynamicAnalysisTypes.h
@@ -664,6 +665,8 @@ add_executable(general_tensegrity_native
     src/dialogs/DrivenSimulationTaskDialog.h
     src/dialogs/DrivenResponseCurveDialog.cpp
     src/dialogs/DrivenResponseCurveDialog.h
+    src/dialogs/RobotWorkbench.cpp
+    src/dialogs/RobotWorkbench.h
     src/dialogs/DynamicAnalysisTaskDialog.cpp
     src/dialogs/DynamicAnalysisTaskDialog.h
     src/dialogs/DynamicResponseCurveDialog.cpp
@@ -869,3 +872,13 @@ add_custom_command(TARGET general_tensegrity_native POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/docs/images" "$<TARGET_FILE_DIR:general_tensegrity_native>/docs/images"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/START.html" "$<TARGET_FILE_DIR:general_tensegrity_native>/START.html"
     VERBATIM)
+
+# Optional offline robot workbench. No Python on the core application path.
+set(CGCS_ROBOT_FILES robot.py viewer.html setup.cmd requirements.txt lever.urdf Jump.cgcs)
+list(TRANSFORM CGCS_ROBOT_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/tools/robotics/")
+add_custom_target(cgcs_robot_files
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:general_tensegrity_native>/tools/robotics"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${CGCS_ROBOT_FILES}
+        "$<TARGET_FILE_DIR:general_tensegrity_native>/tools/robotics"
+    VERBATIM)
+add_dependencies(general_tensegrity_native cgcs_robot_files)

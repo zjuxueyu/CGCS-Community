@@ -2880,6 +2880,8 @@ QJsonObject serializeAnalysisTask(const gt::analysis::AnalysisTask& task) {
             dynamicOptions.insert(QStringLiteral("cableRuptures"), cableRuptures);
             dynamicOptions.insert(QStringLiteral("autoRuptureByStress"), dyn.autoRuptureByStress);
             dynamicOptions.insert(QStringLiteral("ruptureStressThreshold"), dyn.ruptureStressThreshold);
+            if (!dyn.robotDynamics.isEmpty())
+                dynamicOptions.insert(QStringLiteral("robotDynamics"), dyn.robotDynamics);
             QJsonArray cableDrives;
             for (const gt::analysis::DrivenCableSchedule& drive : dyn.cableDrives) {
                 QJsonObject driveObj;
@@ -3429,6 +3431,7 @@ gt::analysis::AnalysisTask deserializeAnalysisTask(const QJsonObject& object,
                 dyn.value(QStringLiteral("autoRuptureByStress")).toBool(d.autoRuptureByStress);
             d.ruptureStressThreshold =
                 dyn.value(QStringLiteral("ruptureStressThreshold")).toDouble(d.ruptureStressThreshold);
+            d.robotDynamics = dyn.value(QStringLiteral("robotDynamics")).toObject();
             d.cableDrives.clear();
             for (const QJsonValue& driveVal : dyn.value(QStringLiteral("cableDrives")).toArray()) {
                 const QJsonObject driveObj = driveVal.toObject();

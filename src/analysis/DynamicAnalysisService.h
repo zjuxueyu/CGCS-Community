@@ -10,14 +10,14 @@ namespace gt::analysis {
 // 非线性动力时程分析。
 //
 // 物理模型（半离散运动方程，自由度向量 x = [q; λ]，λ 为约束 Lagrange 乘子）：
-//     M q̈ + C q̇ + r_q(q, λ) = F_ext(t)        （dof 行）
+//     M(q) q̈ + h(q,q̇) + C q̇ + r_q(q, λ) = F_ext(t)        （dof 行）
 //     g(q) = 0                                  （约束行）
 // 其中 r_q、g 直接取自 CasadiEquilibriumSystemBuilder 构造的能量法残差（含几何非线性、
 // 索松弛/膜皱、充气随动等），M 取自 ModalMassMatrixBuilder（一致/集总）。
 //
 // 时间积分：Newmark-β 族（可选 HHT-α 数值阻尼）。每个时间步内用 Newton-Raphson 求解
-// 非线性代数方程组，有效雅可比 J_eff = K_T(x) + a0·M + a1·C（在 dof 块上叠加质量/阻尼项，
-// a0=1/(βΔt²) 让系统强正定良条件），线性求解用稀疏 LU。不使用 Levenberg-Marquardt。
+// 非线性代数方程组，有效雅可比 J_eff = K_T(x) + a0·M(q) + a1·C + ∂(M·a+h)/∂q + a1·∂h/∂v（在 dof 块上叠加质量/阻尼项，
+// a0=1/(βΔt²)），线性求解用稀疏 LU。不使用 Levenberg-Marquardt。
 class DynamicAnalysisService {
 public:
     static DynamicAnalysisResult analyze(const SolverTables& tables,

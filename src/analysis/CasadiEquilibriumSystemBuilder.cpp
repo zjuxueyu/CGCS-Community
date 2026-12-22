@@ -1,3 +1,4 @@
+#include "analysis/CableTrajectoryDerivative.h"
 #include "analysis/MembraneConstitutive.h"
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
 #include "analysis/CorotationalBeamEnergy.h"
@@ -667,7 +668,10 @@ std::pair<casadi::SX, Vector> buildEnergy(const SolverTables& tables,
                                           const casadi::SX& q,
                                           const casadi::SX& lambda,
                                           const casadi::SX& modifiedNodeC,
-                                          const ElementAdSkipPlan& skipPlan = {}) {
+                                          const ElementAdSkipPlan& skipPlan,
+                                          std::vector<casadi::SX>& lengths,
+                                          std::unordered_map<int,int>& lengthSlot,
+                                          const std::unordered_set<int>& tensionRows) {
     casadi::SX energy = casadi::SX(0);
     std::unordered_map<int, casadi::SX> beamNodeRotations;
     if (!skipPlan.skipBeams && !tables.beamElementRecords.empty()) {
@@ -712,8 +716,16 @@ std::pair<casadi::SX, Vector> buildEnergy(const SolverTables& tables,
         if (elemType == 0) {
             energy = energy + forceValue * currentLength;
         } else if (elemType == 1 && axialRigidity > 0.0 && restLength > 0.0) {
-            const casadi::SX deltaLength = currentLength - restLength;
-            energy = energy + 0.5 * axialRigidity / restLength * deltaLength * deltaLength;
+            // Global AD rows (e.g. two different rigid bodies) keep a parameter
+            // for the actuator. Drives must not rebuild the whole graph every step.
+            lengthSlot.emplace(row,static_cast<int>(lengths.size()));
+            lengths.push_back(casadi::SX::sym("L"+std::to_string(row)));
+            casadi::SX deltaLength = currentLength - lengths.back();
+            if (tensionRows.contains(row)) {
+                using std::fmax;
+                deltaLength = fmax(deltaLength, 0.0);
+            }
+            energy += 0.5 * axialRigidity / lengths.back() * deltaLength * deltaLength;
         }
     }
 
@@ -1870,7 +1882,7 @@ struct ElementAdPlan {
 ElementAdPlan buildElementAdPlan(const SolverTables& tables,
                                  int dofNumber,
                                  int constraintNumber,
-                                 int unknownNumber) {
+                                 int unknownNumber, const std::unordered_set<int>& tensionRows) {
     ElementAdPlan plan;
     if (elementAdDisabledByEnvironment()) {
         plan.reason = QStringLiteral("disabled_by_environment");
@@ -1906,7 +1918,7 @@ ElementAdPlan buildElementAdPlan(const SolverTables& tables,
     for (int lineIdx = 0; lineIdx < static_cast<int>(tables.lineElementIds.size()); ++lineIdx) {
         const int row = bodyRowCount + lineIdx;
         ElementAdLineFunction lineFunction;
-        if (makeElementAdLineFunction(tables, freeNodes, row, &lineFunction)) {
+        if (!tensionRows.contains(row) && makeElementAdLineFunction(tables, freeNodes, row, &lineFunction)) {
             data.lineFunctions.push_back(std::move(lineFunction));
             plan.skipPlan.lineRows.insert(row);
         }
@@ -2412,7 +2424,21 @@ casadi::SX jointSpringEnergy(const SolverTables& tables, const casadi::SX& q,
     return energy;
 }
 
-CasadiEquilibriumSystem CasadiEquilibriumSystemBuilder::build(const SolverTables& tables) {
+CasadiEquilibriumSystem CasadiEquilibriumSystemBuilder::build(
+        const SolverTables& tables, const std::unordered_set<int>& tensionOnlyIds) {
+    return detail::buildParametric(tables,tensionOnlyIds,nullptr);
+}
+
+CasadiEquilibriumSystem detail::buildParametric(const SolverTables& tables,
+        const std::unordered_set<int>& tensionOnlyIds, LengthPartials* partials) {
+    std::unordered_set<int> tensionRows;
+    if (!tensionOnlyIds.empty()) {
+        const int offset = lineBodyRowCount(tables);
+        for (int i=0; i<static_cast<int>(tables.lineElementIds.size()); ++i)
+            if (tensionOnlyIds.contains(tables.lineElementIds[i])) tensionRows.insert(offset+i);
+        if (tensionRows.size()!=tensionOnlyIds.size())
+            throw std::invalid_argument("Unknown tension-only cable id.");
+    }
     const int rigidBodyNumber = countBodies(tables.bodyRecords, 3);
     const int strutNumber = countBodies(tables.bodyRecords, 2);
     const int beamNodeNumber = countBodies(tables.bodyRecords, 6);
@@ -2442,30 +2468,35 @@ CasadiEquilibriumSystem CasadiEquilibriumSystemBuilder::build(const SolverTables
             ++jointDriveNumber;
         }
     }
-    const int constraintNumber =
-        supportNumber + 6 * revoluteNumber + 3 * sphericalNumber + 5 * cylindricalNumber + 7 * prismaticNumber
-        + jointDriveNumber;
+    const int constraintNumber = supportNumber + 6 * revoluteNumber + 3 * sphericalNumber +
+                                 5 * cylindricalNumber + 7 * prismaticNumber + jointDriveNumber;
     const int unknownNumber = dofNumber + constraintNumber;
 
     ElementAdPlan elementAdPlan =
-        buildElementAdPlan(tables, dofNumber, constraintNumber, unknownNumber);
+        buildElementAdPlan(tables, dofNumber, constraintNumber, unknownNumber, tensionRows);
 
     casadi::SX q = casadi::SX::sym("q", dofNumber, 1);
     casadi::SX lambda = casadi::SX::sym("lambda", constraintNumber, 1);
     casadi::SX X = concatVertical({q, lambda});
 
     const auto [modifiedNodeC, initialX] = buildModifiedNodeCoordinates(tables, q);
-    const auto [energy, initialLambda] =
-        buildEnergy(tables, q, lambda, modifiedNodeC, elementAdPlan.skipPlan);
+    std::vector<casadi::SX> lengths;
+    auto lengthSlot = std::make_shared<std::unordered_map<int, int>>();
+    const auto [energy, initialLambda] = buildEnergy(tables, q, lambda, modifiedNodeC, elementAdPlan.skipPlan,
+                                                     lengths, *lengthSlot, tensionRows);
+    auto lineParams = std::make_shared<casadi::DM>(casadi::DM::zeros(lengths.size(), 1));
+    for (const auto &[row, index] : *lengthSlot)
+        (*lineParams)(index) = tables.elementTable(row, 4);
+    const casadi::SX lengthVector = concatVertical(lengths);
     const casadi::SX residual = casadi::SX::jacobian(energy, X).T();
     const casadi::SX jacobianMatrix = casadi::SX::jacobian(residual, X);
 
     auto coordinateFunction = std::make_shared<casadi::Function>(
         "gtm_cpp_coords", std::vector<casadi::SX>{q}, std::vector<casadi::SX>{modifiedNodeC});
     auto residualFunction = std::make_shared<casadi::Function>(
-        "gtm_cpp_residual", std::vector<casadi::SX>{X}, std::vector<casadi::SX>{residual});
+        "gtm_cpp_residual", std::vector<casadi::SX>{X,lengthVector}, std::vector<casadi::SX>{residual});
     auto jacobianFunction = std::make_shared<casadi::Function>(
-        "gtm_cpp_jacobian", std::vector<casadi::SX>{X}, std::vector<casadi::SX>{jacobianMatrix});
+        "gtm_cpp_jacobian", std::vector<casadi::SX>{X,lengthVector}, std::vector<casadi::SX>{jacobianMatrix});
 
     CasadiEquilibriumSystem system;
     system.dofNumber = dofNumber;
@@ -2496,45 +2527,61 @@ CasadiEquilibriumSystem CasadiEquilibriumSystemBuilder::build(const SolverTables
         }
     }
 
-    system.coordinateFunction = [coordinateFunction](const Vector& qValue) {
-        const std::vector<casadi::DM> outputs = (*coordinateFunction)(std::vector<casadi::DM>{vectorToDm(qValue)});
+    system.coordinateFunction = [coordinateFunction](const Vector &qValue) {
+        const std::vector<casadi::DM> outputs =
+            (*coordinateFunction)(std::vector<casadi::DM>{vectorToDm(qValue)});
         return outputs.empty() ? gt::math::Matrix::Zero(0, 0) : dmToMatrix(outputs.front());
     };
-    auto sharedElementData =
-        useElementAd ? std::make_shared<ElementAdSystemData>(std::move(elementAdPlan.data))
-                     : std::shared_ptr<ElementAdSystemData>();
+    if (partials && !lengths.empty()) {
+        partials->columnByRow = *lengthSlot;
+        auto crossDerivative = std::make_shared<casadi::Function>(
+            "cgcs_drive_partials", std::vector<casadi::SX>{X, lengthVector},
+            std::vector<casadi::SX>{casadi::SX::jacobian(residual, lengthVector)});
+        partials->evaluate = [crossDerivative, lineParams](const Vector &x) {
+            return dmToSparseMatrix(
+                (*crossDerivative)(std::vector<casadi::DM>{vectorToDm(x), *lineParams}).front());
+        };
+    }
+    auto sharedElementData = useElementAd
+                                 ? std::make_shared<ElementAdSystemData>(std::move(elementAdPlan.data))
+                                 : std::shared_ptr<ElementAdSystemData>();
     std::shared_ptr<SparseJacobianAssemblyCache> sharedSparseAssemblyCache;
     if (!sparsePatternCacheDisabledByEnvironment()) {
-        sharedSparseAssemblyCache = std::make_shared<SparseJacobianAssemblyCache>(
-            makeSparseJacobianAssemblyCache(jacobianMatrix.sparsity(),
-                                            sharedElementData.get(),
-                                            system.unknownNumber));
+        sharedSparseAssemblyCache =
+            std::make_shared<SparseJacobianAssemblyCache>(makeSparseJacobianAssemblyCache(
+                jacobianMatrix.sparsity(), sharedElementData.get(), system.unknownNumber));
     }
 
-    system.residualFunction = [residualFunction, sharedElementData](const Vector& xValue) {
-        const std::vector<casadi::DM> outputs = (*residualFunction)(std::vector<casadi::DM>{vectorToDm(xValue)});
+    system.residualFunction = [residualFunction, sharedElementData, lineParams](const Vector &xValue) {
+        const std::vector<casadi::DM> outputs =
+            (*residualFunction)(std::vector<casadi::DM>{vectorToDm(xValue), *lineParams});
         Vector result = outputs.empty() ? gt::math::Vector::Zero(0) : dmToVector(outputs.front());
         if (sharedElementData) {
             result += evaluateElementAdResidual(*sharedElementData, xValue);
         }
         return result;
     };
-    system.jacobianFunction = [jacobianFunction, sharedElementData](const Vector& xValue) {
-        const std::vector<casadi::DM> outputs = (*jacobianFunction)(std::vector<casadi::DM>{vectorToDm(xValue)});
+    system.jacobianFunction = [jacobianFunction, lineParams, sharedElementData](const Vector &xValue) {
+        const std::vector<casadi::DM> outputs =
+            (*jacobianFunction)(std::vector<casadi::DM>{vectorToDm(xValue), *lineParams});
         Matrix result = outputs.empty() ? gt::math::Matrix::Zero(0, 0) : dmToMatrix(outputs.front());
         if (sharedElementData) {
             result += evaluateElementAdDenseJacobian(*sharedElementData, xValue);
         }
         return result;
     };
-    // 驱动动力：原位热更新元素 AD 线单元的原长参数。残差/Hessian 装配读的是
-    // lineFunctions[i].parameters / parameterDm，改后立即生效，不需重建系统。
-    // 未被元素 AD 覆盖的行（能量留在全局 CasADi 图里，原长已烘焙为常数）返回 false。
-    system.setLineRestLength = [sharedElementData](int elementTableRow, double restLength) {
-        if (!sharedElementData || !(restLength > 0.0) || !std::isfinite(restLength)) {
+    // Both global and local line energy parameters are shared by residual and tangent.
+    system.setLineRestLength = [sharedElementData, lineParams, lengthSlot](int elementTableRow,
+                                                                           double restLength) {
+        if (!(restLength > 0.0) || !std::isfinite(restLength))
             return false;
+        if (auto it = lengthSlot->find(elementTableRow); it != lengthSlot->end()) {
+            (*lineParams)(it->second) = restLength;
+            return true;
         }
-        for (ElementAdLineFunction& lineFunction : sharedElementData->lineFunctions) {
+        if (!sharedElementData)
+            return false;
+        for (ElementAdLineFunction &lineFunction : sharedElementData->lineFunctions) {
             if (lineFunction.elementTableRow != elementTableRow) {
                 continue;
             }
@@ -2548,8 +2595,10 @@ CasadiEquilibriumSystem CasadiEquilibriumSystemBuilder::build(const SolverTables
         }
         return false;
     };
-    system.sparseJacobianFunction = [jacobianFunction, sharedElementData, sharedSparseAssemblyCache](const Vector& xValue) {
-        const std::vector<casadi::DM> outputs = (*jacobianFunction)(std::vector<casadi::DM>{vectorToDm(xValue)});
+    system.sparseJacobianFunction = [jacobianFunction, lineParams, sharedElementData,
+                                     sharedSparseAssemblyCache](const Vector &xValue) {
+        const std::vector<casadi::DM> outputs =
+            (*jacobianFunction)(std::vector<casadi::DM>{vectorToDm(xValue), *lineParams});
         if (outputs.empty()) {
             return gt::math::SparseMatrix(0, 0);
         }

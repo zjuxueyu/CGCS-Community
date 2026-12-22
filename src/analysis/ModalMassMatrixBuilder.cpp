@@ -1,6 +1,9 @@
 #include "analysis/ModalMassMatrixBuilder.h"
 
 #include <casadi/casadi.hpp>
+#include <QJsonArray>
+#include <Eigen/Eigenvalues>
+#include <Eigen/Geometry>
 
 #include <algorithm>
 #include <cmath>
@@ -1157,6 +1160,132 @@ casadi::SX localBeamNodeRotationVelocity(const casadi::SX& localQdot,
     return value;
 }
 
+// SI mass properties are relative to the centroid of the active reference points.
+// I is the inertia at the COM, expressed in the initial global axes.
+using SX = casadi::SX;
+using BodyMap = std::unordered_map<int, const BodyRecord *>;
+
+double requiredDouble(const QJsonValue &v) {
+    if (!v.isDouble() || !std::isfinite(v.toDouble()))
+        throw std::invalid_argument("Robot dynamics: expected finite numeric inputs.");
+    return v.toDouble();
+}
+
+Vector3 robotVector(const QJsonValue &v) {
+    const auto a = v.toArray();
+    if (a.size() != 3)
+        throw std::invalid_argument("Robot dynamics: expected three components.");
+    return Vector3(requiredDouble(a[0]), requiredDouble(a[1]), requiredDouble(a[2]));
+}
+
+SX bodyR(const BodyMap &bodies, int id, const SX &q) {
+    if (id == 0)
+        return SX::eye(3);
+    if (!bodies.contains(id))
+        throw std::invalid_argument("Robot dynamics: unknown rigid body id.");
+    const int i = bodies.at(id)->baseIndex + 3;
+    return SX::mtimes(rotationMatrixA1(q(i)),
+                      SX::mtimes(rotationMatrixA2(q(i + 1)), rotationMatrixA3(q(i + 2))));
+}
+
+SX bodyKinetic(const BodyMap &bodies, int id, const QJsonObject &spec, const SX &q, const SX &v) {
+    const auto &rec = *bodies.at(id);
+    const int i = rec.baseIndex;
+    if (!(rec.mass > 0.0))
+        throw std::invalid_argument("Specify a positive rigid body mass.");
+    const Vector3 offset = spec.contains("com") ? robotVector(spec["com"]) : Vector3::Zero();
+    const auto inertia = spec["inertia"].toArray();
+    if (inertia.size() != 6)
+        throw std::invalid_argument("Inertia must be [Ixx,Iyy,Izz,Ixy,Ixz,Iyz].");
+    Eigen::Matrix3d I;
+    I << requiredDouble(inertia[0]), requiredDouble(inertia[3]), requiredDouble(inertia[4]),
+        requiredDouble(inertia[3]), requiredDouble(inertia[1]), requiredDouble(inertia[5]),
+        requiredDouble(inertia[4]), requiredDouble(inertia[5]), requiredDouble(inertia[2]);
+    const auto eigen = Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d>(I).eigenvalues().eval();
+    if (eigen.minCoeff() <= 0.0 || 2 * eigen.maxCoeff() > I.trace() * (1.0 + 1.e-10))
+        throw std::invalid_argument("Nonphysical inertia tensor: check moments and triangle inequality.");
+    const SX R = bodyR(bodies, id, q);
+    const SX center =
+        SX::vertcat({q(i), q(i + 1), q(i + 2)}) + SX::mtimes(R, vector3(offset.x(), offset.y(), offset.z()));
+    const SX vc = SX::jtimes(center, q, v);
+    const SX spin = SX::mtimes(R.T(), SX::jtimes(R, q, v));
+    const SX w = SX::vertcat({spin(2, 1), spin(0, 2), spin(1, 0)});
+    SX energy = rec.mass * SX::dot(vc, vc);
+    for (int a = 0; a < 3; ++a)
+        for (int b = 0; b < 3; ++b)
+            energy += w(a) * I(a, b) * w(b);
+    return 0.5 * energy;
+}
+
+// A servo applies virtual work tau * d(theta), with equal and opposite action
+// on its two bodies. The hinge itself is imposed by the model constraints.
+SX motorLoad(const BodyMap &bodies, const QJsonObject &spec, const SX &q, const SX &v, const SX &time) {
+    const int a = spec["parent"].toInt(-1), b = spec["child"].toInt(-1);
+    const Vector3 axis = robotVector(spec["axis"]);
+    if (a < 0 || b <= 0 || b == a || axis.norm() < 1.e-12)
+        throw std::invalid_argument("Invalid motor body pair or hinge axis.");
+    const Vector3 n = axis.normalized(), u = n.unitOrthogonal(), w = n.cross(u);
+    const SX ref = vector3(u.x(), u.y(), u.z());
+    const SX perp = vector3(w.x(), w.y(), w.z());
+    const SX r = SX::mtimes(bodyR(bodies, a, q).T(), SX::mtimes(bodyR(bodies, b, q), ref));
+    using std::atan2;
+    using std::cos;
+    using std::fmax;
+    using std::fmin;
+    using std::sin;
+    const SX theta = atan2(SX::dot(perp, r), SX::dot(ref, r));
+    const SX grad = SX::gradient(theta, q);
+    const SX speed = SX::dot(grad, v);
+    const double kp = requiredDouble(spec["kp"]), kd = requiredDouble(spec["kd"]);
+    const double limit = requiredDouble(spec["maxTorque"]);
+    if (!(limit > 0.0) || kp < 0.0 || kd < 0.0 || spec["points"].toArray().isEmpty())
+        throw std::invalid_argument("Motor requires a torque limit, nonnegative gains and a trajectory.");
+    double lastT = -1, lastPos = 0, lastVel = 0, lastFF = 0;
+    SX target = 0, rate = 0, ff = 0;
+    for (const QJsonValue &value : spec["points"].toArray()) {
+        const auto row = value.toArray();
+        if (row.size() != 4)
+            throw std::invalid_argument("Servo rows: [s,rad,rad/s,Nm].");
+        const double t = requiredDouble(row[0]), pos = requiredDouble(row[1]);
+        const double vel = requiredDouble(row[2]), feed = requiredDouble(row[3]);
+        if (t < 0.0 || t <= lastT)
+            throw std::invalid_argument("Motor times must be increasing.");
+        if (lastT < 0.0) {
+            target = pos;
+            rate = vel;
+            ff = feed;
+        } else {
+            const SX mix = fmax(0.0, fmin(1.0, (time - lastT) / (t - lastT)));
+            target += (pos - lastPos) * mix;
+            rate += (vel - lastVel) * mix;
+            ff += (feed - lastFF) * mix;
+        }
+        lastT = t;
+        lastPos = pos;
+        lastVel = vel;
+        lastFF = feed;
+    }
+    const SX error = atan2(sin(target - theta), cos(target - theta));
+    SX torque = fmax(-limit, fmin(limit, kp * error + kd * (rate - speed) + ff));
+    if (spec.contains("maxPower")) {
+        const double watts = requiredDouble(spec["maxPower"]);
+        if (!(watts > 0))
+            throw std::invalid_argument("Motor power must be positive.");
+        using std::fabs;
+        const SX cap = watts / fmax(fabs(speed), 1.e-10);
+        torque = fmax(-cap, fmin(cap, torque));
+    }
+    if (spec.contains("maxSpeed")) {
+        const double speedLimit = requiredDouble(spec["maxSpeed"]);
+        if (!(speedLimit > 0))
+            throw std::invalid_argument("Motor speed limit must be positive.");
+        // No motoring above the speed limit. Braking remains available.
+        using std::fabs;
+        torque = SX::if_else((fabs(speed) >= speedLimit) && (torque * speed > 0.), 0., torque);
+    }
+    return grad * torque;
+}
+
 casadi::SX buildRemainingKineticEnergy(const SolverTables& tables,
                                        const casadi::SX& q,
                                        const casadi::SX& qdot,
@@ -1367,20 +1496,56 @@ ModalMassSystem ModalMassMatrixBuilder::build(const SolverTables& tables,
                                   &skipPlan,
                                   &warnings,
                                   system.dofNumber));
+    BodyMap bodies;
+    for (const auto &body : tables.bodyRecords) {
+        if (body.solverType == 3 && body.baseIndex >= 0)
+            bodies.emplace(body.nodeId, &body);
+    }
+    const auto &config = options.robotDynamics;
+    for (const auto &key : config.keys()) {
+        if ((key != "bodies" && key != "motors" && key != "tensionOnly") || !config[key].isArray())
+            throw std::invalid_argument("Expected bodies, motors or tensionOnly arrays.");
+    }
+    SX kinetic = 0;
+    for (const QJsonValue &item : config["bodies"].toArray()) {
+        const auto spec = item.toObject();
+        const int id = spec["id"].toInt(-1);
+        if (id <= 0 || !bodies.contains(id) ||
+            !skipPlan.bodyMassRecordIndices
+                 .insert(static_cast<int>(bodies.at(id) - tables.bodyRecords.data()))
+                 .second)
+            throw std::invalid_argument("Invalid or duplicate body inertia id.");
+        kinetic += bodyKinetic(bodies, id, spec, q, qdot);
+    }
     const casadi::SX remainingKineticEnergy =
-        buildRemainingKineticEnergy(tables,
-                                    q,
-                                    qdot,
-                                    nodeCoords,
-                                    skipPlan,
-                                    consistent,
-                                    &warnings);
-    const casadi::SX remainingMassMatrix =
-        casadi::SX::hessian(remainingKineticEnergy, qdot);
+        kinetic + buildRemainingKineticEnergy(tables, q, qdot, nodeCoords, skipPlan, consistent, &warnings);
+    const casadi::SX remainingMassMatrix = casadi::SX::hessian(remainingKineticEnergy, qdot);
+    // Constant local matrices are already assembled by the sparse cache. Only
+    // configuration-dependent kinetic energy contributes to the bias term.
+    if (options.buildDynamics &&
+        (SX::depends_on(remainingMassMatrix, q) || !config["motors"].toArray().isEmpty())) {
+        const SX acc = SX::sym("acc", system.dofNumber);
+        const SX time = SX::sym("time"), dv = SX::sym("dv");
+        const SX momentum = SX::gradient(remainingKineticEnergy, qdot);
+        SX bias = SX::jtimes(momentum, q, qdot) - SX::gradient(remainingKineticEnergy, q);
+        for (const QJsonValue &item : config["motors"].toArray())
+            bias -= motorLoad(bodies, item.toObject(), q, qdot, time);
+        const SX tangent =
+            SX::jacobian(SX::mtimes(remainingMassMatrix, acc) + bias, q) + dv * SX::jacobian(bias, qdot);
+        const auto fn =
+            std::make_shared<casadi::Function>("cgcs_inertia", std::vector<SX>{q, qdot, acc, time, dv},
+                                               std::vector<SX>{SX::densify(bias), tangent});
+        system.velocityBias = [fn](const Vector &pos, const Vector &vel, const Vector &a, double t,
+                                   double dvDq, SparseMatrix *jac) -> Vector {
+            auto out =
+                (*fn)(std::vector<casadi::DM>{vectorToDm(pos), vectorToDm(vel), vectorToDm(a), t, dvDq});
+            if (jac)
+                *jac = dmToSparseMatrix(out[1]);
+            return Eigen::Map<const Vector>(out[0].ptr(), pos.size());
+        };
+    }
     auto remainingMassFunction = std::make_shared<casadi::Function>(
-        "gtm_modal_remaining_mass",
-        std::vector<casadi::SX>{q},
-        std::vector<casadi::SX>{remainingMassMatrix});
+        "gtm_modal_remaining_mass", std::vector<casadi::SX>{q}, std::vector<casadi::SX>{remainingMassMatrix});
     auto sparseAssemblyCache = std::make_shared<SparseMassAssemblyCache>(
         makeSparseMassAssemblyCache(remainingMassMatrix.sparsity(),
                                     elementData.get(),

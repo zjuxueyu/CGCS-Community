@@ -288,6 +288,9 @@ struct DynamicAnalysisOptions {
     // 弹性索的原长，详见 DrivenCableSchedule。
     std::vector<DrivenCableSchedule> cableDrives;
 
+    // Optional SI body mass properties and joint-space servo schedules.
+    QJsonObject robotDynamics;
+
     // 输出控制：每隔 N 步保存一帧；是否保存变形节点坐标。
     int outputEveryNSteps = 1;
     bool storeDeformedNodeTables = false;

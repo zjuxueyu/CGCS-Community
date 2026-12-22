@@ -10,6 +10,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QJsonDocument>
+#include <QPlainTextEdit>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -242,6 +244,57 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     advancedRow->addStretch(1);
     auto* advancedButton = new QPushButton(QCoreApplication::translate("CGCS", "高级求解参数…"));
     advancedRow->addWidget(advancedButton);
+    const bool en = gt::ui::isEnglish();
+    auto *servoButton = new QPushButton(en ? "Inertia and motors…" : "惯量与电机…");
+    advancedRow->addWidget(servoButton);
+    connect(servoButton, &QPushButton::clicked, this, [this, en] {
+        QDialog dlg(this);
+        dlg.setWindowTitle(en ? "Rigid bodies and servos · SI" : "刚体惯量与关节电机 · SI 单位");
+        auto *box = new QVBoxLayout(&dlg);
+        auto *help = new QLabel(
+            en ? "Body IDs refer to rigid nodes. COM offset is relative to the active point centroid.\n"
+                 "Inertia at COM [xx,yy,zz,xy,xz,yz]. Define the hinge in the model first.\n"
+                 "Axis in reference pose. Parent 0 = world. Knots [s, rad, rad/s, N·m]."
+               : "编号为刚体节点 ID，质心偏移相对初始有效点形心，惯量为初始全局轴下的质心惯量 "
+                 "[xx,yy,zz,xy,xz,yz]。\n"
+                 "请先在模型建立铰。轴向量取初始姿态，母体 0 "
+                 "表示地面。时程行依次为时间、目标角、目标角速度和前馈力矩。\n"
+                 "时间用秒，角度用弧度，力矩用 N·m。清空文本可移除所有覆盖项。");
+        help->setWordWrap(true);
+        box->addWidget(help);
+        auto *text = new QPlainTextEdit;
+        if (!task_.dynamicOptions.robotDynamics.isEmpty())
+            text->setPlainText(QString::fromUtf8(QJsonDocument(task_.dynamicOptions.robotDynamics).toJson()));
+        const auto sample = QStringLiteral(R"JSON({
+  "bodies":[{"id":1,"com":[0,0,0],"inertia":[0.1,0.1,0.08,0,0,0]}],
+  "motors":[{"parent":0,"child":1,"axis":[0,1,0],"maxTorque":12,
+             "kp":40,"kd":3,"maxPower":80,
+             "points":[[0,0,0,0],[0.3,0.5,0,0],[1,0,0,0]]}]
+})JSON");
+        text->setPlaceholderText(sample);
+        box->addWidget(text);
+        auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        auto *example = buttons->addButton(en ? "Insert sample" : "填入示例", QDialogButtonBox::ActionRole);
+        connect(example, &QPushButton::clicked, &dlg, [=] { text->setPlainText(sample); });
+        connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+        connect(buttons, &QDialogButtonBox::accepted, &dlg, [&] {
+            auto raw = text->toPlainText().trimmed().toUtf8();
+            QJsonParseError error;
+            auto doc = QJsonDocument::fromJson(raw.isEmpty() ? QByteArray("{}") : raw, &error);
+            if (!doc.isObject()) {
+                QMessageBox::warning(&dlg, "JSON",
+                                     error.error == QJsonParseError::NoError
+                                         ? (en ? "Enter a JSON object." : "请输入 JSON 对象。")
+                                         : error.errorString());
+                return;
+            }
+            task_.dynamicOptions.robotDynamics = doc.object();
+            dlg.accept();
+        });
+        box->addWidget(buttons);
+        dlg.resize(720, 430);
+        dlg.exec();
+    });
     basicForm->addRow(QString(), advancedRow);
     commonLayout->addWidget(basicGroup);
     connect(advancedButton, &QPushButton::clicked, this, [this]() { openAdvancedSettings(); });
@@ -1220,7 +1273,7 @@ void DynamicAnalysisTaskDialog::rebuildFromTask() {
     }
 
     // 驱动计划载入表。GUI 只编辑线性斜坡；带 timeDeltaTable 的计划（程序化生成）载入时
-    // 显示其等效斜坡（起点→终点），保存会替换为斜坡形式。
+    // 保留多段时程，禁止用等效斜坡覆盖。
     if (driveTable_ != nullptr) {
         driveTable_->setRowCount(0);
         for (const gt::analysis::DrivenCableSchedule& drive : options.cableDrives) {
@@ -1229,6 +1282,14 @@ void DynamicAnalysisTaskDialog::rebuildFromTask() {
                 const double t1 = drive.timeDeltaTable.back()[0];
                 addDriveRow(drive.elementId, t0, std::max(0.0, t1 - t0),
                             drive.timeDeltaTable.back()[1]);
+                const int row=driveTable_->rowCount()-1;
+                auto* cell=driveTable_->cellWidget(row,0);
+                cell->setProperty("scheduleIndex",int(&drive-options.cableDrives.data()));
+                for (int c=0;c<4;++c) {
+                    auto* widget=driveTable_->cellWidget(row,c);
+                    widget->setEnabled(false);
+                    widget->setToolTip(gt::ui::isEnglish() ? "Multi-point schedule (preserved)" : "保留原始多段时程，删除此行可移除计划");
+                }
             } else {
                 addDriveRow(drive.elementId, drive.startTime, drive.duration, drive.deltaLength);
             }
@@ -1328,6 +1389,11 @@ gt::analysis::AnalysisTask DynamicAnalysisTaskDialog::resultTask() const {
             auto* deltaSpin = qobject_cast<QDoubleSpinBox*>(driveTable_->cellWidget(row, 3));
             if (combo == nullptr || startSpin == nullptr || durationSpin == nullptr
                 || deltaSpin == nullptr) {
+                continue;
+            }
+            const auto scheduleIndex=combo->property("scheduleIndex");
+            if (scheduleIndex.isValid()) {
+                options.cableDrives.push_back(task_.dynamicOptions.cableDrives.at(scheduleIndex.toInt()));
                 continue;
             }
             gt::analysis::DrivenCableSchedule drive;
