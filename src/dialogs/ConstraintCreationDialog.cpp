@@ -178,6 +178,7 @@ ConstraintCreationDialog::ConstraintCreationDialog(const gt::model::GuiModel& gu
         }
     }
     stiffnessWidget_->setValue(initialValue.stiffness);
+    stiffnessWidget_->setMotors(initialValue.motors);
     fixXCheck_->setChecked(initialValue.fixedTranslations[0]);
     fixYCheck_->setChecked(initialValue.fixedTranslations[1]);
     fixZCheck_->setChecked(initialValue.fixedTranslations[2]);
@@ -193,6 +194,7 @@ ConstraintCreationDialog::ConstraintCreationDialog(const gt::model::GuiModel& gu
 ConstraintCreationDialog::Result ConstraintCreationDialog::result() const {
     Result value;
     value.stiffness = stiffnessWidget_->value();
+    value.motors = stiffnessWidget_->motors();
     value.typeKey = typeCombo_->currentData().toString();
     const QStringList labels = visibleTargetLabels();
     value.subnodeIds.reserve(static_cast<std::size_t>(labels.size()));

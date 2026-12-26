@@ -26,6 +26,7 @@ public:
     struct Result {
         QString typeKey;
         gt::model::JointStiffness stiffness;
+        gt::model::JointMotors motors;
         std::vector<int> subnodeIds;
         std::array<bool, 3> fixedTranslations = {true, true, true};
         QVector3D supportPosition = QVector3D(0.0f, 0.0f, 0.0f);

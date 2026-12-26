@@ -841,6 +841,26 @@ std::pair<casadi::SX, Vector> buildEnergy(const SolverTables& tables,
         }
     }
 
+    // A point on a line has two transverse constraints. Selecting world Z for
+    // both minors loses a constraint for horizontal rails. Choose the dominant
+    // axis once in the guide's own frame so this pair stays independent as it moves.
+    const auto pointOnGuide = [&](int point, int first, int second, int offset) {
+        using casadi::SX;
+        const Vector3 reference =
+            initialCoordForSolverNode(tables, first + 1) - initialCoordForSolverNode(tables, second + 1);
+        Eigen::Index major = 0;
+        reference.cwiseAbs().maxCoeff(&major);
+        const int k = static_cast<int>(major);
+        const SX local = bodyRotationExpression(beamNodeRecordForSolverNodeId(tables, first + 1), q).T();
+        const SX end = vectorFromRow(modifiedNodeC, second, 0);
+        const SX line = SX::mtimes(local, vectorFromRow(modifiedNodeC, first, 0) - end);
+        const SX delta = SX::mtimes(local, vectorFromRow(modifiedNodeC, point, 0) - end);
+        for (int m = 0; m < 2; ++m) {
+            const int j = (k + m + 1) % 3;
+            energy += lambda(offset + m) * (line(j) * delta(k) - delta(j) * line(k));
+        }
+    };
+
     int lambdaOffset = 0;
     for (int row = 0; row < tables.constraintTable.rows(); ++row) {
         const int type = static_cast<int>(std::llround(tables.constraintTable(row, 1)));
@@ -887,23 +907,12 @@ std::pair<casadi::SX, Vector> buildEnergy(const SolverTables& tables,
             const int b2 = static_cast<int>(std::llround(tables.constraintTable(row, 5))) - 1;
             const double ratio = tables.constraintTable(row, 6);
             if (a1 >= 0 && a2 >= 0 && b1 >= 0 && b2 >= 0) {
-                const casadi::SX x1 = modifiedNodeC(a1, 0);
-                const casadi::SX y1 = modifiedNodeC(a1, 1);
-                const casadi::SX z1 = modifiedNodeC(a1, 2);
-                const casadi::SX x2 = modifiedNodeC(a2, 0);
-                const casadi::SX y2 = modifiedNodeC(a2, 1);
-                const casadi::SX z2 = modifiedNodeC(a2, 2);
-                const casadi::SX x3 = modifiedNodeC(b1, 0);
-                const casadi::SX y3 = modifiedNodeC(b1, 1);
-                const casadi::SX z3 = modifiedNodeC(b1, 2);
-                const casadi::SX x4 = modifiedNodeC(b2, 0);
-                const casadi::SX y4 = modifiedNodeC(b2, 1);
-                const casadi::SX z4 = modifiedNodeC(b2, 2);
-                energy = energy + lambda(lambdaOffset + 0) * (x1 - x2 - ratio * x3 + ratio * x4);
-                energy = energy + lambda(lambdaOffset + 1) * (y1 - y2 - ratio * y3 + ratio * y4);
-                energy = energy + lambda(lambdaOffset + 2) * (z1 - z2 - ratio * z3 + ratio * z4);
-                energy = energy + lambda(lambdaOffset + 3) * ((x3 - x4) * (z1 - z4) - (x1 - x4) * (z3 - z4));
-                energy = energy + lambda(lambdaOffset + 4) * ((y3 - y4) * (z1 - z4) - (y1 - y4) * (z3 - z4));
+                for (int j = 0; j < 3; ++j) {
+                    energy +=
+                        lambda(lambdaOffset + j) * (modifiedNodeC(a1, j) - modifiedNodeC(a2, j) -
+                                                    ratio * (modifiedNodeC(b1, j) - modifiedNodeC(b2, j)));
+                }
+                pointOnGuide(a1, b1, b2, lambdaOffset + 3);
                 lambdaOffset += 5;
             }
         } else if (type == 5) {
@@ -916,34 +925,13 @@ std::pair<casadi::SX, Vector> buildEnergy(const SolverTables& tables,
             const int c3 = static_cast<int>(std::llround(tables.constraintTable(row, 9))) - 1;
             const double ratio = tables.constraintTable(row, 6);
             if (a1 >= 0 && a2 >= 0 && b1 >= 0 && b2 >= 0 && c1 >= 0 && c2 >= 0 && c3 >= 0) {
-                const casadi::SX x1 = modifiedNodeC(a1, 0);
-                const casadi::SX y1 = modifiedNodeC(a1, 1);
-                const casadi::SX z1 = modifiedNodeC(a1, 2);
-                const casadi::SX x2 = modifiedNodeC(a2, 0);
-                const casadi::SX y2 = modifiedNodeC(a2, 1);
-                const casadi::SX z2 = modifiedNodeC(a2, 2);
-                const casadi::SX x3 = modifiedNodeC(b1, 0);
-                const casadi::SX y3 = modifiedNodeC(b1, 1);
-                const casadi::SX z3 = modifiedNodeC(b1, 2);
-                const casadi::SX x4 = modifiedNodeC(b2, 0);
-                const casadi::SX y4 = modifiedNodeC(b2, 1);
-                const casadi::SX z4 = modifiedNodeC(b2, 2);
-                const casadi::SX x5 = modifiedNodeC(c1, 0);
-                const casadi::SX y5 = modifiedNodeC(c1, 1);
-                const casadi::SX z5 = modifiedNodeC(c1, 2);
-                const casadi::SX x6 = modifiedNodeC(c2, 0);
-                const casadi::SX y6 = modifiedNodeC(c2, 1);
-                const casadi::SX z6 = modifiedNodeC(c2, 2);
-                const casadi::SX x7 = modifiedNodeC(c3, 0);
-                const casadi::SX y7 = modifiedNodeC(c3, 1);
-                const casadi::SX z7 = modifiedNodeC(c3, 2);
-                energy = energy + lambda(lambdaOffset + 0) * (x1 - x2 - ratio * x3 + ratio * x4);
-                energy = energy + lambda(lambdaOffset + 1) * (y1 - y2 - ratio * y3 + ratio * y4);
-                energy = energy + lambda(lambdaOffset + 2) * (z1 - z2 - ratio * z3 + ratio * z4);
-                energy = energy + lambda(lambdaOffset + 3) * ((x3 - x4) * (z1 - z4) - (x1 - x4) * (z3 - z4));
-                energy = energy + lambda(lambdaOffset + 4) * ((y3 - y4) * (z1 - z4) - (y1 - y4) * (z3 - z4));
-                energy = energy + lambda(lambdaOffset + 5) * ((x5 - x6) * (z6 - z7) - (x6 - x7) * (z5 - z6));
-                energy = energy + lambda(lambdaOffset + 6) * ((y5 - y6) * (z6 - z7) - (y6 - y7) * (z5 - z6));
+                for (int j = 0; j < 3; ++j) {
+                    energy +=
+                        lambda(lambdaOffset + j) * (modifiedNodeC(a1, j) - modifiedNodeC(a2, j) -
+                                                    ratio * (modifiedNodeC(b1, j) - modifiedNodeC(b2, j)));
+                }
+                pointOnGuide(a1, b1, b2, lambdaOffset + 3);
+                pointOnGuide(c1, c3, c2, lambdaOffset + 5);
                 lambdaOffset += 7;
             }
         } else if (type == 6) {
@@ -2375,6 +2363,56 @@ QString elementAdBackendReason(const ElementAdPlan& plan) {
 
 namespace gt::analysis {
 
+// Use exactly the same reference, axis order and signed coordinates as the
+// joint springs. An ordinary support may supply the fixed side of a hinge.
+casadi::SX jointMotorCoordinate(const SolverTables& tables, const gt::model::MotorChannel& channel,
+                                const casadi::SX& q, const casadi::SX& coords) {
+    using casadi::SX;
+    const auto& ids = channel.solverIds;
+    const auto& axis = channel.motor.axis;
+    const bool ball = axis == "x" || axis == "y" || axis == "z";
+    if (ids.size() < (ball ? 2u : 4u))
+        throw std::invalid_argument("Missing motor anchors.");
+    const int a = ids[0] - 1, b = ids[ball ? 1 : 2] - 1;
+    if (!ball &&
+        (initialCoordForSolverNode(tables, ids[1]) - initialCoordForSolverNode(tables, ids[0])).norm() < 1.e-10)
+        throw std::invalid_argument("Motor axis endpoints must be distinct.");
+    if (axis == "translation")
+        return jointSlide(tables, coords, a, ids[1] - 1, b);
+    const auto supported = [&](int id) {
+        int mask = 0;
+        const auto& c = tables.constraintTable;
+        for (int row = 0; row < c.rows(); ++row)
+            if (c(row, 1) == 1 && c(row, 2) == id) {
+                for (int k = 0; k < 3; k++)
+                    if (c(row, 3) == k + 1)
+                        mask |= 1 << k;
+            }
+        return mask == 7;
+    };
+    auto rotation = [&](int index) {
+        for (const auto& body : tables.bodyRecords) {
+            const auto& nodes = body.solverNodeIds;
+            if (std::find(nodes.begin(), nodes.end(), ids[index]) == nodes.end())
+                continue;
+            if ((body.solverType == 3 || body.solverType == 6) && body.baseIndex >= 0) {
+                if (!ball && std::find(nodes.begin(), nodes.end(), ids[index + 1]) == nodes.end())
+                    throw std::invalid_argument("A motor axis must belong to one rigid body per side.");
+                return bodyRotationExpression(&body, q);
+            }
+        }
+        if (supported(ids[index]) && (ball || supported(ids[index + 1])))
+            return SX::eye(3);
+        throw std::invalid_argument("Rotation motor needs two rigid ends or a fully supported ground side.");
+    };
+    const auto ra = rotation(0), rb = rotation(ball ? 1 : 2);
+    if (!ball)
+        return jointAngle(tables, coords, a, ids[1] - 1, ra, rb);
+    // Swing-twist projection about an axis of the A reference frame.
+    const int i = axis == "x" ? 0 : axis == "y" ? 1 : 2, j = (i + 1) % 3, k = (i + 2) % 3;
+    const SX relative = SX::mtimes(ra.T(), rb);
+    return casadiAtan2(relative(k, j) - relative(j, k), relative(j, j) + relative(k, k));
+}
 casadi::SX jointSpringEnergy(const SolverTables& tables, const casadi::SX& q,
                               const casadi::SX& modifiedNodeC) {
     const auto& rows = tables.constraintTable;

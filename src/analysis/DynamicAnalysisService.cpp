@@ -14,6 +14,7 @@
 #include <vector>
 
 #include <QStringList>
+#include <Eigen/SparseQR>
 
 #ifdef GT_HAS_MKL_PARDISO
 #include <Eigen/PardisoSupport>
@@ -514,6 +515,17 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
     // 2) 质量矩阵 M（dof×dof，在 q0 处取值，时程内视为常量——绕平衡态的标准做法）。
     ModalMassOptions massOptions;
     massOptions.buildDynamics = true;
+    massOptions.enableJointMotors = options.useJointMotors && options.analysisType.trimmed().toLower() == "driven";
+    if (massOptions.enableJointMotors && !tables.jointMotors.empty()) {
+        for (const auto& motor : tables.jointMotors)
+            result.motorHistory.push_back({motor.jointId, motor.name, motor.motor.axis, {}});
+        if (options.startFromCurrentState && constraintNumber > slipNumber) {
+            const Vector g = system.residualFunction(x0).segment(dofNumber, constraintNumber - slipNumber);
+            if (!g.allFinite() || g.lpNorm<Eigen::Infinity>() > 1.e-6)
+                throw std::invalid_argument("Motor drive starts from incompatible constraints. Align the axes, "
+                                            "guide points and supports or select a static equilibrium state.");
+        }
+    }
     massOptions.robotDynamics = options.robotDynamics;
     massOptions.massModel = options.massModel.trimmed().toLower() == QStringLiteral("lumped")
                                 ? QStringLiteral("lumped")
@@ -1469,26 +1481,48 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
         const int kinematicRows = constraintNumber - slipNumber;
         if (kinematicRows <= 0) return false;
         const SparseMatrix kkt = constrainedMassMatrix(currentJacobian(x), kinematicRows, currentMass);
+        Vector load = Vector::Zero(kkt.rows());
+        load.head(dofNumber) = rhs;
+        if (!velocity.isZero(1.e-12)) {
+            const double dtProbe = 6.e-6 / std::max(1.0, velocity.lpNorm<Eigen::Infinity>());
+            Vector shifted = x;
+            shifted.head(dofNumber) += dtProbe * velocity;
+            Vector speed = currentJacobian(shifted).block(dofNumber, 0, kinematicRows, dofNumber) * velocity;
+            shifted.head(dofNumber) -= 2 * dtProbe * velocity;
+            speed -= currentJacobian(shifted).block(dofNumber, 0, kinematicRows, dofNumber) * velocity;
+            load.tail(kinematicRows) = -speed / (2 * dtProbe);
+        }
+        const auto accept = [&](const Vector& solution) {
+            if (!solution.allFinite())
+                return false;
+            const Vector residual = kkt * solution - load;
+            if (residual.head(dofNumber).norm() > 1.e-8 * (1. + rhs.norm()) ||
+                residual.tail(kinematicRows).norm() > 1.e-8 * (1. + load.tail(kinematicRows).norm()))
+                return false;
+            accel = solution.head(dofNumber);
+            x.segment(dofNumber, kinematicRows) += solution.tail(kinematicRows);
+            return true;
+        };
         gt::math::SparseLUSolver solver;
         solver.compute(kkt);
         if (solver.info() == Eigen::Success) {
-            Vector load = Vector::Zero(kkt.rows());
-            load.head(dofNumber) = rhs;
-            if (!velocity.isZero(1.e-12)) {
-                const double dtProbe = 6.e-6/std::max(1.0,velocity.lpNorm<Eigen::Infinity>());
-                Vector shifted=x;
-                shifted.head(dofNumber)+=dtProbe*velocity;
-                Vector speed=currentJacobian(shifted).block(dofNumber,0,kinematicRows,dofNumber)*velocity;
-                shifted.head(dofNumber)-=2*dtProbe*velocity;
-                speed-=currentJacobian(shifted).block(dofNumber,0,kinematicRows,dofNumber)*velocity;
-                load.tail(kinematicRows)=-speed/(2*dtProbe);
-            }
             const Vector solution = solver.solve(load);
-            if (solver.info() == Eigen::Success && solution.allFinite()) {
-                accel = solution.head(dofNumber);
-                x.segment(dofNumber, kinematicRows) += solution.tail(kinematicRows);
+            if (solver.info() == Eigen::Success && accept(solution))
                 return true;
+        }
+        // Two coincident axis points impose six scalar equations on a five-constraint
+        // hinge. Reactions can be nonunique while acceleration remains unique.
+        // Keep all rows and verify both force balance and acceleration compatibility.
+        if (massSystem.motorResponse) {
+            Eigen::SparseQR<SparseMatrix, Eigen::COLAMDOrdering<int>> qr;
+            qr.compute(kkt);
+            if (qr.info() == Eigen::Success) {
+                const Vector solution = qr.solve(load);
+                if (qr.info() == Eigen::Success && accept(solution))
+                    return true;
             }
+            throw std::runtime_error("Motor acceleration is incompatible with the joint constraints. "
+                                     "Check joint axes, initial velocity, masses and inertia.");
         }
         result.warnings.push_back(QStringLiteral("约束质量矩阵求解失败，加速度回退到未投影的质量矩阵近似，请检查冗余约束。"));
         return false;
@@ -2070,6 +2104,16 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
         state.displacement = x.head(dofNumber);
         state.velocity = velocity;
         state.acceleration = accel;
+        if (massSystem.motorResponse) {
+            const auto values = massSystem.motorResponse(state.displacement, velocity, time);
+            if (!values.allFinite()) throw std::runtime_error("Non-finite motor response. Check joint motion.");
+            for (int i = 0; i < values.cols(); ++i) {
+                std::array<double, 7> sample{};
+                for (int j = 0; j < 7; ++j)
+                    sample[j] = values(j, i);
+                result.motorHistory.at(i).samples.push_back(sample);
+            }
+        }
         if (useCableFriction) {
             Vector slipValues;
             if (slipNumber > 0) {

@@ -938,6 +938,8 @@ QJsonObject serializeGuiModelObject(const gt::model::GuiModel& guiModel) {
         constraintObject.insert(QStringLiteral("prescribedRotation"),
                                 vec3PreciseToJson(constraint.precisePrescribedRotation));
         constraintObject.insert(QStringLiteral("ratio"), constraint.ratio);
+        if (!constraint.motors.empty())
+            constraintObject["motors"] = gt::model::jointMotorsToJson(constraint.motors);
         if (constraint.stiffness.sliding > 0.0) {
             constraintObject.insert(QStringLiteral("slidingStiffness"), constraint.stiffness.sliding);
         }
@@ -1297,6 +1299,16 @@ bool deserializeGuiModelObject(const QJsonObject& root,
             constraintObject.value(QStringLiteral("slidingStiffness")).toDouble(),
             constraintObject.value(QStringLiteral("rotationalStiffness")).toDouble()
         }.forType(constraint.type);
+        try {
+            if (constraintObject.contains("motors") && !constraintObject["motors"].isArray())
+                throw std::invalid_argument("Expected joint motors array.");
+            constraint.motors =
+                gt::model::jointMotorsFromJson(constraintObject["motors"].toArray(), constraint.type);
+        } catch (const std::exception& err) {
+            if (errorMessage)
+                *errorMessage = QString::fromUtf8(err.what());
+            return false;
+        }
         constraints.push_back(constraint);
     }
       std::vector<gt::model::SuperElement> superElements;
@@ -2880,6 +2892,7 @@ QJsonObject serializeAnalysisTask(const gt::analysis::AnalysisTask& task) {
             dynamicOptions.insert(QStringLiteral("cableRuptures"), cableRuptures);
             dynamicOptions.insert(QStringLiteral("autoRuptureByStress"), dyn.autoRuptureByStress);
             dynamicOptions.insert(QStringLiteral("ruptureStressThreshold"), dyn.ruptureStressThreshold);
+            dynamicOptions["useJointMotors"] = dyn.useJointMotors;
             if (!dyn.robotDynamics.isEmpty())
                 dynamicOptions.insert(QStringLiteral("robotDynamics"), dyn.robotDynamics);
             QJsonArray cableDrives;
@@ -2979,6 +2992,18 @@ QJsonObject serializeAnalysisTask(const gt::analysis::AnalysisTask& task) {
                                  task.dynamicResult.contactSubsteps);
             dynamicResult.insert(QStringLiteral("frictionForceRecoveryVersion"),
                                  kDynamicFrictionForceRecoveryVersion);
+            QJsonArray histories;
+            for (const auto& history : task.dynamicResult.motorHistory) {
+                QJsonArray rows;
+                for (const auto& p : history.samples)
+                    rows.append(QJsonArray{p[0], p[1], p[2], p[3], p[4], p[5], p[6]});
+                histories.append(QJsonObject{{"joint", history.jointId},
+                                             {"name", history.name},
+                                             {"axis", history.axis},
+                                             {"samples", rows}});
+            }
+            if (!histories.isEmpty())
+                dynamicResult["motorHistory"] = histories;
             object.insert(QStringLiteral("dynamicResult"), dynamicResult);
         }
         if (task.typeKey == QStringLiteral("drivensimulation")) {
@@ -3431,6 +3456,7 @@ gt::analysis::AnalysisTask deserializeAnalysisTask(const QJsonObject& object,
                 dyn.value(QStringLiteral("autoRuptureByStress")).toBool(d.autoRuptureByStress);
             d.ruptureStressThreshold =
                 dyn.value(QStringLiteral("ruptureStressThreshold")).toDouble(d.ruptureStressThreshold);
+            d.useJointMotors = dyn["useJointMotors"].toBool(true);
             d.robotDynamics = dyn.value(QStringLiteral("robotDynamics")).toObject();
             d.cableDrives.clear();
             for (const QJsonValue& driveVal : dyn.value(QStringLiteral("cableDrives")).toArray()) {
@@ -3533,6 +3559,20 @@ gt::analysis::AnalysisTask deserializeAnalysisTask(const QJsonObject& object,
             const QJsonObject dynamicResult =
                 object.value(QStringLiteral("dynamicResult")).toObject();
             auto& history = task.dynamicResult;
+            for (const auto& value : dynamicResult["motorHistory"].toArray()) {
+                const auto obj = value.toObject();
+                gt::model::MotorHistory motor{
+                    obj["joint"].toInt(), obj["name"].toString(), obj["axis"].toString(), {}};
+                for (auto row : obj["samples"].toArray()) {
+                    const auto a = row.toArray();
+                    if (a.size() == 7)
+                        motor.samples.push_back({a[0].toDouble(), a[1].toDouble(), a[2].toDouble(),
+                                                 a[3].toDouble(), a[4].toDouble(), a[5].toDouble(),
+                                                 a[6].toDouble()});
+                }
+                if (!motor.samples.empty())
+                    history.motorHistory.push_back(std::move(motor));
+            }
             history.integratorUsed = dynamicResult.value("integratorUsed").toString(
                 gt::analysis::dynamicIntegratorKey(task.dynamicOptions.integrator));
             history.totalSteps = dynamicResult.value("totalSteps").toInt();

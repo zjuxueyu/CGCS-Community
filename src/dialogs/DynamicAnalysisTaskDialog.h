@@ -49,6 +49,7 @@ public:
     };
 
     explicit DynamicAnalysisTaskDialog(QWidget* parent = nullptr);
+    void setJointMotorModel(const gt::model::GuiModel&);
 
     void setTask(const gt::analysis::AnalysisTask& task,
                  bool useAutomaticOutputStrideDefault = false);
@@ -136,6 +137,8 @@ private:
     // 驱动页：驱动计划表（每行 索单元下拉 + 起始时刻 + 持续时间 + 原长变化 ΔL，线性斜坡；
     // ΔL<0 = 收缩/张拉）。可驱动索与断索共用 availableCables_（都是线单元）。
     QTableWidget* driveTable_ = nullptr;
+    QCheckBox* motorsEnabled_ = nullptr;
+    QLabel* motorList_ = nullptr;
 
     // 冲击页：选一个已建静力荷载工况作为空间分布 × 脉冲时间函数（矩形/半正弦）+ 幅值系数
     // + 起始时刻 + 作用时间。运行期把该荷载工况的点荷载解析成 DynamicLoadCase.nodalForces。

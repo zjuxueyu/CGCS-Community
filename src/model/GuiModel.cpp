@@ -5848,6 +5848,7 @@ bool GuiModel::updateSupportConstraint(int constraintId,
         activateReferencedSubnode(targetSubnodeId);
         constraint.type = QStringLiteral("Support");
         constraint.stiffness = {};
+        constraint.motors.clear();
         constraint.subnodeIds = {targetSubnodeId};
         constraint.fixedTranslations = fixedTranslations;
         constraint.prescribedTranslation = prescribedTranslation;
@@ -5875,6 +5876,7 @@ bool GuiModel::updateSupportConstraint(int constraintId,
         activateReferencedSubnode(targetSubnodeId);
         constraint.type = QStringLiteral("Support");
         constraint.stiffness = {};
+        constraint.motors.clear();
         constraint.subnodeIds = {targetSubnodeId};
         constraint.fixedTranslations = fixedTranslations;
         constraint.precisePrescribedTranslation = prescribedTranslation;
@@ -5899,6 +5901,9 @@ bool GuiModel::updateSphericalConstraint(int constraintId, int subnodeIdA, int s
         activateReferencedSubnode(subnodeIdB);
         constraint.type = QStringLiteral("Spherical");
         constraint.stiffness = stiffness.value_or(constraint.stiffness).forType(constraint.type);
+        std::erase_if(constraint.motors, [&](const auto& motor) {
+            return !jointMotorAxes(constraint.type).contains(motor.axis);
+        });
         constraint.subnodeIds = {subnodeIdA, subnodeIdB};
         constraint.fixedTranslations = {false, false, false};
         constraint.prescribedTranslation = QVector3D(0.0f, 0.0f, 0.0f);
@@ -5921,6 +5926,9 @@ bool GuiModel::updateRevoluteConstraint(int constraintId, const std::vector<int>
         activateReferencedSubnodes(subnodeIds);
         constraint.type = QStringLiteral("Revolute");
         constraint.stiffness = stiffness.value_or(constraint.stiffness).forType(constraint.type);
+        std::erase_if(constraint.motors, [&](const auto& motor) {
+            return !jointMotorAxes(constraint.type).contains(motor.axis);
+        });
         constraint.subnodeIds = normalizedConstraintIds(subnodeIds);
         constraint.fixedTranslations = {false, false, false};
         constraint.prescribedTranslation = QVector3D(0.0f, 0.0f, 0.0f);
@@ -5944,6 +5952,9 @@ bool GuiModel::updateCylindricalConstraint(int constraintId, const std::vector<i
         activateReferencedSubnodes(subnodeIds);
         constraint.type = QStringLiteral("Cylindrical");
         constraint.stiffness = stiffness.value_or(constraint.stiffness).forType(constraint.type);
+        std::erase_if(constraint.motors, [&](const auto& motor) {
+            return !jointMotorAxes(constraint.type).contains(motor.axis);
+        });
         constraint.subnodeIds = normalizedConstraintIds(subnodeIds);
         constraint.fixedTranslations = {false, false, false};
         constraint.prescribedTranslation = QVector3D(0.0f, 0.0f, 0.0f);
@@ -5967,6 +5978,9 @@ bool GuiModel::updatePrismaticConstraint(int constraintId, const std::vector<int
         activateReferencedSubnodes(subnodeIds);
         constraint.type = QStringLiteral("Prismatic");
         constraint.stiffness = stiffness.value_or(constraint.stiffness).forType(constraint.type);
+        std::erase_if(constraint.motors, [&](const auto& motor) {
+            return !jointMotorAxes(constraint.type).contains(motor.axis);
+        });
         constraint.subnodeIds = normalizedConstraintIds(subnodeIds);
         constraint.fixedTranslations = {false, false, false};
         constraint.prescribedTranslation = QVector3D(0.0f, 0.0f, 0.0f);

@@ -6330,6 +6330,7 @@ void MainWindow::handleEditSelection() {
         ConstraintCreationDialog::Result initialValue;
         initialValue.typeKey = constraint->type.trimmed().toLower();
         initialValue.stiffness = constraint->stiffness;
+        initialValue.motors = constraint->motors;
         initialValue.subnodeIds = constraint->subnodeIds;
         initialValue.fixedTranslations = constraint->fixedTranslations;
         initialValue.supportPosition = constraint->prescribedTranslation;
@@ -6371,6 +6372,7 @@ void MainWindow::handleEditSelection() {
         } else if (typeKey == QStringLiteral("prismatic")) {
             guiModel_.updatePrismaticConstraint(itemRef.id, editResult.subnodeIds, editResult.stiffness);
         }
+        guiModel_.setConstraintMotors(itemRef.id, editResult.motors);
         resetTopologyDesignState();
         resetParameterDesignState();
         resetShapeDesignState();

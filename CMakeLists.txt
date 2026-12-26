@@ -441,6 +441,8 @@ add_executable(general_tensegrity_native
     src/analysis/DrivenSimulationService.cpp
     src/analysis/DrivenSimulationService.h
     src/analysis/DrivenSimulationTypes.h
+    src/model/JointMotor.cpp
+    src/ui/JointMotorEditor.cpp
     src/analysis/ArticulatedModel.cpp
     src/analysis/ArticulatedDynamics.cpp
     src/analysis/CableJumpProject.cpp

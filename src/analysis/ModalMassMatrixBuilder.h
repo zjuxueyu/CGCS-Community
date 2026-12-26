@@ -13,6 +13,7 @@ namespace gt::analysis {
 struct ModalMassOptions {
     QString massModel = QStringLiteral("consistent");
     bool buildDynamics = false;
+    bool enableJointMotors = false;
     QJsonObject robotDynamics;
 };
 
@@ -22,6 +23,7 @@ struct ModalMassSystem {
     // h = d(T_v)/dq v - T_q - Qmotor. Tangent excludes M(q)*da/dq.
     std::function<gt::math::Vector(const gt::math::Vector&, const gt::math::Vector&,
         const gt::math::Vector&, double time, double dvDq, gt::math::SparseMatrix*)> velocityBias;
+    std::function<gt::math::Matrix(const gt::math::Vector&, const gt::math::Vector&, double)> motorResponse;
     QString derivativeBackend = QStringLiteral("casadi_modal_mass");
     std::vector<QString> warnings;
     std::function<gt::math::Matrix(const gt::math::Vector&)> massMatrixFunction;

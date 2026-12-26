@@ -4,7 +4,14 @@
 #include <algorithm>
 #include <cmath>
 
+#include "ui/JointMotorEditor.h"
+#include "ui/UiLanguage.h"
 #include <QComboBox>
+#include <QFileDialog>
+#include <QSaveFile>
+#include <QMessageBox>
+#include <QTextStream>
+#include <QPushButton>
 #include <QFormLayout>
 #include <QSignalBlocker>
 #include <QHBoxLayout>
@@ -16,6 +23,12 @@
 #include "ui/PlotAxisHelpers.h"
 #include "ui/UiScale.h"
 
+namespace {
+QString motorText(const char* zh, const char* en) {
+    return QString::fromUtf8(gt::ui::isEnglish() ? en : zh);
+}
+} // namespace
+
 class DynamicResponseCurveDialog::CurveCanvas : public QWidget {
 public:
     explicit CurveCanvas(QWidget* parent = nullptr)
@@ -23,7 +36,9 @@ public:
         setMinimumSize(gt::ui::dps(560, 340));
     }
 
-    void setCurve(const QVector<CurvePoint>& points, const QString& xLabel, const QString& yLabel) {
+    void setCurve(const QVector<CurvePoint>& points, const QString& xLabel, const QString& yLabel,
+                  const QVector<CurvePoint>& reference = {}) {
+        reference_ = reference;
         points_ = points;
         xLabel_ = xLabel;
         yLabel_ = yLabel;
@@ -45,6 +60,10 @@ protected:
         if (hasData) {
             xMin = xMax = points_.front().x;
             yMin = yMax = points_.front().y;
+            for (const auto& point : reference_) {
+                yMin = std::min(yMin, point.y);
+                yMax = std::max(yMax, point.y);
+            }
             for (const auto& point : points_) {
                 xMin = std::min(xMin, point.x);
                 xMax = std::max(xMax, point.x);
@@ -104,6 +123,13 @@ protected:
             return QPointF(x, y);
         };
 
+        if (!reference_.isEmpty()) {
+            painter.setPen(QPen(QColor(253, 183, 85), 1.5, Qt::DashLine));
+            QPolygonF target;
+            for (const auto& point : reference_)
+                target << mapPoint(point);
+            painter.drawPolyline(target);
+        }
         painter.setPen(QPen(QColor(86, 148, 235), 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
         for (int idx = 1; idx < points_.size(); ++idx) {
             painter.drawLine(mapPoint(points_[idx - 1]), mapPoint(points_[idx]));
@@ -113,9 +139,9 @@ protected:
         painter.drawText(QRectF(plotRect.left(), plotRect.bottom() + 12, plotRect.width(), 22),
                          Qt::AlignCenter, xLabel_);
         painter.save();
-        painter.translate(18, plotRect.center().y());
+        painter.translate(gt::ui::dp(12), plotRect.center().y());
         painter.rotate(-90.0);
-        painter.drawText(QRectF(-plotRect.height() / 2.0, -30, plotRect.height(), 22),
+        painter.drawText(QRectF(-plotRect.height() / 2.0, -gt::ui::dp(11), plotRect.height(), gt::ui::dp(22)),
                          Qt::AlignCenter, yLabel_);
         painter.restore();
 
@@ -131,9 +157,9 @@ protected:
     }
 
 private:
-    QVector<CurvePoint> points_;
-    QString xLabel_;
-    QString yLabel_;
+  QVector<CurvePoint> points_, reference_;
+  QString xLabel_;
+  QString yLabel_;
 };
 
 DynamicResponseCurveDialog::DynamicResponseCurveDialog(QWidget* parent)
@@ -145,10 +171,6 @@ DynamicResponseCurveDialog::DynamicResponseCurveDialog(QWidget* parent)
 
     auto* controlRow = new QHBoxLayout();
     quantityCombo_ = new QComboBox(this);
-    quantityCombo_->addItem(QCoreApplication::translate("CGCS", "位移"), QStringLiteral("displacement"));
-    quantityCombo_->addItem(QCoreApplication::translate("CGCS", "速度"), QStringLiteral("velocity"));
-    quantityCombo_->addItem(QCoreApplication::translate("CGCS", "加速度"), QStringLiteral("acceleration"));
-    quantityCombo_->addItem(QCoreApplication::translate("CGCS", "动能(整体)"), QStringLiteral("kinetic_energy"));
     componentCombo_ = new QComboBox(this);
     componentCombo_->addItem(QCoreApplication::translate("CGCS", "X 分量"), 0);
     componentCombo_->addItem(QCoreApplication::translate("CGCS", "Y 分量"), 1);
@@ -169,6 +191,18 @@ DynamicResponseCurveDialog::DynamicResponseCurveDialog(QWidget* parent)
     controlRow->addWidget(nodeCombo_, 1);
     rootLayout->addLayout(controlRow);
 
+    auto* motorRow = new QHBoxLayout();
+    motorCombo_ = new QComboBox(this);
+    motorCombo_->setObjectName("responseMotor");
+    motorExport_ = new QPushButton(motorText("导出电机时程 CSV", "Export motor CSV"), this);
+    motorRow->addWidget(motorCombo_, 1);
+    motorRow->addWidget(motorExport_);
+    rootLayout->addLayout(motorRow);
+    motorCombo_->hide();
+    motorExport_->hide();
+    connect(motorCombo_, &QComboBox::currentIndexChanged, this, [this] { refreshCurve(); });
+    connect(motorExport_, &QPushButton::clicked, this, &DynamicResponseCurveDialog::exportMotorCsv);
+
     canvas_ = new CurveCanvas(this);
     rootLayout->addWidget(canvas_, 1);
 
@@ -176,7 +210,7 @@ DynamicResponseCurveDialog::DynamicResponseCurveDialog(QWidget* parent)
     infoLabel_->setStyleSheet(QStringLiteral("color:#8a97a4;"));
     rootLayout->addWidget(infoLabel_);
 
-    quantityCombo_->setCurrentIndex(1); // 默认显示速度（动力分析的典型关注量）
+    setResult(nullptr);
     componentCombo_->setCurrentIndex(3); // 默认合量
 
     connect(quantityCombo_, &QComboBox::currentIndexChanged, this, [this](int) { refreshCurve(); });
@@ -191,6 +225,32 @@ void DynamicResponseCurveDialog::setTaskName(const QString& taskName) {
 
 void DynamicResponseCurveDialog::setResult(const gt::analysis::DynamicAnalysisResult* result) {
     result_ = result;
+    const QSignalBlocker quantities(quantityCombo_), motors(motorCombo_);
+    quantityCombo_->clear();
+    motorCombo_->clear();
+    const bool hasMotors = result && !result->motorHistory.empty();
+    if (!hasMotors || !result->steps.empty()) {
+        quantityCombo_->addItem(QCoreApplication::translate("CGCS", "位移"), QStringLiteral("displacement"));
+        quantityCombo_->addItem(QCoreApplication::translate("CGCS", "速度"), QStringLiteral("velocity"));
+        quantityCombo_->addItem(QCoreApplication::translate("CGCS", "加速度"), QStringLiteral("acceleration"));
+        quantityCombo_->addItem(QCoreApplication::translate("CGCS", "动能(整体)"),
+                                QStringLiteral("kinetic_energy"));
+        quantityCombo_->setCurrentIndex(1);
+    }
+    if (hasMotors) {
+        const int firstMotor = quantityCombo_->count();
+        quantityCombo_->addItem(motorText("电机 · 位置", "Motor position"), "motor_2");
+        quantityCombo_->addItem(motorText("电机 · 速度", "Motor velocity"), "motor_4");
+        quantityCombo_->addItem(motorText("电机 · 力矩 / 推力", "Motor torque / force"), "motor_5");
+        quantityCombo_->addItem(motorText("电机 · 机械功率", "Mechanical power"), "motor_6");
+        for (const auto& h : result->motorHistory) {
+            motorCombo_->addItem(
+                QString("#%1  %2 · %3").arg(h.jointId).arg(h.name, gt::ui::motorAxisLabel(h.axis)));
+        }
+        quantityCombo_->setCurrentIndex(firstMotor);
+    }
+    motorExport_->setVisible(hasMotors);
+    motorCombo_->setVisible(hasMotors);
     rebuildNodeCombo();
     refreshCurve();
 }
@@ -236,12 +296,50 @@ void DynamicResponseCurveDialog::refreshCurve() {
     QVector<CurvePoint> points;
     const QString selectedQuantity = quantityCombo_->currentData().toString();
     const bool kineticEnergyMode = selectedQuantity == QStringLiteral("kinetic_energy");
-    // 动能是整体量，不依赖节点/方向选择。
+    const bool motorMode = selectedQuantity.startsWith("motor_");
+    motorCombo_->setEnabled(motorMode);
     if (componentCombo_ != nullptr) {
-        componentCombo_->setEnabled(!kineticEnergyMode);
+        componentCombo_->setEnabled(!kineticEnergyMode && !motorMode);
     }
     if (nodeCombo_ != nullptr) {
-        nodeCombo_->setEnabled(!kineticEnergyMode);
+        nodeCombo_->setEnabled(!kineticEnergyMode && !motorMode);
+    }
+    if (motorMode && result_ && motorCombo_->currentIndex() >= 0) {
+        const auto& h = result_->motorHistory.at(motorCombo_->currentIndex());
+        const int column = selectedQuantity.mid(6).toInt();
+        const bool motion = column == 2 || column == 4;
+        bool compare = motion;
+        if (const auto* joint = referenceModel_ ? referenceModel_->findConstraint(h.jointId) : nullptr) {
+            for (const auto& motor : joint->motors) {
+                if (h.axis == motor.axis) {
+                    compare = motion && (motor.mode == "position" || (motor.mode == "velocity" && column == 4));
+                }
+            }
+        }
+        const bool linear = h.axis == "translation";
+        const double scale = motion && !linear ? 180. / std::acos(-1.) : 1.;
+        const QString unit = column == 6   ? "W"
+                             : column == 5 ? (linear ? "N" : "N·m")
+                             : column == 4 ? (linear ? "m/s" : "°/s")
+                                           : (linear ? "m" : "°");
+        QVector<CurvePoint> reference;
+        double peak = 0.;
+        for (const auto& row : h.samples) {
+            points.push_back({row[0], scale * row[column]});
+            if (compare)
+                reference.push_back({row[0], scale * row[column - 1]});
+            peak = std::max(peak, std::abs(points.back().y));
+        }
+        canvas_->setCurve(points, motorText("时间 (s)", "Time (s)"),
+                          quantityCombo_->currentText() + " (" + unit + ")", reference);
+        infoLabel_->setText((compare ? motorText("蓝色实线为实际值，橙色虚线为指令值  |  ",
+                                                 "Actual (blue), command (dashed orange)  |  ")
+                                     : QString()) +
+                            motorText("绝对峰值 %1 %2  |  帧数 %3", "Peak magnitude %1 %2  |  Frames %3")
+                                .arg(peak, 0, 'g', 6)
+                                .arg(unit)
+                                .arg(points.size()));
+        return;
     }
     if (kineticEnergyMode) {
         if (result_ == nullptr || result_->steps.empty()) {
@@ -357,4 +455,33 @@ void DynamicResponseCurveDialog::refreshCurve() {
                                 .arg(unit)
                                 .arg(points.size()));
     }
+}
+
+void DynamicResponseCurveDialog::exportMotorCsv() {
+    if (!result_ || result_->motorHistory.empty())
+        return;
+    const auto path = QFileDialog::getSaveFileName(
+        this, motorText("导出全部电机时程", "Export all motor histories"), "motors.csv", "CSV (*.csv)");
+    if (path.isEmpty())
+        return;
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        QMessageBox::warning(this, motorText("导出失败", "Export failed"), file.errorString());
+        return;
+    }
+    QTextStream out(&file);
+    out.setRealNumberPrecision(17);
+    out << "joint_id,axis,time_s,target_rad_or_m,position_rad_or_m,target_rate_rad_s_or_m_s,"
+           "rate_rad_s_or_m_s,effort_Nm_or_N,power_W\n";
+    for (const auto& h : result_->motorHistory) {
+        for (const auto& row : h.samples) {
+            out << h.jointId << ',' << h.axis;
+            for (const auto v : row)
+                out << ',' << v;
+            out << '\n';
+        }
+    }
+    out.flush();
+    if (out.status() != QTextStream::Ok || !file.commit())
+        QMessageBox::warning(this, motorText("导出失败", "Export failed"), file.errorString());
 }

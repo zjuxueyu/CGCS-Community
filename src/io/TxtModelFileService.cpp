@@ -2,6 +2,7 @@
 #include "analysis/BeamBending.h"
 
 #include <QFile>
+#include <QJsonDocument>
 #include <QHash>
 #include <QSaveFile>
 #include <QSet>
@@ -785,6 +786,29 @@ bool TxtModelFileService::saveGuiModel(const QString& filePath,
     }
     stream << '\n';
 
+    // Keep the legacy numeric rows intact. The optional section uses the same
+    // trajectory format as .cgcs and retains rotation restraints on motor bases.
+    const bool hasMotors = std::any_of(guiModel.constraints().begin(), guiModel.constraints().end(),
+                                       [](const auto& joint) { return !joint.motors.empty(); });
+    if (hasMotors) {
+        writeSectionHeader(stream, QStringLiteral("JOINT_PARAMETERS"));
+        for (const auto& joint : guiModel.constraints()) {
+            QJsonObject data{{"id", joint.id}};
+            if (!joint.motors.empty())
+                data["motors"] = gt::model::jointMotorsToJson(joint.motors);
+            if (joint.fixedRotations != std::array<bool, 3>{}) {
+                QJsonArray rotation;
+                for (int k = 0; k < 3; ++k)
+                    rotation.append(joint.fixedRotations[k] ? QJsonValue(joint.precisePrescribedRotation(k))
+                                                            : QJsonValue(QJsonValue::Null));
+                data["rotation"] = rotation;
+            }
+            if (data.size() > 1)
+                stream << QJsonDocument(data).toJson(QJsonDocument::Compact) << '\n';
+        }
+        stream << '\n';
+    }
+
     writeSectionHeader(stream, QStringLiteral("ANALYSIS_TASKS"));
     stream << '\n';
 
@@ -826,6 +850,7 @@ bool TxtModelFileService::loadGuiModel(const QString& filePath,
     QVector<ParsedLoadGroupRecord> parsedLoadGroups;
     QVector<ParsedLoadRecord> parsedLoads;
     QVector<ParsedConstraintRecord> parsedConstraints;
+    QHash<int, QJsonObject> jointParameters;
 
     QString currentSection;
     QString formatHeader;
@@ -849,6 +874,19 @@ bool TxtModelFileService::loadGuiModel(const QString& filePath,
             continue;
         }
 
+        if (currentSection == QStringLiteral("JOINT_PARAMETERS")) {
+            const auto data = QJsonDocument::fromJson(line.toUtf8()).object();
+            const int id = data["id"].toInt();
+            if (id <= 0 || jointParameters.contains(id) ||
+                (data.contains("motors") && !data["motors"].isArray()) ||
+                (data.contains("rotation") && data["rotation"].toArray().size() != 3)) {
+                if (errorMessage)
+                    *errorMessage = QStringLiteral("Invalid JOINT_PARAMETERS at line %1.").arg(lineNumber);
+                return false;
+            }
+            jointParameters.insert(id, data);
+            continue;
+        }
         const QStringList tokens = splitTokens(line.replace(QLatin1Char(','), QLatin1Char(' ')));
         if (tokens.isEmpty()) {
             continue;
@@ -1141,9 +1179,49 @@ bool TxtModelFileService::loadGuiModel(const QString& filePath,
         }
         constraint.ratio = (normalizedType == 4 || normalizedType == 5) ? record.ratio : 0.0;
         constraint.stiffness = record.stiffness.forType(constraint.type);
+        if (jointParameters.contains(record.id)) {
+            const auto data = jointParameters.take(record.id);
+            try {
+                constraint.motors = gt::model::jointMotorsFromJson(data["motors"].toArray(), constraint.type);
+            } catch (const std::exception& err) {
+                if (errorMessage)
+                    *errorMessage = QString::fromUtf8(err.what());
+                return false;
+            }
+            const auto rotation = data["rotation"].toArray();
+            for (int k = 0; k < rotation.size(); ++k) {
+                if (rotation[k].isNull())
+                    continue;
+                if (!rotation[k].isDouble() || normalizedType != 1) {
+                    if (errorMessage)
+                        *errorMessage = QStringLiteral("Invalid rotational support.");
+                    return false;
+                }
+                constraint.fixedRotations[k] = true;
+                constraint.precisePrescribedRotation(k) = rotation[k].toDouble();
+                constraint.prescribedRotation[k] = static_cast<float>(rotation[k].toDouble());
+            }
+        }
         constraints.push_back(std::move(constraint));
     }
 
+    if (!jointParameters.isEmpty()) {
+        if (errorMessage)
+            *errorMessage = QStringLiteral("Joint parameters refer to a missing constraint.");
+        return false;
+    }
+    for (const auto& joint : constraints) {
+        if (joint.motors.empty())
+            continue;
+        for (const auto& body : nodes) {
+            if (std::any_of(body.subnodes.begin(), body.subnodes.end(), [&](const auto& p) {
+                    return std::find(joint.subnodeIds.begin(), joint.subnodeIds.end(), p.id) !=
+                           joint.subnodeIds.end();
+                }))
+                for (const auto& p : body.subnodes)
+                    referencedSubnodeIds.insert(p.id);
+        }
+    }
     for (auto& node : nodes) {
         if (node.kind.trimmed().compare(QStringLiteral("Single node"), Qt::CaseInsensitive) == 0 && !node.subnodes.empty()) {
             referencedSubnodeIds.insert(node.subnodes.front().id);

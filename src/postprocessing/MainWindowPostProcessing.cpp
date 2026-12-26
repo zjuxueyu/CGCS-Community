@@ -255,7 +255,7 @@ bool MainWindow::openDrivenResponseCurveDialog(gt::analysis::AnalysisTask& task)
 
 bool MainWindow::openDynamicResponseCurveDialog(gt::analysis::AnalysisTask& task) {
     if (!task.hasResult || task.typeKey != QStringLiteral("dynamic")
-        || task.dynamicResult.steps.empty()) {
+        || (task.dynamicResult.steps.empty() && task.dynamicResult.motorHistory.empty())) {
         return false;
     }
     if (dynamicResponseCurveDialog_ == nullptr) {
@@ -265,10 +265,13 @@ bool MainWindow::openDynamicResponseCurveDialog(gt::analysis::AnalysisTask& task
         !task.staticResult.referenceModel.generalizedNodes().empty()
             ? &task.staticResult.referenceModel
             : analysisBaselineModel();
+    dynamicResponseCurveDialog_->setResult(nullptr);
     dynamicResponseCurveDialog_->setTaskName(task.name);
     dynamicResponseCurveDialog_->setReferenceModel(referenceModel);
     dynamicResponseCurveDialog_->setResult(&task.dynamicResult);
     dynamicResponseCurveDialog_->exec();
+    dynamicResponseCurveDialog_->setResult(nullptr);
+    dynamicResponseCurveDialog_->setReferenceModel(nullptr);
     return true;
 }
 

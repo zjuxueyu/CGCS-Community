@@ -340,6 +340,21 @@ std::vector<int> collectReferencedSubnodeIds(const GuiModel& guiModel,
         }
     }
 
+    // Include off-axis points in the inertia of motorized links, including
+    // links with only the two axis points referenced by elements.
+    std::unordered_set<int> drivenEnds;
+    for (const auto& joint : guiModel.constraints())
+        if (std::any_of(joint.motors.begin(), joint.motors.end(),
+                        [](const auto& motor) { return motor.enabled; }))
+            drivenEnds.insert(joint.subnodeIds.begin(), joint.subnodeIds.end());
+    if (!drivenEnds.empty())
+        for (const auto& node : guiModel.generalizedNodes()) {
+            if (std::any_of(node.subnodes.begin(), node.subnodes.end(),
+                            [&](const auto& p) { return drivenEnds.contains(p.id); }))
+                for (const auto& point : node.subnodes)
+                    if (point.active)
+                        ids.push_back(point.id);
+        }
     ids.insert(ids.end(),
                options.additionalReferencedSubnodeIds.begin(),
                options.additionalReferencedSubnodeIds.end());
@@ -473,7 +488,9 @@ std::vector<BodyRecord> buildBodyRecords(const GuiModel& guiModel,
     // A rotational spring needs the orientation even with only an axis
     // (revolute/cylindrical) or a single spherical anchor in the active set.
     for (const auto& joint : guiModel.constraints()) {
-        if (joint.stiffness.rotational > 0.0) {
+        if (joint.stiffness.rotational > 0.0 ||
+            std::any_of(joint.motors.begin(), joint.motors.end(),
+                        [](const auto& m) { return m.enabled && m.axis != "translation"; })) {
             rotationRequiredSubnodeIds.insert(joint.subnodeIds.begin(), joint.subnodeIds.end());
         }
     }
@@ -1712,6 +1729,19 @@ SolverTables FormFindingModelBuilder::build(const GuiModel& guiModel,
                                           tables.referencedSubnodeIds,
                                           tables.subnodeIdToSolverId);
 
+    for (const auto& joint : guiModel.constraints()) {
+        QString error;
+        if (!gt::model::validateJointMotors(joint.type, joint.motors, &error))
+            throw std::invalid_argument(error.toStdString());
+        for (const auto& motor : joint.motors) {
+            if (!motor.enabled)
+                continue;
+            gt::model::MotorChannel channel{joint.id, joint.name, {}, motor};
+            for (int id : joint.subnodeIds)
+                channel.solverIds.push_back(tables.subnodeIdToSolverId.at(id));
+            tables.jointMotors.push_back(std::move(channel));
+        }
+    }
     const Matrix bodyRowsType3 = buildBodyRows(tables.bodyRecords, 3);
     const Matrix bodyRowsType2 = buildBodyRows(tables.bodyRecords, 2);
     const Matrix bodyRowsType4 = buildBodyRows(tables.bodyRecords, 4);

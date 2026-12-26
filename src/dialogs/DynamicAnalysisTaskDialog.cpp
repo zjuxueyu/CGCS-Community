@@ -1,3 +1,4 @@
+#include "ui/JointMotorEditor.h"
 #include "ui/UiLanguage.h"
 #include <QCoreApplication>
 #include "dialogs/DynamicAnalysisTaskDialog.h"
@@ -245,7 +246,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     auto* advancedButton = new QPushButton(QCoreApplication::translate("CGCS", "高级求解参数…"));
     advancedRow->addWidget(advancedButton);
     const bool en = gt::ui::isEnglish();
-    auto *servoButton = new QPushButton(en ? "Inertia and motors…" : "惯量与电机…");
+    auto* servoButton = new QPushButton(en ? "Advanced inertia / legacy inputs…" : "高级惯量与旧版参数…");
     advancedRow->addWidget(servoButton);
     connect(servoButton, &QPushButton::clicked, this, [this, en] {
         QDialog dlg(this);
@@ -421,7 +422,15 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     auto* drivenLayout = new QVBoxLayout(drivenPage);
     drivenLayout->setContentsMargins(0, 0, 0, 0);
     drivenLayout->setSpacing(6);
-    auto* driveGroup = new QGroupBox(QCoreApplication::translate("CGCS", "驱动计划"), drivenPage);
+    motorsEnabled_ = new QCheckBox(en ? "Use joint motors" : "启用运动副电机", drivenPage);
+    motorsEnabled_->setObjectName("useJointMotors");
+    motorList_ = new QLabel(drivenPage);
+    motorList_->setWordWrap(true);
+    motorList_->setTextFormat(Qt::PlainText);
+    motorList_->setText(en ? "Edit the joint to add a motor." : "在建模中编辑运动副，点击“添加电机”。");
+    drivenLayout->addWidget(motorsEnabled_);
+    drivenLayout->addWidget(motorList_);
+    auto* driveGroup = new QGroupBox(en ? "Cable drives" : "索驱动计划", drivenPage);
     auto* driveGroupLayout = new QVBoxLayout(driveGroup);
     driveGroupLayout->setContentsMargins(8, 8, 8, 8);
     driveGroupLayout->setSpacing(6);
@@ -828,6 +837,27 @@ void DynamicAnalysisTaskDialog::openAdvancedSettings() {
     }
 }
 
+void DynamicAnalysisTaskDialog::setJointMotorModel(const gt::model::GuiModel& model) {
+    const bool en = gt::ui::isEnglish();
+    QStringList list;
+    for (const auto& joint : model.constraints())
+        for (const auto& m : joint.motors)
+            if (m.enabled)
+                list << QString("#%1 %2 · %3").arg(joint.id).arg(joint.name, gt::ui::motorAxisLabel(m.axis));
+    motorsEnabled_->setEnabled(!list.isEmpty());
+    if (list.isEmpty()) {
+        motorList_->setToolTip({});
+        motorList_->setText(en ? "Edit a joint to add or enable a motor."
+                               : "在建模中编辑运动副，添加或启用电机。");
+        return;
+    }
+    motorList_->setToolTip(list.join("\n"));
+    const auto names = list.mid(0, 3).join("    ") + (list.size() > 3 ? " …" : "");
+    motorList_->setText((en ? QString("Model motors (%1)   ") : QString("模型电机（%1）   ")).arg(list.size()) +
+                        names +
+                        (en ? "\nCable drives are optional." : "\n可单独运行电机，也可与索驱动同时运行。"));
+}
+
 void DynamicAnalysisTaskDialog::setAvailableCableElements(
     const std::vector<std::pair<int, QString>>& cables) {
     availableCables_ = cables;
@@ -1173,6 +1203,7 @@ void DynamicAnalysisTaskDialog::setTask(const gt::analysis::AnalysisTask& task,
 void DynamicAnalysisTaskDialog::rebuildFromTask() {
     const gt::analysis::DynamicAnalysisOptions& options = task_.dynamicOptions;
 
+    motorsEnabled_->setChecked(motorsEnabled_->isEnabled() && options.useJointMotors);
     const QString type = options.analysisType.trimmed().toLower();
     int typeIdx = analysisTypeCombo_->findData(type);
     if (typeIdx < 0) {
@@ -1350,6 +1381,7 @@ gt::analysis::AnalysisTask DynamicAnalysisTaskDialog::resultTask() const {
     options.massModel = massModelCombo_->currentData().toString();
     options.considerGroundContact = groundContactCheck_->isChecked();
     options.frictionMu = frictionMuSpin_->value();
+    options.useJointMotors = !motorsEnabled_->isEnabled() || motorsEnabled_->isChecked();
     options.startFromCurrentState = startStateCombo_->currentData().toBool();
     options.baseStaticTaskId =
         baseStaticTaskCombo_ != nullptr && baseStaticTaskCombo_->currentData().isValid()

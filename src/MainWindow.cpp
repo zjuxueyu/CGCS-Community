@@ -6662,7 +6662,9 @@ void MainWindow::populateTaskTree() {
                 applyTaskSectionAppearance(curveItem);
 
                 auto* kinematicCurveItem =
-                    new QTreeWidgetItem(resultItem, {QStringLiteral("速度/加速度时程曲线")});
+                    new QTreeWidgetItem(resultItem, {task.dynamicResult.motorHistory.empty()
+                        ? QStringLiteral("速度/加速度时程曲线")
+                        : (gt::ui::isEnglish()?QStringLiteral("Motors and dynamics"):QStringLiteral("电机 / 速度 / 加速度时程曲线"))});
                 kinematicCurveItem->setData(0, kTaskItemKindRole, QStringLiteral("analysis_preview"));
                 kinematicCurveItem->setData(0, kTaskIdRole, task.id);
                 kinematicCurveItem->setData(0, kTaskPreviewKindRole, QStringLiteral("dynamic_response_curve"));

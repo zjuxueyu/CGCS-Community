@@ -1220,7 +1220,7 @@ SX bodyKinetic(const BodyMap &bodies, int id, const QJsonObject &spec, const SX 
 
 // A servo applies virtual work tau * d(theta), with equal and opposite action
 // on its two bodies. The hinge itself is imposed by the model constraints.
-SX motorLoad(const BodyMap &bodies, const QJsonObject &spec, const SX &q, const SX &v, const SX &time) {
+SX legacyHingeAngle(const BodyMap& bodies, const QJsonObject& spec, const SX& q) {
     const int a = spec["parent"].toInt(-1), b = spec["child"].toInt(-1);
     const Vector3 axis = robotVector(spec["axis"]);
     if (a < 0 || b <= 0 || b == a || axis.norm() < 1.e-12)
@@ -1230,25 +1230,53 @@ SX motorLoad(const BodyMap &bodies, const QJsonObject &spec, const SX &q, const 
     const SX perp = vector3(w.x(), w.y(), w.z());
     const SX r = SX::mtimes(bodyR(bodies, a, q).T(), SX::mtimes(bodyR(bodies, b, q), ref));
     using std::atan2;
+    return atan2(SX::dot(perp, r), SX::dot(ref, r));
+}
+
+gt::model::JointMotor legacyMotor(const QJsonObject& spec) {
+    gt::model::JointMotor motor;
+    motor.kp = requiredDouble(spec["kp"]);
+    motor.kd = requiredDouble(spec["kd"]);
+    motor.limit = requiredDouble(spec["maxTorque"]);
+    if (spec.contains("maxPower")) {
+        motor.power = requiredDouble(spec["maxPower"]);
+        if (!(motor.power > 0.))
+            throw std::invalid_argument("Motor power must be positive.");
+    }
+    if (spec.contains("maxSpeed")) {
+        motor.speed = requiredDouble(spec["maxSpeed"]);
+        if (!(motor.speed > 0.))
+            throw std::invalid_argument("Motor speed limit must be positive.");
+    }
+    motor.points.clear();
+    for (const auto& point : spec["points"].toArray()) {
+        const auto row = point.toArray();
+        if (row.size() != 4)
+            throw std::invalid_argument("Servo rows: [s,rad,rad/s,Nm].");
+        motor.points.push_back(
+            {requiredDouble(row[0]), requiredDouble(row[1]), requiredDouble(row[2]), requiredDouble(row[3])});
+    }
+    return motor;
+}
+
+SX actuatorWork(const SX& theta, const gt::model::JointMotor& motor, const SX& q, const SX& v, const SX& time,
+                std::vector<SX>* samples) {
+    using std::atan2;
     using std::cos;
     using std::fmax;
     using std::fmin;
     using std::sin;
-    const SX theta = atan2(SX::dot(perp, r), SX::dot(ref, r));
     const SX grad = SX::gradient(theta, q);
     const SX speed = SX::dot(grad, v);
-    const double kp = requiredDouble(spec["kp"]), kd = requiredDouble(spec["kd"]);
-    const double limit = requiredDouble(spec["maxTorque"]);
-    if (!(limit > 0.0) || kp < 0.0 || kd < 0.0 || spec["points"].toArray().isEmpty())
-        throw std::invalid_argument("Motor requires a torque limit, nonnegative gains and a trajectory.");
+    const double kp = motor.mode == "position" ? motor.kp : 0.;
+    const double kd = motor.mode == "effort" ? 0. : motor.kd;
+    const double limit = motor.limit;
+    const bool linear = motor.axis == "translation";
+    if (!(limit > 0.0) || kp < 0.0 || kd < 0.0 || motor.points.empty())
+        throw std::invalid_argument("Motor requires an effort limit, nonnegative gains and a trajectory.");
     double lastT = -1, lastPos = 0, lastVel = 0, lastFF = 0;
     SX target = 0, rate = 0, ff = 0;
-    for (const QJsonValue &value : spec["points"].toArray()) {
-        const auto row = value.toArray();
-        if (row.size() != 4)
-            throw std::invalid_argument("Servo rows: [s,rad,rad/s,Nm].");
-        const double t = requiredDouble(row[0]), pos = requiredDouble(row[1]);
-        const double vel = requiredDouble(row[2]), feed = requiredDouble(row[3]);
+    for (const auto& [t, pos, vel, feed] : motor.points) {
         if (t < 0.0 || t <= lastT)
             throw std::invalid_argument("Motor times must be increasing.");
         if (lastT < 0.0) {
@@ -1266,23 +1294,20 @@ SX motorLoad(const BodyMap &bodies, const QJsonObject &spec, const SX &q, const 
         lastVel = vel;
         lastFF = feed;
     }
-    const SX error = atan2(sin(target - theta), cos(target - theta));
+    const SX error = linear ? SX(target - theta) : SX(atan2(sin(target - theta), cos(target - theta)));
     SX torque = fmax(-limit, fmin(limit, kp * error + kd * (rate - speed) + ff));
-    if (spec.contains("maxPower")) {
-        const double watts = requiredDouble(spec["maxPower"]);
-        if (!(watts > 0))
-            throw std::invalid_argument("Motor power must be positive.");
+    if (motor.power > 0.) {
         using std::fabs;
-        const SX cap = watts / fmax(fabs(speed), 1.e-10);
+        const SX cap = motor.power / fmax(fabs(speed), 1.e-10);
         torque = fmax(-cap, fmin(cap, torque));
     }
-    if (spec.contains("maxSpeed")) {
-        const double speedLimit = requiredDouble(spec["maxSpeed"]);
-        if (!(speedLimit > 0))
-            throw std::invalid_argument("Motor speed limit must be positive.");
+    if (motor.speed > 0.) {
         // No motoring above the speed limit. Braking remains available.
         using std::fabs;
-        torque = SX::if_else((fabs(speed) >= speedLimit) && (torque * speed > 0.), 0., torque);
+        torque = SX::if_else((fabs(speed) >= motor.speed) && (torque * speed > 0.), 0., torque);
+    }
+    if (samples) {
+        samples->push_back(SX::vertcat({time, target, theta, rate, speed, torque, torque * speed}));
     }
     return grad * torque;
 }
@@ -1470,6 +1495,8 @@ casadi::SX buildRemainingKineticEnergy(const SolverTables& tables,
 } // namespace
 
 namespace gt::analysis {
+casadi::SX jointMotorCoordinate(const SolverTables&, const gt::model::MotorChannel&, const casadi::SX&,
+                                const casadi::SX&);
 
 ModalMassSystem ModalMassMatrixBuilder::build(const SolverTables& tables,
                                               const ModalMassOptions& options) {
@@ -1523,13 +1550,29 @@ ModalMassSystem ModalMassMatrixBuilder::build(const SolverTables& tables,
     const casadi::SX remainingMassMatrix = gt::analysis::lagrangian::mass(remainingKineticEnergy, qdot);
     // Constant local matrices are already assembled by the sparse cache. Only
     // configuration-dependent kinetic energy contributes to the bias term.
+    const bool useJoints = options.enableJointMotors && !tables.jointMotors.empty();
     if (options.buildDynamics &&
-        (SX::depends_on(remainingMassMatrix, q) || !config["motors"].toArray().isEmpty())) {
+        (SX::depends_on(remainingMassMatrix, q) || !config["motors"].toArray().isEmpty() || useJoints)) {
         const SX acc = SX::sym("acc", system.dofNumber);
         const SX time = SX::sym("time"), dv = SX::sym("dv");
         SX bias = gt::analysis::lagrangian::bias(remainingKineticEnergy, q, qdot);
         for (const QJsonValue &item : config["motors"].toArray())
-            bias -= motorLoad(bodies, item.toObject(), q, qdot, time);
+            bias -= actuatorWork(legacyHingeAngle(bodies, item.toObject(), q), legacyMotor(item.toObject()), q,
+                                 qdot, time, nullptr);
+        if (useJoints) {
+            std::vector<SX> channels;
+            for (const auto& channel : tables.jointMotors) {
+                const SX theta = jointMotorCoordinate(tables, channel, q, nodeCoords);
+                bias -= actuatorWork(theta, channel.motor, q, qdot, time, &channels);
+            }
+            auto response =
+                std::make_shared<casadi::Function>("cgcs_joint_response", std::vector<SX>{q, qdot, time},
+                                                   std::vector<SX>{SX::densify(SX::horzcat(channels))});
+            system.motorResponse = [response](const Vector& pos, const Vector& velocity, double t) -> Matrix {
+                auto values = (*response)(std::vector<casadi::DM>{vectorToDm(pos), vectorToDm(velocity), t});
+                return dmToMatrix(values.at(0));
+            };
+        }
         const SX tangent =
             SX::jacobian(SX::mtimes(remainingMassMatrix, acc) + bias, q) + dv * SX::jacobian(bias, qdot);
         const auto fn =

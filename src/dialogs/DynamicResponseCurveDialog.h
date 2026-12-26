@@ -31,6 +31,9 @@ private:
 
     void rebuildNodeCombo();
     void refreshCurve();
+    void exportMotorCsv();
+    QComboBox* motorCombo_ = nullptr;
+    class QPushButton* motorExport_ = nullptr;
 
     QString taskName_;
     const gt::analysis::DynamicAnalysisResult* result_ = nullptr;

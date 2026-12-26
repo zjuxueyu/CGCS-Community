@@ -884,6 +884,10 @@ bool ConstraintCreationManager::createSingleConstraint(const std::vector<int>& s
         return false;
     }
 
+    if (!guiModel_.setConstraintMotors(constraintId, stiffnessWidget_->motors(), messageOut)) {
+        guiModel_.removeConstraint(constraintId);
+        return false;
+    }
     QString message = QStringLiteral("%1 added.").arg(gt::model::ConstraintValidationService::constraintDisplayName(typeKey));
     const bool needsAlignment = typeKey != QStringLiteral("support")
                                 && !(skipAlignment && (typeKey == QStringLiteral("cylindrical")

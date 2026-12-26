@@ -5856,10 +5856,12 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
     }
     if (task.dynamicOptions.analysisType == QStringLiteral("driven")
         && task.dynamicOptions.cableDrives.empty()
+        && !(task.dynamicOptions.useJointMotors && analysisBaselineModel()
+             && analysisBaselineModel()->hasActiveJointMotors())
         && task.dynamicOptions.robotDynamics.value(QStringLiteral("motors")).toArray().isEmpty()) {
         warn(QCoreApplication::translate("CGCS", "驱动动力分析"),
             QCoreApplication::translate("CGCS", "该驱动分析任务没有任何驱动计划，结构会保持平衡（变形为 0）。\n"
-                           "请编辑任务，在驱动页添加要驱动的索单元与原长变化后再运行。"));
+                           "请在运动副中设置电机并在驱动页启用，或添加索原长变化计划。"));
         return false;
     }
     if (task.dynamicOptions.analysisType == QStringLiteral("impact")) {
@@ -8540,6 +8542,7 @@ bool MainWindow::editDynamicAnalysisTask(gt::analysis::AnalysisTask& task,
             }
         }
     }
+    if (dialogModel) dialog.setJointMotorModel(*dialogModel);
     dialog.setAvailableCableElements(cables);
     dialog.setVelocityImpactTargets(velocityTargets);
     if (dialogModel != nullptr) {
@@ -8792,12 +8795,14 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
     }
     if (task.dynamicOptions.analysisType == QStringLiteral("driven")
         && task.dynamicOptions.cableDrives.empty()
+        && !(task.dynamicOptions.useJointMotors && analysisBaselineModel()
+             && analysisBaselineModel()->hasActiveJointMotors())
         && task.dynamicOptions.robotDynamics.value(QStringLiteral("motors")).toArray().isEmpty()) {
         QMessageBox::warning(
             this,
             QCoreApplication::translate("CGCS", "驱动动力分析"),
             QCoreApplication::translate("CGCS", "该驱动分析任务没有任何驱动计划，结构会保持平衡（变形为 0）。\n"
-                           "请编辑任务，在驱动页添加要驱动的索单元与原长变化后再运行。"));
+                           "请在运动副中设置电机并在驱动页启用，或添加索原长变化计划。"));
         return false;
     }
     clearAnalysisPreviewCache();

@@ -188,6 +188,7 @@ struct DynamicAnalysisOptions {
     // 分析类型："seismic"（地震）/"cable_rupture"（断索）/"driven"（驱动）/
     // "impact"（冲击）。
     QString analysisType = QStringLiteral("seismic");
+    bool useJointMotors = true; // only for driven time histories
 
     // 时间离散。
     double totalTime = 1.0;
@@ -330,6 +331,7 @@ struct DynamicAnalysisResult {
     double recommendedContactTimeStep = 0.0;
     int contactSubsteps = 1;
     std::vector<DynamicStepState> steps;
+    std::vector<gt::model::MotorHistory> motorHistory;
     // 连续索摩擦段 id，只存一次；每帧仅保存同下标的有效原长，避免重复 id 的内存开销。
     std::vector<int> frictionSegmentElementIds;
     std::vector<QString> warnings;

@@ -121,6 +121,7 @@ struct SolverTables {
     std::vector<int> solverNodeToSubnodeId;
     std::vector<int> referencedSubnodeIds;
     std::vector<BodyRecord> bodyRecords;
+    std::vector<gt::model::MotorChannel> jointMotors;
     std::vector<int> modelElementIds;
     std::vector<int> lineElementIds;
     std::vector<int> membraneElementIds;

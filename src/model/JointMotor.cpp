@@ -1,0 +1,119 @@
+#include "model/GuiModel.h"
+
+#include <QSet>
+#include <cmath>
+#include <stdexcept>
+
+namespace gt::model {
+QStringList jointMotorAxes(const QString &type) {
+    const auto key = type.trimmed().toLower();
+    if (key == "revolute")
+        return {"rotation"};
+    if (key == "prismatic")
+        return {"translation"};
+    if (key == "cylindrical")
+        return {"rotation", "translation"};
+    if (key == "spherical")
+        return {"x", "y", "z"};
+    return {};
+}
+
+bool validateJointMotors(const QString &type, const JointMotors &list, QString *error) {
+    auto fail = [&](const QString &message) {
+        if (error)
+            *error = message;
+        return false;
+    };
+    QSet<QString> seen;
+    for (const auto &m : list) {
+        if (!jointMotorAxes(type).contains(m.axis) || seen.contains(m.axis))
+            return fail("Invalid or repeated joint motor axis.");
+        seen.insert(m.axis);
+        if (m.mode != "position" && m.mode != "velocity" && m.mode != "effort")
+            return fail("Unknown joint control mode.");
+        for (double v : {m.kp, m.kd, m.power, m.speed, m.limit})
+            if (!std::isfinite(v) || v < 0)
+                return fail("Motor limits and feedback gains must be finite and nonnegative.");
+        if (m.limit <= 0 || m.points.empty())
+            return fail("Set a positive effort limit and a trajectory.");
+        if ((m.mode == "position" && m.kp <= 0) || (m.mode == "velocity" && m.kd <= 0))
+            return fail("Position control needs Kp > 0. Velocity control needs Kd > 0.");
+        double previous = -1.;
+        for (const auto &row : m.points) {
+            for (double v : row)
+                if (!std::isfinite(v))
+                    return fail("Invalid trajectory value.");
+            if (row[0] < 0 || row[0] <= previous)
+                return fail("Motor times must be nonnegative and strictly increasing.");
+            previous = row[0];
+        }
+    }
+    return true;
+}
+QJsonArray jointMotorsToJson(const JointMotors &list) {
+    QJsonArray a;
+    for (auto &m : list) {
+        QJsonArray pts;
+        for (auto &p : m.points)
+            pts.append(QJsonArray{p[0], p[1], p[2], p[3]});
+        a.append(QJsonObject{{"axis", m.axis},
+                             {"mode", m.mode},
+                             {"enabled", m.enabled},
+                             {"kp", m.kp},
+                             {"kd", m.kd},
+                             {"limit", m.limit},
+                             {"power", m.power},
+                             {"speed", m.speed},
+                             {"points", pts}});
+    }
+    return a;
+}
+JointMotors jointMotorsFromJson(const QJsonArray &a, const QString &type) {
+    JointMotors list;
+    for (auto item : a) {
+        auto o = item.toObject();
+        JointMotor m;
+        m.axis = o["axis"].toString();
+        m.mode = o["mode"].toString();
+        m.enabled = o["enabled"].toBool(true);
+        m.kp = o["kp"].toDouble(-1);
+        m.kd = o["kd"].toDouble(-1);
+        m.limit = o["limit"].toDouble(-1);
+        m.power = o["power"].toDouble(0);
+        m.speed = o["speed"].toDouble(0);
+        m.points.clear();
+        for (auto p : o["points"].toArray()) {
+            auto row = p.toArray();
+            if (row.size() != 4 || !row[0].isDouble() || !row[1].isDouble() || !row[2].isDouble() ||
+                !row[3].isDouble())
+                throw std::invalid_argument("Invalid joint motor point.");
+            m.points.push_back({row[0].toDouble(), row[1].toDouble(), row[2].toDouble(), row[3].toDouble()});
+        }
+        list.push_back(m);
+    }
+    QString error;
+    if (!validateJointMotors(type, list, &error))
+        throw std::invalid_argument(error.toStdString());
+    return list;
+}
+bool GuiModel::setConstraintMotors(int id, const JointMotors &motors, QString *error) {
+    for (auto &c : constraints_)
+        if (c.id == id) {
+            if (!validateJointMotors(c.type, motors, error))
+                return false;
+            c.motors = motors;
+            clearSolutionGuess();
+            return true;
+        }
+    if (error)
+        *error = "Joint not found.";
+    return false;
+}
+bool GuiModel::hasActiveJointMotors() const {
+    for (auto &c : constraints_)
+        for (auto &m : c.motors)
+            if (m.enabled)
+                return true;
+    return false;
+}
+} // namespace gt::model

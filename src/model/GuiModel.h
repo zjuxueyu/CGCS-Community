@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "math/LinearAlgebra.h"
+#include "model/JointMotor.h"
 
 namespace gt::model {
 
@@ -281,6 +282,7 @@ struct Constraint {
     gt::math::Vector3 precisePrescribedRotation = gt::math::Vector3::Zero();
     double ratio = 0.0;
     JointStiffness stiffness;
+    JointMotors motors;
 };
 
 struct SolutionGuess {
@@ -932,6 +934,8 @@ public:
     bool removeSurfaceLoad(int loadId);
     bool removeTemperatureLoad(int loadId);
     bool removeInflationLoad(int loadId);
+    bool setConstraintMotors(int constraintId, const JointMotors& motors, QString* error=nullptr);
+    bool hasActiveJointMotors() const;
     bool removeConstraint(int constraintId);
     bool removeSuperElement(int superElementId);
     bool removeBeamElement(int beamElementId);

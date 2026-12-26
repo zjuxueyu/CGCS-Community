@@ -17276,9 +17276,9 @@ Select a cable and failure time on the Cable failure page or enable stress-trigg
     </message>
     <message>
       <source>该驱动分析任务没有任何驱动计划，结构会保持平衡（变形为 0）。
-请编辑任务，在驱动页添加要驱动的索单元与原长变化后再运行。</source>
+请在运动副中设置电机并在驱动页启用，或添加索原长变化计划。</source>
       <translation>No actuation is defined. The structure will remain in equilibrium.
-Choose a cable and specify a change in rest length on the Actuation page.</translation>
+Enable a joint motor on the Actuation page or define a change in cable rest length.</translation>
     </message>
     <message>
       <source>该冲击任务既没有冲击荷载，也没有非零初速度。
