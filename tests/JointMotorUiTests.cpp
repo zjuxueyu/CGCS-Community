@@ -13,12 +13,16 @@
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileDialog>
 #include <QFontDatabase>
+#include <QHash>
 #include <QLabel>
 #include <QListWidget>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QPushButton>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -117,6 +121,98 @@ GuiModel modelWithHinge(int& id) {
     return model;
 }
 
+// Exercise the real widgets inside the quadruped editor. Plot indices refer to
+// the original joint rows, even when an earlier axis disappears from the plot.
+void checkJointWorkspace(QDialog& page) {
+    auto* axes = widget<QTableWidget>(page, "jointAxes");
+    auto* points = widget<QTableWidget>(page, "jointPoints");
+    auto* preview = widget<QWidget>(page, "jointPreview");
+    auto* plot = widget<QWidget>(page, "jointPlot");
+    auto* time = widget<QSlider>(page, "jointTime");
+    auto* play = widget<QPushButton>(page, "jointPlay");
+    auto bounds = [&](QWidget* w) { return QRect(w->mapTo(&page, QPoint()), w->size()); };
+    const auto list = bounds(axes), table = bounds(points), view = bounds(preview);
+    check(axes->rowCount() == 8 && list.bottom() < table.top() && list.contains(table.center().x(), list.center().y()),
+          "joint axes and schedule should stack in the left column");
+    check(preview->isVisible() && view.left() > list.right() && view.left() > table.right()
+          && bounds(plot).left() > view.right() && view.width() * 100 >= page.width() * 32
+          && view.height() * 2 >= page.height(), "joint preview must occupy a large central pane");
+    for (auto* control : {static_cast<QWidget*>(time), static_cast<QWidget*>(play)})
+        check(control->isVisible() && control->isEnabled() && bounds(control).center().x() >= view.left()
+              && bounds(control).center().x() <= view.right(), "play and time should stay with the preview");
+    for (auto* label : page.findChildren<QLabel*>()) {
+        if (!label->isVisible()) continue;
+        const QString text = label->text();
+        check(!text.contains("未勾选的轴不施加驱动") && !text.contains("Unchecked axes are passive")
+              && !text.contains("理想位置从零起步") && !text.contains("Ideal motion starts at zero"),
+              "static helper text is taking up workspace");
+    }
+
+    auto curves = [&](int count) {
+        QApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QHash<int, QWidget*> byAxis;
+        const auto rows = plot->findChildren<QWidget*>("jointPlotRow");
+        check(rows.size() == count, "expected one plot per enabled axis");
+        for (auto* row : rows) {
+            const auto index = row->property("axisIndex");
+            const int i = index.toInt();
+            check(index.metaType().id() == QMetaType::Int && i >= 0 && i < axes->rowCount()
+                  && !byAxis.contains(i) && row->isVisible() && row->width() > 0 && row->height() > 0,
+                  "invalid or duplicate axis on plot row");
+            byAxis.insert(i, row);
+        }
+        for (int i = 0; i < axes->rowCount(); ++i)
+            check(byAxis.contains(i) == (axes->item(i, 0)->checkState() == Qt::Checked),
+                  "plotted axes do not match the enabled rows");
+        return byAxis;
+    };
+    auto seek = [&](QWidget* row, double x) {
+        check(row != nullptr, "joint 1 lost its curve");
+        QPointer<QWidget> target(row);
+        const QPoint pixel(qRound(x * row->width()), row->height() / 2);
+        const auto global = row->mapToGlobal(pixel);
+        QMouseEvent press(QEvent::MouseButtonPress, pixel, global, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        QMouseEvent release(QEvent::MouseButtonRelease, pixel, global, Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(row, &press);
+        if (target) QApplication::sendEvent(target.data(), &release);
+        QApplication::processEvents();
+    };
+    axes->setCurrentCell(0, 0);
+    time->setValue(0);
+    seek(curves(8).value(1), .45);
+    const int first = time->value();
+    check(axes->currentRow() == 1 && first > 0 && first < time->maximum(),
+          "clicking a curve must select its joint and seek");
+    axes->item(0, 0)->setCheckState(Qt::Unchecked);
+    axes->setCurrentCell(0, 0);
+    seek(curves(7).value(1), .75);
+    check(axes->currentRow() == 1 && time->value() > first && time->value() < time->maximum(),
+          "curve lost its original joint index or timeline after disabling a preceding axis");
+    axes->item(0, 0)->setCheckState(Qt::Checked);
+    curves(8);
+
+    check(play->isCheckable() && !play->isChecked(), "expected paused joint preview");
+    time->setValue(0);
+    QEventLoop advance;
+    QObject::connect(time, &QSlider::valueChanged, &advance, &QEventLoop::quit);
+    QTimer::singleShot(1500, &advance, &QEventLoop::quit);
+    play->click();
+    if (time->value() == 0) advance.exec();
+    check(play->isChecked() && time->value() > 0, "play did not advance the joint preview");
+    play->click();
+    const int paused = time->value();
+    QEventLoop wait;
+    QTimer::singleShot(100, &wait, &QEventLoop::quit);
+    wait.exec();
+    check(!play->isChecked() && time->value() == paused, "pause did not stop the joint preview");
+    axes->setCurrentCell(1, 0);
+    points->setCurrentCell(2, 1);
+    const double duration = widget<QDoubleSpinBox>(page, "driveDuration")->value();
+    check(std::abs(time->value() * duration / time->maximum() - points->item(2,0)->text().toDouble()) < 1.e-8,
+          "selecting a target row did not seek to its exact time");
+}
+
 void runUiChecks(const QString& images) {
     int id = 0;
     const auto model = modelWithHinge(id);
@@ -139,9 +235,10 @@ void runUiChecks(const QString& images) {
             page.resize(1190,690);
             auto* axes = widget<QTableWidget>(page, "jointAxes");
             axes->setCurrentCell(1,0);
-            widget<QSlider>(page, "jointTime")->setValue(178);
+            widget<QTableWidget>(page, "jointPoints")->setCurrentCell(2, 1);
             QApplication::processEvents();
             screenshot(page, "joint-drives.png");
+            checkJointWorkspace(page);
             auto* pts = widget<QTableWidget>(page, "jointPoints");
             check(pts->rowCount() == 4 && !(pts->item(0,1)->flags() & Qt::ItemIsEditable),
                   "ideal origin should be fixed");

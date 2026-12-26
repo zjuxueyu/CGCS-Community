@@ -9,6 +9,8 @@
 #include <QApplication>
 #include <QHash>
 #include <QJsonObject>
+#include <QLinearGradient>
+#include <QRadialGradient>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -59,7 +61,7 @@ bool positionAt(const QJsonObject& drive, double time, double& result) {
 
 struct Joint {
     int id, a, b;
-    QString name, clickAxis;
+    QString clickAxis;
     QStringList axes;
     V origin, axis;
     QHash<QString, double> target;
@@ -135,7 +137,8 @@ struct JointDrivePreview::Scene {
     std::vector<std::pair<int, bool>> order;
     std::vector<std::pair<int, QPointF>> hits;
     Eigen::AlignedBox3d bounds;
-    bool referenceOnly = false, hasTargets = false, dragging = false;
+    bool referenceOnly = false, hasCommands = false, hasTargets = false, dragging = false;
+    QColor accent;
     double yaw = -.56, elevation = .36, zoom = 1., time = 0.;
     QPointF press, last, pan;
     int selected = -1;
@@ -185,7 +188,7 @@ struct JointDrivePreview::Scene {
                 continue;
             }
             const Pin a = pins.value(ids[0]), b = pins.value(ids[ball ? 1 : 2]);
-            Joint joint{c.id, a.body, b.body, c.name, axes.front(), axes, a.point, V::UnitZ(), {}};
+            Joint joint{c.id, a.body, b.body, axes.front(), axes, a.point, V::UnitZ(), {}};
             if (!ball) {
                 const Pin a2 = pins.value(ids[1]), b2 = pins.value(ids[3]);
                 auto compatible = [&](int i, int j) {
@@ -276,19 +279,29 @@ JointDrivePreview::JointDrivePreview(const model::GuiModel& model, QWidget* pare
     setMinimumSize(dps(270, 185));
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setCursor(Qt::OpenHandCursor);
-    setToolTip(label("点击关节选择，左键旋转，右键平移，滚轮缩放，双击复位。仅显示位置目标，不计算接触、惯性或弹性变形。",
-                     "Click a joint to select. Drag to rotate, right-drag to pan, scroll to zoom and double-click to reset. "
-                     "Position targets only. Contact, inertia and elastic deformation are omitted."));
+    setToolTip(label("点击选择关节，左键旋转，右键平移，滚轮缩放，双击复位。\n"
+                     "预览仅显示固定基座的位置目标，不计算接触、惯性或弹性变形。\n"
+                     "闭环、多重支承或仅有非位置指令时显示参考构型。",
+                     "Click a joint to select. Drag to orbit, right-drag to pan, scroll to zoom and double-click to reset.\n"
+                     "Position targets only, with the base held fixed. Contact, inertia and elastic deformation are omitted.\n"
+                     "Closed loops, multiple supports or no position commands show the reference pose."));
 }
 
 JointDrivePreview::~JointDrivePreview() = default;
+
+void JointDrivePreview::setAccentColor(const QColor& color) {
+    if (scene_->accent != color) {
+        scene_->accent = color;
+        update();
+    }
+}
 
 void JointDrivePreview::setFrame(const QJsonArray& drives, double seconds, int selectedJoint, const QString& selectedAxis) {
     auto& s = *scene_;
     s.selected = s.jointIndex.value(selectedJoint, -1);
     s.axis = selectedAxis;
     s.time = std::isfinite(seconds) ? seconds : 0.;
-    s.hasTargets = false;
+    s.hasCommands = s.hasTargets = false;
     for (auto& j : s.joints) {
         j.target.clear();
         j.clickAxis.clear();
@@ -300,12 +313,13 @@ void JointDrivePreview::setFrame(const QJsonArray& drives, double seconds, int s
             continue;
         auto& j = s.joints[i];
         const auto axis = d.value("axis").toString();
-        if (!j.axes.contains(axis))
+        if (!j.axes.contains(axis) || !d.value("enabled").toBool(true))
             continue;
         if (j.clickAxis.isEmpty())
             j.clickAxis = axis;
         double value = 0.;
-        if (d.value("enabled").toBool(true) && positionAt(d, s.time, value)) {
+        s.hasCommands = true;
+        if (positionAt(d, s.time, value)) {
             j.target.insert(axis, value);
             s.hasTargets = true;
         }
@@ -327,53 +341,97 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
-    const QColor paper(dark ? "#17212d" : "#f6f9fc"), ink(dark ? "#c6d7ea" : "#425974");
-    const QColor accent(dark ? "#45d9ca" : "#008b82"), edge(dark ? "#34485a" : "#d8e2ec");
-    const int pad = dp(12), strip = fontMetrics().height() + dp(12);
+    const QColor paper(dark ? "#172331" : "#f8fbfe"), ink(dark ? "#c6d7ea" : "#425974");
+    const QColor edge(dark ? "#34485a" : "#d8e2ec");
+    const QColor accent = s.accent.isValid() ? s.accent : QColor(dark ? "#60b9ff" : "#1675d1");
     const QRectF canvas = QRectF(rect()).adjusted(.5, .5, -.5, -.5);
     QPainterPath mask;
     mask.addRoundedRect(canvas, dp(8), dp(8));
-    p.fillPath(mask, paper);
-    p.setPen(edge);
-    p.drawPath(mask);
+    QLinearGradient background(canvas.topLeft(), canvas.bottomLeft());
+    background.setColorAt(0, paper);
+    background.setColorAt(1, QColor(dark ? "#101a26" : "#ebf1f7"));
+    p.fillPath(mask, background);
     p.setClipPath(mask);
-    p.setPen(ink);
     if (s.bounds.isEmpty()) {
-        p.drawText(rect(), Qt::AlignCenter, label("没有可预览的节点", "No geometry to preview"));
+        p.setPen(ink);
+        p.drawText(rect(), Qt::AlignCenter, label("无可用几何", "No geometry"));
         return;
     }
-    const QRectF viewport = canvas.adjusted(pad, strip, -pad, -strip);
     const V center = s.bounds.center();
     const V right(std::cos(s.yaw), std::sin(s.yaw), 0.);
     const V forward(std::sin(s.yaw) * std::cos(s.elevation), -std::cos(s.yaw) * std::cos(s.elevation),
                     std::sin(s.elevation));
     const V up = forward.cross(right);
-    // Keep the reference framing while the drives move within it.
-    const V half = .5 * s.bounds.sizes();
-    const double span = std::max(half.norm(), 1.e-6);
-    double x = std::max(right.cwiseAbs().dot(half), span * .08);
-    double y = std::max(up.cwiseAbs().dot(half), span * .08);
+    auto direction = [&](const V& v) { return QPointF(right.dot(v), -up.dot(v)); };
+
+    // Fit the visible silhouette, not the eight corners of a world-axis box.
+    // Anchor the camera to the reference pose while scrubbing through a motion.
+    const double span = std::max(.5 * s.bounds.sizes().norm(), 1.e-6);
+    Eigen::AlignedBox2d reference, posed;
+    auto extent = [&](const V& v) {
+        const auto pt = direction(v - center);
+        return Eigen::Vector2d(pt.x(), pt.y());
+    };
     for (const auto& body : s.bodies) {
         for (const auto& v : body.vertices) {
-            const V delta = body.pose * v - center;
-            x = std::max(x, std::abs(delta.dot(right)));
-            y = std::max(y, std::abs(delta.dot(up)));
+            reference.extend(extent(v));
+            posed.extend(extent(body.pose * v));
         }
     }
-    const double scale = .43 * s.zoom * std::min(viewport.width() / x, viewport.height() / y);
-    auto direction = [&](const V& v) { return QPointF(right.dot(v), -up.dot(v)); };
-    auto project = [&](const V& v) { return viewport.center() + s.pan + scale * direction(v - center); };
-    p.save();
-    p.setClipRect(viewport, Qt::IntersectClip);
-    const double cell = span / 5.;
-    const V base(center.x(), center.y(), s.bounds.min().z());
-    QColor grid = edge;
-    grid.setAlpha(130);
-    p.setPen(grid);
-    for (int i = -10; i <= 10; ++i) {
-        p.drawLine(project(base + V(i, -10, 0) * cell), project(base + V(i, 10, 0) * cell));
-        p.drawLine(project(base + V(-10, i, 0) * cell), project(base + V(10, i, 0) * cell));
+    const auto includePin = [&](const Pin& a) {
+        reference.extend(extent(a.point));
+        posed.extend(extent(s.bodies[a.body].pose * a.point));
+    };
+    for (const auto& link : s.segments) {
+        includePin(link.a);
+        includePin(link.b);
     }
+    for (const auto& a : s.supports)
+        includePin(a);
+    for (const auto& j : s.joints)
+        includePin({j.a, j.origin});
+    if (reference.isEmpty())
+        reference.extend(Eigen::Vector2d::Zero());
+    const Eigen::Vector2d mid = reference.center();
+    posed.extend(reference);
+    const Eigen::Vector2d half = (posed.max() - mid).cwiseMax(mid - posed.min()).cwiseMax(span * .08);
+    const double pad = std::clamp(.065 * std::min(canvas.width(), canvas.height()), double(dp(14)), double(dp(38)));
+    const double scale = .5 * s.zoom * std::min((canvas.width() - 2 * pad) / half.x(),
+                                                (canvas.height() - 2 * pad) / half.y());
+    const QPointF originView = canvas.center() + s.pan - scale * QPointF(mid.x(), mid.y());
+    auto project = [&](const V& v) { return originView + scale * direction(v - center); };
+
+    // A fading ground plane leaves the full canvas available for orbit and pan.
+    const V base(center.x(), center.y(), s.bounds.min().z());
+    const double cell = span / 6.;
+    constexpr int extentCells = 24;
+    const auto gridPen = [&](bool major) {
+        QColor tone(dark ? "#7695b5" : "#9eb3c8");
+        tone.setAlpha(major ? (dark ? 70 : 102) : (dark ? 33 : 52));
+        QRadialGradient grid(project(base), extentCells * cell * scale);
+        grid.setColorAt(0, tone);
+        grid.setColorAt(.36, tone);
+        tone.setAlpha(0);
+        grid.setColorAt(1, tone);
+        return QPen(QBrush(grid), major ? 1.1 : .8);
+    };
+    const auto major = gridPen(true), minor = gridPen(false);
+    for (int i = -extentCells; i <= extentCells; ++i) {
+        p.setPen(i % 4 == 0 ? major : minor);
+        p.drawLine(project(base + V(i, -extentCells, 0) * cell), project(base + V(i, extentCells, 0) * cell));
+        p.drawLine(project(base + V(-extentCells, i, 0) * cell), project(base + V(extentCells, i, 0) * cell));
+    }
+    p.save();
+    const double shadowRadius = std::max(double(dp(8)), half.x() * scale * 1.12);
+    p.translate(project(base));
+    p.scale(shadowRadius, shadowRadius * (.08 + .25 * std::abs(forward.z())));
+    QRadialGradient shadow(QPointF(), 1.);
+    shadow.setColorAt(0, dark ? QColor(0, 0, 0, 74) : QColor(46, 69, 98, 32));
+    shadow.setColorAt(1, Qt::transparent);
+    p.setPen(Qt::NoPen);
+    p.setBrush(shadow);
+    p.drawEllipse(QPointF(), 1., 1.);
+    p.restore();
     struct Surface {
         double depth;
         QPolygonF vertices;
@@ -382,14 +440,18 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
     };
     std::vector<Surface> surfaces;
     const V light = (.55 * forward + .8 * up - .35 * right).normalized();
-    const int active = s.selected >= 0 ? s.joints[s.selected].b : -1;
+    int active = -1;
+    if (s.selected >= 0) {
+        const auto& joint = s.joints[s.selected];
+        active = s.bodies[joint.b].fixed && !s.bodies[joint.a].fixed ? joint.a : joint.b;
+    }
     for (int i = 0; i < int(s.bodies.size()); ++i) {
         const auto& body = s.bodies[i];
         if (body.vertices.empty())
             continue;
-        QColor color = i == active ? QColor("#27b6aa") : QColor(dark ? "#8eaaca" : "#7397bc");
-        if (body.fixed)
-            color = QColor("#81909e");
+        const QColor color = i == active ? accent
+                             : body.fixed ? QColor(dark ? "#738494" : "#8793a1")
+                                          : QColor(dark ? "#9bb4ce" : "#7494b6");
         QPolygonF projected;
         std::vector<V> world;
         double depth = 0.;
@@ -428,9 +490,10 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
         }
     }
     auto pin = [&](const Pin& a) { return project(s.bodies[a.body].pose * a.point); };
+    const QColor cableColor(dark ? "#49b6ab" : "#22857e");
     for (const auto& link : s.segments) {
         const bool beam = link.type == Member::Beam, cable = link.type == Member::Cable;
-        const QColor color = beam ? QColor("#eb9437") : cable ? accent : ink;
+        const QColor color = beam ? QColor("#eb9437") : cable ? cableColor : ink;
         p.setPen(QPen(color, dp(beam ? 4 : cable ? 1.5 : 2.5), Qt::SolidLine, Qt::RoundCap));
         p.drawLine(pin(link.a), pin(link.b));
     }
@@ -454,6 +517,8 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
         if (selected) {
             const V axis = s.axis == "x" ? V(V::UnitX()) : s.axis == "y" ? V(V::UnitY()) : j.axis;
             const QPointF d = direction(pose.linear() * axis) * dp(36);
+            p.setPen(QPen(paper, dp(4), Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(mark - d, mark + d);
             p.setPen(QPen(accent, dp(2), Qt::DashLine, Qt::RoundCap));
             p.drawLine(mark - d, mark + d);
             if (const double length = std::hypot(d.x(), d.y()); length > dp(11)) {
@@ -465,19 +530,18 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
                                          mark + d - u * dp(8) - v * dp(4)});
             }
             QColor glow = accent;
-            glow.setAlpha(45);
+            glow.setAlpha(55);
             p.setBrush(glow);
-            p.setPen(QPen(accent, dp(1)));
-            p.drawEllipse(mark, dp(11), dp(11));
+            p.setPen(QPen(accent, dp(1.5)));
+            p.drawEllipse(mark, dp(12), dp(12));
         }
         p.setBrush(selected ? accent : paper);
         p.setPen(QPen(selected ? paper : ink, dp(2)));
-        const int radius = dp(selected ? 6 : 4);
+        const int radius = dp(selected ? 7 : 4);
         p.drawEllipse(mark, radius, radius);
     }
-    p.restore();
     // Coordinate triad always follows the camera, independent of zoom.
-    const QPointF origin(pad + dp(24), height() - strip - dp(24));
+    const QPointF origin(dp(39), height() - dp(39));
     QFont small = font();
     small.setPixelSize(dp(11));
     p.setFont(small);
@@ -490,26 +554,15 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
         p.drawText(QRectF(a.x() - dp(7), a.y() - dp(8), dp(14), dp(16)), Qt::AlignCenter,
                    QString(QChar('X' + i)));
     }
-    p.setPen(ink);
-    const QString hint = s.referenceOnly ? label("闭环或多重约束 · 显示参考构型", "Constrained linkage · reference pose")
-                         : !s.hasTargets ? label("无位置指令 · 显示参考构型", "No position targets · reference pose")
-                         : label("仅示意位置目标 · 基座固定", "Position targets · base held fixed");
-    const QString gestures = label("拖动旋转 · 滚轮缩放 · 双击复位", "Drag to orbit · scroll to zoom · double-click to reset");
-    const QRect footer(pad, height() - strip, width() - 2 * pad, strip);
-    p.drawText(footer, Qt::AlignVCenter | Qt::AlignLeft, p.fontMetrics().elidedText(hint, Qt::ElideRight, footer.width()));
-    if (p.fontMetrics().horizontalAdvance(hint + gestures) + pad < footer.width())
-        p.drawText(footer, Qt::AlignVCenter | Qt::AlignRight, gestures);
-    QFont heading = font();
-    heading.setWeight(QFont::DemiBold);
-    p.setFont(heading);
-    const QRect header(pad, 0, width() - 2 * pad, strip);
-    const auto time = QString::number(s.time, 'f', 3) + " s";
-    p.drawText(header, Qt::AlignVCenter | Qt::AlignRight, time);
-    auto title = label("目标姿态示意", "Target pose");
-    if (s.selected >= 0)
-        title += "  ·  " + s.joints[s.selected].name;
-    const int available = header.width() - p.fontMetrics().horizontalAdvance(time) - pad;
-    p.drawText(header, Qt::AlignVCenter | Qt::AlignLeft, p.fontMetrics().elidedText(title, Qt::ElideRight, available));
+    if (s.referenceOnly || (s.hasCommands && !s.hasTargets)) {
+        p.setPen(ink);
+        p.drawText(rect().adjusted(dp(12), dp(10), -dp(12), -dp(10)), Qt::AlignTop | Qt::AlignRight,
+                   label("参考构型", "Reference pose"));
+    }
+    p.setClipping(false);
+    p.setPen(edge);
+    p.setBrush(Qt::NoBrush);
+    p.drawPath(mask);
 }
 
 void JointDrivePreview::mousePressEvent(QMouseEvent* event) {

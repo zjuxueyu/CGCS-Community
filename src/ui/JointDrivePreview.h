@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QColor>
 #include <QWidget>
 #include <functional>
 #include <memory>
@@ -16,6 +17,7 @@ public:
     explicit JointDrivePreview(const gt::model::GuiModel& model, QWidget* parent = nullptr);
     ~JointDrivePreview() override;
     void setFrame(const QJsonArray& drives, double seconds, int selectedJoint, const QString& selectedAxis);
+    void setAccentColor(const QColor& color);
     std::function<void(int, const QString&)> onJointSelected;
 
 protected:

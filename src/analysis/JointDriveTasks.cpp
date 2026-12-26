@@ -14,11 +14,15 @@ QJsonObject asDrive(int id, const model::JointMotor& motor) {
     return item;
 }
 
-QJsonArray legacyDrives(const model::GuiModel& model, const QJsonArray& overrides) {
+QJsonArray legacyDrives(const model::GuiModel& model) {
     QJsonArray axes;
     for (const auto& joint : model.constraints())
         for (const auto& motor : joint.motors)
             axes.append(asDrive(joint.id, motor));
+    return axes;
+}
+
+void mergeOverrides(QJsonArray& axes, const QJsonArray& overrides) {
     for (const auto& v : overrides) {
         const auto item = v.toObject();
         for (int i = 0; i < axes.size(); ++i) {
@@ -29,7 +33,6 @@ QJsonArray legacyDrives(const model::GuiModel& model, const QJsonArray& override
             }
         }
     }
-    return axes;
 }
 }
 
@@ -49,8 +52,13 @@ bool hasActiveDrives(const model::GuiModel& model, const DynamicAnalysisOptions&
 }
 
 void importLegacyJointDrives(const model::GuiModel& model, DynamicAnalysisOptions& o) {
-    if (o.robotDynamics.contains("jointDrives")) return;
-    o.robotDynamics["jointDrives"] = legacyDrives(model, o.robotDynamics.take("motorOverrides").toArray());
+    // The solver applies task overrides after resolving the model or task axes.
+    // Preserve that ordering when editing a project containing both formats.
+    const auto saved = o.robotDynamics.value("jointDrives");
+    if (!saved.isUndefined() && (!saved.isArray() || !o.robotDynamics.contains("motorOverrides"))) return;
+    auto axes = saved.isUndefined() ? legacyDrives(model) : saved.toArray();
+    mergeOverrides(axes, o.robotDynamics.take("motorOverrides").toArray());
+    o.robotDynamics["jointDrives"] = axes;
 }
 
 AnalysisTask makeJointDriveTask(int id, const QString& name, const model::GuiModel& model,
@@ -69,7 +77,7 @@ AnalysisTask makeJointDriveTask(int id, const QString& name, const model::GuiMod
     o.considerStaticLoads = true;
     o.considerGroundContact = task.options.considerGroundContact;
     o.outputEveryNSteps = defaultDynamicOutputEveryNSteps(o.timeStep);
-    QJsonArray source = legacyDrives(model, {});
+    QJsonArray source = legacyDrives(model);
     // Preserve the reference mass / section settings in the current project.
     // Never inherit overrides, unrelated loads, velocity impulses or cut events.
     for (const auto& candidate : state.tasks) {

@@ -5011,7 +5011,9 @@ void MainWindow::handleEditAnalysisTask() {
             return;
         }
         updated = *task;
-        if (!editDynamicAnalysisTask(updated)) {
+        const auto* model = analysisBaselineModel();
+        const auto settings = [this](gt::analysis::AnalysisTask& draft) { return editDynamicAnalysisTask(draft); };
+        if (!model || !gt::ui::editDynamicTask(this, *model, updated, settings)) {
             return;
         }
     } else {

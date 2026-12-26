@@ -128,7 +128,7 @@ void driveFromToolbar(MainWindow &window, bool powered, const QJsonObject &prope
                       && find<QDoubleSpinBox>(page, "driveFriction")->value()==.6,
                   "missing inherited conditions");
             axes->setCurrentCell(1,0);
-            timeline->setValue(356);
+            timeline->setValue(qRound(timeline->maximum() * .356));
             snap(page, "joint-drive");
             const auto settings = [&](bool confirm) {
                 bool second = false;
