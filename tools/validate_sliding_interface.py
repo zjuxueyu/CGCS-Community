@@ -149,6 +149,10 @@ def driven_branches(path, grid):
     x, f = samples.T
     x *= 1000. if x_unit == "m" else 1.
     f *= 1000. if y_unit == "kN" else 1.
+    # Compare in the test's positive loading direction. Change both signs
+    # together, preserving the signed force at each reversal and the work.
+    if x.min() < -1.e-7 and x.max() <= 1.e-7:
+        x, f = -x, -f
     # Distinct incoming/outgoing reactions can occur at the same travel.
     # Preserve them in frame order instead of sorting all rows by displacement.
     peak = np.flatnonzero(np.isclose(x, x.max(), rtol=0., atol=1e-7))

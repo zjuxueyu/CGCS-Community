@@ -1,6 +1,7 @@
 #include "analysis/DrivenSimulationService.h"
 #include "analysis/DrivenTimeHistory.h"
 #include "analysis/DrivenContact.h"
+#include "model/FaceSelection.h"
 #include "analysis/PressureFrameForces.h"
 
 #include <QStringList>
@@ -1922,6 +1923,8 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
     FormFindingOptions baseSettings;
     if (supportDriven) {
         validateDrivenContactOptions(options.contactOptions);
+        const auto problem=model::checkFaceReferences(baseModel,options.contactOptions);
+        if(!problem.isEmpty()) throw std::invalid_argument(problem.toStdString());
         if (options.frictionMode=="enabled" && (!options.contactOptions.value("profileContacts").toArray().empty()
             || !options.contactOptions.value("pulleys").toArray().empty()))
             throw std::invalid_argument("请关闭分段滑索摩擦，轮廓摩擦由接触参数单独定义。");
@@ -2461,7 +2464,7 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
                                                        u.at(stepIndex)-u.at(stepIndex-1);
                         motion+=(id==roller?delta:-delta)*supportUnitDirections.at(i);
                     }
-                    if (stepIndex>0) {
+                    if (stepIndex>0 && !p.contains("facePair")) {
                         // Keep Newton trials on the same working face even when the
                         // requested output increment exceeds the roller radius.
                         const double count=std::ceil(motion.norm()/(.2*p.value("radius").toDouble()));

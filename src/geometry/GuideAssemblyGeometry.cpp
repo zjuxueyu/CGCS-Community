@@ -1,4 +1,5 @@
 #include "GuideAssemblyGeometry.h"
+#include "io/CadGeometryImportService.h"
 
 #include <QDir>
 #include <QFile>
@@ -67,10 +68,24 @@ void cylinder(SlidingPart& p,V o,V axis,double radius,double h0,double h1,int co
 // double precision, then rotate and translate each mesh in metres.
 // Both linear maps have determinant +1, preserving outward winding.
 void cad(SlidingPart& part,const SlidingAssemblySpec& s,bool moving) {
-    QFile file(QDir(s.cadDirectory).filePath(moving?"top.json":"bottom.json"));
-    if(!file.open(QFile::ReadOnly)) throw std::runtime_error("Cannot open the IGES tessellation.");
-    const auto source=QJsonDocument::fromJson(file.readAll()).object();
-    const auto vertices=source["vertices"].toArray(),faces=source["triangles"].toArray();
+    QJsonArray vertices,faces;
+    if(s.cadDirectory.isEmpty()) {
+        model::GuiModel imported;
+        QString error;
+        if(!io::CadGeometryImportService::loadGuiModel(moving?s.upperFile:s.lowerFile,imported,&error))
+            throw std::runtime_error(error.toStdString());
+        for(const auto& node:imported.generalizedNodes()) {
+            const int base=int(vertices.size());
+            for(auto p:node.meshVertices)
+                vertices.append(QJsonArray{p.x()*1000.,p.y()*1000.,p.z()*1000.});
+            for(auto f:node.meshFaces) faces.append(QJsonArray{base+f[0],base+f[1],base+f[2]});
+        }
+    } else {
+        QFile file(QDir(s.cadDirectory).filePath(moving?"top.json":"bottom.json"));
+        if(!file.open(QFile::ReadOnly)) throw std::runtime_error("Cannot open the IGES tessellation.");
+        const auto source=QJsonDocument::fromJson(file.readAll()).object();
+        vertices=source["vertices"].toArray();faces=source["triangles"].toArray();
+    }
     if(vertices.empty() || faces.empty()) throw std::runtime_error("Missing CAD mesh.");
     std::array<double,3> lo{1.e30,1.e30,1.e30},hi{-1.e30,-1.e30,-1.e30};
     for(auto row:vertices) {
@@ -85,7 +100,7 @@ void cad(SlidingPart& part,const SlidingAssemblySpec& s,bool moving) {
     const double thickness=moving?2000.*upper1010::halfThickness:30.;
     if(std::abs(hi[0]-lo[0]-75.)>1.e-3 || std::abs(hi[1]-lo[1]-300.)>1.e-3 ||
        std::abs(hi[2]-lo[2]-thickness)>1.e-3)
-        throw std::invalid_argument("Expected the 1010 upper and 1215 lower IGES housings.");
+        throw std::invalid_argument("请核实图纸，移动件应为 75 × 300 × 28 mm，固定件为 75 × 300 × 30 mm。");
     part.vertices.reserve(vertices.size());
     for(auto row:vertices) {
         const auto pt=row.toArray();

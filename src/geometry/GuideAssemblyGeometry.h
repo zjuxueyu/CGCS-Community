@@ -23,7 +23,8 @@ struct SlidingAssemblySpec {
     double halfSpan=.135, dx=upper1010::dx, dy=upper1010::dy, pulley=.012, roller=.0065, springLength=.055;
     QVector3D center;
     QJsonArray points;
-    QString cadDirectory; // top.json and bottom.json. Raw source coordinates in mm.
+    QString cadDirectory; // Optional offline mesh directory for batch tests.
+    QString upperFile, lowerFile; // Native IGES input in mm.
 };
 
 struct SlidingPart {

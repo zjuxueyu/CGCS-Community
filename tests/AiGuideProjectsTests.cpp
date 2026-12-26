@@ -4,8 +4,8 @@
 #include "SupportGuideExample.h"
 #include "analysis/DrivenSimulationService.h"
 #include "io/ProjectFileService.h"
-#include "../tools/examples/BuildGuide.h"
-#include "../tools/examples/GuideAssemblyGeometry.cpp"
+#include "geometry/RollerGuide.h"
+#include "GuideFaceWorkflow.h"
 #include <cmath>
 #include <algorithm>
 #include <QMessageBox>
@@ -84,8 +84,21 @@ void test() {
     QTemporaryDir temp;
     const auto root=dir.isEmpty()?temp.path():dir;
     gt::io::ProjectWorkspace workspace;
-    auto task=cad.isEmpty()?makeGuideTask(workspace.modellingModel,n):
-                            gt::examples::buildGuide(workspace.modellingModel,cad,bi,n);
+    auto settings=gt::geometry::guideDefaults(bi);
+    const auto drawings=qEnvironmentVariable("CGCS_GUIDE_DRAWINGS");
+    const bool useCAD=!drawings.isEmpty()||!cad.isEmpty();
+    settings["upperFile"]=drawings+"/1010加工_上部.igs";
+    settings["lowerFile"]=drawings+"/1215下半部分结构.igs";
+    settings["cadDirectory"]=cad;
+    settings["stepCount"]=n;
+    auto task=useCAD?gt::geometry::buildGuide(workspace.modellingModel,settings):makeGuideTask(workspace.modellingModel,n);
+    const double direction=useCAD?-1.:1.;
+    const bool gui=qEnvironmentVariableIsSet("CGCS_INTERACTIVE");
+    if(gui) {
+        workspace={};
+        guide_ui::exercise(workspace,drawings,root,n);
+        task=workspace.analysisTaskState.tasks.takeFirst();
+    }
     const double dt=qEnvironmentVariable("CGCS_DYNAMIC_DT").toDouble();
     const bool timed=dt>0.;
     const double duration=qEnvironmentVariable("CGCS_DURATION","0.25").toDouble();
@@ -124,6 +137,23 @@ void test() {
     check(!tool(win,"analysis.sliding_interface").ok,"no specialist analysis tool");
     auto edit=call(win,"analysis.get_driven_task",{{"taskId",1}});
     std::cout<<QJsonDocument(edit).toJson(QJsonDocument::Compact).left(300).toStdString()<<std::endl;
+    if(gui) {
+        auto catalog=call(win,"analysis.contact_faces");
+        check(catalog["bodies"].toArray().size()==2,"AI sees both faces");
+        auto settings=task.drivenOptions.contactOptions;
+        auto rows=settings["profileContacts"].toArray();
+        for(int i=0;i<rows.size();++i) {
+            auto row=rows.at(i).toObject();
+            for(auto k:{"points","radius","rollerSite","side"}) row.remove(k);
+            auto pick=row["pick"].toObject();
+            row["pick"]=Obj{{"master",pick["master"]},{"slave",pick["slave"]}};
+            rows[i]=row;
+        }
+        settings["profileContacts"]=rows;
+        call(win,"analysis.update_driven_task",{{"taskId",1},{"contactOptions",settings}});
+        call(win,"geometry.create_roller_guide",{{"upperFile",drawings+"/1010加工_上部.igs"},
+              {"lowerFile",drawings+"/1215下半部分结构.igs"},{"path",root+"/AI.cgcs"},{"downward",false}});
+    }
     call(win,run,{{"taskId",1}});
     const auto file=root+"/Solved.cgcs";
     check((win.*member(Save{}))(file),"save results");
@@ -152,11 +182,11 @@ void test() {
                 throw std::runtime_error("wrong dynamic time after reloading");
             u=u*u*u*(10.-15.*u+6.*u*u);
         }
-        if(std::abs(row[0].toDouble()-.14*u)>1.e-6 ||
+        if(std::abs(row[0].toDouble()-direction*.14*u)>1.e-6 ||
             !std::isfinite(row[1].toDouble())) throw std::runtime_error("wrong curve data");
     }
     std::cout<<"midpoint N "<<rows[n/2].toArray()[1].toDouble()<<" / "<<rows[expected-1-n/2].toArray()[1].toDouble()<<std::endl;
-    check(rows[n/2].toArray()[1].toDouble()-rows[expected-1-n/2].toArray()[1].toDouble()>1.,"hysteresis");
+    check(direction*(rows[n/2].toArray()[1].toDouble()-rows[expected-1-n/2].toArray()[1].toDouble())>1.,"hysteresis");
     QFile csv(root+"/Curve.json");
     check(csv.open(QIODevice::WriteOnly),"curve output");
     csv.write(QJsonDocument(Obj{{"rows",rows},{"catalog",cat}}).toJson(QJsonDocument::Compact));csv.close();
@@ -184,7 +214,30 @@ int main(int argc,char**argv){
     QTemporaryDir temp;
     app.setOrganizationName("CgcsSupportChecks");app.setApplicationName("SupportGuideTest");
     QSettings::setDefaultFormat(QSettings::IniFormat);QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,temp.path());
-    gt::ui::UiScale::instance().initialize();
+    QApplication::setStyle("Fusion");
+    QPalette colors;
+    colors.setColor(QPalette::Window,QColor("#1e242b"));
+    colors.setColor(QPalette::WindowText,QColor("#d5dde5"));
+    colors.setColor(QPalette::Base,QColor("#1c2127"));
+    colors.setColor(QPalette::Text,QColor("#c9d3dc"));
+    colors.setColor(QPalette::Button,QColor("#262d35"));
+    colors.setColor(QPalette::ButtonText,QColor("#d5dde5"));
+    colors.setColor(QPalette::Highlight,QColor("#2f6fed"));
+    colors.setColor(QPalette::Disabled,QPalette::Text,QColor("#5c6873"));
+    app.setPalette(colors);
+    auto& ui=gt::ui::UiScale::instance();
+    ui.initialize();
+    ui.applyApplicationFont();
+    app.setStyleSheet(ui.globalStyleSheet());
+
+    struct Hidden : QObject {
+        bool eventFilter(QObject* o,QEvent* e) override {
+            if(e->type()==QEvent::Polish && o->isWidgetType() && static_cast<QWidget*>(o)->isWindow())
+                static_cast<QWidget*>(o)->setAttribute(Qt::WA_DontShowOnScreen);
+            return false;
+        }
+    } hidden;
+    if(qEnvironmentVariableIsSet("CGCS_INTERACTIVE")) app.installEventFilter(&hidden);
     QTimer guard; QObject::connect(&guard,&QTimer::timeout,[](){for(auto *w:QApplication::topLevelWidgets())if(auto *b=qobject_cast<QMessageBox*>(w);b&&b->isVisible()){std::cerr<<b->text().toStdString()<<std::endl;std::_Exit(3);}});guard.start(100);
     try {test();}catch(std::exception&e){std::cerr<<e.what()<<std::endl;std::_Exit(1);}
     std::_Exit(0);

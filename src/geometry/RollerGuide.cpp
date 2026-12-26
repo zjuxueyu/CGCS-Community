@@ -1,6 +1,5 @@
-#pragma once
-// Standalone preprocessing example. Only standard CGCS elements, rigid solids,
-// support constraints and a driven task are written to the project.
+#include "RollerGuide.h"
+#include "model/FaceSelection.h"
 #include "GuideAssemblyGeometry.h"
 #include "analysis/AnalysisTaskTypes.h"
 #include "analysis/PulleyCable.h"
@@ -8,7 +7,7 @@
 #include <stdexcept>
 #include <algorithm>
 
-namespace gt::examples {
+namespace gt::geometry {
 namespace {
 using Arr=QJsonArray;
 using Obj=QJsonObject;
@@ -176,28 +175,49 @@ struct Track {
 } // namespace
 
 
-inline gt::analysis::AnalysisTask buildGuide(gt::model::GuiModel& model, const QString& cadDirectory,
-                                            bool bistable, int count, int trackSamples=1001) {
-    using namespace gt::model;
-    using V=QVector3D;
+QJsonObject guideDefaults(bool bistable) {
+    const int trackSamples=1001;
     Obj target{{"halfSpanMm",135},{"referenceMm",133.5},{"pulleyMm",12},{"rollerMm",6.5},
                {"stiffness",19931},{"designTension",400},{"tension",bistable?500:400},{"samples",trackSamples},
                {"interpolation",bistable?"spline":"linear"},{"input",bistable?"energy":"force"}};
     target["points"]=bistable ? Arr{Arr{0,4*5./6},Arr{35,2.5},Arr{70,6.25},Arr{105,7*5./6},Arr{140,6.25}}
                               : Arr{Arr{0,0},Arr{50,66.67},Arr{90,66.67},Arr{140,133.33}};
+    target["contactK"]=1.e7;target["mu"]=.01806;
+    target["upperMass"]=.639728;target["lowerMass"]=.690958;
+    target["downward"]=true;target["stepCount"]=1001;
+    target["fixedDofs"]=Arr{true,true,true,true,true,true};
+    target["driveDofs"]=Arr{true,false,true,true,true,true};
+    return target;
+}
+
+analysis::AnalysisTask buildGuide(model::GuiModel& model,const Obj& target) {
+    using namespace gt::model;
+    using V=QVector3D;
+    const int count=target["stepCount"].toInt();
+    require(count>=2 && count<=10001,"单程步数应在 2 到 10001 之间。");
+    const double sign=target["downward"].toBool(true)?-1.:1.;
+    const double contactK=positive(target,"contactK"),mu=finiteValue(target["mu"]);
+    require(mu>=0.,"摩擦系数不能为负。");
     const Track a(target);
+    Arr track;
+    // Reverse both potential and contact geometry. Keep world Z increasing
+    // in the profile array so the working normal and pulley wrap stay +Y.
+    for(int k=0;k<int(a.points.size());++k) {
+        const auto point=a.points.at(sign>0?k:a.points.size()-1-k).toArray();
+        track.append(Arr{sign*point[0].toDouble(),point[1]});
+    }
     constexpr double dx=gt::analysis::sliding::upper1010::dx,dy=gt::analysis::sliding::upper1010::dy;
     constexpr double seat=.011071067811865476;
-    const double x0=-a.span*.5,y0=a.height(x0);
+    const double x0=-sign*a.span*.5,y0=a.height(-a.span*.5);
     V init(float(x0),float(y0),0);
     GuiModel m;
-    // Ordered ZY plane: positive stroke along +Z. This proper rotation
+    // Ordered ZY plane: drive direction is independent of CAD orientation. This proper rotation
     // preserves the CAD triangle orientation and the sign of the cable wrap.
     const auto rotate=[](const V& p){return V(-p.z(),p.y(),p.x());};
     const double compression=.5*std::max(0.,a.length(x0,y0)-a.l0);
     const double springLength=.055-compression;
     const auto meshes=gt::analysis::sliding::slidingAssemblyGeometry(
-        {a.h,dx,dy,a.R,a.r,springLength,init,a.points,cadDirectory});
+        {a.h,dx,dy,a.R,a.r,springLength,init,track,target["cadDirectory"].toString(),target["upperFile"].toString(),target["lowerFile"].toString()});
     auto compound=[&](bool moving,QString label,const std::vector<V>& pins) {
         std::vector<V> xyz;
         std::vector<std::array<int,3>> triangles;
@@ -224,7 +244,7 @@ inline gt::analysis::AnalysisTask buildGuide(gt::model::GuiModel& model, const Q
         }
         // Nominal mass of bare aluminium CAD part. Weight and inertia are
         // inactive for the quasi-static support task.
-        int body=m.addMeshSolidNode(label,"Solid body",xyz,triangles,sites,moving?.639728:.690958);
+        int body=m.addMeshSolidNode(label,"Solid body",xyz,triangles,sites,positive(target,moving?"upperMass":"lowerMass"));
         require(body>0,"实体生成失败。");
         auto* n=m.findGeneralizedNodeMutable(body);
         n->appearance.color=QColor(bodyColor);
@@ -244,9 +264,16 @@ inline gt::analysis::AnalysisTask buildGuide(gt::model::GuiModel& model, const Q
     moving->subnodes[0].name="滑轮中心 C";
     for(int i=0;i<4;++i) moving->subnodes[i+4].name=QString("滚轮 %1 · %2").arg(i/2+1).arg(i%2?"+X":"−X");
     auto site=[&](int body,int i){return m.findGeneralizedNode(body)->subnodes.at(i).id;};
-    require(m.addSupportConstraint("固定支座",site(rail,0),{true,true,true},{},{true,true,true})>0,"固定支座失败");
-    const int drive=m.addSupportConstraint("Z 向加载 · Y 自由",site(carriage,0),
-                                            {true,false,true},{},{true,true,true});
+    auto support=[&](int body,QString name,const char* key) {
+        const auto flags=target[key].toArray();
+        require(flags.size()==6 && std::all_of(flags.begin(),flags.end(),[](auto x){return x.isBool();}),
+                "每个支座需要六项自由度设置。");
+        auto axes=[&](int i){return std::array<bool,3>{flags[i].toBool(),flags[i+1].toBool(),flags[i+2].toBool()};};
+        return m.addSupportConstraint(name,site(body,0),axes(0),{},axes(3));
+    };
+    require(target["driveDofs"].toArray().at(2).toBool(),"驱动支座需要约束 Z 向位移。");
+    require(support(rail,"底座支座","fixedDofs")>0,"固定支座失败");
+    const int drive=support(carriage,"Z 向加载","driveDofs");
     require(drive>0,"加载支座失败");
     QString error;
     int cable=m.addElement("张紧索 A–C–B",{site(rail,1),site(carriage,0),site(rail,2)},1,
@@ -260,26 +287,73 @@ inline gt::analysis::AnalysisTask buildGuide(gt::model::GuiModel& model, const Q
     m.findGeneralizedNodeMutable(rail)->meshParts.append(Obj{{"key","pulleyRoute"},{"element",cable},
         {"radius",a.R},{"plane","ZY"},{"springLength",springLength},{"springSeatOffset",seat},
         {"springFreeLength",.055}});
-    auto task=analysis::makeDrivenSimulationTask(1,bistable?"双稳态 · Z 向支座位移":"三折线 · Z 向支座位移");
+    auto task=analysis::makeDrivenSimulationTask(1,target["input"]=="energy"?"能量曲线 · Z 向支座位移":"滚轮导轨 · Z 向支座位移");
     auto& o=task.drivenOptions;
     o.driverMode="support";o.returnToStart=true;o.stepCount=count;
     o.solverAlgorithm="damped_newton";o.autoResidualTolerance=false;
     o.maxIterations=100;o.residualTolerance=1.e-5;o.stepTolerance=1.e-13;
     o.startLength=0.;o.endLength=a.span;
-    o.drivenSupportRanges.push_back({drive,math::Vector3(0.,0.,a.span),1,count});
+    o.drivenSupportRanges.push_back({drive,math::Vector3(0.,0.,sign*a.span),1,count});
     Arr contacts;
+    // Tag each active strip, including its exact section before the common
+    // end relief. Face selection can then reconstruct the full curve even
+    // when the displayed mesh is coarser than the design samples.
     for(int i=0;i<4;++i) {
+        const double offset=i<2?-dx:dx;
         Arr points;
-        for(const auto& row:a.points) {
+        for(const auto& row:track) {
             const auto point=row.toArray();
-            points.append(Arr{point[0].toDouble()+(i<2?-dx:dx),point[1].toDouble()-dy});
+            points.append(Arr{point[0].toDouble()+offset,point[1].toDouble()-dy});
         }
-        contacts.append(Obj{{"roller",carriage},{"rail",rail},{"rollerSite",site(carriage,4+i)},
-             {"plane","ZY"},{"points",points},{"side",1},{"stiffness",1.e7},{"radius",a.r},{"mu",2*.00903}});
+        auto tag=[&](GeneralizedNode* body,const QString& name,bool wheel) {
+            for(int j=0;j<body->meshParts.size();++j) {
+                auto part=body->meshParts.at(j).toObject();
+                if(part["key"]!=name) continue;
+                const int begin=part["first"].toInt(),end=begin+part["count"].toInt();
+                Arr faces;
+                float edge=-1.f;
+                for(int v=begin;v<end;++v) edge=std::max(edge,body->meshVertices[v].y());
+                const auto center=moving->subnodes[4+i].localCoord;
+                for(int t=0;t<int(body->meshFaces.size());++t) {
+                    const auto f=body->meshFaces[t];
+                    if(f[0]<begin || f[0]>=end) continue;
+                    const auto p=body->meshVertices[f[0]],q=body->meshVertices[f[1]],r=body->meshVertices[f[2]];
+                    const auto mid=(p+q+r)/3.f;
+                    if(wheel) {
+                        if(std::abs(mid.x()-center.x())>.004) continue;
+                        auto radial=[&](V u){return std::hypot(u.y()-center.y(),u.z()-center.z());};
+                        if(std::min({radial(p),radial(q),radial(r)})<a.r-1.e-6) continue;
+                    } else {
+                        auto n=V::crossProduct(q-p,r-p);
+                        if(n.y()<=0 || std::abs(n.x())>1.e-5*n.length() || mid.y()<.059 ||
+                           mid.y()>edge-.0001f || mid.z()*offset<0 ||
+                           mid.z()<points.first().toArray()[0].toDouble()-.0002 ||
+                           mid.z()>points.last().toArray()[0].toDouble()+.0002) continue;
+                    }
+                    faces.append(t);
+                }
+                require(!faces.empty(),"无法确定滚轮或导板工作面。");
+                Obj meta{{"plane","ZY"},{"triangles",faces},{"name",QString("工作面 %1").arg(i+1)}};
+                if(wheel) {
+                    meta["center"]=Arr{center.x(),center.y(),center.z()};meta["radius"]=a.r;
+                    meta["kind"]="cylinder";
+                } else {
+                    meta["points"]=points;meta["side"]=1;meta["kind"]="profile";
+                }
+                auto surfaces=part["contactFaces"].toArray();
+                surfaces.append(meta);part["contactFaces"]=surfaces;
+                part["referenceMesh"]=faceGeometryKey(*body);body->meshParts[j]=part;
+                return faces.at(faces.size()/2).toInt();
+            }
+            throw std::invalid_argument("装配缺少工作面。");
+        };
+        const int master=tag(fixed,i%2?"plateBottom":"plateTop",false);
+        const int slave=tag(moving,i<2?"rollerL":"rollerR",true);
+        contacts.append(contactFromFaces(m,rail,master,carriage,slave,"ZY",false,contactK,mu));
     }
     o.contactOptions={{"profileContacts",contacts},{"pulleys",Arr{Obj{{"elementId",cable},{"radius",a.R},
                                                                   {"side",1},{"plane","ZY"}}}}};
     model=std::move(m);
     return task;
 }
-} // namespace gt::examples
+} // namespace gt::geometry

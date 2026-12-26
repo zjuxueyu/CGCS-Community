@@ -203,3 +203,9 @@ contactOptions 是同一任务的可选字段。profileContacts 和 pulleys 可�
 ```
 
 使用 analysis.get_driven_task 的 pointOffset、pointLimit 和 nextPointOffset 读取完整轮廓，修改其他设置时省略 contactOptions 可保留原轮廓。使用 analysis.run_task 求解，再用 post.read_result_steps 读取 forceDisplacement=catalog 和 curve。支座位移默认选被驱动子节点的主位移分量和同轴支座对结构的反力。
+
+## 从图纸装配和点选接触面
+
+用 geometry.create_roller_guide 从 upperFile（1010 移动件）、lowerFile（1215 固定件）两份 IGES 生成新工程 path，再用 project.open 打开。默认 downward=true，从上向下加载，Z 位移为负。两个支座的 fixedDofs 和 driveDofs 按 X、Y、Z、Rx、Ry、Rz 排列，true 表示约束，驱动端 Z 必须约束。可选 bistable、points（行程 mm 与力 N、能量 J 或轮心高度 mm）、input（force、energy、center）、mu、contactK、stepCount、autoContacts。
+
+对现有模型先用 analysis.contact_faces 获取 bodyId 和工作面的 triangle（从 0 开始），也可用 bodyId、triangle、plane 查询单面。用 analysis.update_driven_task 或 analysis.create_driven_task 设置 contactOptions.profileContacts。每行给 rail、roller、plane、stiffness、mu 和 pick 对象，pick.master 是主刚体的三角形编号，pick.slave 是从刚体的三角形编号。pick.planar 为 true 时选有限平面对，默认使用导轨与滚轮。pick.reverse 反转主面法线。使用模型中的实际编号，选择几何面时省略 points、radius 和 rollerSite。contactOptions 整组替换时应同时保留其它接触对和 pulleys。改动网格后必须重新核对所选面。

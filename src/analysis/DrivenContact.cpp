@@ -1,6 +1,7 @@
 #include "analysis/DrivenContact.h"
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
 #include "analysis/MechanismPlane.h"
+#include "analysis/PlanePairContact.h"
 #include "analysis/ProfileContactGeometry.h"
 
 #include <Eigen/Geometry>
@@ -81,6 +82,28 @@ casadi::Function bodyKernel() {
     return casadi::Function("profile_kinematics",{q,r},out);
 }
 
+// Express the moving face in the master's material frame. Differentiate only
+// this fixed-size rigid transform with CasADi, independently of triangle count.
+casadi::Function affineKernel() {
+    const SX q=SX::sym("q",12);
+    const SX a=rotation(q,3),back=rotation(q,9).T();
+    SX d=SX::zeros(3,1);
+    for(int i=0;i<3;++i) d(i)=q(i)-q(6+i);
+    const SX map=SX::reshape(SX::horzcat({SX::mtimes(back,d),SX::mtimes(back,a)}),12,1);
+    const SX j=SX::jacobian(map,q);
+    std::vector<SX> out{SX::densify(map),SX::densify(j)};
+    for(int i=0;i<12;++i) out.push_back(SX::densify(SX::jacobian(j(i,casadi::Slice()),q)));
+    return casadi::Function("face_kinematics",{q},out);
+}
+
+V3 rollerArm(const Obj& spec,const BodyRecord& body) {
+    const auto site=std::find(body.activeSubnodeIds.begin(),body.activeSubnodeIds.end(),spec["rollerSite"].toInt());
+    require(site!=body.activeSubnodeIds.end(),"从面或滚轮子节点必须属于指定刚体。");
+    const V3 center=spec.contains("center") ? V3(plane_contact::coordinates(spec["center"]))
+                                            : body.initialActiveCoords.at(site-body.activeSubnodeIds.begin());
+    return center-origin(body);
+}
+
 struct Patch {
     int first,second,roller,rail,index;
     std::array<int,3> axes;
@@ -90,6 +113,8 @@ struct Patch {
     double k,radius,mu,slipWidth;
     std::shared_ptr<const ProfileContactGeometry> curve;
     std::vector<ProfileContactHit> accepted;
+    std::shared_ptr<const plane_contact::Pair> faces;
+    std::optional<plane_contact::Affine> lastMap;
 };
 
 // Each driven step builds a fresh equilibrium table, but its reference
@@ -98,6 +123,9 @@ struct CachedTrack {
     Array points;
     int side=0;
     std::shared_ptr<const ProfileContactGeometry> geometry;
+    Obj facePair;
+    V3 originA=V3::Zero(),originB=V3::Zero();
+    std::shared_ptr<const plane_contact::Pair> faces;
 };
 std::vector<Patch> patches(const SolverTables& tables) {
     std::vector<Patch> result;
@@ -111,19 +139,35 @@ std::vector<Patch> patches(const SolverTables& tables) {
         const auto& a=bodyAt(tables,p.roller);
         const auto& b=bodyAt(tables,p.rail);
         p.first=a.baseIndex;p.second=b.baseIndex;
-        const auto site=std::find(a.activeSubnodeIds.begin(),a.activeSubnodeIds.end(),s["rollerSite"].toInt());
-        require(site!=a.activeSubnodeIds.end(),"滚轮中心子节点必须属于指定滚轮刚体。");
-        p.arm=a.initialActiveCoords.at(site-a.activeSubnodeIds.begin())-origin(a);
+        p.arm=rollerArm(s,a);
         p.ref=origin(b);
         p.k=s["stiffness"].toDouble();p.mu=s["mu"].toDouble();p.radius=s["radius"].toDouble();
         p.slipWidth=s.value("_slipWidth").toDouble(std::max(1.e-10,1.e-5*p.radius));
+        auto& track=cache[p.index];
+        if(s.contains("facePair")) {
+            const auto pair=s["facePair"].toObject();
+            const V3 originA=origin(a);
+            if(!track.faces || track.facePair!=pair || track.originA!=originA || track.originB!=p.ref) {
+                track={};
+                track.faces=std::make_shared<plane_contact::Pair>(pair,p.ref,originA);
+                track.facePair=pair;track.originA=originA;track.originB=p.ref;
+            }
+            p.faces=track.faces;
+            p.slipWidth=std::max(1.e-12,s.value("_slipWidth").toDouble(1.e-7));
+            const auto saved=s["_previousMap"].toArray();
+            if(saved.size()==12) {
+                auto& map=p.lastMap.emplace();
+                for(int j=0;j<12;++j) map.data()[j]=saved[j].toDouble();
+            }
+            result.push_back(std::move(p));
+            continue;
+        }
         const auto move=s["_motion"].toArray(),last=s["_previous"].toArray();
         if(move.size()==3) p.motion=V2(move[p.axes[0]].toDouble(),move[p.axes[1]].toDouble());
         if(last.size()==2) {
             p.previous=V2(last[0].toDouble(),last[1].toDouble());
             p.hasPrevious=true;
         }
-        auto& track=cache[p.index];
         const auto xy=s["points"].toArray();
         const int side=s["side"].toInt(1);
         if(!track.geometry || track.side!=side || xy!=track.points)
@@ -154,6 +198,24 @@ Response evaluate(const Patch& p,const V& x,bool tangent) {
     std::vector<double> q(12);
     for(int j=0;j<6;++j) {
         q[j]=x[p.first+j];q[j+6]=x[p.second+j];
+    }
+    if(p.faces) {
+        static thread_local const auto affine=affineKernel();
+        const auto map=affine(std::vector<DM>{DM(q)});
+        const auto local=p.faces->evaluate(Eigen::Map<const plane_contact::Affine>(map[0].ptr()),
+                                           p.lastMap,p.k,p.mu,p.slipWidth,tangent);
+        const Eigen::Map<const LocalMatrix> J(map[1].ptr());
+        Response out;
+        out.residual=J.transpose()*local.residual;
+        out.jac.setZero();
+        if(tangent) {
+            out.jac.noalias()=J.transpose()*local.jac*J;
+            for(int j=0;j<12;++j)
+                out.jac+=local.residual[j]*Eigen::Map<const LocalMatrix>(map[j+2].ptr());
+        }
+        out.force=-out.residual.head<3>();
+        out.normal=local.normal;
+        return out;
     }
     auto data=kernel(std::vector<DM>{DM(q),DM(std::vector<double>{p.arm[0],p.arm[1],p.arm[2]})});
     const int u=p.axes[0],v=p.axes[1];
@@ -235,15 +297,22 @@ void validateDrivenContactOptions(const Obj& options) {
         const auto s=entry.toObject();
         mechanismAxes(s.value("plane"));
         for(auto it=s.begin();it!=s.end();++it)
-            require(QStringList{"roller","rail","rollerSite","plane","points","radius","side","mu","stiffness"}.contains(it.key()),
+            require(QStringList{"roller","rail","rollerSite","plane","points","radius","side","mu","stiffness",
+                                "center","facePair","pick"}.contains(it.key()),
                     "未知轮廓字段。");
         const auto a=s["roller"].toInt(),b=s["rail"].toInt();
         const int side=s.contains("side")?s["side"].toInt():1;
         require(a>0 && b>0 && a!=b && s["rollerSite"].toInt()>0 &&
-                s["stiffness"].toDouble()>0. && s["radius"].toDouble()>0. &&
+                s["stiffness"].toDouble()>0. && (!s.contains("pick") || s["pick"].isObject()) &&
                 (!s.contains("mu") || s["mu"].toDouble(-1.)>=0.) && (side==1 || side==-1),
                 "请检查轮廓两侧的刚体、滚轮子节点、工作面方向及接触参数。");
-        const ProfileContactGeometry curve(pointsFrom(s["points"].toArray()),side);
+        if(s.contains("center")) (void)plane_contact::coordinates(s["center"]);
+        if(s.contains("facePair")) {
+            (void)plane_contact::Pair(s["facePair"].toObject(),V3::Zero(),V3::Zero());
+        } else {
+            require(s["radius"].toDouble()>0.,"滚轮半径应为正数。");
+            const ProfileContactGeometry curve(pointsFrom(s["points"].toArray()),side);
+        }
     }
 }
 
@@ -253,16 +322,26 @@ void setDrivenContactReference(Obj& options,const SolverTables& tables,const V& 
         auto s=raw.toObject();
         const auto& a=bodyAt(tables,s.value("roller").toInt());
         const auto& b=bodyAt(tables,s.value("rail").toInt());
-        const auto site=std::find(a.activeSubnodeIds.begin(),a.activeSubnodeIds.end(),s.value("rollerSite").toInt());
-        require(site!=a.activeSubnodeIds.end() && x.size()>=std::max(a.baseIndex,b.baseIndex)+6,
+        require(x.size()>=std::max(a.baseIndex,b.baseIndex)+6,
                 "轮廓接触的滚轮中心或刚体状态无效。");
         const auto axes=mechanismAxes(s.value("plane"));
-        const V3 arm=a.initialActiveCoords.at(site-a.activeSubnodeIds.begin())-origin(a);
+        const V3 arm=rollerArm(s,a);
+        if(options.contains("_slipWidth")) s["_slipWidth"]=options.value("_slipWidth");
+        if(s.contains("facePair")) {
+            const Eigen::Matrix3d back=railRotation(x,b.baseIndex).transpose();
+            plane_contact::Affine map;
+            map.col(0)=back*(x.segment<3>(a.baseIndex)-x.segment<3>(b.baseIndex));
+            map.rightCols<3>()=back*railRotation(x,a.baseIndex);
+            Array saved;
+            for(int j=0;j<12;++j) saved.append(map.data()[j]);
+            s["_previousMap"]=saved;
+            tracks.append(s);
+            continue;
+        }
         const V3 world=x.segment<3>(a.baseIndex)+railRotation(x,a.baseIndex)*arm;
         const Eigen::Matrix3d back=railRotation(x,b.baseIndex).transpose();
         const V3 local=origin(b)+back*(world-x.segment<3>(b.baseIndex));
         s["_previous"]=Array{local[axes[0]],local[axes[1]]};
-        if(options.contains("_slipWidth")) s["_slipWidth"]=options.value("_slipWidth");
         const auto inc=s.value("_increment").toArray();
         if(inc.size()==3) {
             const V3 v=back*V3(inc[0].toDouble(),inc[1].toDouble(),inc[2].toDouble());

@@ -716,6 +716,13 @@ add_executable(general_tensegrity_native
     src/dialogs/CopyDialog.h
     src/dialogs/CurveGridFrameTemplateDialog.cpp
     src/dialogs/CurveGridFrameTemplateDialog.h
+    src/model/ContactFaceGeometry.cpp
+    src/model/FaceSelection.cpp
+    src/geometry/GuideAssemblyGeometry.cpp
+    src/geometry/RollerGuide.cpp
+    src/dialogs/RollerGuideDialog.cpp
+    src/dialogs/ContactFaceView.cpp
+    src/dialogs/ContactFaceDialog.cpp
     src/dialogs/DrivenSimulationTaskDialog.cpp
     src/dialogs/DrivenSimulationTaskDialog.h
     src/dialogs/DrivenResponseCurveDialog.cpp

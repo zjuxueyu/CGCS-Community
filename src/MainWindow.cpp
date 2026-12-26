@@ -3,6 +3,7 @@
 #include "dialogs/GlobalStabilityWindow.h"
 #include "dialogs/AssetAppearanceDialog.h"
 #include "dialogs/RenderSettingsDialog.h"
+#include "dialogs/RollerGuideDialog.h"
 
 #include <QActionGroup>
 
@@ -4707,6 +4708,26 @@ QWidget* MainWindow::buildGeometryToolbarPage() {
     connect(bodyTool(QStringLiteral("turned_part"), english ? QStringLiteral("Turned") : QStringLiteral("轴与套筒"),
                      english ? QStringLiteral("Create a stepped shaft or sleeve") : QStringLiteral("用旋转截面创建台阶轴、盲孔套筒或通孔套筒"),
                      "turnedPart"), &QToolButton::clicked, this, &MainWindow::createTurnedPart);
+    connect(bodyTool(QStringLiteral("turned_part"),english ? "Guide" : "滚轮导轨",
+                     english ? "Create a roller guide project from two IGES parts" : "选择两张 IGES 图纸，装配滚轮、滑板、连续索及支座",
+                     "rollerGuide"),&QToolButton::clicked,this,[this,english] {
+        gt::io::ProjectWorkspace draft;
+        if (!gt::ui::createRollerGuide(this,draft)) return;
+        QString file;
+        do {
+            file=QFileDialog::getSaveFileName(this,english?"Create guide project":"新建滚轮导轨工程",
+                                             "RollerGuide.cgcs","CGCS (*.cgcs)",nullptr,QFileDialog::DontConfirmOverwrite);
+            if(file.isEmpty()) return;
+            if(!file.endsWith(".cgcs",Qt::CaseInsensitive)) file+=".cgcs";
+            if(!QFileInfo::exists(file)) break;
+            QMessageBox::warning(this,"CGCS",english?"Choose a new file name.":"请另取新文件名，保留现有工程。");
+        } while(true);
+        QString why;
+        if(!gt::io::ProjectFileService::saveProjectWorkspace(file,draft,&why)) {
+            QMessageBox::warning(this,"CGCS",why);return;
+        }
+        if(prepareToOpenProject()) openModelFileInBackground(file,false);
+    });
     connect(bodyTool(QStringLiteral("appearance"), english ? QStringLiteral("Material") : QStringLiteral("构件材质"),
                      english ? QStringLiteral("Edit color, surface, density and collision") : QStringLiteral("设置选中实体的颜色、表面材质、密度与碰撞外形"),
                      "material"), &QToolButton::clicked, this, &MainWindow::editAssetAppearance);
