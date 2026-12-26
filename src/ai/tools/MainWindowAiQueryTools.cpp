@@ -269,6 +269,16 @@ void MainWindow::registerAiQueryTools() {
                     item.insert(QStringLiteral("analysisType"), element.analysisType);
                     item.insert(QStringLiteral("subnodeIds"), intArrayJson(element.subnodeIds));
                     item.insert(QStringLiteral("stiffness"), element.stiffness);
+                    if (gt::model::isContactElement(element)) {
+                        item.insert("contact", QJsonObject{{"mode", element.contactMode},
+                                                          {"distance", element.contactDistance},
+                                                          {"stiffness", element.stiffness},
+                                                          {"activationDistance", element.contactActivationDistance},
+                                                          {"smoothWidth", element.contactSmoothWidth},
+                                                          {"dampingRatio", element.contactDampingRatio}});
+                        elements.push_back(item);
+                        continue;
+                    }
                     if (gt::model::isMembraneElement(element)) {
                         item.insert(QStringLiteral("forceValue"), element.forceValue);
                     } else {

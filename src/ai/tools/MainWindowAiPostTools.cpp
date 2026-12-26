@@ -2,6 +2,7 @@
 #include "MainWindow.h"
 
 #include "ai/AiToolHelpers.h"
+#include "ai/tools/AiViewportRendering.h"
 #include "construction/ConstructionSimulationStorage.h"
 #include "export/CalculationReportGenerator.h"
 #include "postprocessing/MainWindowPostProcessingHelpers.h"
@@ -443,41 +444,18 @@ void MainWindow::registerAiPostTools() {
         });
 
     aiToolRegistry_.registerTool(
-        {QStringLiteral("post.export_image"), QStringLiteral("导出当前绘图区图片。参数: path，width 和 height 可选。"), gt::ai::toolSchema(R"JSON({"required":["path"],"properties":{"path":{"type":"string"},"width":{"type":"integer"},"height":{"type":"integer"}},"type":"object"})JSON")},
+        {QStringLiteral("post.export_image"),
+         QStringLiteral("导出当前绘图区 PNG 或 JPG。默认使用当前视口大小，覆盖须给 overwrite=true。动画用 view.export。"),
+         gt::ai::renderingTools::exportSchema(true)},
         [this](const QJsonObject& parameters) {
-            const QString path = parameters.value(QStringLiteral("path")).toString().trimmed();
-            if (path.isEmpty()) {
-                return gt::ai::toolError(QStringLiteral("路径为空。"), QStringLiteral("missing_path"), false);
+            if (QFileInfo(parameters["path"].toString().trimmed()).suffix().toLower() == "mp4")
+                return gt::ai::toolError(QStringLiteral("导出动画请用 view.export。"), "invalid_export_settings", true);
+            auto p = parameters;
+            if (viewport_ && viewport_->size().isValid()) {
+                if (!p.contains("width")) p["width"] = std::clamp(viewport_->width(), 320, 7680);
+                if (!p.contains("height")) p["height"] = std::clamp(viewport_->height(), 240, 4320);
             }
-            const int requestedWidth = parameters.value(QStringLiteral("width")).toInt(0);
-            const int requestedHeight = parameters.value(QStringLiteral("height")).toInt(0);
-            QSize outputSize(requestedWidth, requestedHeight);
-            if (!outputSize.isValid() || outputSize.width() <= 0 || outputSize.height() <= 0) {
-                outputSize = viewport_ != nullptr && viewport_->size().isValid()
-                                 ? viewport_->size()
-                                 : QSize(1920, 1080);
-            }
-            outputSize.setWidth(std::clamp(outputSize.width(), 320, 7680));
-            outputSize.setHeight(std::clamp(outputSize.height(), 240, 4320));
-            const SceneViewportWidget::DisplayStyle style =
-                viewport_ != nullptr ? viewport_->displayStyle() : loadViewportDisplayStyleSettings();
-            const QImage image = captureViewportImageForExport(style, outputSize);
-            if (image.isNull()) {
-                return gt::ai::ToolResult{false, QStringLiteral("无法生成绘图区图片。"), {}};
-            }
-            QFileInfo info(path);
-            QDir dir = info.dir();
-            if (!dir.exists() && !dir.mkpath(QStringLiteral("."))) {
-                return gt::ai::toolError(QStringLiteral("无法创建输出目录。"), QStringLiteral("file_access_failed"), false);
-            }
-            if (!image.save(path)) {
-                return gt::ai::toolError(QStringLiteral("图片保存失败。"), QStringLiteral("file_access_failed"), false);
-            }
-            QJsonObject data;
-            data.insert(QStringLiteral("path"), path);
-            data.insert(QStringLiteral("width"), image.width());
-            data.insert(QStringLiteral("height"), image.height());
-            return gt::ai::ToolResult{true, QStringLiteral("图片已导出。"), data};
+            return aiToolRegistry_.execute({"view.export", p});
         });
 
     aiToolRegistry_.registerTool(

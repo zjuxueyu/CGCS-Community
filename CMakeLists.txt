@@ -426,6 +426,12 @@ add_executable(general_tensegrity_native
     src/export/MainWindowCalculationReport.cpp
     src/ai/tools/MainWindowAiAnalysisTools.cpp
     src/ai/tools/AiDrives.cpp
+    src/ai/tools/AiTurnedParts.cpp
+    src/geometry/TurnedPart.h
+    src/ai/tools/AiViewportRendering.h
+    src/ai/tools/AiViewportRendering.inl
+    src/rendering/RenderFields.h
+    src/ai/tools/MainWindowAiAssets.cpp
     src/ai/tools/AiDrives.h
     src/ai/tools/AiDriveResults.inl
     src/ai/tools/AiCableJump.inl

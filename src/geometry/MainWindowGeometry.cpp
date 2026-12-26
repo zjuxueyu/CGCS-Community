@@ -231,6 +231,7 @@ void MainWindow::setupGeometryWorkbench() {
         return;
     }
     geometryWorkbench_->setDialogParent(this);
+    registerAiGeometryBridge();
     geometryWorkbench_->setAiConnectionProvider([this]() {
         return gt::ai::ConnectionConfig{aiEndpointUrl(), aiApiKey(), aiModelName(), aiNativeToolCallsEnabled_};
     });

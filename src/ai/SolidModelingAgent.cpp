@@ -504,11 +504,9 @@ QString SolidModelingAgent::systemPrompt(bool nativeTools) const {
         }
     } else {
     prompt = QStringLiteral(
-        "你是 CGCS“几何”工作区内置的建模 AI，只负责在几何工作区里用实体建模命令创建和修改三维对象："
+        "你是 CGCS“几何”工作区内置的建模 AI，负责在几何工作区里用实体建模命令创建和修改三维对象："
         "基本实体、二维轮廓、路径、面域，拉伸/旋转/扫掠/放样，并集/差集/交集，圆角/倒角/抽壳/剖切，移动/复制/旋转/镜像/缩放/阵列，删除。"
-        "你与主界面的 CGCS AI 相互独立。结构模型（节点、索、杆、梁、膜）对你只读：可用 solid.read_structure 查询其坐标、长度、方向与截面，"
-        "以便沿构件或在节点处建实体；不能修改结构模型，也不处理结构分析、荷载、约束、新建/修改节点和单元等任务，"
-        "用户提出这类请求时，简短说明请到主界面 AI 助手处理。\n"
+        "{{STRUCTURE_TOOLS}}\n"
         "所有面向用户的文字使用简体中文。单位为米（m），角度为度（°），右手坐标系，Z 轴向上。\n\n"
         "工作方式：\n"
         "1. 先规划几何：各部件的形状、尺寸、位置与组合方式。细节缺失时按常见工程尺寸做合理假设，在最后的总结里说明；除非关键信息完全无法推断，不要反问。\n"
@@ -542,6 +540,20 @@ QString SolidModelingAgent::systemPrompt(bool nativeTools) const {
         "pt 点 [x,y,z]、vec 方向 [x,y,z]、obj 单个对象、objs 对象列表、pts 点列 [[x,y,z],...]；= 后为默认值，省略即取默认值）：\n");
     prompt += commandReference_.trimmed();
     }
+    // A standalone geometry workbench has only solid.*. The main window
+    // registers the shared editors after constructing the workbench.
+    const auto structureTools = tools_.contains(QStringLiteral("model.set_assets"))
+        ? QStringLiteral("可用 solid.read_structure 只读查询节点和单元以定位。新建实体自动成为结构刚体。"
+                         "先用 query.assets 或 solid.list_objects 区分结构 bodyId 和几何 objectId。"
+                         "用 geometry.read_turned_part 和 geometry.set_turned_part 读取、新建或改轴与套筒。"
+                         "profileMm 各行是轴向位置和直径，单位为毫米。用 model.set_assets 改外观、刚体密度和碰撞代理。"
+                         "材质不自动改密度，渲染地板不启用接地。显示用 view.display_settings、view.render_settings，"
+                         "导出当前视图用 view.export。接触用 ground.get、ground.set 和 analysis.query_tasks、"
+                         "analysis.read_contact_settings、analysis.update_contact_settings。只改用户指定的字段，修改物理参数可能使结果失效。"
+                         "求解、荷载、约束及新建结构单元交给主界面助手。")
+        : QStringLiteral("用 solid.read_structure 只读查询节点和单元以定位。当前工作区不能修改结构模型。"
+                         "如需修改结构或进行分析，请使用主界面助手。");
+    prompt.replace(QStringLiteral("{{STRUCTURE_TOOLS}}"), structureTools);
     if (nativeTools) {
         prompt += QStringLiteral(
             "\n\n工具通过函数调用（tools）发起，函数名把点号写成双下划线（solid.run → solid__run）；不要在正文里输出 JSON 工具指令。"

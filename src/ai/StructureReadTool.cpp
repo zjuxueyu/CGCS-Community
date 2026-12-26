@@ -446,7 +446,7 @@ QJsonObject structureReadSchema() {
 
 QString structureReadDescription() {
     return QStringLiteral(
-        "只读查询结构模型（单位 m），不能修改结构模型。单元返回类型、名称、端节点名、起点 start、终点 end、长度、单位方向、中点、"
+        "只读查询结构模型（单位 m），本工具不修改模型。单元返回类型、名称、端节点名、起点 start、终点 end、长度、单位方向、中点、"
         "截面（圆形给 outerDiameter/innerDiameter；其他给外包 width/height，梁的宽沿 localY、高沿 localZ；"
         "fromArea=true 表示由面积折算的等效直径）；膜单元返回角点、面积、法向、厚度。"
         "节点返回坐标、所属刚体与连接的单元数；刚体返回包围盒、子节点数与对应的几何对象 id。");
@@ -659,7 +659,7 @@ QString structureContextSummary(const StructureView& view) {
         parts << (linkedBodies > 0 ? QStringLiteral("刚体 %1（%2 个即几何实体）").arg(bodies).arg(linkedBodies)
                                    : QStringLiteral("刚体 %1").arg(bodies));
     }
-    QString line = QStringLiteral("结构模型（只读，坐标、长度、截面用 solid.read_structure 查询）：%1；范围 %2~%3。")
+    QString line = QStringLiteral("结构模型（只读查询坐标、长度和截面用 solid.read_structure）：%1；范围 %2~%3。")
                        .arg(parts.join(QStringLiteral("、")), vectorText(low), vectorText(high));
 
     // 结构页签中已选的对象：用户说“这根梁”“所选的索”时指的就是它们。

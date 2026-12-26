@@ -1026,12 +1026,96 @@ void MainWindow::registerAiAdvancedModelTools() {
             return summary;
         };
 
+    // Apply a complete point-contact batch to a copy. Invalid pairs must not clear results
+    // or leave previously accepted pairs in the model.
+    const auto changeContacts = [this, finishStructuralMutation](const QJsonObject& parameters, bool create) {
+        const auto invalid = [](const QString& reason) {
+            return gt::ai::toolError(reason, "invalid_parameters", true);
+        };
+        const auto targets = parameters.value(create ? "elements" : "lineElementIds").toArray();
+        if (targets.isEmpty() || (create && parameters.size() != 1))
+            return invalid("接触单元需要非空 elements 或 lineElementIds。");
+        if (!create && targets.size() != 1 && parameters.contains("subnodeIds"))
+            return invalid("修改接触端点时一次只能选择一个接触单元。");
+
+        auto working = guiModel_;
+        auto count = std::count_if(working.elements().begin(), working.elements().end(), gt::model::isContactElement);
+        QJsonArray created, updated;
+        QSet<int> seen;
+        for (const QJsonValue& target : targets) {
+            auto item = create ? target.toObject() : parameters;
+            if (!create) item.remove("lineElementIds");
+            const auto endpoints = item.take("subnodeIds");
+            const auto settings = item.take("contact");
+            if (!item.isEmpty() || (!settings.isObject() && !(settings.isUndefined() && !create && endpoints.isArray())))
+                return invalid("接触单元请单独提交，仅传 subnodeIds 和 contact 对象。");
+            const int id = target.toInt();
+            const auto* prev = create ? nullptr : working.findElement(id);
+            if (!create && (id <= 0 || !prev || !gt::model::isContactElement(*prev) || seen.contains(id)))
+                return invalid("lineElementIds 须为不重复的已有接触单元 ID。");
+            if (!create) seen.insert(id);
+            std::vector<int> ids;
+            if (endpoints.isUndefined() && prev) {
+                ids = prev->subnodeIds;
+            } else {
+                for (const auto& value : endpoints.toArray()) ids.push_back(value.toInt());
+            }
+            if (ids.size() != 2 || ids[0] <= 0 || ids[1] <= 0 || ids[0] == ids[1])
+                return invalid("subnodeIds 须为两个不同的正整数。");
+
+            auto args = settings.toObject();
+            const auto mode = args.contains("mode") ? args.take("mode").toString()
+                                                  : (prev ? prev->contactMode : QStringLiteral("repulsion"));
+            if (mode != "repulsion" && mode != "adhesion") return invalid("contact.mode 仅支持 repulsion 或 adhesion。");
+            const auto number = [&args](const QString& key, double fallback) {
+                const auto value = args.take(key);
+                return value.isUndefined() ? fallback : value.toDouble(std::numeric_limits<double>::quiet_NaN());
+            };
+            const auto k = number("stiffness", prev ? prev->stiffness : 1e5);
+            const auto distance = number("distance", prev ? prev->contactDistance : .1);
+            const auto activation = number("activationDistance", prev ? prev->contactActivationDistance : 0.);
+            const auto width = number("smoothWidth", prev ? prev->contactSmoothWidth : .001);
+            const auto damping = number("dampingRatio", prev ? prev->contactDampingRatio : 0.);
+            if (!args.isEmpty()) return invalid(QStringLiteral("未知 contact 字段 %1。").arg(args.keys().first()));
+            if (!(std::isfinite(k) && k > 0 && std::isfinite(distance) && distance >= 0 &&
+                  std::isfinite(activation) && std::isfinite(width) && width >= 1e-12 &&
+                  damping >= 0 && damping <= 5))
+                return invalid("接触参数须为有限数值，刚度 > 0，距离 ≥ 0，光滑宽度 ≥ 1e-12，阻尼比范围 0 到 5。");
+
+            QString error;
+            if (prev) {
+                if (prev->subnodeIds == ids && prev->contactMode == mode && prev->stiffness == k &&
+                    prev->contactDistance == distance && prev->contactActivationDistance == activation &&
+                    prev->contactSmoothWidth == width && prev->contactDampingRatio == damping) continue;
+                if (!working.updateContactElement(id, ids[0], ids[1], k, distance, activation, width, damping, mode, &error))
+                    return invalid(error);
+                updated.append(id);
+            } else {
+                const auto name = QStringLiteral("接触单元 %1").arg(++count);
+                const int newId = working.addContactElement(name, ids[0], ids[1], k, distance, activation, width, damping, mode, &error);
+                if (newId <= 0) return invalid(error);
+                created.append(QJsonObject{{"id", newId}, {"name", name}});
+            }
+        }
+        if (!created.isEmpty() || !updated.isEmpty()) {
+            if (!prepareModellingMutation(ModellingMutationImpact::StructuralInvalidating, QStringLiteral("AI 设置接触单元"), true))
+                return gt::ai::toolError("操作已取消。", "user_cancelled", false);
+            guiModel_ = std::move(working);
+            finishStructuralMutation();
+        }
+        const auto data = create ? QJsonObject{{"created", created}, {"failed", QJsonArray{}}}
+                                 : QJsonObject{{"updated", int(updated.size())}, {"updatedElementIds", updated}, {"failed", 0}};
+        return gt::ai::ToolResult{true, QStringLiteral("接触单元设置完成。"), data};
+    };
+
     aiToolRegistry_.registerTool(
         {QStringLiteral("model.create_line_elements"),
-         QStringLiteral("按 elements 逐项创建索或杆，允许混批。每项最多传一个控制字段，另一键必须省略，不能用 0 或 null 占位。例：analysisType=1 传 initialStrain=0.001，analysisType=0 传 forceValue=10000。禁传 restLength。"),
-         gt::ai::toolSchema(R"JSON({"required":["elements"],"properties":{"elements":{"type":"array","items":{"type":"object","required":["subnodeIds"],"properties":{"subnodeIds":{"type":"array","items":{"type":"integer"},"description":"两个或更多子节点（连续索）"},"role":{"type":"string","enum":["Cable","Strut"],"description":"Cable 为索，Strut 为杆。角色不决定 analysisType。"},"analysisType":{"type":"integer","enum":[0,1],"description":"1（默认）用 initialStrain，0 用 forceValue。"},"E":{"type":"number","description":"Pa"},"A":{"type":"number","description":"m2"},"density":{"type":"number","description":"kg/m3"},"initialStrain":{"type":"number","description":"仅 analysisType=1，初应变（无量纲），必须省略 forceValue。"},"forceValue":{"type":"number","description":"仅 analysisType=0，指定轴力（N），必须省略 initialStrain。"}}}}},"type":"object"})JSON")},
-        [this, toJsonArray, toIntVector, compactAiLineElementName, finishStructuralMutation, validateLineElementCreateInput](const QJsonObject& parameters) {
+         QStringLiteral("按 elements 逐项创建索或杆，允许混批。每项最多传一个控制字段，另一键必须省略，不能用 0 或 null 占位。例：analysisType=1 传 initialStrain=0.001，analysisType=0 传 forceValue=10000。禁传 restLength。接触单元单独一批，每项只传 subnodeIds 两端和 contact（distance、activationDistance、smoothWidth 用 m，stiffness 用 N/m，mode 为 repulsion 或 adhesion）。"),
+         gt::ai::toolSchema(R"JSON({"required":["elements"],"properties":{"elements":{"type":"array","items":{"type":"object","required":["subnodeIds"],"properties":{"contact":{"type":"object","additionalProperties":false,"properties":{"mode":{"type":"string","enum":["repulsion","adhesion"]},"distance":{"type":"number","minimum":0},"stiffness":{"type":"number","exclusiveMinimum":0},"activationDistance":{"type":"number"},"smoothWidth":{"type":"number","minimum":1e-12},"dampingRatio":{"type":"number","minimum":0,"maximum":5}}},"subnodeIds":{"type":"array","items":{"type":"integer"},"description":"两个或更多子节点（连续索）"},"role":{"type":"string","enum":["Cable","Strut"],"description":"Cable 为索，Strut 为杆。角色不决定 analysisType。"},"analysisType":{"type":"integer","enum":[0,1],"description":"1（默认）用 initialStrain，0 用 forceValue。"},"E":{"type":"number","description":"Pa"},"A":{"type":"number","description":"m2"},"density":{"type":"number","description":"kg/m3"},"initialStrain":{"type":"number","description":"仅 analysisType=1，初应变（无量纲），必须省略 forceValue。"},"forceValue":{"type":"number","description":"仅 analysisType=0，指定轴力（N），必须省略 initialStrain。"}}}}},"type":"object"})JSON")},
+        [this, toJsonArray, toIntVector, compactAiLineElementName, finishStructuralMutation, validateLineElementCreateInput, changeContacts](const QJsonObject& parameters) {
             const QJsonArray elements = parameters.value(QStringLiteral("elements")).toArray();
+            for (const QJsonValue& item : elements)
+                if (item.toObject().contains("contact")) return changeContacts(parameters, true);
             if (elements.isEmpty()) {
                 return gt::ai::ToolResult{false, QStringLiteral("No elements provided."), {}};
             }
@@ -1792,9 +1876,10 @@ void MainWindow::registerAiAdvancedModelTools() {
 
     aiToolRegistry_.registerTool(
         {QStringLiteral("model.update_line_elements"),
-         QStringLiteral("批量修改索或杆。顶层传非空 lineElementIds 数组，选中项先查 query.selection。初应变与轴力不可同传，按原类型分批修改，明确切换类型时按目标类型传参。只改材料或截面时省略 initialStrain 和 forceValue。禁用 0 或 null 占位，禁传 restLength。"),
-         gt::ai::toolSchema(R"JSON({"required":["lineElementIds"],"properties":{"lineElementIds":{"type":"array","items":{"type":"integer"},"description":"线单元 ID 数组，不用 elementId、elementIds、ids、selected 或 selection。"},"analysisType":{"type":"integer","enum":[0,1],"description":"省略则保持原类型。1 用 initialStrain，0 用 forceValue。"},"role":{"type":"string","enum":["Cable","Strut"]},"elasticModulus":{"type":"number","description":"Pa"},"area":{"type":"number","description":"m2"},"density":{"type":"number","description":"kg/m3"},"initialStrain":{"type":"number","description":"仅 analysisType=1，初应变（无量纲），必须省略 forceValue。"},"forceValue":{"type":"number","description":"仅 analysisType=0，指定轴力（N），必须省略 initialStrain。"},"frictionEnabled":{"type":"boolean"},"frictionWrapAngles":{"type":"array","items":{"type":"number"}}},"type":"object"})JSON")},
-        [this, toIntVector, toIdJsonArray, finishStructuralMutation, validateLineElementMutationInput](const QJsonObject& parameters) {
+         QStringLiteral("批量修改索或杆。顶层传非空 lineElementIds 数组，选中项先查 query.selection。初应变与轴力不可同传，按原类型分批修改，明确切换类型时按目标类型传参。只改材料或截面时省略 initialStrain 和 forceValue。禁用 0 或 null 占位，禁传 restLength。接触单元单独一批，传 lineElementIds 和 contact 局部字段（m、N/m），单个时可传 subnodeIds 改两端。"),
+         gt::ai::toolSchema(R"JSON({"required":["lineElementIds"],"properties":{"contact":{"type":"object","additionalProperties":false,"properties":{"mode":{"type":"string","enum":["repulsion","adhesion"]},"distance":{"type":"number","minimum":0},"stiffness":{"type":"number","exclusiveMinimum":0},"activationDistance":{"type":"number"},"smoothWidth":{"type":"number","minimum":1e-12},"dampingRatio":{"type":"number","minimum":0,"maximum":5}}},"subnodeIds":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2},"lineElementIds":{"type":"array","items":{"type":"integer"},"description":"线单元 ID 数组，不用 elementId、elementIds、ids、selected 或 selection。"},"analysisType":{"type":"integer","enum":[0,1],"description":"省略则保持原类型。1 用 initialStrain，0 用 forceValue。"},"role":{"type":"string","enum":["Cable","Strut"]},"elasticModulus":{"type":"number","description":"Pa"},"area":{"type":"number","description":"m2"},"density":{"type":"number","description":"kg/m3"},"initialStrain":{"type":"number","description":"仅 analysisType=1，初应变（无量纲），必须省略 forceValue。"},"forceValue":{"type":"number","description":"仅 analysisType=0，指定轴力（N），必须省略 initialStrain。"},"frictionEnabled":{"type":"boolean"},"frictionWrapAngles":{"type":"array","items":{"type":"number"}}},"type":"object"})JSON")},
+        [this, toIntVector, toIdJsonArray, finishStructuralMutation, validateLineElementMutationInput, changeContacts](const QJsonObject& parameters) {
+            if (parameters.contains("contact") || parameters.contains("subnodeIds")) return changeContacts(parameters, false);
             auto lineElementUpdateSchema = []() {
                 QJsonObject schema;
                 schema.insert(QStringLiteral("required"), QJsonArray{QStringLiteral("lineElementIds")});

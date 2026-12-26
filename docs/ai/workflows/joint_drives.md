@@ -47,13 +47,19 @@
 
 ## 接触与摩擦
 
-先用 `analysis.read_drives` 传 `taskId` 读取驱动任务的接触设置。关节驱动和动力分析共用「接触设置」。以下示例给已有驱动任务启用刚体间碰撞和静动摩擦，保留驱动曲线，不启用地面。
+先用 `analysis.query_tasks` 查任务，再用 `analysis.read_contact_settings` 传 `taskId` 读取当前接触和步长设置。`analysis.update_contact_settings` 按需局部更新，保留驱动曲线。实际修改后旧结果失效，需要求解时再用 `analysis.run_task`。
+
+- `ground.get {}` 读取物理地面，`ground.set {"enabled":true,"groundZ":0,"stiffness":100000,"dampingRatio":0.25}` 设置模型地面，还可给 activationDistance、smoothWidth、planeSize。需要接地的任务开启 considerGroundContact。渲染中的 ground 开关只影响画面。
+- `query.assets` 核对刚体后，可调用 `model.set_assets {"bodyIds":[13],"collision":{"shape":"box","size":[0.2,0.2,0.2]}}`。box 用全长，sphere 用 radius，单位米。automatic 恢复自动外形，disabled 停用该刚体的碰撞代理。还要核对任务中是否开启碰撞。
+- 两个指定子节点间的显式接触可用 `model.create_line_elements {"elements":[{"subnodeIds":[1,4],"contact":{"mode":"repulsion","distance":0.02,"stiffness":100000,"smoothWidth":0.001,"dampingRatio":0.3}}]}`。吸附用 adhesion。单独成批创建，`model.update_line_elements` 和 `query.model_items` 可改查。
+
+关节驱动和动力分析共用「接触设置」。以下示例给已有驱动任务启用刚体间碰撞和静动摩擦，保留驱动曲线，不启用地面。
 
 ```json
-{"tool":"analysis.update_drives","parameters":{"taskId":3,"considerGroundContact":false,"rigidBodyContact":true,"rigidNodeContact":false,"excludeJointContacts":true,"contactStiffness":100000,"contactDampingRatio":0.45,"frictionMu":0.4,"contactStickSlip":true,"staticFrictionMu":0.55,"autoContactTimeStep":true}}
+{"tool":"analysis.update_contact_settings","parameters":{"taskId":3,"considerGroundContact":false,"rigidBodyContact":true,"rigidNodeContact":false,"excludeJointContacts":true,"contactStiffness":100000,"contactDampingRatio":0.45,"frictionMu":0.4,"contactStickSlip":true,"staticFrictionMu":0.55,"autoContactTimeStep":true}}
 ```
 
-- `rigidBodyContact` 默认关闭。先把几何实体生成结构刚体，核对有效表面网格、至少三个不共线的活动子节点、转动自由度、质量与惯量。每个实体按一个凸包近似，孔洞和凹腔会被填平。旧工程保留原有节点接触方式。
+- `rigidBodyContact` 默认关闭。几何实体自动关联结构刚体，核对有效表面网格、至少三个不共线的活动子节点、转动自由度、质量与惯量。自动外形按凸包近似，孔洞和凹腔会被填平。旧工程保留原有节点接触方式。
 - `excludeJointContacts` 默认排除运动副直接连接的刚体对，需要检测相连构件间干涉时可显式关闭。若同一对对象之间已有显式接触单元，优先采用该单元，避免重复计算。
 - `rigidNodeContact` 默认关闭，依赖 `rigidBodyContact`。开启后检测实体与独立结构单节点。索、杆、梁只检测符合条件的端点，构件中段不会自动参与检测。
 - `contactStiffness` 为正，单位 N/m。`contactDampingRatio` 在 0 至 5 之间。两项仅适用于自动刚体间、刚体与节点的接触。需要接地时核对建模地面已启用，再传 `considerGroundContact:true`。刚体碰撞开启时，带碰撞网格的刚体以表面替代子节点接地，地面位置、刚度与阻尼仍由建模地面设置决定。

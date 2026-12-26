@@ -13089,12 +13089,16 @@ void MainWindow::editViewportRenderSettings() {
     }
 }
 
-void MainWindow::editAssetAppearance() {
-    const QString title = gt::ui::isEnglish() ? QStringLiteral("Appearance and collision") : QStringLiteral("外观与碰撞");
-    if (modelFileOpenRunning() || projectSaveInProgress_ || sectionOptimizationRunning_
+bool MainWindow::assetEditingBusy() const {
+    return modelFileOpenRunning() || projectSaveInProgress_ || sectionOptimizationRunning_
         || constructionSimulationRunning() || structuralOptimizationRunning() || solveInProgress_
         || std::any_of(backgroundSolveJobs_.cbegin(), backgroundSolveJobs_.cend(),
-                       [](const auto& job) { return job.running; })) {
+                       [](const auto& job) { return job.running; });
+}
+
+void MainWindow::editAssetAppearance() {
+    const QString title = gt::ui::isEnglish() ? QStringLiteral("Appearance and collision") : QStringLiteral("外观与碰撞");
+    if (assetEditingBusy()) {
         QMessageBox::information(this, title, gt::ui::isEnglish()
             ? QStringLiteral("Wait for the current task to finish before editing the model.")
             : QStringLiteral("请在当前任务完成后编辑模型。"));
@@ -13133,11 +13137,15 @@ void MainWindow::editAssetAppearance() {
                                                    : ModellingMutationImpact::DisplayOnly;
     if (!prepareModellingMutation(impact, title)) return;
     dialog.applyTo(guiModel_);
-    if (geometryWorkbench_) geometryWorkbench_->refreshBodyProperties(guiModel_);
-    if (impact == ModellingMutationImpact::DisplayOnly) {
+    finishAssetChanges(dialog.physicsChanged());
+}
+
+void MainWindow::finishAssetChanges(bool physicsChanged) {
+    if (!physicsChanged) {
         modellingUndoStack_.back().appearanceOnly = true;
         synchronizeAssetAppearances(modellingUndoStack_.back().model, guiModel_);
     } else {
+        if (geometryWorkbench_) geometryWorkbench_->refreshBodyProperties(guiModel_);
         markProjectDirty();
         refreshModelTreeView();
         refreshSceneModelBindings();

@@ -102,12 +102,17 @@ int main(int argc, char** argv) {
                                "post__read_drive_results", "analysis__create_driven_task",
                                "analysis__get_driven_task", "analysis__update_driven_task",
                                "analysis__optimize_cable_jump"};
+        QStringList assetTools{"query__assets", "model__set_assets", "geometry__read_turned_part", "geometry__set_turned_part",
+                               "ground__get", "ground__set", "analysis__read_contact_settings", "analysis__update_contact_settings",
+                               "view__display_settings", "view__render_settings", "view__animation", "view__export"};
         for (const QJsonValue& tool : tools) {
             const QString name = tool.toObject().value(QStringLiteral("function")).toObject().value(QStringLiteral("name")).toString();
             check(!name.contains(QLatin1Char('.')) && name.size() <= 64, "wire names are valid function names");
             hasPlanTool = hasPlanTool || name == QStringLiteral("agent__plan");
             driveTools.removeAll(name);
+            assetTools.removeAll(name);
         }
+        check(assetTools.isEmpty(), "native chat receives appearance, collision and rendering tools");
         check(driveTools.isEmpty(), "native chat receives dynamic and quasi-static drive tools");
         check(tools.size() > 50 && tools.size() <= 128 && hasPlanTool, "all registered tools are sent in the tools field");
         QJsonArray messages = messagesOf(payload);

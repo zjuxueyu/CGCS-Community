@@ -301,6 +301,9 @@ bool MainWindow::isReadOnlyAiTool(const QString& toolName) const {
         || normalized.startsWith(QStringLiteral("guide."))
         || normalized.startsWith(QStringLiteral("diagnose."))
         || normalized.startsWith(QStringLiteral("post."))
+        || normalized == QStringLiteral("ground.get")
+        || normalized == QStringLiteral("geometry.read_turned_part")
+        || normalized == QStringLiteral("analysis.read_contact_settings")
         || normalized == QStringLiteral("analysis.read_drives")
         || normalized == QStringLiteral("analysis.get_driven_task")
         || normalized.startsWith(QStringLiteral("cache."))
@@ -699,7 +702,8 @@ bool MainWindow::handleAiToolEnvelope(const QString& responseText,
                 QStringLiteral("agent."), QStringLiteral("diagnose."), QStringLiteral("selection."),
                 QStringLiteral("post.read"), QStringLiteral("post.query"), QStringLiteral("post.summarize"),
                 QStringLiteral("post.annotate")};
-            if (tool == QStringLiteral("group.query") || tool == QStringLiteral("construction.query_plan")
+            if (tool == QStringLiteral("ground.get") || tool == QStringLiteral("analysis.read_contact_settings")
+                || tool == QStringLiteral("group.query") || tool == QStringLiteral("construction.query_plan")
                 || tool == QStringLiteral("construction.open")) {
                 return true;
             }
@@ -728,7 +732,9 @@ bool MainWindow::handleAiToolEnvelope(const QString& responseText,
             planClosedInBatch = planClosedInBatch
                 || (rawResult.ok && (action == QStringLiteral("finish") || action == QStringLiteral("update")));
         } else if (!call.tool.startsWith(QStringLiteral("view.")) || call.tool == QStringLiteral("view.describe")
-                   || (call.tool == QStringLiteral("view.display_settings") && call.parameters.isEmpty())) {
+                   || call.tool == QStringLiteral("view.export")
+                   || ((call.tool == QStringLiteral("view.display_settings") || call.tool == QStringLiteral("view.render_settings")
+                        || call.tool == QStringLiteral("view.animation")) && call.parameters.isEmpty())) {
             // Anything but arranging the view returns something to act on;
             // so does reading the view or the display settings.
             closingCallsOnly = false;

@@ -31,15 +31,15 @@ inline QJsonObject baseSchema() {
             "dampingRatio":{"type":"number","description":"小数，如 0.02 表示 2%"},
             "dampingModel":{"type":"string","enum":["rayleigh","stiffness"]},
             "considerGroundContact":{"type":"boolean"},
-            "rigidBodyContact":{"type":"boolean","description":"自动刚体碰撞。每体用一个凸包，显式接触单元优先。需有效网格、转动自由度、质量和惯量。启用地面后刚体按表面接地。"},
+            "rigidBodyContact":{"type":"boolean","description":"自动刚体碰撞，按每体的碰撞外形检测（默认凸包），显式接触单元优先。需有效网格、转动自由度、质量和惯量。"},
             "rigidNodeContact":{"type":"boolean","description":"附加刚体表面对独立结构单节点的接触，杆梁只检测端点，需要 rigidBodyContact=true"},
             "excludeJointContacts":{"type":"boolean","description":"默认排除通过运动副直接相连的刚体对"},
-            "contactStiffness":{"type":"number","description":"刚体之间及刚体与结构节点接触刚度 N/m，须为正。地面和显式接触单元沿用建模参数。"},
+            "contactStiffness":{"type":"number","minimum":1e-6,"maximum":1e15,"description":"刚体之间及刚体与结构节点接触刚度 N/m，须为正。地面和显式接触单元沿用建模参数。"},
             "contactDampingRatio":{"type":"number","minimum":0,"maximum":5,"description":"刚体间及刚体与结构节点接触阻尼比"},
-            "frictionMu":{"type":"number","minimum":0,"description":"动摩擦系数，用于地面、显式排斥接触及刚体碰撞"},
+            "frictionMu":{"type":"number","minimum":0,"maximum":10,"description":"动摩擦系数，用于地面、显式排斥接触及刚体碰撞"},
             "contactStickSlip":{"type":"boolean","description":"true 用锚点静动摩擦，false 用正则化库仑摩擦"},
-            "staticFrictionMu":{"type":"number","minimum":0,"description":"锚点模型静摩擦系数，0 沿用动摩擦系数，非零时不小于动摩擦系数"},
-            "frictionRegularizationVelocity":{"type":"number","description":"正则化速度 m/s，须为正"},
+            "staticFrictionMu":{"type":"number","minimum":0,"maximum":10,"description":"锚点模型静摩擦系数，0 沿用动摩擦系数，非零时不小于动摩擦系数"},
+            "frictionRegularizationVelocity":{"type":"number","minimum":1e-12,"maximum":1e6,"description":"正则化速度 m/s，须为正"},
             "autoContactTimeStep":{"type":"boolean"},
             "contactStepsPerPeriod":{"type":"integer","minimum":10,"maximum":1000},
             "maxAutomaticContactSubsteps":{"type":"integer","minimum":1,"maximum":100000},
@@ -135,8 +135,9 @@ inline QString configureContact(const QJsonObject& p, const model::GuiModel& mod
             return QStringLiteral("刚体对结构节点接触需要同时启用 rigidBodyContact。");
         o.rigidNodeContact = false;
     }
-    if (o.contactStiffness <= 0. || o.contactDampingRatio < 0. || o.contactDampingRatio > 5.)
-        return QStringLiteral("刚体接触刚度必须为正，接触阻尼比在 0 到 5 之间。");
+    if (!(o.contactStiffness >= 1.e-6 && o.contactStiffness <= 1.e15 &&
+          o.contactDampingRatio >= 0. && o.contactDampingRatio <= 5.))
+        return QStringLiteral("刚体接触刚度范围是 1e-6 至 1e15 N/m，接触阻尼比为 0 至 5。");
     if (o.contactStepsPerPeriod < 10 || o.contactStepsPerPeriod > 1000 ||
         o.maxAutomaticContactSubsteps < 1 || o.maxAutomaticContactSubsteps > 100000)
         return QStringLiteral("每个接触周期为 10 到 1000 步，自动子步上限为 1 到 100000。");
@@ -145,8 +146,12 @@ inline QString configureContact(const QJsonObject& p, const model::GuiModel& mod
             return gt::model::isContactElement(e) && !gt::model::isAdhesiveContactElement(e);
         });
     o.frictionMu = p["frictionMu"].toDouble(hasFrictionContact ? o.frictionMu : 0.);
-    if (o.frictionMu < 0. || (o.frictionMu > 0. && !hasFrictionContact) || o.frictionRegularizationVelocity <= 0.)
-        return QStringLiteral("摩擦系数须非负，正则化速度须为正。非零摩擦需要地面、排斥接触单元或刚体碰撞。");
+    if (!(o.frictionMu >= 0. && o.frictionMu <= 10. && o.staticFrictionMu >= 0. && o.staticFrictionMu <= 10.))
+        return QStringLiteral("静、动摩擦系数均应在 0 至 10 之间。");
+    if (!(o.frictionRegularizationVelocity >= 1.e-12 && o.frictionRegularizationVelocity <= 1.e6))
+        return QStringLiteral("摩擦正则化速度范围是 1e-12 至 1e6 m/s。");
+    if (o.frictionMu > 0. && !hasFrictionContact)
+        return QStringLiteral("非零摩擦需要地面、排斥接触单元或刚体碰撞。");
     if (o.staticFrictionMu != 0. && o.staticFrictionMu < o.frictionMu)
         return QStringLiteral("静摩擦系数应为 0（沿用动摩擦系数）或不小于动摩擦系数。");
     task.options.considerGroundContact = o.considerGroundContact;
@@ -168,6 +173,30 @@ inline void describeContact(QJsonObject& data, const analysis::DynamicAnalysisOp
     data["maxAutomaticContactSubsteps"] = o.maxAutomaticContactSubsteps;
     data["frictionRegularizationVelocity"] = o.frictionRegularizationVelocity;
     data["frictionMu"] = o.frictionMu;
+}
+
+// Only expose fields from the shared dynamic contact editor, with the same units and bounds.
+inline QJsonObject contactSchema(bool editable) {
+    QJsonObject properties{{"taskId", QJsonObject{{"type", "integer"}, {"minimum", 1}}}};
+    if (editable) {
+        const auto fields = baseSchema().value("properties").toObject();
+        QJsonObject options;
+        describeContact(options, {});
+        for (auto it = options.constBegin(); it != options.constEnd(); ++it)
+            properties.insert(it.key(), fields.value(it.key()));
+    }
+    return {{"type", "object"}, {"required", QJsonArray{"taskId"}}, {"properties", properties},
+            {"additionalProperties", false}};
+}
+
+inline QString inheritGround(const QJsonObject& p, const model::GuiModel& model, const analysis::AnalysisTask* base,
+                             analysis::AnalysisTask& task) {
+    if (task.dynamicOptions.startFromCurrentState || !base || base->typeKey != "static" ||
+        !base->options.considerGroundContact || !model.groundContactOptions().enabled) return {};
+    if (p.contains("considerGroundContact") && !p["considerGroundContact"].toBool())
+        return QStringLiteral("起步静力任务依赖地面支承，动力任务须继承地面接触。");
+    task.dynamicOptions.considerGroundContact = true;
+    return {};
 }
 
 inline QString configure(const QJsonObject& p, const model::GuiModel& model,
@@ -210,6 +239,7 @@ inline QString configure(const QJsonObject& p, const model::GuiModel& model,
     } else if (p.contains("hhtAlpha")) {
         return QStringLiteral("只有 hht_alpha 积分可设置 hhtAlpha。");
     }
+    if (const auto error = inheritGround(p, model, base, task); !error.isEmpty()) return error;
     if (const auto error = configureContact(p, model, task); !error.isEmpty())
         return error;
 
@@ -335,6 +365,7 @@ inline QJsonObject summary(const analysis::AnalysisTask& task, int subnodeId = 0
     if (o.analysisType == "driven") data.insert("drives", drives::counts(task));
     if (history.timeStepUsed > 0) {
         data.insert("timeStepUsed", history.timeStepUsed);
+        data.insert("recommendedContactTimeStep", history.recommendedContactTimeStep);
         data.insert("contactSubsteps", history.contactSubsteps);
     }
     if (metadata) {

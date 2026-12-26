@@ -226,12 +226,19 @@ void MainWindow::prepareAiRequestContext(const QStringList& guidePackHints) {
             aiNativeToolsActive() ? QStringLiteral("system_prompts/main_native.md")
                                   : QStringLiteral("system_prompts/main_text.md"));
         const qsizetype systemPromptChars = std::max<qsizetype>(4000, externalSystemPrompt.size());
-        // The history estimator and guide use QString characters. Counting
-        // UTF-8 bytes here charged Chinese tool descriptions three times.
-        const qsizetype toolChars = aiNativeToolsActive()
-            ? QString::fromUtf8(QJsonDocument(gt::ai::nativeToolDefinitions(aiToolRegistry_.specs(), false))
-                                    .toJson(QJsonDocument::Compact)).size()
-            : aiToolPromptText().size();
+        // The history budget uses 1.8 mixed-text characters per token. Estimate
+        // the ASCII portion of compact JSON (mostly repeated schema keys) at
+        // 2.25 chars/token, without discounting Unicode descriptions, guide
+        // text or conversation history. Keep the provider overflow backoff.
+        qsizetype toolChars = 0;
+        if (aiNativeToolsActive()) {
+            const auto definitions = gt::ai::nativeToolDefinitions(aiToolRegistry_.specs(), false);
+            const auto json = QString::fromUtf8(QJsonDocument(definitions).toJson(QJsonDocument::Compact));
+            const auto ascii = std::count_if(json.cbegin(), json.cend(), [](QChar c) { return c.unicode() < 128; });
+            toolChars = json.size() - ascii / 5;
+        } else {
+            toolChars = aiToolPromptText().size();
+        }
         const qsizetype fixedChars = toolChars + aiGuideTextForPacks(aiLoadedGuidePacks_, true).size()
                                      + systemPromptChars;
         aiHistoryBudgetChars_ = gt::ai::historyBudgetCharsForContext(aiContextWindowTokens(), aiMaxOutputTokens_, fixedChars);
@@ -597,7 +604,12 @@ QStringList MainWindow::aiGuidePacksForRequest(const QString& userMessage,
                          QStringLiteral("torus"),
                          QStringLiteral("geometry")});
 
-    if (jointDriveRequest) {
+    if (containsAnyText(normalized, {"构件材质","材质","颜色","外观","碰撞外形","碰撞代理","渲染","展示模式",
+                                     "显示设置","套筒","活塞杆","turned_part","assets","render_settings","view.export"}))
+        appendUnique(&packs, QStringLiteral("modelling"));
+    if (containsAnyText(normalized, {"接触单元","点接触","吸附","排斥"}))
+        appendUnique(&packs, QStringLiteral("line_elements"));
+    if (jointDriveRequest || containsAnyText(normalized, {"碰撞","接触","摩擦","contact_settings","collision"})) {
         appendUnique(&packs, QStringLiteral("joint_drives"));
     }
     if (drivenRequest) {
@@ -691,6 +703,11 @@ QStringList MainWindow::aiGuidePacksForTool(const QString& toolName) const {
         {QStringLiteral("template.create_transmission_line"), {QStringLiteral("modelling"), QStringLiteral("beam_elements"), QStringLiteral("line_elements")}},
         {QStringLiteral("template.create_inflatable_capsule"), {QStringLiteral("modelling"), QStringLiteral("membranes"), QStringLiteral("line_elements"), QStringLiteral("loads_constraints"), QStringLiteral("inflatable_capsule_template")}},
         {QStringLiteral("geometry.build"), {QStringLiteral("modelling"), QStringLiteral("geometry_kit")}},
+        {QStringLiteral("geometry.read_turned_part"), {QStringLiteral("modelling")}},
+        {QStringLiteral("geometry.set_turned_part"), {QStringLiteral("modelling")}},
+        {QStringLiteral("query.assets"), {QStringLiteral("modelling")}},
+        {QStringLiteral("analysis.read_contact_settings"), {QStringLiteral("joint_drives")}},
+        {QStringLiteral("analysis.update_contact_settings"), {QStringLiteral("joint_drives")}},
         {QStringLiteral("project.open"), {QStringLiteral("modelling")}},
         {QStringLiteral("project.save"), {QStringLiteral("modelling")}},
         {QStringLiteral("project.import_model"), {QStringLiteral("modelling")}},
@@ -730,7 +747,9 @@ QStringList MainWindow::aiGuidePacksForTool(const QString& toolName) const {
         {QStringLiteral("constraint.create_supports"), {QStringLiteral("loads_constraints")}},
         {QStringLiteral("constraint.create_kinematic"), {QStringLiteral("loads_constraints")}},
         {QStringLiteral("constraint.update"), {QStringLiteral("loads_constraints")}},
-        {QStringLiteral("ground.set"), {QStringLiteral("loads_constraints")}},
+        {QStringLiteral("ground.get"), {QStringLiteral("joint_drives"), QStringLiteral("loads_constraints")}},
+        {QStringLiteral("ground.set"), {QStringLiteral("joint_drives"), QStringLiteral("loads_constraints")}},
+        {QStringLiteral("model.set_assets"), {QStringLiteral("modelling")}},
         {QStringLiteral("group.auto_group"), {QStringLiteral("modelling")}},
         {QStringLiteral("section.query_tube_library"), {QStringLiteral("section_library")}},
         {QStringLiteral("section.select_tube"), {QStringLiteral("section_library")}},
@@ -893,9 +912,9 @@ QString MainWindow::currentWorkspaceContextText() const {
     } else if (currentWorkspaceTab_ == GeometryTab) {
         workspaceKey = QStringLiteral("geometry");
         workspaceLabel = QStringLiteral("几何");
-        preferredTools = QStringLiteral("model.*（结构模型）；几何对象由几何工作区命令行里的建模 AI 处理");
-        workflowHint = QStringLiteral("用户正在几何工作区做三维实体建模；实体的创建与修改请让用户在几何工作区命令行里用建模 AI 完成，"
-                                      "主 AI 只处理结构模型（节点、单元、荷载、约束等）。");
+        preferredTools = QStringLiteral("query.assets, model.set_assets, geometry.read_turned_part, geometry.set_turned_part, view.render_settings");
+        workflowHint = QStringLiteral("可直接编辑轴和套筒、外观、密度、碰撞和显示。先按当前选择或名称查构件，区分 objectId 和 bodyId。"
+                                      "通用拉伸、布尔、放样等使用几何工作区的建模助手。");
     } else if (currentWorkspaceTab_ == AnalysisTab) {
         workspaceKey = QStringLiteral("analysis");
         workspaceLabel = QStringLiteral("分析/后处理");

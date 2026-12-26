@@ -170,6 +170,61 @@ void verifyTools(MainWindow& window, const QString& path) {
     auto off = call(read, {{"taskId", 1}});
     check(!off["rigidNodeContact"].toBool() && off["frictionMu"] == 0., "disable last contact source");
     call(edit, {{"taskId", 1}, {"frictionMu", .2}}, false);
+
+    const QString readContact = "analysis.read_contact_settings", setContact = "analysis.update_contact_settings";
+    const int impactId = created["taskId"].toInt();
+    check(impactId > 1 && call(readContact, {{"taskId", impactId}})["frictionMu"] == .3, "impact contact query");
+    call(setContact, {{"taskId", impactId}, {"considerGroundContact", true}}, false);
+    call(setContact, {{"taskId", impactId}, {"frictionMu", .5}}, false);
+    call(setContact, {{"taskId", impactId}, {"contactStepsPerPeriod", 10.5}}, false);
+    call(setContact, {{"taskId", impactId}, {"totalTime", .4}}, false);
+    call(setContact, {{"taskId", impactId}, {"contactStiffness", 1.e16}}, false);
+    const auto ground = call("ground.get", {});
+    call("ground.set", {{"enabled", true}, {"smoothWidth", 0.}}, false);
+    check(call("ground.get", {}) == ground, "invalid ground mutation is atomic");
+    const Obj plane{{"enabled", true}, {"stiffness", 200000.}, {"groundZ", -.5}, {"activationDistance", .001},
+                    {"smoothWidth", .002}, {"dampingRatio", .55}, {"planeSize", 20.}};
+    call("ground.set", plane);
+    check(call("ground.get", {}) == plane, "ground settings round trip");
+    const Obj patch{{"taskId", impactId}, {"considerGroundContact", true}, {"rigidNodeContact", true},
+                    {"excludeJointContacts", false}, {"frictionRegularizationVelocity", .002},
+                    {"maxAutomaticContactSubsteps", 400}};
+    check(call(setContact, patch)["changed"].toBool(), "edit impact contact options");
+    check(!call(setContact, patch)["changed"].toBool(), "no-op edits do not invalidate results");
+    const auto impactContact = call(readContact, {{"taskId", impactId}});
+    check(impactContact["frictionMu"] == .3 && impactContact["rigidNodeContact"].toBool() &&
+          impactContact["considerGroundContact"].toBool() && !impactContact["excludeJointContacts"].toBool() &&
+          impactContact["maxAutomaticContactSubsteps"] == 400 && impactContact["contactStepsPerPeriod"] == 60 &&
+          impactContact["frictionRegularizationVelocity"] == .002, "partial patch preserves all other settings");
+    call(setContact, {{"taskId", 1}, {"rigidBodyContact", true}, {"frictionMu", .25}});
+    check(call(read, {{"taskId", 1}})["frictionMu"] == .25, "drive and contact tools share settings");
+
+    const auto nodes = call("query.model_items", {{"itemTypes", Arr{"subnodes"}}})["subnodes"].toArray();
+    check(nodes.size() >= 2, "available endpoints");
+    const Arr pair{nodes[0].toObject()["id"], nodes[1].toObject()["id"]};
+    const Obj law{{"mode", "repulsion"}, {"distance", .1}, {"stiffness", 30000.}, {"smoothWidth", .002},
+                  {"activationDistance", -.003}, {"dampingRatio", .1}};
+    const Obj contact{{"subnodeIds", pair}, {"contact", law}};
+    const auto elementCount = [&] {
+        return call("query.model_items", {{"itemTypes", Arr{"elements"}}})["elements"].toArray().size();
+    };
+    const auto before = elementCount();
+    call("model.create_line_elements", {{"elements", Arr{contact, Obj{{"subnodeIds", pair}, {"contact", Obj{{"mode", "bad"}}}}}}}, false);
+    check(before == elementCount(), "invalid point contact batch is atomic");
+    const auto made = call("model.create_line_elements", {{"elements", Arr{contact}}})["created"].toArray();
+    check(made.size() == 1, "created point contact");
+    const Arr lineIds{made[0].toObject()["id"]};
+    const auto contactLaw = [&] {
+        const auto items = call("query.model_items", {{"itemTypes", Arr{"elements"}}, {"lineElementIds", lineIds}});
+        return items["elements"].toArray().first().toObject()["contact"].toObject();
+    };
+    check(contactLaw() == law, "point contact round trip");
+    call("model.update_line_elements", {{"lineElementIds", lineIds}, {"contact", Obj{{"dampingRatio", -1.}}}}, false);
+    check(contactLaw() == law, "invalid update preserves point contact");
+    call("model.update_line_elements", {{"lineElementIds", lineIds}, {"contact", Obj{{"mode", "adhesion"}}}});
+    auto adhesive = law;
+    adhesive["mode"] = "adhesion";
+    check(contactLaw() == adhesive, "partial point contact edit");
 }
 } // namespace
 

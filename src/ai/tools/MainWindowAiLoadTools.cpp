@@ -11,6 +11,7 @@
 #include <QVector3D>
 
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <utility>
 #include <vector>
@@ -791,17 +792,53 @@ void MainWindow::registerAiLoadTools() {
             return gt::ai::ToolResult{true, QStringLiteral("约束已创建。"), data};
         });
 
+    const auto groundData = [](const gt::model::GroundContactOptions& o) {
+        return QJsonObject{{"enabled", o.enabled}, {"groundZ", o.groundZ}, {"stiffness", o.stiffness},
+                           {"dampingRatio", o.dampingRatio}, {"activationDistance", o.activationDistance},
+                           {"smoothWidth", o.smoothWidth}, {"planeSize", o.planeSize}};
+    };
     aiToolRegistry_.registerTool(
-        {QStringLiteral("ground.set"), QStringLiteral("设置地面接触选项: enabled, groundZ, stiffness, dampingRatio, activationDistance, smoothWidth, planeSize。"), gt::ai::toolSchema(R"JSON({"properties":{"enabled":{"type":"boolean"},"groundZ":{"type":"number"},"stiffness":{"type":"number"},"dampingRatio":{"type":"number"},"activationDistance":{"type":"number"},"smoothWidth":{"type":"number"},"planeSize":{"type":"number"}},"type":"object"})JSON")},
-        [this](const QJsonObject& parameters) {
-            gt::model::GroundContactOptions options = guiModel_.groundContactOptions();
-            options.enabled = parameters.value(QStringLiteral("enabled")).toBool(options.enabled);
-            if (parameters.contains(QStringLiteral("groundZ"))) options.groundZ = parameters.value(QStringLiteral("groundZ")).toDouble(options.groundZ);
-            if (parameters.contains(QStringLiteral("stiffness"))) options.stiffness = std::max(0.0, parameters.value(QStringLiteral("stiffness")).toDouble(options.stiffness));
-            if (parameters.contains(QStringLiteral("dampingRatio"))) options.dampingRatio = std::clamp(parameters.value(QStringLiteral("dampingRatio")).toDouble(options.dampingRatio), 0.0, 5.0);
-            if (parameters.contains(QStringLiteral("activationDistance"))) options.activationDistance = parameters.value(QStringLiteral("activationDistance")).toDouble(options.activationDistance);
-            if (parameters.contains(QStringLiteral("smoothWidth"))) options.smoothWidth = std::max(1.0e-12, parameters.value(QStringLiteral("smoothWidth")).toDouble(options.smoothWidth));
-            if (parameters.contains(QStringLiteral("planeSize"))) options.planeSize = std::max(0.0, parameters.value(QStringLiteral("planeSize")).toDouble(options.planeSize));
+        {"ground.get", QStringLiteral("读取模型地面开关、高度、法向刚度、阻尼比、激活距离、光滑宽度和显示尺寸。单位 m、N/m。"),
+         gt::ai::toolSchema(R"JSON({"type":"object","properties":{},"additionalProperties":false})JSON")},
+        [this, groundData](const QJsonObject& parameters) {
+            if (!parameters.isEmpty()) return gt::ai::toolError("读取模型地面不需要参数。", "invalid_parameters", true);
+            return gt::ai::ToolResult{true, "已读取模型地面。", groundData(guiModel_.groundContactOptions())};
+        });
+
+    const auto groundSchema = gt::ai::toolSchema(R"JSON({"type":"object","additionalProperties":false,"properties":{
+        "enabled":{"type":"boolean"},
+        "groundZ":{"type":"number","minimum":-1e12,"maximum":1e12},
+        "stiffness":{"type":"number","minimum":0,"maximum":1e18},
+        "dampingRatio":{"type":"number","minimum":0,"maximum":5},
+        "activationDistance":{"type":"number","minimum":-1e12,"maximum":1e12},
+        "smoothWidth":{"type":"number","minimum":1e-12,"maximum":1e12},
+        "planeSize":{"type":"number","minimum":1}
+    }})JSON");
+    aiToolRegistry_.registerTool(
+        {"ground.set", QStringLiteral("局部设置模型地面（m、N/m）。启用需 enabled=true。改动后须重新求解；动力任务还需 considerGroundContact=true。"), groundSchema},
+        [this, groundData, groundSchema](const QJsonObject& parameters) {
+            const auto fields = groundSchema.value("properties").toObject();
+            if (parameters.isEmpty()) return gt::ai::toolError("请指定地面参数，查询使用 ground.get。", "invalid_parameters", true);
+            for (auto it = parameters.begin(); it != parameters.end(); ++it) {
+                const auto bounds = fields.value(it.key()).toObject();
+                const double value = it.value().toDouble();
+                if (bounds.isEmpty() || (it.key() == "enabled" ? !it.value().isBool() :
+                    !it.value().isDouble() || !std::isfinite(value) || value < bounds["minimum"].toDouble() ||
+                    (bounds.contains("maximum") && value > bounds["maximum"].toDouble())))
+                    return gt::ai::toolError(QStringLiteral("地面参数 %1 未知、类型不符或超范围。").arg(it.key()), "invalid_parameters", true);
+            }
+            auto options = guiModel_.groundContactOptions();
+            options.enabled = parameters["enabled"].toBool(options.enabled);
+            options.groundZ = parameters["groundZ"].toDouble(options.groundZ);
+            options.stiffness = parameters["stiffness"].toDouble(options.stiffness);
+            options.dampingRatio = parameters["dampingRatio"].toDouble(options.dampingRatio);
+            options.activationDistance = parameters["activationDistance"].toDouble(options.activationDistance);
+            options.smoothWidth = parameters["smoothWidth"].toDouble(options.smoothWidth);
+            options.planeSize = parameters["planeSize"].toDouble(options.planeSize);
+            if (groundData(options) == groundData(guiModel_.groundContactOptions()))
+                return gt::ai::ToolResult{true, "地面参数未变化，保留已有结果。", groundData(options)};
+            if (assetEditingBusy())
+                return gt::ai::toolError(QStringLiteral("请等待当前任务完成后修改地面。"), "busy", false);
             if (!prepareModellingMutation(ModellingMutationImpact::GroundEnvironment, QStringLiteral("AI 设置地面"), true)) {
                 return gt::ai::toolError(QStringLiteral("操作已取消。"), QStringLiteral("user_cancelled"), false);
             }
@@ -814,12 +851,7 @@ void MainWindow::registerAiLoadTools() {
             clearAnalysisPreviewCache();
             refreshSceneModelBindings();
             markProjectDirty();
-            QJsonObject data;
-            data.insert(QStringLiteral("enabled"), options.enabled);
-            data.insert(QStringLiteral("groundZ"), options.groundZ);
-            data.insert(QStringLiteral("stiffness"), options.stiffness);
-            data.insert(QStringLiteral("dampingRatio"), options.dampingRatio);
-            return gt::ai::ToolResult{true, QStringLiteral("地面设置已更新。"), data};
+            return gt::ai::ToolResult{true, QStringLiteral("地面设置已更新。"), groundData(guiModel_.groundContactOptions())};
         });
 
     aiToolRegistry_.registerTool(

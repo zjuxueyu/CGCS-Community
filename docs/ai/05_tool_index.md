@@ -27,6 +27,10 @@
 - `view.isolate_items` / `view.show_all`：聚光灯/隐藏式隔离显示指定对象与恢复完整显示。
 - `view.add_annotations` / `view.clear_annotations`：临时文字/方向箭头/尺寸线标注。
 - `view.annotate_values` / `post.annotate_result`：批量标自定义数值 / 由程序直接读取静力或驱动结果标注（分析结果优先后者）。
+- `query.assets` 和 `model.set_assets` 可查改构件材质、颜色、显示直径、刚体密度与碰撞外形。
+- `geometry.read_turned_part` 和 `geometry.set_turned_part` 可读取、创建和修改轴与套筒截面，几何与结构自动关联。
+- `ground.get` 和 `ground.set` 管理模型地面。用 `analysis.read_contact_settings` 和 `analysis.update_contact_settings` 查改动力或关节驱动任务的碰撞、摩擦及自动子步。
+- `view.render_settings` 控制线框、工程、真实、展示模式和渲染参数。`view.animation` 控制动画，`view.export` 导出图片或视频。
 - `view.display_settings`：读取或修改显示设置（背景、颜色、线宽、节点大小、缩放等样式会持久化；节点/荷载/约束/编号/数值/实际截面 3D 等显示开关仅影响当前会话）。
 - `selection.set` / `selection.clear`：设置或清空 UI 选择。
 

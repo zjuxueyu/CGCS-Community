@@ -1,5 +1,5 @@
 #include "MainWindow.h"
-#include "modelling/TurnedSection.h"
+#include "geometry/TurnedPart.h"
 #include "ui/UiLanguage.h"
 #include "ui/UiScale.h"
 
@@ -32,7 +32,7 @@ const Profile piston{{0,0},{4,24},{11,38},{23,38},{29,28},{36,24},{47,24},{52,18
 const Profile bush{{0,18},{0,38},{8,38},{8,28},{48,28},{50,24},{50,18}};
 
 // 从棱柱副两端的轴线上恢复轴对称网格的母线。拒绝不成环、分叉或偏心的截面。
-Profile readSection(const gt::model::GeneralizedNode& body, const QVector3D& start, const QVector3D& axis) {
+Profile recoverProfile(const gt::model::GeneralizedNode& body, const QVector3D& start, const QVector3D& axis) {
     Profile rings;
     std::vector<int> ids;
     std::vector<QSet<int>> edges;
@@ -123,6 +123,79 @@ public:
 };
 }
 
+namespace gt::geometry::turned {
+
+const Profile& profile(Preset preset) {
+    return preset == Preset::Sleeve ? sleeve : preset == Preset::Piston ? piston : bush;
+}
+
+QString presetName(Preset preset) {
+    return preset == Preset::Sleeve ? label("伸缩外筒", "Actuator sleeve")
+         : preset == Preset::Piston ? label("活塞杆", "Piston rod")
+                                    : label("通孔轴套", "Flanged bushing");
+}
+
+solid::TurnedSection readSection(const GeometryWorkbench& workbench, const gt::model::GuiModel& model, int objectId) {
+    const auto* selected = workbench.findObject(objectId);
+    if (!selected) return {};
+    auto stored = solid::turnedSection(selected->shape);
+    if (!stored.points.empty()) return stored;
+    const auto* body = model.findGeneralizedNode(selected->bodyNodeId);
+    if (!body) return {};
+    for (const auto& joint : model.constraints()) {
+        if (joint.type != QStringLiteral("Prismatic") || joint.subnodeIds.size() < 4) continue;
+        for (int side : {0, 1}) {
+            const int end = joint.subnodeIds[side ? 3 : 0];
+            if (model.ownerNodeIdForSubnode(end) != body->id) continue;
+            const auto* a = model.findSubnode(end);
+            const auto* b = model.findSubnode(joint.subnodeIds[side ? 2 : 1]);
+            if (!a || !b) continue;
+            const auto start = a->localCoord;
+            const auto axis = (b->localCoord - start).normalized();
+            if (axis.isNull()) continue;
+            auto points = recoverProfile(*body, start, axis);
+            if (!points.empty()) return {start, axis, std::move(points)};
+        }
+    }
+    return {};
+}
+
+solid::Result makeShape(const solid::TurnedSection& section) {
+    std::vector<QVector3D> points;
+    points.reserve(section.points.size());
+    for (auto p : section.points) points.emplace_back(float(p.y() * .0005), 0.f, float(p.x() * .001));
+    const auto face = solid::makePolylineProfile(points);
+    if (!face.ok()) return face;
+    const auto revolved = solid::revolve(face.shape, {}, {0,0,1}, 360.);
+    if (!revolved.ok()) return revolved;
+    const auto& z = section.axis;
+    const auto x = QVector3D::crossProduct(std::abs(z.y()) < .9f ? QVector3D(0,1,0) : QVector3D(1,0,0), z).normalized();
+    const auto y = QVector3D::crossProduct(z, x).normalized();
+    const auto& origin = section.origin;
+    auto moved = solid::transformedRigid(revolved.shape,
+        {x.x(),y.x(),z.x(),x.y(),y.y(),z.y(),x.z(),y.z(),z.z()}, {origin.x(),origin.y(),origin.z()});
+    if (moved.ok()) moved.shape = solid::withTurnedSection(moved.shape, section);
+    return moved;
+}
+
+int applyShape(GeometryWorkbench& workbench, int objectId, const QString& name, const solid::Shape& shape) {
+    if (objectId > 0) {
+        if (!workbench.replaceObjectShape(objectId, shape)) return 0;
+    } else {
+        QString title = name.trimmed();
+        const auto& objects = workbench.objects();
+        for (int n = 2; std::any_of(objects.begin(), objects.end(), [&](const auto& o) { return o.name == title; }); ++n)
+            title = name.trimmed() + QStringLiteral(" %1").arg(n);
+        objectId = workbench.addLinkedObject(shape, title);
+    }
+    workbench.finishExternalChanges();
+    return objectId;
+}
+
+} // namespace gt::geometry::turned
+
+namespace turned = gt::geometry::turned;
+
 void MainWindow::createTurnedPart() {
     if (!geometryWorkbench_ || modelFileOpenRunning() || projectSaveInProgress_ || solveInProgress_
         || constructionSimulationRunning() || sectionOptimizationRunning_ || structuralOptimizationRunning()
@@ -131,28 +204,8 @@ void MainWindow::createTurnedPart() {
     if (geometryWorkbench_->sessionActive()) geometryWorkbench_->cancelSession();
     const auto ids = geometryWorkbench_->selectedObjectIds();
     const auto* selected = ids.size() == 1 ? geometryWorkbench_->findObject(ids.front()) : nullptr;
-    const auto* body = selected ? guiModel_.findGeneralizedNode(selected->bodyNodeId) : nullptr;
-    const auto stored = selected ? solid::turnedSection(selected->shape) : solid::TurnedSection{};
-    auto start = stored.origin;
-    auto axis = stored.axis;
-    Profile existing = stored.points;
-    if (body && existing.empty()) {
-        for (const auto& joint : guiModel_.constraints()) {
-            if (joint.type != QStringLiteral("Prismatic") || joint.subnodeIds.size() < 4) continue;
-            for (int side : {0, 1}) {
-                const int end = joint.subnodeIds[side ? 3 : 0];
-                if (guiModel_.ownerNodeIdForSubnode(end) != body->id) continue;
-                const auto* a = guiModel_.findSubnode(end);
-                const auto* b = guiModel_.findSubnode(joint.subnodeIds[side ? 2 : 1]);
-                if (!a || !b) continue;
-                start = a->localCoord;
-                axis = (b->localCoord - start).normalized();
-                if (!axis.isNull()) existing = readSection(*body, start, axis);
-                if (!existing.empty()) break;
-            }
-            if (!existing.empty()) break;
-        }
-    }
+    const auto section = turned::readSection(*geometryWorkbench_, guiModel_, selected ? selected->id : 0);
+    const auto& existing = section.points;
     QDialog dialog(this);
     dialog.setObjectName("turnedPartDialog");
     dialog.setWindowTitle(label("轴与套筒", "Turned parts"));
@@ -160,9 +213,8 @@ void MainWindow::createTurnedPart() {
     auto* layout = new QVBoxLayout(&dialog);
     auto* selector = new QComboBox;
     if (!existing.empty()) selector->addItem(label("编辑 · %1", "Edit · %1").arg(selected->name), -1);
-    selector->addItem(label("新建 · 伸缩外筒", "New · Actuator sleeve"), 0);
-    selector->addItem(label("新建 · 活塞杆", "New · Piston rod"), 1);
-    selector->addItem(label("新建 · 通孔轴套", "New · Flanged bushing"), 2);
+    for (auto kind : {turned::Preset::Sleeve, turned::Preset::Piston, turned::Preset::Bushing})
+        selector->addItem(label("新建 · %1", "New · %1").arg(turned::presetName(kind)), int(kind));
     layout->addWidget(selector);
     auto* preview = new SectionPreview;
     preview->setMinimumHeight(gt::ui::dp(100));
@@ -227,7 +279,7 @@ void MainWindow::createTurnedPart() {
     const auto preset = [&] {
         const int kind = selector->currentData().toInt();
         const bool editing = kind < 0;
-        const auto& points = editing ? existing : kind == 0 ? sleeve : kind == 1 ? piston : bush;
+        const auto& points = editing ? existing : turned::profile(turned::Preset(kind));
         const QSignalBlocker block(table);
         table->setRowCount(int(points.size()));
         int r = 0;
@@ -235,7 +287,7 @@ void MainWindow::createTurnedPart() {
             table->setItem(r, 0, new QTableWidgetItem(QString::number(p.x(), 'g', 10)));
             table->setItem(r++, 1, new QTableWidgetItem(QString::number(p.y(), 'g', 10)));
         }
-        name->setText(editing ? selected->name : selector->currentText().section(QStringLiteral(" · "), 1));
+        name->setText(editing ? selected->name : turned::presetName(turned::Preset(kind)));
         name->setReadOnly(editing);
         direction->setEnabled(!editing);
         if (direction->count() > 3) direction->removeItem(3);
@@ -243,7 +295,7 @@ void MainWindow::createTurnedPart() {
         direction->setCurrentIndex(editing ? 3 : 2);
         for (int i = 0; i < 3; ++i) {
             pos[i]->setEnabled(!editing);
-            pos[i]->setValue(editing ? start[i] : 0.);
+            pos[i]->setValue(editing ? section.origin[i] : 0.);
         }
         buttons->button(QDialogButtonBox::Ok)->setText(editing ? label("更新截面", "Update") : label("创建", "Create"));
         refresh();
@@ -265,38 +317,18 @@ void MainWindow::createTurnedPart() {
         const bool edit = selector->currentData().toInt() < 0;
         if (edit && existing == preview->section) { dialog.reject(); return; }
         if (name->text().trimmed().isEmpty()) { error->setText(label("请输入名称", "Enter a name")); return; }
-        std::vector<QVector3D> points;
-        for (auto p : preview->section) points.emplace_back(float(p.y() * .0005), 0.f, float(p.x() * .001));
-        const auto profile = solid::makePolylineProfile(points);
-        if (!profile.ok()) { error->setText(profile.error); return; }
-        const auto revolved = solid::revolve(profile.shape, {}, {0,0,1}, 360.);
-        if (!revolved.ok()) { error->setText(revolved.error); return; }
-        QVector3D z = axis;
+        QVector3D z = section.axis;
         if (!edit) { z = {}; z[direction->currentIndex()] = 1.f; }
-        const auto x = QVector3D::crossProduct(std::abs(z.y()) < .9f ? QVector3D(0,1,0) : QVector3D(1,0,0), z).normalized();
-        const auto y = QVector3D::crossProduct(z, x).normalized();
-        const auto origin = edit ? start : QVector3D(float(pos[0]->value()), float(pos[1]->value()), float(pos[2]->value()));
-        const auto moved = solid::transformedRigid(revolved.shape,
-            {x.x(),y.x(),z.x(),x.y(),y.y(),z.y(),x.z(),y.z(),z.z()}, {origin.x(),origin.y(),origin.z()});
-        if (!moved.ok()) { error->setText(moved.error); return; }
-        shape = solid::withTurnedSection(moved.shape, {origin, z, preview->section});
+        const auto origin = edit ? section.origin : QVector3D(float(pos[0]->value()), float(pos[1]->value()), float(pos[2]->value()));
+        const auto built = turned::makeShape({origin, z, preview->section});
+        if (!built.ok()) { error->setText(built.error); return; }
+        shape = built.shape;
         dialog.accept();
     });
     preset();
     if (dialog.exec() != QDialog::Accepted || !prepareModellingMutation(ModellingMutationImpact::StructuralInvalidating, dialog.windowTitle())) return;
     const bool editing = selector->currentData().toInt() < 0;
-    int id = 0;
-    if (editing) {
-        id = ids.front();
-        geometryWorkbench_->replaceObjectShape(id, shape);
-    } else {
-        QString title = name->text().trimmed();
-        const auto& objects = geometryWorkbench_->objects();
-        for (int n = 2; std::any_of(objects.begin(), objects.end(), [&](const auto& o) { return o.name == title; }); ++n)
-            title = name->text().trimmed() + QStringLiteral(" %1").arg(n);
-        id = geometryWorkbench_->addLinkedObject(shape, title);
-    }
-    geometryWorkbench_->finishExternalChanges();
+    const int id = turned::applyShape(*geometryWorkbench_, editing ? ids.front() : 0, name->text(), shape);
     reconcileGeometry();
     geometryWorkbench_->setSelectedObjectIds({id});
     if (!editing) geometryWorkbench_->applyViewPreset(QStringLiteral("fit"));

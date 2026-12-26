@@ -490,6 +490,8 @@ QString configure(const QJsonObject& p, const model::GuiModel& m, const Analysis
         auto& o = t.dynamicOptions;
         numericalOptions(p, o);
         initialState(p, m, state, t);
+        if (const auto error = dynamic::inheritGround(p, m, lookup(state, o.baseStaticTaskId), t); !error.isEmpty())
+            return error;
         if (const auto contactError = dynamic::configureContact(p, m, t); !contactError.isEmpty())
             return contactError;
         o.useJointMotors = p["useJointMotors"].toBool((!editing && p.contains("jointDrives")) || o.useJointMotors);

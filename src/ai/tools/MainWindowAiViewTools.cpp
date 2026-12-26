@@ -1,6 +1,16 @@
 ﻿#include "MainWindow.h"
 
 #include "ai/AiToolHelpers.h"
+#include "ai/tools/AiViewportRendering.h"
+
+#include <QComboBox>
+#include <QDir>
+#include <QFile>
+#include <QSaveFile>
+#include <QScopeGuard>
+#include <QSlider>
+#include <QTemporaryDir>
+#include <QTimer>
 
 #include <QAction>
 #include <QJsonArray>
@@ -20,6 +30,8 @@
 #include <cmath>
 #include <functional>
 #include <vector>
+
+namespace renderTools = gt::ai::renderingTools;
 
 namespace {
 
@@ -129,6 +141,7 @@ QJsonObject displayStyleJson(const SceneViewportWidget::DisplayStyle& style) {
         {QStringLiteral("beamWidth"), style.beamWidth},
         {QStringLiteral("rigidColor"), memberColor(style.useDefaultRigidColor, style.rigidColor)},
         {QStringLiteral("rigidOpacityPercent"), std::round(std::clamp(style.rigidOpacity, 0.0, 1.0) * 1000.0) / 10.0},
+        {QStringLiteral("membraneOpacityPercent"), style.membraneOpacity ? qRound(*style.membraneOpacity * 100.) : -1},
         {QStringLiteral("nodeSizeMode"), style.adaptiveNodeSize ? QStringLiteral("adaptive") : QStringLiteral("fixed")},
         {QStringLiteral("nodeSize"), style.nodeSize}};
 }
@@ -150,6 +163,7 @@ QJsonObject MainWindow::aiViewDescriptionJson() const {
     camera.insert(QStringLiteral("pitchDeg"), std::round(view.pitchDeg * 10.0) / 10.0);
     camera.insert(QStringLiteral("zoomScale"), std::round(view.zoomScale * 1000.0) / 1000.0);
     data.insert(QStringLiteral("camera"), camera);
+    data.insert(QStringLiteral("renderMode"), renderTools::modeName(viewport_->renderSettings().mode));
     data.insert(QStringLiteral("hasGeometry"), view.hasGeometry);
     if (view.hasGeometry) {
         data.insert(QStringLiteral("modelBounds"),
@@ -271,6 +285,8 @@ QString MainWindow::aiViewContextText() const {
 }
 
 void MainWindow::registerAiViewTools() {
+#include "ai/tools/AiViewportRendering.inl"
+
     aiToolRegistry_.registerTool(
         {QStringLiteral("view.fit"), QStringLiteral("把模型适配到绘图区视野中。"), gt::ai::toolSchema(R"JSON({"type":"object","properties":{}})JSON")},
         [this](const QJsonObject&) {
@@ -1707,12 +1723,13 @@ void MainWindow::registerAiViewTools() {
     aiToolRegistry_.registerTool(
         {QStringLiteral("view.display_settings"),
          QStringLiteral("读取或修改绘图区的显示设置：不给任何参数时只返回当前设置；给了哪些字段就只改哪些，并返回修改后的全部设置。"
-                        "两类设置：①“显示设置”对话框里的显示样式（背景、索/杆/梁/刚体的颜色与线宽、刚体不透明度、节点大小、界面缩放），"
-                        "修改后保存，下次启动仍然有效；②绘图区右侧的显示开关（节点、荷载及荷载组、自重、约束、地面及地面反力、膜及膜主方向、"
+                        "两类设置：①“显示设置”对话框里的显示样式（背景、索/杆/梁/刚体的颜色与线宽、刚体和膜面不透明度、节点大小、界面缩放），"
+                        "修改后保存，下次启动仍然有效；②绘图区右侧的显示开关（节点、荷载及荷载组、自重、约束、地面及地面反力、膜及膜主方向、膜云图分量、摩擦滑动方向、"
                         "参考模型、编号、数值、刚体 3D、单元实际截面 3D），只影响当前会话。"
                         "颜色写 \"#RRGGBB\"；索/杆/梁/刚体颜色写 \"default\" 恢复默认。只改显示，不改模型；"
-                        "只看少数对象用 view.isolate_items，结果云图用 post.show_result。"),
+                        "renderMode 保存到下次启动。光照和环境用 view.render_settings，隔离用 view.isolate_items，结果云图用 post.show_result。"),
          gt::ai::toolSchema(R"JSON({"type":"object","properties":{
+             "renderMode":{"type":"string","enum":["wireframe","engineering","realistic","presentation"]},
              "resetStyle":{"type":"boolean","description":"先把显示样式全部恢复默认，再应用本次给出的其他字段"},
              "background":{"type":"string","enum":["gradient","solid"],"description":"gradient 渐变背景，solid 纯色背景"},
              "backgroundColor":{"type":"string","description":"纯色背景的颜色；给了它而没给 background 时自动切到 solid"},
@@ -1723,7 +1740,10 @@ void MainWindow::registerAiViewTools() {
              "beamColor":{"type":"string"},
              "beamWidth":{"type":"number","description":"梁线宽，0.1~50 像素"},
              "rigidColor":{"type":"string"},
-             "rigidOpacityPercent":{"type":"number","description":"刚体不透明度 0~100（对话框里的“刚体透明度”），越小越透明"},
+             "rigidOpacityPercent":{"type":"number","description":"刚体不透明度 0~100，越小越透明"},
+             "membraneOpacityPercent":{"type":"integer","minimum":-1,"maximum":100,"description":"膜面不透明度，-1 自动，0 全透明，100 不透明"},
+             "membraneComponent":{"type":"string","enum":["N1","N2","N12"],"description":"膜云图分量，N12 为剪力"},
+             "showSliding":{"type":"boolean","description":"显示摩擦滑动方向，需当前任务有滑动结果"},
              "nodeSizeMode":{"type":"string","enum":["adaptive","fixed"],"description":"adaptive 随缩放自适应，fixed 固定像素"},
              "nodeSize":{"type":"number","description":"节点直径 2~30 像素；自适应时是放大后的最大直径"},
              "interfaceScale":{"type":"string","enum":["auto","100%","110%","125%","150%","175%","200%"],"description":"界面缩放；重启 CGCS 后生效"},
@@ -1742,7 +1762,7 @@ void MainWindow::registerAiViewTools() {
              "rigidBody3d":{"type":"boolean","description":"刚体按真实外形显示"},
              "actualSections3d":{"type":"boolean","description":"线单元和梁按实际截面尺寸显示；部分后处理云图下不可用"}}})JSON")},
         [this](const QJsonObject& parameters) {
-            if (viewport_ == nullptr || viewportLoadDisplayButton_ == nullptr) {
+            if (!viewport_ || !viewportLoadDisplayButton_ || !viewportActualSectionButton_) {
                 return gt::ai::toolError(QStringLiteral("绘图区不可用。"), QStringLiteral("viewport_unavailable"), false);
             }
             const auto overlayButton = [this](const QString& key) -> QToolButton* {
@@ -1829,6 +1849,17 @@ void MainWindow::registerAiViewTools() {
             applyNumber(QStringLiteral("beamWidth"), QStringLiteral("梁线宽"), 0.1, 50.0, &style.beamWidth);
             applyNumber(QStringLiteral("rigidOpacityPercent"), QStringLiteral("刚体不透明度(%)"), 0.0, 100.0, &style.rigidOpacity, 0.01);
             applyNumber(QStringLiteral("nodeSize"), QStringLiteral("节点大小(px)"), 2.0, 30.0, &style.nodeSize);
+            if (parameters.contains("membraneOpacityPercent")) {
+                const double opacity = parameters["membraneOpacityPercent"].toVariant().toDouble();
+                if (opacity < -1. || opacity > 100.) {
+                    problems << QStringLiteral("membraneOpacityPercent 应为 -1 或 0~100 的整数");
+                } else {
+                    style.membraneOpacity = opacity < 0. ? std::nullopt : std::optional<double>(opacity / 100.);
+                    changed << (opacity < 0. ? QStringLiteral("膜面不透明度自动") : QStringLiteral("膜面不透明度 %1%").arg(opacity));
+                }
+            }
+            if (parameters["showSliding"].toBool() && !selectedAnalysisTaskHasSlidingResults())
+                problems << QStringLiteral("当前任务没有可显示的滑动结果");
             if (parameters.contains(QStringLiteral("nodeSizeMode"))) {
                 style.adaptiveNodeSize =
                     parameters.value(QStringLiteral("nodeSizeMode")).toString().trimmed().toLower() != QStringLiteral("fixed");
@@ -1855,6 +1886,25 @@ void MainWindow::registerAiViewTools() {
                     problems << QStringLiteral("visibleLoadGroupIds 中没有这些荷载组：%1（自重荷载用 showSelfWeight；荷载组用 load.query_groups 查询）")
                                     .arg(unknown.join(QStringLiteral(", ")));
                 }
+            }
+            using renderTools::RenderMode;
+            auto render = viewport_->renderSettings();
+            const bool setsMode = parameters.contains("renderMode");
+            const bool setsLayers = parameters.contains("rigidBody3d") || parameters.contains("actualSections3d");
+            if (setsMode) render.mode = renderTools::modeFromName(parameters["renderMode"].toString());
+            const bool master = viewportActualSectionButton_->isChecked();
+            const bool rigid = parameters["rigidBody3d"].toBool(master && viewportActualSectionButton_->property("showRigidBody3d").toBool());
+            const bool sections = parameters["actualSections3d"].toBool(master && viewportActualSectionButton_->property("showActualSections3d").toBool());
+            if (setsLayers && !render.studio()) {
+                const auto inferredMode = rigid || sections ? RenderMode::Engineering : RenderMode::Wireframe;
+                if (setsMode && render.mode != inferredMode)
+                    problems << QStringLiteral("线框需同时关闭刚体和截面 3D，工程模式需至少开启一个");
+                render.mode = inferredMode;
+            }
+            if (render.studio()) {
+                if (resetStyle || parameters.contains("backgroundColor")) render.background = style.backgroundColor;
+                if (resetStyle || parameters.contains("backgroundColor") || parameters.contains("background"))
+                    render.gradient = style.backgroundMode == SceneViewportWidget::BackgroundMode::DefaultGradient;
             }
             if (!problems.isEmpty()) {
                 return gt::ai::toolError(QStringLiteral("显示设置未修改：%1。").arg(problems.join(QStringLiteral("；"))),
@@ -1888,6 +1938,12 @@ void MainWindow::registerAiViewTools() {
             applySwitch(QStringLiteral("showConstraints"), QStringLiteral("约束"), railProperty("showConstraints"));
             applySwitch(QStringLiteral("showGround"), QStringLiteral("地面"), railProperty("showGround"));
             applySwitch(QStringLiteral("showMembranes"), QStringLiteral("膜"), railProperty("showMembranes"));
+            applySwitch(QStringLiteral("showSliding"), QStringLiteral("摩擦滑动方向"), railProperty("showSliding"));
+            if (parameters.contains("membraneComponent")) {
+                viewportMembraneContourComponentKey_ = parameters["membraneComponent"].toString().trimmed().toUpper();
+                changed << QStringLiteral("膜云图 %1").arg(viewportMembraneContourComponentKey_);
+                switchesChanged = true;
+            }
             applySwitch(QStringLiteral("showGroundReactions"), QStringLiteral("地面反力"),
                         [this](bool on) { showViewportGroundReactions_ = on; });
             applySwitch(QStringLiteral("showMembraneDirections"), QStringLiteral("膜主方向"),
@@ -1908,36 +1964,22 @@ void MainWindow::registerAiViewTools() {
                                                                    : QStringLiteral("只显示 %1 个荷载组").arg(visibleViewportLoadGroupIds_.size()));
             }
             applySwitch(QStringLiteral("showLoads"), QStringLiteral("荷载"), railProperty("showLoads"));
-            if (viewportActualSectionButton_ != nullptr
-                && (parameters.contains(QStringLiteral("rigidBody3d")) || parameters.contains(QStringLiteral("actualSections3d")))) {
-                // The button is the master switch, its two properties say what
-                // it switches. Turning both off keeps them for the next click.
-                const bool master = viewportActualSectionButton_->isChecked();
-                const bool rigid = parameters.contains(QStringLiteral("rigidBody3d"))
-                    ? parameters.value(QStringLiteral("rigidBody3d")).toBool()
-                    : master && viewportActualSectionButton_->property("showRigidBody3d").toBool();
-                const bool sections = parameters.contains(QStringLiteral("actualSections3d"))
-                    ? parameters.value(QStringLiteral("actualSections3d")).toBool()
-                    : master && viewportActualSectionButton_->property("showActualSections3d").toBool();
-                if (rigid || sections) {
-                    viewportActualSectionButton_->setProperty("showRigidBody3d", rigid);
-                    viewportActualSectionButton_->setProperty("showActualSections3d", sections);
-                    if (QMenu* menu = viewportActualSectionButton_->menu()) {
-                        for (QAction* action : menu->actions()) {
-                            const QString mode = action->property("threeDimensionalMode").toString();
-                            if (mode == QStringLiteral("rigidBody")) action->setChecked(rigid);
-                            if (mode == QStringLiteral("actualSection")) action->setChecked(sections);
-                        }
-                    }
-                }
-                viewportActualSectionButton_->setChecked(rigid || sections);
-                switchesChanged = true;
-                changed << QStringLiteral("刚体 3D %1、实际截面 3D %2")
-                               .arg(rigid ? QStringLiteral("开") : QStringLiteral("关"), sections ? QStringLiteral("开") : QStringLiteral("关"));
+            if (setsLayers && (rigid || sections || render.studio())) {
+                // Keep the last 3D layers when switching back to wireframe.
+                viewportActualSectionButton_->setProperty("showRigidBody3d", rigid);
+                viewportActualSectionButton_->setProperty("showActualSections3d", sections);
+            }
+            if (setsLayers || render != viewport_->renderSettings()) {
+                applyViewportRenderSettings(render, true);
+                switchesChanged = false; // applyViewportRenderSettings already updated the viewport.
+                changed << QStringLiteral("显示模式 %1").arg(renderTools::modeName(render.mode));
             }
             if (switchesChanged) {
                 updateViewportDisplayOptions();
             }
+
+            if (parameters.contains("showSliding") || parameters.contains("membraneComponent"))
+                refreshViewportPreviewOnly();
 
             QSettings settings;
             QString interfaceScale = settings.value(QStringLiteral("ui/interfaceScale"), QStringLiteral("auto")).toString().trimmed();
@@ -1959,6 +2001,15 @@ void MainWindow::registerAiViewTools() {
 
             const SceneViewportWidget::DisplayOptions options = viewport_->displayOptions();
             QJsonObject data = displayStyleJson(viewport_->displayStyle());
+            data["renderMode"] = renderTools::modeName(render.mode);
+            if (render.studio()) {
+                // Contours use the ordinary display background even in a studio mode.
+                const auto view = viewport_->describeView();
+                if (!view.elementScalar && !view.nodalScalar) {
+                    data["background"] = render.gradient ? QStringLiteral("gradient") : QStringLiteral("solid");
+                    data["backgroundColor"] = displayColorText(render.background);
+                }
+            }
             data.insert(QStringLiteral("interfaceScale"), interfaceScale);
             data.insert(QStringLiteral("showNodes"), options.showNodes);
             data.insert(QStringLiteral("showLoads"), options.showLoads);
@@ -1972,7 +2023,10 @@ void MainWindow::registerAiViewTools() {
             data.insert(QStringLiteral("showGround"), options.showGround);
             data.insert(QStringLiteral("showGroundReactions"), options.showGroundReactions);
             data.insert(QStringLiteral("showMembranes"), options.showMembranes);
-            data.insert(QStringLiteral("showMembraneDirections"), options.showMembranePrincipalDirections);
+            data.insert(QStringLiteral("showMembraneDirections"), showViewportMembranePrincipalDirections_);
+            data.insert(QStringLiteral("membraneComponent"), viewportMembraneContourComponentKey_);
+            data.insert(QStringLiteral("showSliding"), viewportLoadDisplayButton_->property("showSliding").toBool());
+            data.insert(QStringLiteral("slidingAvailable"), viewportLoadDisplayButton_->property("slidingAvailable").toBool());
             data.insert(QStringLiteral("showReference"), options.showReference);
             data.insert(QStringLiteral("showIds"), options.showIds);
             data.insert(QStringLiteral("showValues"), options.showValues);

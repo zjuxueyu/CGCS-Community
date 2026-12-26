@@ -82,6 +82,7 @@ QJsonObject objectJson(const WorkspaceObject& object, bool selected) {
                      {QStringLiteral("bboxMin"), vectorJson(props.boundsMin)},
                      {QStringLiteral("bboxMax"), vectorJson(props.boundsMax)}};
     if (object.shape.kind() == solid::ShapeKind::Solid) {
+        if (object.bodyNodeId > 0) json.insert(QStringLiteral("bodyId"), object.bodyNodeId);
         json.insert(QStringLiteral("volume"), tidy(props.volume));
         json.insert(QStringLiteral("surfaceArea"), tidy(props.area));
         json.insert(QStringLiteral("centroid"), vectorJson(props.centroid));

@@ -34,6 +34,8 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QProgressDialog>
+#include <QEventLoop>
+#include <memory>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSlider>
@@ -2751,7 +2753,7 @@ QImage MainWindow::renderMovieFrame(const ViewportExportSettings& settings, cons
 
 bool MainWindow::exportViewportAnimationMp4(const QString& filePath,
                                            const ViewportExportSettings& settings,
-                                           QString* errorMessage) {
+                                           QString* errorMessage, bool showProgress) {
     if (!viewport_ || !viewportAnimationSlider_) return false;
     const int minimum = viewportAnimationSlider_->minimum();
     const int maximum = viewportAnimationSlider_->maximum();
@@ -2780,19 +2782,27 @@ bool MainWindow::exportViewportAnimationMp4(const QString& filePath,
         return false;
     }
     const auto temporaryPath = encoded.filePath(QStringLiteral("render.mp4"));
-    QProgressDialog progress(tr("正在导出 MP4…"), tr("取消"), 0, count, this);
-    progress.setWindowModality(Qt::ApplicationModal);
-    progress.setAutoClose(false);
-    progress.setAutoReset(false);
-    progress.setMinimumDuration(0);
-    progress.show();
+    std::unique_ptr<QProgressDialog> progress;
+    if (showProgress) {
+        progress = std::make_unique<QProgressDialog>(tr("正在导出 MP4…"), tr("取消"), 0, count, this);
+        progress->setWindowModality(Qt::ApplicationModal);
+        progress->setAutoClose(false);
+        progress->setAutoReset(false);
+        progress->setMinimumDuration(0);
+        progress->show();
+    }
+    // Without the modal progress dialog, avoid input changing the active task mid-export.
+    const auto pump = [showProgress] {
+        QCoreApplication::processEvents(showProgress ? QEventLoop::AllEvents : QEventLoop::ExcludeUserInputEvents);
+    };
+    const auto stopped = [&] { return progress ? progress->wasCanceled() : aiStopRequested_; };
     const auto provider = [&](int i) -> QImage {
-        progress.setValue(i);
+        if (progress) progress->setValue(i);
         const int taps = settings.motionBlur ? 4 : 1;
         QImage result;
         for (int sample = 0; sample < taps; ++sample) {
-            QCoreApplication::processEvents();
-            if (progress.wasCanceled()) return {};
+            pump();
+            if (stopped()) return {};
             // A centered 180-degree shutter. Endpoints hold their boundary pose.
             const double offset = ((sample + .5) / taps - .5) * .5;
             const double t = std::clamp((i + offset) / (count - 1), 0., 1.);
@@ -2809,12 +2819,12 @@ bool MainWindow::exportViewportAnimationMp4(const QString& filePath,
         return result;
     };
     const bool ok = gt::exporting::writeStreamToMp4(temporaryPath, count, settings.fps, provider, errorMessage);
-    if (progress.wasCanceled()) {
+    if (stopped()) {
         if (errorMessage) errorMessage->clear();
         return false;
     }
     if (!ok) return false;
-    progress.setLabelText(tr("正在保存视频…"));
+    if (progress) progress->setLabelText(tr("正在保存视频…"));
     QFile source(temporaryPath);
     QSaveFile output(filePath);
     if (!source.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly)) {
@@ -2822,8 +2832,8 @@ bool MainWindow::exportViewportAnimationMp4(const QString& filePath,
         return false;
     }
     while (!source.atEnd()) {
-        QCoreApplication::processEvents();
-        if (progress.wasCanceled()) {
+        pump();
+        if (stopped()) {
             if (errorMessage) errorMessage->clear();
             return false;
         }
@@ -2837,7 +2847,7 @@ bool MainWindow::exportViewportAnimationMp4(const QString& filePath,
         if (errorMessage) *errorMessage = output.errorString();
         return false;
     }
-    progress.setValue(count);
+    if (progress) progress->setValue(count);
     return true;
 }
 

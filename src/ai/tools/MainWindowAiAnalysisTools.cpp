@@ -213,6 +213,72 @@ void MainWindow::registerAiAnalysisTools() {
 #include "AiDriveResults.inl"
 #include "AiCableJump.inl"
 
+    const auto contactData = [this](const gt::analysis::AnalysisTask& task) {
+        const auto& o = task.dynamicOptions;
+        const auto* base = o.startFromCurrentState ? nullptr : findAnalysisTask(o.baseStaticTaskId);
+        const bool groundEnabled = guiModel_.groundContactOptions().enabled;
+        QJsonObject data{{"taskId", task.id}, {"name", task.name}, {"analysisType", o.analysisType},
+                         {"modelGroundEnabled", groundEnabled},
+                         {"groundInherited", groundEnabled && base && base->typeKey == "static" && base->options.considerGroundContact},
+                         {"effectiveStaticFrictionMu", o.staticFrictionMu > 0. ? o.staticFrictionMu : o.frictionMu},
+                         {"hasResult", task.hasResult}, {"needsSolve", !task.hasResult || !task.dynamicResult.completed}};
+        gt::ai::dynamic::describeContact(data, o);
+        if (task.hasResult) {
+            data["timeStepUsed"] = task.dynamicResult.timeStepUsed;
+            data["recommendedContactTimeStep"] = task.dynamicResult.recommendedContactTimeStep;
+            data["contactSubsteps"] = task.dynamicResult.contactSubsteps;
+        }
+        return data;
+    };
+    aiToolRegistry_.registerTool(
+        {"analysis.read_contact_settings",
+         QStringLiteral("读取任意动力任务（含关节驱动）的接触、摩擦、自动子步和模型地面开关。地面参数用 ground.get。"),
+         gt::ai::dynamic::contactSchema(false)},
+        [this, contactData](const QJsonObject& p) {
+            const auto error = gt::ai::dynamic::checkFields(p, gt::ai::dynamic::contactSchema(false));
+            if (!error.isEmpty()) return gt::ai::toolError(error, "invalid_parameters", true);
+            const auto* task = findAnalysisTask(p["taskId"].toInt());
+            if (!task || task->typeKey != "dynamic")
+                return gt::ai::toolError("请指定有效的动力任务 ID。", "invalid_dynamic_task", true);
+            return gt::ai::ToolResult{true, "已读取动力接触设置。", contactData(*task)};
+        });
+    aiToolRegistry_.registerTool(
+        {"analysis.update_contact_settings",
+         QStringLiteral("局部修改任意动力任务（含关节驱动）的碰撞、地面、摩擦和自动子步。先用 ground.set 启用模型地面。设置变化时清除此任务旧结果，求解用 analysis.run_task。"),
+         gt::ai::dynamic::contactSchema(true)},
+        [this, contactData, commitDriveTask](const QJsonObject& p) {
+            const auto error = gt::ai::dynamic::checkFields(p, gt::ai::dynamic::contactSchema(true));
+            if (!error.isEmpty()) return gt::ai::toolError(error, "invalid_parameters", true);
+            if (p.size() <= 1) return gt::ai::toolError("请提供至少一个接触参数。", "invalid_parameters", true);
+            auto* task = findAnalysisTask(p["taskId"].toInt());
+            if (!task || task->typeKey != "dynamic")
+                return gt::ai::toolError("请指定有效的动力任务 ID。", "invalid_dynamic_task", true);
+            if (task->runtimeStatus == "running" || assetEditingBusy())
+                return gt::ai::toolError("请在当前任务完成后修改接触设置。", "task_running", false);
+            const auto* model = analysisBaselineModel();
+            if (!model) return gt::ai::toolError("当前没有分析模型。", "no_model", false);
+            auto next = gt::analysis::makeDynamicTask(task->id, task->name);
+            next.options = task->options;
+            next.drivenOptions = task->drivenOptions;
+            next.dynamicOptions = task->dynamicOptions;
+            const auto* base = findAnalysisTask(next.dynamicOptions.baseStaticTaskId);
+            if (auto message = gt::ai::dynamic::inheritGround(p, *model, base, next); !message.isEmpty())
+                return gt::ai::toolError(message, "invalid_parameters", true);
+            if (auto message = gt::ai::dynamic::configureContact(p, *model, next); !message.isEmpty())
+                return gt::ai::toolError(message, "invalid_parameters", true);
+            if (next.dynamicOptions.considerGroundContact && !guiModel_.groundContactOptions().enabled)
+                return gt::ai::toolError("请先通过 ground.set 启用模型地面。", "ground_disabled", false);
+            QJsonObject before, after;
+            gt::ai::dynamic::describeContact(before, task->dynamicOptions);
+            gt::ai::dynamic::describeContact(after, next.dynamicOptions);
+            const bool changed = before != after;
+            if (changed) commitDriveTask(*task, std::move(next));
+            auto data = contactData(*task);
+            data["changed"] = changed;
+            return gt::ai::ToolResult{true, changed ? QStringLiteral("动力接触设置已更新，请重新求解。")
+                                                    : QStringLiteral("接触设置未变化，保留已有结果。"), data};
+        });
+
     aiToolRegistry_.registerTool(
         {"analysis.read_drives",
          QStringLiteral("列出模型可驱动运动副及轴。传 taskId 读取已有动力任务的关节、电机、索驱动和物性，SI 单位。atTime 可预览各轴指令。"),

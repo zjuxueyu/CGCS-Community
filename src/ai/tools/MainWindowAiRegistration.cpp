@@ -19,6 +19,8 @@ void MainWindow::registerAiTools() {
     registerAiGeometryTools();
     registerAiDesignWorkflowTools();
     registerAiViewTools();
+    registerAiAssetTools();
+    registerAiTurnedPartTools(aiToolRegistry_);
     registerAiProjectTools();
     registerAiSelectionTools();
     registerAiAdvancedModelTools();

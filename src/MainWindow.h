@@ -532,6 +532,9 @@ private:
                               const QStringList& guidePackHints = {});
     void requestAiModelList(bool connectAfterLoad = false, int networkRetry = 0);
     void registerAiTools();
+    void registerAiAssetTools();
+    void registerAiTurnedPartTools(gt::ai::ToolRegistry& registry);
+    void registerAiGeometryBridge();
     void registerAiAdvancedModelTools();
     void registerAiAnalysisTools();
     void registerAiAnalysisCreationTools();
@@ -613,7 +616,8 @@ private:
                                          const ViewportExportSettings* settings = nullptr);
     bool exportViewportAnimationMp4(const QString& filePath,
                                     const ViewportExportSettings& settings,
-                                    QString* errorMessage);
+                                    QString* errorMessage,
+                                    bool showProgress = true);
     void displayDynamicFrame(int sliderValue, double fraction);
     QImage renderMovieFrame(const ViewportExportSettings& settings, const QSize& size,
                             double progress);
@@ -700,7 +704,9 @@ private:
     void applyViewportRenderSettings(const gt::rendering::RenderSettings& settings,
                                      bool persist, bool initializing = false);
     void editViewportRenderSettings();
+    bool assetEditingBusy() const;
     void editAssetAppearance();
+    void finishAssetChanges(bool physicsChanged);
     void synchronizeAssetAppearances(const gt::model::GuiModel& previous, const gt::model::GuiModel& next);
     QVector<int> selectedTreeSubnodeIds() const;
     QVector<int> currentValidSuperElementSubnodeSelection() const;

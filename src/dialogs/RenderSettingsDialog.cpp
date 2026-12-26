@@ -1,4 +1,5 @@
 #include "dialogs/RenderSettingsDialog.h"
+#include "rendering/RenderFields.h"
 
 #include "ui/UiLanguage.h"
 #include "ui/UiScale.h"
@@ -36,27 +37,8 @@ QString label(const char* zh, const char* en) {
     return QString::fromUtf8(gt::ui::isEnglish() ? en : zh);
 }
 
-struct NumericField {
-    const char* key;
-    double Settings::*member;
-    double low;
-    double high;
-    double step;
-};
-
-constexpr NumericField fields[] = {
-    {"sunAzimuth", &Settings::sunAzimuth, -180., 180., 1.},
-    {"sunElevation", &Settings::sunElevation, 1., 90., 1.},
-    {"sunIntensity", &Settings::sunIntensity, 0., 3., .01},
-    {"environmentIntensity", &Settings::environmentIntensity, 0., 3., .01},
-    {"exposure", &Settings::exposure, -3., 3., .01},
-    {"shadowStrength", &Settings::shadowStrength, 0., 1., .01},
-    {"occlusionStrength", &Settings::occlusionStrength, 0., 1., .01},
-    {"focus", &Settings::focus, -1., 1., .01},
-    {"blur", &Settings::blur, 0., 12., .1},
-    {"minDiameter", &Settings::minDiameter, 0., 12., .1},
-    {"edgeRadius", &Settings::edgeRadius, 0., .08, .001},
-};
+using NumericField = gt::rendering::RenderNumericField;
+constexpr auto& fields = gt::rendering::renderNumericFields;
 
 void transfer(Settings& s, bool write) {
     QSettings prefs;
