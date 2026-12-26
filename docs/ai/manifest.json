@@ -108,7 +108,7 @@
     },
     {
       "name": "joint_drives",
-      "keywords": ["刚柔四足", "后空翻", "索驱动优化", "收索跳跃", "索长优化", "cable jump", "optimize_cable_jump", "关节", "运动副", "转动副", "移动副", "棱柱副", "圆柱副", "球副", "球铰", "电机", "伺服", "伸缩杆", "机械臂", "机器人", "机器狗", "四足", "双足", "驱动", "收放索", "索长时程", "时程索长", "行程优化", "功率控制", "joint", "motor", "actuator", "robot", "servo", "hinge", "prismatic", "revolute", "cylindrical", "spherical", "drive", "angleunit", "峰值力矩", "轴功率", "正负功", "推力控制", "动作优化", "trajectory optimization", "quadruped", "biped"],
+      "keywords": ["滑动界面", "落锤", "双稳态", "多稳态", "滑轮", "sliding_interface", "刚柔四足", "后空翻", "索驱动优化", "收索跳跃", "索长优化", "cable jump", "optimize_cable_jump", "关节", "运动副", "转动副", "移动副", "棱柱副", "圆柱副", "球副", "球铰", "电机", "伺服", "伸缩杆", "机械臂", "机器人", "机器狗", "四足", "双足", "驱动", "收放索", "索长时程", "时程索长", "行程优化", "功率控制", "joint", "motor", "actuator", "robot", "servo", "hinge", "prismatic", "revolute", "cylindrical", "spherical", "drive", "angleunit", "峰值力矩", "轴功率", "正负功", "推力控制", "动作优化", "trajectory optimization", "quadruped", "biped"],
       "packs": ["joint_drives"]
     },
     {

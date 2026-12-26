@@ -1,5 +1,6 @@
 #include "analysis/JointDriveTasks.h"
 #include "analysis/FormFindingModelBuilder.h"
+#include "analysis/PulleyCableTables.h"
 
 #include <QJsonArray>
 #include <QMap>
@@ -83,7 +84,7 @@ AnalysisTask makeJointDriveTask(int id, const QString& name, const model::GuiMod
     for (const auto& candidate : state.tasks) {
         const auto& ref = candidate.dynamicOptions;
         if (candidate.typeKey != "dynamic" || ref.analysisType != "driven") continue;
-        for (const auto key : {"bodies", "tensionOnly"})
+        for (const auto key : {"bodies", "tensionOnly", "pulleys"})
             if (!ref.robotDynamics.value(key).toArray().isEmpty())
                 o.robotDynamics.insert(key, ref.robotDynamics.value(key));
         o.considerGroundContact = ref.considerGroundContact && model.groundContactOptions().enabled;
@@ -177,8 +178,15 @@ SolverTables buildDynamicTables(const model::GuiModel& model, FormFindingOptions
                                 const DynamicAnalysisOptions& options) {
     form.includeJointMotors = options.useJointMotors && options.analysisType == "driven";
     form.includeRigidContact = options.rigidBodyContact;
-    if (form.includeJointMotors && options.robotDynamics.contains("jointDrives"))
-        return FormFindingModelBuilder::build(jointDriveModel(model, options), form);
-    return FormFindingModelBuilder::build(model, form);
+    auto tables = form.includeJointMotors && options.robotDynamics.contains("jointDrives")
+        ? FormFindingModelBuilder::build(jointDriveModel(model, options), form)
+        : FormFindingModelBuilder::build(model, form);
+    applyPulleyOptions(tables, options.robotDynamics);
+    for (const auto& spec : tables.pulleys) {
+        const auto* cable = model.findElement(spec.toObject().value("elementId").toInt());
+        if (!cable || !model::isCableRole(cable->role) || cable->subnodeIds.size() != 3)
+            throw std::invalid_argument("A pulley must reference one continuous A-C-B cable element.");
+    }
+    return tables;
 }
 } // namespace gt::analysis

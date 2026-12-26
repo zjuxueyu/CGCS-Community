@@ -609,7 +609,7 @@ QStringList MainWindow::aiGuidePacksForRequest(const QString& userMessage,
         appendUnique(&packs, QStringLiteral("modelling"));
     if (containsAnyText(normalized, {"接触单元","点接触","吸附","排斥"}))
         appendUnique(&packs, QStringLiteral("line_elements"));
-    if (jointDriveRequest || containsAnyText(normalized, {"碰撞","接触","摩擦","contact_settings","collision"})) {
+    if (jointDriveRequest || containsAnyText(normalized, {"碰撞","接触","摩擦","contact_settings","collision","滑动界面","滑轮","落锤","多稳态","双稳态","sliding_interface"})) {
         appendUnique(&packs, QStringLiteral("joint_drives"));
     }
     if (drivenRequest) {
@@ -761,6 +761,7 @@ QStringList MainWindow::aiGuidePacksForTool(const QString& toolName) const {
         {QStringLiteral("section.optimize_full_stress"), {QStringLiteral("full_stress_optimization")}},
         {QStringLiteral("structure.optimize"), {QStringLiteral("structural_optimization")}},
         {QStringLiteral("analysis.query_tasks"), {QStringLiteral("static_analysis"), QStringLiteral("driven_simulation"), QStringLiteral("result_reading")}},
+        {QStringLiteral("analysis.sliding_interface"), {QStringLiteral("joint_drives")}},
         {QStringLiteral("analysis.read_drives"), {QStringLiteral("joint_drives")}},
         {QStringLiteral("analysis.optimize_cable_jump"), {QStringLiteral("joint_drives"), QStringLiteral("result_reading")}},
         {QStringLiteral("analysis.create_dynamic_task"), {QStringLiteral("joint_drives"), QStringLiteral("static_analysis"), QStringLiteral("result_reading")}},

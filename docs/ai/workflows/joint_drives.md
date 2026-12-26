@@ -120,3 +120,47 @@
 - `targetTime` 是目标时刻，单位 s，默认 0.355。目标为该时刻有质量刚体参考点的质量加权平均竖向位移。报告时区分此值与最高离地间隙。
 - `iterations` 可取 0 到 12 的整数，默认 0，只复算原始时程。正值表示最多优化的轮数，每根索按独立倍率缩放原长增量曲线。
 - 检查返回状态，成功后向用户提供 `resultProject`。结果保存在新的 `.cgcs` 文件，当前工程的任务和结果保持原样。
+
+## 自定义轮廓接触与滑轮索
+
+使用 `analysis.create_dynamic_task` 创建动力任务时，可以在顶层增加 `profileContacts` 和 `pulleys`。可分别使用，也可一起使用。以下示例假设模型已有轨道刚体 1、滚子刚体 2、棱柱副 3 和连续索 4。先按实际模型核对编号、初始坐标和预紧力。
+
+```json
+{
+  "analysisType":"driven", "startFromCurrentState":true,
+  "totalTime":0.5, "timeStep":0.0001, "rigidBodyContact":true,
+  "jointDrives":[{"jointId":3,"axis":"translation","mode":"ideal",
+                  "points":[[0,0],[0.25,0.02],[0.5,0]]}],
+  "profileContacts":[{"rail":1,"roller":2,"center":[0,0.0065,0],"radius":0.0065,
+    "points":[[-0.07,0.002],[0,0],[0.07,0.002]],"side":1,
+    "mu":0.00903,"stiffness":40000000,"dampingRatio":0.65}],
+  "pulleys":[{"elementId":4,"radius":0.012,"side":1}]
+}
+```
+
+- 轮廓的 `points` 是按顺序排列的实际工作面初始全局 XY 坐标。相邻点不能重合，闭合时重复首点。曲面沿初始 Z 轴延伸并随轨道刚体运动。`center` 是滚子的初始全局 XYZ 中心，`radius` 是滚子半径，均使用 m。沿点序左法向为 `side=1`，右法向为 `-1`。
+- 轨道和滚子是不同刚体，各需至少三个不共线的有效子节点。同对刚体可配置多条工作面，自动凸包碰撞会对该对排除。提交非空轮廓会开启刚体接触，不可同时传 `rigidBodyContact=false`。省略 `mu`、`stiffness`、`dampingRatio` 时沿用任务的摩擦、刚度和阻尼。单面 `mu` 同时覆盖静、动摩擦系数。
+- 滑轮索的 `elementId` 指同一根 A、轮心 C、B 三节点连续索。三点需始终共用同一 XY 平面，两锚点必须在滑轮之外。滑轮 `radius` 用 m，沿 A 到 B 左侧绕行用 `side=1`，右侧用 `-1`。同一索不能同时使用分段滑移摩擦。索原长须按两段切线和包络圆弧的总长度核算。
+- `analysis.read_drives` 加 `taskId` 后，按 `nextOffset` 逐页读取全部对象。每条轮廓按 `pointOffset`、`pointLimit` 和返回的 `nextPointOffset` 取全轨面点。用 `elementId` 可筛选滑轮索。
+- `analysis.update_drives` 传 `taskId` 和需修改的完整数组。省略保留，空数组清除。先合并所有分页并移除只读的 `pointCount` 和 `nextPointOffset`，避免将部分轮廓写回。冲击等非驱动动力任务也可在这里更新这两组参数，其他碰撞选项用 `analysis.update_contact_settings`。修改后用 `analysis.run_task` 重算。
+- `slidingInterface` 由专用入口维护。不要通过高级 JSON 或工具参数写入此字段。
+
+## 滑动界面机构
+
+在分析页点“滑动界面”打开参数、机构预览和结果页。程序按参数新建独立工程。建模页的连续索连接点为 A、轮心 C、B。对话框显示两段切线和滑轮弧段，主视口的索线表示连接拓扑。曲线中的输入行程沿 +X，0 为左端。竖直落锤试验等效旋转至 +X，仅对锤施加沿导向的重力。
+
+1. 调用 `analysis.sliding_interface`，传 action=defaults 和 preset。三折线用 trilinear，图 2 双稳态用 bistable，图 4 两种吸能机构用 drop_bistable 或 multistable，任意曲线用 custom。
+2. 用 action=preview 检查 centerMm、surfaceMm、target、wells、barriers。points 是行程与纵坐标的二维数组，行程须从 0 mm 开始严格递增。input=force 输入 N，energy 输入 J，center 输入轮心高度 mm。interpolation 选 linear、pchip、spline。半跨 halfSpanMm、基准高度 referenceMm、滚轮半径 rollerMm、滑轮半径 pulleyMm 均用 mm。stiffness 为 N/m。designTension 在力输入下控制设计，tension 只改变初始索长，图 4 的 tension 参考第一能谷，其余参考中点。
+3. action=create 使用和 preview 相同的顶层字段。mode=cycle 计算准静态加载和卸载，duration 为伪时间，samples 为单程采样点数。drive 用理想位移时程往返，drop 用落锤初速度和自重，时间及步长以秒计。正值 speed 为 m/s，覆盖 heightMm。startMm 为初始行程。carriageMass 和 hammerMass 用 kg。contactStiffness、impactStiffness 用 N/m，contactDamping、impactDamping 为阻尼比。mu 是单界面摩擦系数。等效质量、接触刚度和阻尼是试算参数。仅经用户确认切换且工程已保存时使用 replace=true。
+4. 调用 analysis.run_task，然后 action=read 并传 taskId。offset 从 0 开始，limit 默认为 16，每页至多 500 行。按 columns 解释 rows。压缩取首次冲击，回弹按首个顶点相对末段中位数计算。若 settled=false 或 apexObserved=false，需延长时程或检查接触。摩擦功由输出帧的法向弹力和切向行程估算，能量余项包含振动、冲击损失和离散误差。
+
+示例请求顺序
+
+```json
+[
+  {"tool":"analysis.sliding_interface","parameters":{"action":"preview","preset":"drop_bistable","tension":200,"heightMm":510,"speed":3.10860547}},
+  {"tool":"analysis.sliding_interface","parameters":{"action":"create","preset":"drop_bistable","tension":200,"heightMm":510,"speed":3.10860547}},
+  {"tool":"analysis.run_task","parameters":{"taskId":1}},
+  {"tool":"analysis.sliding_interface","parameters":{"action":"read","taskId":1,"limit":8}}
+]
+```

@@ -15,6 +15,7 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include "analysis/MechanismSettings.h"
 #include <QJsonDocument>
 #include <QJsonArray>
 #include <QRegularExpression>
@@ -270,7 +271,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     advancedRow->addWidget(servoButton);
     connect(servoButton, &QPushButton::clicked, this, [this, en] {
         QDialog dlg(this);
-        dlg.setWindowTitle(en ? "Rigid bodies and servos · SI" : "刚体惯量与关节电机 · SI 单位");
+        dlg.setWindowTitle(en ? "Dynamics · Advanced JSON · SI" : "动力分析 · 高级 JSON · SI 单位");
         auto *box = new QVBoxLayout(&dlg);
         auto *help = new QLabel(
             en ? "Body IDs refer to rigid nodes. COM offset is relative to the active point centroid.\n"
@@ -289,10 +290,20 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
             : "旧版 motors 独立生效，关闭运动副电机不会停用旧驱动。请勿重复驱动同一轴。此处保留单独编辑的任务电机设置。");
         warning->setWordWrap(true);
         box->addWidget(warning);
+        auto* mechanismHelp = new QLabel(en
+            ? "profileContacts uses initial world XY points and XYZ roller centres in metres. Adding a profile enables rigid contact. "
+              "pulleys uses one continuous cable A–centre–B. side is +1 for left or −1 for right."
+            : "profileContacts 使用初始全局 XY 轮廓和 XYZ 滚子中心，新增轮廓自动开启刚体碰撞。"
+              "pulleys 使用 A–轮心–B 三节点连续索。长度用 m，side 沿点序或 A→B 左侧为 1，右侧为 -1。");
+        mechanismHelp->setWordWrap(true);
+        box->addWidget(mechanismHelp);
         auto *text = new QPlainTextEdit;
-        auto advanced = task_.dynamicOptions.robotDynamics;
-        const auto overrides = advanced.take("motorOverrides");
-        const auto jointDrives = advanced.take("jointDrives");
+        text->setObjectName("advancedDynamicsJson");
+        const QStringList editable{"bodies","motors","tensionOnly","profileContacts","pulleys"};
+        QJsonObject advanced;
+        for (const auto& key : editable)
+            if (task_.dynamicOptions.robotDynamics.contains(key))
+                advanced.insert(key, task_.dynamicOptions.robotDynamics.value(key));
         if (!advanced.isEmpty())
             text->setPlainText(QString::fromUtf8(QJsonDocument(advanced).toJson()));
         const auto sample = QStringLiteral(R"JSON({
@@ -306,6 +317,26 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
         auto *example = buttons->addButton(en ? "Insert sample" : "填入示例", QDialogButtonBox::ActionRole);
         connect(example, &QPushButton::clicked, &dlg, [=] { text->setPlainText(sample); });
+        auto* mechanisms = buttons->addButton(en ? "Profile and pulley example" : "轮廓与滑轮示例",
+                                             QDialogButtonBox::ActionRole);
+        connect(mechanisms, &QPushButton::clicked, &dlg, [=] {
+            const auto raw = text->toPlainText().trimmed().toUtf8();
+            const auto existing = QJsonDocument::fromJson(raw.isEmpty() ? QByteArray("{}") : raw);
+            if (!existing.isObject()) {
+                QMessageBox::warning(text, "JSON", en ? "Enter a JSON object first." : "请先修正现有 JSON。");
+                return;
+            }
+            auto object = existing.object();
+            const auto examples = QJsonDocument::fromJson(R"JSON({
+                "profileContacts":[{"rail":1,"roller":2,"center":[0,0.0065,0],"radius":0.0065,
+                    "points":[[-0.07,0.002],[0,0],[0.07,0.002]],"side":1,"mu":0.00903,
+                    "stiffness":40000000,"dampingRatio":0.65}],
+                "pulleys":[{"elementId":1,"radius":0.012,"side":1}]
+            })JSON").object();
+            for (auto it = examples.constBegin(); it != examples.constEnd(); ++it)
+                if (object.value(it.key()).toArray().isEmpty()) object.insert(it.key(), it.value());
+            text->setPlainText(QString::fromUtf8(QJsonDocument(object).toJson()));
+        });
         connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
         connect(buttons, &QDialogButtonBox::accepted, &dlg, [&] {
             auto raw = text->toPlainText().trimmed().toUtf8();
@@ -319,23 +350,37 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
                 return;
             }
             for (const auto& key : doc.object().keys()) {
-                if ((key != "motors" && key != "bodies" && key != "tensionOnly") || !doc.object()[key].isArray()) {
-                    QMessageBox::warning(&dlg, "JSON", en ? "Only bodies, motors and tensionOnly arrays are supported."
-                                                          : "仅支持 bodies、motors、tensionOnly 三个数组。");
+                if (!editable.contains(key) || !doc.object().value(key).isArray()) {
+                    QMessageBox::warning(&dlg, "JSON", (en ? "Editable arrays\n" : "可编辑的数组\n") + editable.join(", "));
                     return;
                 }
             }
-            auto updated = doc.object();
-            if (!overrides.isUndefined())
-                updated.insert("motorOverrides", overrides);
-            if (!jointDrives.isUndefined())
-                updated.insert("jointDrives", jointDrives);
-            task_.dynamicOptions.robotDynamics = updated;
+            const auto edited = doc.object();
+            const auto issue = gt::analysis::validateMechanismSettings(edited, motorSearchModel_.get(),
+                                                                        advConsiderCableFriction_);
+            if (!issue.isEmpty()) {
+                QMessageBox::warning(&dlg, "JSON", issue);
+                return;
+            }
+            // Other entries (including slidingInterface and task-local joint
+            // commands) belong to their own editors, even when JSON is cleared.
+            auto& updated = task_.dynamicOptions.robotDynamics;
+            if (!edited.value("profileContacts").toArray().isEmpty() &&
+                updated.value("profileContacts") != edited.value("profileContacts")) {
+                auto contactDraft = task_.dynamicOptions;
+                contactSettings_->save(contactDraft);
+                contactDraft.rigidBodyContact = true;
+                contactSettings_->load(contactDraft);
+            }
+            for (const auto& key : editable) {
+                if (edited.contains(key)) updated.insert(key, edited.value(key));
+                else updated.remove(key);
+            }
             refreshMotorSummary();
             dlg.accept();
         });
         box->addWidget(buttons);
-        dlg.resize(720, 430);
+        dlg.resize(780, 580);
         dlg.exec();
     });
     basicForm->addRow(advancedRow);

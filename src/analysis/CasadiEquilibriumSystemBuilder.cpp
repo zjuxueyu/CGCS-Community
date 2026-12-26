@@ -5,6 +5,7 @@
 #include "analysis/CorotationalBeamEnergy.h"
 #include "analysis/BeamLoadPotential.h"
 #include "analysis/JointSpringEnergy.h"
+#include "analysis/PulleyCableTables.h"
 
 #include "analysis/MembraneMaterial.h"
 
@@ -691,6 +692,7 @@ std::pair<casadi::SX, Vector> buildEnergy(const SolverTables& tables,
         }
     }
 
+    const auto pulleys = gt::analysis::pulleyCableRows(tables);
     for (int row = 0; row < tables.elementTable.rows(); ++row) {
         if (skipPlan.lineRows.find(row) != skipPlan.lineRows.end()) {
             continue;
@@ -713,7 +715,22 @@ std::pair<casadi::SX, Vector> buildEnergy(const SolverTables& tables,
         const double axialRigidity = tables.elementTable(row, 2);
         const double forceValue = tables.elementTable(row, 3);
         const double restLength = tables.elementTable(row, 4);
-        const casadi::SX currentLength = buildLengthExpression(nodeCoords, nodeCount);
+        const auto pulley = pulleys.find(row);
+        casadi::SX currentLength;
+        if (pulley != pulleys.end()) {
+            // A stopped/ruptured cable contributes neither forces nor a routing constraint.
+            if ((elemType == 0 && forceValue == 0.) || (elemType == 1 && axialRigidity == 0.))
+                continue;
+            pulley->second.length([&](int i) {
+                const Vector3 xyz = initialCoordForSolverNode(tables, i + 1);
+                return std::array<double, 3>{xyz[0], xyz[1], xyz[2]};
+            });
+            currentLength = pulley->second.length([&](int i) {
+                return std::array<casadi::SX, 3>{modifiedNodeC(i, 0), modifiedNodeC(i, 1), modifiedNodeC(i, 2)};
+            });
+        } else {
+            currentLength = buildLengthExpression(nodeCoords, nodeCount);
+        }
         if (elemType == 0) {
             energy = energy + forceValue * currentLength;
         } else if (elemType == 1 && axialRigidity > 0.0 && restLength > 0.0) {
@@ -722,7 +739,7 @@ std::pair<casadi::SX, Vector> buildEnergy(const SolverTables& tables,
             lengthSlot.emplace(row,static_cast<int>(lengths.size()));
             lengths.push_back(casadi::SX::sym("L"+std::to_string(row)));
             casadi::SX deltaLength = currentLength - lengths.back();
-            if (tensionRows.contains(row)) {
+            if (pulley != pulleys.end() || tensionRows.contains(row)) {
                 using std::fmax;
                 deltaLength = fmax(deltaLength, 0.0);
             }

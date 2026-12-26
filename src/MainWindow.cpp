@@ -4889,6 +4889,9 @@ QWidget* MainWindow::buildAnalysisToolbarPage() {
          gt::ui::isEnglish() ? QStringLiteral("Edit joint trajectories and preview the mechanism")
                              : QStringLiteral("设置理想位置或电机驱动，预览机构与目标曲线"),
          QSize(gt::ui::isEnglish() ? 94 : 72, 50), QSize(56, 36), QSize(25, 25)},
+        {QStringLiteral("drivensimulation"), QStringLiteral("slidingInterface"),
+         gt::ui::isEnglish() ? QStringLiteral("Profile") : QStringLiteral("滑动界面"),
+         QStringLiteral("滑轮与轮廓接触、准静态循环和落锤冲击"), QSize(72, 50), QSize(56, 36), QSize(25, 25)},
         {QStringLiteral("static"), QStringLiteral("static"), QStringLiteral("静力"), QStringLiteral("创建静力分析任务"), QSize(52, 50), QSize(50, 36), QSize(25, 25)},
         {QStringLiteral("modal"), QStringLiteral("modal"), QStringLiteral("模态"), QStringLiteral("创建模态分析任务"), QSize(52, 50), QSize(50, 36), QSize(25, 25)},
         {QStringLiteral("dynamic"), QStringLiteral("dynamic"), QStringLiteral("动力"), QStringLiteral("动力分析入口"), QSize(58, 50), QSize(56, 36), QSize(25, 25)}
@@ -4905,7 +4908,10 @@ QWidget* MainWindow::buildAnalysisToolbarPage() {
                                                              &button),
                                      0,
                                      Qt::AlignVCenter);
-        if (spec.key == "drive" || spec.key == "jointDrive") {
+        if (spec.key == "slidingInterface") {
+            button->setObjectName("analysisSlidingInterface");
+            connect(button, &QToolButton::clicked, this, [this]() { editSlidingTask(); });
+        } else if (spec.key == "drive" || spec.key == "jointDrive") {
             const bool jointDrive = spec.key == "jointDrive";
             button->setObjectName(jointDrive ? "analysisJointDrive" : "analysisDrive");
             connect(button,

@@ -533,6 +533,9 @@ private:
     void requestAiModelList(bool connectAfterLoad = false, int networkRetry = 0);
     void registerAiTools();
     void registerAiAssetTools();
+    void registerSlidingTools();
+    void editSlidingTask(int taskId = 0);
+    void createSlidingProject(const QJsonObject& config, bool replace);
     void registerAiTurnedPartTools(gt::ai::ToolRegistry& registry);
     void registerAiGeometryBridge();
     void registerAiAdvancedModelTools();

@@ -5012,6 +5012,10 @@ void MainWindow::handleEditAnalysisTask() {
         }
         updated = *task;
         const auto* model = analysisBaselineModel();
+        if (task->dynamicOptions.robotDynamics.contains("slidingInterface")) {
+            editSlidingTask(task->id);
+            return;
+        }
         const auto settings = [this](gt::analysis::AnalysisTask& draft) { return editDynamicAnalysisTask(draft); };
         if (!model || !gt::ui::editDynamicTask(this, *model, updated, settings)) {
             return;

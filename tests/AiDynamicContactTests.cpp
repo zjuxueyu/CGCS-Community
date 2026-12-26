@@ -16,6 +16,8 @@
 #include <QFontDatabase>
 #include <QJsonArray>
 #include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QJsonDocument>
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -130,6 +132,60 @@ void verifyEditors(gt::io::ProjectWorkspace& project, const QString& shots) {
     check(gt::ui::editJointDrives(nullptr, model, task), "accept joint editor");
     checkContact(task);
     checkContact(gt::analysis::makeJointDriveTask(5, "inherit", model, project.analysisTaskState));
+}
+
+void verifyMechanism() {
+    gt::model::GuiModel model;
+    const int rail = model.addCuboidNode("rail", {0,0,0}, .2, .01, .02, 1.);
+    const int roller = model.addCuboidNode("roller", {0,.01f,0}, .02, .02, .02, 1.);
+    auto anchor = [&](float x, float y) {
+        const int id = model.addSingleNode("anchor", {x,y,0});
+        return model.findGeneralizedNode(id)->subnodes.front().id;
+    };
+    const std::vector<int> nodes{anchor(-.1f,0),anchor(0,.1f),anchor(.1f,0)};
+    int cable = model.addElement("pulley", nodes, 1, "Cable", 1000., .27);
+    check(cable > 0, "three-site cable");
+    const Obj profile{{"rail",rail},{"roller",roller},{"center",Arr{0,.01,0}},{"radius",.01},
+                      {"points",Arr{Arr{-.1,.01},Arr{0,0},Arr{.1,.01}}},{"mu",.1}};
+    const Obj pulley{{"elementId",cable},{"radius",.012},{"side",1}};
+    Obj input{{"analysisType","impact"},{"startFromCurrentState",true},{"timeStep",.001},{"totalTime",.01},
+              {"velocityImpacts",Arr{Obj{{"nodeId",roller},{"speed",.1},{"direction",Arr{1,0,0}}}}},
+              {"profileContacts",Arr{profile}},{"pulleys",Arr{pulley}}};
+    auto task = gt::analysis::makeDynamicTask(7,"custom");
+    check(gt::ai::dynamic::configure(input,model,nullptr,task).isEmpty() && task.dynamicOptions.rigidBodyContact,
+          "custom profile activates contact");
+    task.dynamicOptions.robotDynamics["slidingInterface"] = Obj{{"mode","private"}};
+    Obj args{{"taskId",7},{"pointLimit",2}};
+    const auto read = gt::ai::drives::read(args,model,&task);
+    check(read.ok && read.data["pulleys"].toArray()==Arr{pulley} &&
+          read.data["profileContacts"].toArray().first().toObject()["nextPointOffset"]==2,
+          "read non-driven mechanism and profile point pagination");
+    const auto saved = task.dynamicOptions.robotDynamics;
+    auto bad = pulley;
+    bad["radius"] = .5;
+    check(!gt::ai::drives::configure({{"taskId",7},{"pulleys",Arr{bad}}},model,{},task,true).isEmpty() &&
+          task.dynamicOptions.robotDynamics == saved,"invalid pulley rejected atomically");
+    check(!gt::ai::drives::configure({{"taskId",7},{"slidingInterface",Obj{}}},model,{},task,true).isEmpty(),
+          "private template is not writable");
+    check(gt::ai::drives::configure({{"taskId",7},{"profileContacts",Arr{}}},model,{},task,true).isEmpty() &&
+          !task.dynamicOptions.robotDynamics.contains("profileContacts") &&
+          task.dynamicOptions.robotDynamics.value("pulleys")==saved.value("pulleys"),"selective mechanism edit");
+
+    DynamicAnalysisTaskDialog editor;
+    editor.setJointMotorModel(model);
+    editor.setTask(task);
+    QTimer::singleShot(0,[&] {
+        auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        auto* text = find<QPlainTextEdit>(dlg,"advancedDynamicsJson");
+        auto publicData = QJsonDocument::fromJson(text->toPlainText().toUtf8()).object();
+        check(!publicData.contains("slidingInterface") && publicData["pulleys"]==saved["pulleys"],
+              "only public mechanism arrays visible in JSON");
+        publicData["profileContacts"] = Arr{profile};
+        text->setPlainText(QString::fromUtf8(QJsonDocument(publicData).toJson()));
+        dlg->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    find<QPushButton>(&editor,"editLegacyDynamics")->click();
+    check(editor.resultTask().dynamicOptions.robotDynamics == saved,"private template and public data round trip");
 }
 
 void verifyTools(MainWindow& window, const QString& path) {
@@ -281,6 +337,7 @@ int main(int argc, char** argv) {
     first.options.considerGroundContact = first.dynamicOptions.considerGroundContact = false;
     first.dynamicOptions.frictionMu = 0.;
     verifyEditors(project, shots);
+    verifyMechanism();
     const auto path = temp.filePath("contacts.cgcs");
     QString error;
     check(gt::io::ProjectFileService::saveProjectWorkspace(path, project, &error), "save contact project");

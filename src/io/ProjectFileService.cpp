@@ -1841,6 +1841,7 @@ gt::analysis::BodyRecord deserializeBodyRecord(const QJsonObject& object) {
 
 QJsonObject serializeSolverTables(const gt::analysis::SolverTables& tables) {
     QJsonObject object;
+    if (!tables.pulleys.isEmpty()) object.insert(QStringLiteral("pulleys"), tables.pulleys);
     object.insert(QStringLiteral("nodeTable"), denseMatrixToJson(tables.nodeTable));
     object.insert(QStringLiteral("elementTable"), denseMatrixToJson(tables.elementTable));
     object.insert(QStringLiteral("membraneTable"), denseMatrixToJson(tables.membraneTable));
@@ -1886,6 +1887,7 @@ QJsonObject serializeSolverTables(const gt::analysis::SolverTables& tables) {
 
 gt::analysis::SolverTables deserializeSolverTables(const QJsonObject& object) {
     gt::analysis::SolverTables tables;
+    tables.pulleys = object.value(QStringLiteral("pulleys")).toArray();
     tables.nodeTable = denseMatrixFromJson(object.value(QStringLiteral("nodeTable")));
     tables.elementTable = denseMatrixFromJson(object.value(QStringLiteral("elementTable")));
     tables.membraneTable = denseMatrixFromJson(object.value(QStringLiteral("membraneTable")));

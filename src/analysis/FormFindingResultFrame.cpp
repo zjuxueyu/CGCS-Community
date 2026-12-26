@@ -3,6 +3,7 @@
 
 #include "analysis/FormFindingModelBuilder.h"
 #include "analysis/MembraneMaterial.h"
+#include "analysis/PulleyCableTables.h"
 #include "model/FormFindingResultApplier.h"
 
 #include <algorithm>
@@ -19,6 +20,10 @@ SolverTables makeRuntimeSolverTablesFrame(const SolverTables& tables) {
     SolverTables frame;
     frame.modelElementIds = tables.modelElementIds;
     frame.lineElementIds = tables.lineElementIds;
+    if (!tables.pulleys.isEmpty()) {
+        frame.pulleys = tables.pulleys;
+        frame.elementTable = tables.elementTable;
+    }
     frame.membraneElementIds = tables.membraneElementIds;
     frame.loadTable = tables.loadTable;
     frame.momentLoadTable = tables.momentLoadTable;
@@ -609,6 +614,7 @@ std::unordered_map<int, Vector3> frameReconstructSolvedSubnodeCoords(const Solve
 
 std::vector<double> frameComputeElementForces(const SolverTables& tables,
                                               const std::unordered_map<int, Vector3>& solvedSubnodeCoords) {
+    const auto pulleys = pulleyCableRows(tables);
     std::vector<double> forces;
     forces.assign(tables.modelElementIds.size(), 0.0);
     std::unordered_map<int, int> elementIndexById;
@@ -633,7 +639,6 @@ std::vector<double> frameComputeElementForces(const SolverTables& tables,
         const double axialRigidity = tables.elementTable(row, 2);
         const double forceValue = tables.elementTable(row, 3);
         const double restLength = tables.elementTable(row, 4);
-        const double currentLength = frameSequenceLength(solvedSubnodeCoords, subnodeSequence);
         const int lineIndex = row - (tables.elementTable.rows() - static_cast<int>(tables.lineElementIds.size()));
         if (lineIndex < 0 || lineIndex >= static_cast<int>(tables.lineElementIds.size())) {
             continue;
@@ -645,9 +650,14 @@ std::vector<double> frameComputeElementForces(const SolverTables& tables,
         }
         if (elemType == 0) {
             forces[static_cast<std::size_t>(indexIt->second)] = forceValue;
-        } else if (elemType == 1 && restLength > 0.0) {
+        } else if (elemType == 1 && restLength > 0.0 && axialRigidity != 0.) {
+            const auto pulley = pulleys.find(row);
+            const double currentLength = pulley == pulleys.end()
+                ? frameSequenceLength(solvedSubnodeCoords, subnodeSequence)
+                : pulley->second.lengthAt(tables, solvedSubnodeCoords);
+            const double force = axialRigidity / restLength * (currentLength - restLength);
             forces[static_cast<std::size_t>(indexIt->second)] =
-                axialRigidity / restLength * (currentLength - restLength);
+                pulley == pulleys.end() ? force : std::max(force, 0.);
         } else {
             forces[static_cast<std::size_t>(indexIt->second)] = 0.0;
         }

@@ -315,6 +315,10 @@ void physicalSettings(const QJsonObject& p, const model::GuiModel& m, DynamicAna
                 "旧版 motors 与关节驱动不得重复使用，可先用空数组清除旧版设置。");
         cfg.remove("jointDrives");
     }
+    if (o.considerCableFriction && !cfg.value("pulleys").toArray().isEmpty()) {
+        const auto error = validateMechanismSettings(cfg, &m, true);
+        require(error.isEmpty(), error);
+    }
     require(!o.considerCableFriction || cfg.value("tensionOnly").toArray().isEmpty(),
             "连续索滑移与单拉索覆盖不能同时使用。");
 }
@@ -449,6 +453,14 @@ QString configure(const QJsonObject& p, const model::GuiModel& m, const Analysis
         const auto error = dynamic::checkFields(p, editing ? editSchema() : dynamic::creationSchema());
         if (!error.isEmpty())
             return error;
+        if (editing && !isDrive(&t)) {
+            if (t.typeKey != "dynamic" || (!p.contains("profileContacts") && !p.contains("pulleys")))
+                return QStringLiteral("请指定驱动动力任务，其他动力任务只能更新轮廓接触和滑轮索。");
+            for (const auto& key : p.keys())
+                if (key != "taskId" && key != "profileContacts" && key != "pulleys" && key != "rigidBodyContact")
+                    return QStringLiteral("非驱动任务此处仅支持 profileContacts、pulleys、rigidBodyContact。");
+            return dynamic::configureContact(p, m, t);
+        }
         for (auto key : {"groundMotions", "velocityImpacts", "impactLoad", "cableRuptures", "ruptureStressMPa"})
             require(!p.contains(key), "驱动分析不能包含其他分析类型的激励。");
         if (!editing) {
@@ -524,6 +536,8 @@ QJsonObject counts(const AnalysisTask& t) {
     }
     QJsonObject data{{"cableDriveCount", int(o.cableDrives.size())},
                      {"useJointMotors", o.useJointMotors},
+                     {"profileContactCount", o.robotDynamics.value("profileContacts").toArray().size()},
+                     {"pulleyCount", o.robotDynamics.value("pulleys").toArray().size()},
                      {"resultAxisCount", int(t.dynamicResult.motorHistory.size())}};
     if (o.robotDynamics.contains("jointDrives")) {
         data["enabledAxes"] = enabled;
@@ -559,7 +573,7 @@ ToolResult read(const QJsonObject& p, const model::GuiModel& m, const AnalysisTa
         auto error = dynamic::checkFields(p, readSchema());
         require(error.isEmpty(), error);
         if (p.contains("taskId"))
-            require(isDrive(task), "请提供有效的驱动动力任务 ID。");
+            require(task && task->typeKey == "dynamic", "请提供有效的动力任务 ID。");
         else
             task = nullptr;
         const int offset = p["offset"].toInt(), limit = p["limit"].toInt(12);
@@ -572,7 +586,7 @@ ToolResult read(const QJsonObject& p, const model::GuiModel& m, const AnalysisTa
         require((!p.contains("jointId") || jointId > 0) &&
                     (!p.contains("elementId") || (elementId > 0 && !jointId && key.isEmpty())),
                 "请核对过滤条件，运动副和索分别查询。");
-        require(!sampled || (task && time >= 0), "采样指令需要任务编号与非负时刻。");
+        require(!sampled || (isDrive(task) && time >= 0), "采样指令需要驱动任务编号与非负时刻。");
         QJsonObject data{{"units", "s, m, rad, m/s, rad/s, N, N·m, W"},
                          {"defaultMode", "ideal"},
                          {"pointColumns", QJsonArray{"time", "position", "velocity", "effortOrPower"}},
@@ -588,8 +602,11 @@ ToolResult read(const QJsonObject& p, const model::GuiModel& m, const AnalysisTa
             data["hasResult"] = task->hasResult;
             data["counts"] = counts(*task);
             describeSettings(data, *task);
-            data["source"] = o.robotDynamics.contains("jointDrives") ? "task" : "legacy";
-            importLegacyJointDrives(m, o);
+            data["analysisType"] = o.analysisType;
+            if (isDrive(task)) {
+                data["source"] = o.robotDynamics.contains("jointDrives") ? "task" : "legacy";
+                importLegacyJointDrives(m, o);
+            }
         }
         data["modelGroundEnabled"] = m.groundContactOptions().enabled;
         if (sampled)
@@ -610,9 +627,9 @@ ToolResult read(const QJsonObject& p, const model::GuiModel& m, const AnalysisTa
             int i = count++;
             return i >= offset && i - offset < limit;
         };
-        QJsonArray axes, cables, bodies, motors, tension;
+        QJsonArray axes, cables, bodies, motors, tension, profiles, pulleys;
         for (const auto& joint : m.constraints()) {
-            if (elementId || (jointId && jointId != joint.id))
+            if ((task && !isDrive(task)) || elementId || (jointId && jointId != joint.id))
                 continue;
             for (const auto& axis : model::jointMotorAxes(joint.type)) {
                 if ((!key.isEmpty() && axis != key) || !include())
@@ -678,6 +695,16 @@ ToolResult read(const QJsonObject& p, const model::GuiModel& m, const AnalysisTa
                 for (auto raw : o.robotDynamics.value("tensionOnly").toArray())
                     if (include())
                         tension.append(raw);
+                for (auto raw : o.robotDynamics.value("profileContacts").toArray()) {
+                    if (!include()) continue;
+                    auto obj = raw.toObject();
+                    pagePoints(obj, "points");
+                    profiles.append(obj);
+                }
+            }
+            for (auto raw : o.robotDynamics.value("pulleys").toArray()) {
+                if (elementId && raw.toObject()["elementId"].toInt() != elementId) continue;
+                if (include()) pulleys.append(raw);
             }
         }
         require(offset == 0 || offset < count, "分页偏移超出范围。");
@@ -687,6 +714,8 @@ ToolResult read(const QJsonObject& p, const model::GuiModel& m, const AnalysisTa
         data["motors"] = motors;
         data["bodies"] = bodies;
         data["tensionOnly"] = tension;
+        data["profileContacts"] = profiles;
+        data["pulleys"] = pulleys;
         data["total"] = count;
         data["nextOffset"] = offset < count - limit ? QJsonValue(offset + limit) : QJsonValue(QJsonValue::Null);
         return {true,

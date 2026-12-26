@@ -281,7 +281,7 @@ void MainWindow::registerAiAnalysisTools() {
 
     aiToolRegistry_.registerTool(
         {"analysis.read_drives",
-         QStringLiteral("列出模型可驱动运动副及轴。传 taskId 读取已有动力任务的关节、电机、索驱动和物性，SI 单位。atTime 可预览各轴指令。"),
+         QStringLiteral("列出模型可驱动运动副及轴。传 taskId 分页读取动力任务的关节、电机、索驱动、物性、轮廓接触和滑轮索，SI 单位。atTime 可预览各轴指令。"),
          gt::ai::drives::readSchema()},
         [this](const QJsonObject& p) {
             const auto* model = analysisBaselineModel();
@@ -291,13 +291,13 @@ void MainWindow::registerAiAnalysisTools() {
 
     aiToolRegistry_.registerTool(
         {"analysis.update_drives",
-         QStringLiteral("编辑驱动动力任务，按运动副 ID 和轴合并关节字段，points 替换整条时程。索计划及物性数组均为全量替换。设置成功后清除旧结果，重新运行 analysis.run_task。"),
+         QStringLiteral("编辑驱动动力任务，按运动副 ID 和轴合并关节字段，points 替换整条时程。索计划及物性数组均为全量替换。其他动力任务可整组更新 profileContacts 和 pulleys。设置成功后清除旧结果，重新运行 analysis.run_task。"),
          gt::ai::drives::editSchema()},
         [this,commitDriveTask](const QJsonObject& p) {
             auto* current=findAnalysisTask(p.value("taskId").toInt());
             const auto* model=analysisBaselineModel();
-            if(!model || !current || current->typeKey!="dynamic" || current->dynamicOptions.analysisType!="driven")
-                return gt::ai::toolError("请指定驱动动力任务。","invalid_drive_task",true);
+            if(!model || !current || current->typeKey!="dynamic")
+                return gt::ai::toolError("请指定动力任务。","invalid_drive_task",true);
             if(current->runtimeStatus=="running" || constructionSimulationRunning())
                 return gt::ai::toolError("请在计算结束后修改驱动。","task_running",false);
             auto revised=gt::analysis::makeDynamicTask(current->id,current->name);

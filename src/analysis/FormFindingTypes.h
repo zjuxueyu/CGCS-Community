@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDateTime>
+#include <QJsonArray>
 #include <QString>
 #include <QStringList>
 #include <cmath>
@@ -131,6 +132,7 @@ struct SolverTables {
     std::vector<int> referencedSubnodeIds;
     std::vector<BodyRecord> bodyRecords;
     std::vector<ContactMesh> contactMeshes;
+    QJsonArray pulleys; // Optional finite-radius sheaves on three-site cable elements.
     std::vector<std::pair<int,int>> jointBodyPairs;
     std::vector<gt::model::MotorChannel> jointMotors;
     // Self weight already applied at the active-node centroid, including the load factor.

@@ -1,7 +1,9 @@
 #include "analysis/DynamicSurfaceContact.h"
 #include "analysis/CableTrajectoryDerivative.h"
+#include "analysis/PulleyCableTables.h"
 #include <QJsonArray>
 #include "analysis/DynamicAnalysisService.h"
+#include "analysis/SlidingInterface.h"
 
 #include <algorithm>
 #include <array>
@@ -430,13 +432,17 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         throw std::invalid_argument("接触参数无效，请检查刚度、阻尼比、摩擦系数及摩擦正则化速度。");
     if (requested && (options.rigidBodyContact || (options.contactStickSlip && (options.frictionMu>0. || options.staticFrictionMu>0.))))
         throw std::invalid_argument("索长轨迹梯度暂不包含碰撞特征切换和切向历史，请使用正则摩擦与节点接触。");
-    std::optional<SolverTables> collisionTables;
+    std::optional<SolverTables> preparedTables;
     std::unique_ptr<DynamicSurfaceContact> surfaces;
-    if (options.rigidBodyContact) {
-        collisionTables.emplace(inputTables);
-        surfaces=std::make_unique<DynamicSurfaceContact>(*collisionTables,options,result.warnings);
+    const auto pulleyOptions = options.robotDynamics.value("pulleys");
+    if (options.rigidBodyContact || (!pulleyOptions.isUndefined() && pulleyOptions != inputTables.pulleys)) {
+        preparedTables.emplace(inputTables);
+        applyPulleyOptions(*preparedTables, options.robotDynamics);
+        if (options.rigidBodyContact)
+            surfaces=std::make_unique<DynamicSurfaceContact>(*preparedTables,options,result.warnings);
     }
-    const SolverTables& tables=collisionTables ? *collisionTables : inputTables;
+    const SolverTables& tables=preparedTables ? *preparedTables : inputTables;
+    const auto pulleys = pulleyCableRows(tables);
 
     for (const auto& motion : options.groundMotions) {
         if (motion.direction < 0 || motion.direction > 2 || !std::isfinite(motion.scale)
@@ -464,6 +470,11 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         cableFrictionOptions.cables = options.frictionalCables;
         cableFrictionOptions.dynamicSlipLaw = true;
         for (FrictionalCableDefinition& cable : cableFrictionOptions.cables) {
+            for (const auto& [row, pulley] : pulleys)
+                if (pulley.elementId == cable.originalElementId ||
+                    std::find(cable.segmentElementIds.begin(), cable.segmentElementIds.end(), pulley.elementId)
+                        != cable.segmentElementIds.end())
+                    throw std::invalid_argument("A pulley cable cannot also use segmented sliding friction.");
             for (FrictionalCableContactDefinition& contact : cable.contacts) {
                 if (contact.state == 0) {
                     contact.state = 1; // 动力模式所有接触都持有 slip 未知量，粘滑由滑移律连续表达
@@ -489,6 +500,9 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     ModalMassOptions massOptions;
     massOptions.enableJointMotors = options.useJointMotors && options.analysisType.trimmed().toLower() == "driven";
     massOptions.robotDynamics = options.robotDynamics;
+    massOptions.robotDynamics.remove("pulleys");
+    massOptions.robotDynamics.remove("slidingInterface");
+    massOptions.robotDynamics.remove("profileContacts");
     const auto jointSettings = massOptions.robotDynamics.take("jointDrives");
     const auto overrides = massOptions.robotDynamics.take("motorOverrides");
     std::optional<SolverTables> taskTables;
@@ -660,6 +674,13 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         throw std::runtime_error("DynamicAnalysisService: equilibrium state size mismatch.");
     }
     result.equilibriumState = x0;
+    // Check restart coordinates and accepted Newmark states. Newton trial steps
+    // may temporarily leave the guide plane before constraints are satisfied.
+    const auto checkPulleys = [&](const Vector& q) {
+        const auto coords = system.coordinateFunction(q);
+        for (const auto& [row, pulley] : pulleys) pulley.lengthAt(coords);
+    };
+    if (!pulleys.empty()) checkPulleys(x0.head(dofNumber));
 
     // 2) Initial mass for contact projection and damping. Moving bodies use
     // the trial configuration during Newton iterations.
@@ -669,7 +690,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     // The nominal trajectory and sensitivity runs must make the same choice.
     massOptions.buildDynamics = options.rigidBodyContact || (massOptions.enableJointMotors && !activeTables.jointMotors.empty()) ||
         !massOptions.robotDynamics.value("motors").toArray().isEmpty() ||
-        !massOptions.robotDynamics.value("bodies").toArray().isEmpty() || !tensionOnly.empty() ||
+        !massOptions.robotDynamics.value("bodies").toArray().isEmpty() || !tensionOnly.empty() || !pulleys.empty() ||
         (options.analysisType.trimmed().toLower() == "driven" && !options.cableDrives.empty());
     if (massOptions.enableJointMotors && !activeTables.jointMotors.empty()) {
         for (const auto& channel : activeTables.jointMotors) {
@@ -2071,8 +2092,9 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 }
                 // 当前长度：沿节点序列逐段求和（折线索也用总长，与能量/内力口径一致）。
                 const int nodeCount = static_cast<int>(std::llround(workTables.elementTable(row, 5)));
-                double length = 0.0;
-                for (int k = 0; k + 1 < nodeCount; ++k) {
+                const auto pulley = pulleys.find(row);
+                double length = pulley != pulleys.end() ? pulley->second.lengthAt(coords) : 0.;
+                for (int k = 0; pulley == pulleys.end() && k + 1 < nodeCount; ++k) {
                     const int a = static_cast<int>(std::llround(workTables.elementTable(row, 6 + k))) - 1;
                     const int b = static_cast<int>(std::llround(workTables.elementTable(row, 6 + k + 1))) - 1;
                     if (a < 0 || b < 0 || a >= coords.rows() || b >= coords.rows()) {
@@ -3033,6 +3055,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
 
             // 提交本段状态（已收敛）。
             const Vector qFinal = x.head(dofNumber);
+            if (!pulleys.empty()) checkPulleys(qFinal);
             accel = a0 * (qFinal - qPrev) - a2 * vPrev - a3 * aPrev;
             velocity = vPrev + a6 * aPrev + a7 * accel;
             if (groundFriction.commit) groundFriction.commit(x,qPrev,vPrev,aPrev,frictionStepParams);
@@ -3231,6 +3254,8 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
                                                       const Vector& equilibriumState,
                                                       const DynamicAnalysisOptions& options,
                                                       const std::unordered_set<int>* stressRuptureCableIds) {
+    if (options.robotDynamics["slidingInterface"].toObject()["mode"] == "cycle")
+        return sliding::cycle(tables, options);
     return integrateTimeHistory(tables, equilibriumState, options, stressRuptureCableIds, nullptr);
 }
 
