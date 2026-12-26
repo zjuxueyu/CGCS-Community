@@ -66,6 +66,10 @@ public:
         qint64 revision = 0;
         // 实体对应的结构模型刚体（0 = 尚未生成）。刚体在建模中被删除后，实体随之删除。
         int bodyNodeId = 0;
+        // 以结构节点为准。副本在新刚体生成前借此继承源实体的属性。
+        gt::rendering::AssetAppearance appearance;
+        gt::model::CollisionProxy collision;
+        double density = -1.0;
     };
 
     // 撤销快照（几何部分）。
@@ -130,6 +134,7 @@ public:
     void renameObject(int id, const QString& name);
     void setObjectBodyNode(int id, int nodeId);
     void finishExternalChanges();
+    void refreshBodyProperties(const gt::model::GuiModel& model);
 
     // —— 随工程保存 ——
     QJsonObject saveState() const;

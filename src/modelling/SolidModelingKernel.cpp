@@ -1,5 +1,7 @@
 #include <QCoreApplication>
 #include "modelling/SolidModelingKernel.h"
+#include "modelling/SolidFromMesh.h"
+#include "modelling/TurnedSection.h"
 
 #include <QHash>
 #include <QStringList>
@@ -8,6 +10,7 @@
 #include <exception>
 #include <functional>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <sstream>
 #include <unordered_map>
@@ -16,6 +19,7 @@
 #include <BRepAdaptor_CompCurve.hxx>
 #include <BRepAdaptor_Curve.hxx>
 #include <BRepAdaptor_Surface.hxx>
+#include <BRepAlgoAPI_Check.hxx>
 #include <BRepAlgoAPI_Common.hxx>
 #include <BRepAlgoAPI_Cut.hxx>
 #include <BRepAlgoAPI_Fuse.hxx>
@@ -79,6 +83,7 @@
 #include <Poly_Triangulation.hxx>
 #include <Precision.hxx>
 #include <ShapeFix_Face.hxx>
+#include <ShapeFix_Shell.hxx>
 #include <ShapeUpgrade_UnifySameDomain.hxx>
 #include <Standard_Failure.hxx>
 #include <TColgp_HArray1OfPnt.hxx>
@@ -93,6 +98,7 @@
 #include <TopoDS_Edge.hxx>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Shape.hxx>
+#include <TopoDS_Shell.hxx>
 #include <TopoDS_Solid.hxx>
 #include <TopoDS_Vertex.hxx>
 #include <TopoDS_Wire.hxx>
@@ -117,14 +123,30 @@
 namespace gt::modelling::solid {
 
 struct Shape::Data {
+    TurnedSection section;
     ShapeKind kind = ShapeKind::Empty;
 #ifdef GT_HAS_OPENCASCADE
     TopoDS_Shape shape;
+    // 变换副本共享一个标识，不保留源实体和中间副本。
+    struct Reference {};
+    std::shared_ptr<const Reference> reference;
+    gp_Trsf placement;
 #endif
 };
 
 Shape::Shape(std::shared_ptr<const Data> data)
     : data_(std::move(data)) {
+}
+
+TurnedSection turnedSection(const Shape& shape) {
+    return shape.isNull() ? TurnedSection{} : shape.data()->section;
+}
+
+Shape withTurnedSection(const Shape& shape, const TurnedSection& section) {
+    if (shape.isNull() || section.points.empty()) return shape;
+    auto data = std::make_shared<Shape::Data>(*shape.data());
+    data->section = section;
+    return Shape(std::move(data));
 }
 
 ShapeKind Shape::kind() const noexcept {
@@ -166,6 +188,8 @@ Result unavailable() {
 } // namespace
 
 bool kernelAvailable() { return false; }
+Result solidFromMesh(const std::vector<QVector3D>&, const std::vector<std::array<int, 3>>&) { return unavailable(); }
+bool placementChange(const Shape&, const Shape&, std::array<double, 12>*) { return false; }
 Result makeBox(const Placement&, double, double, double) { return unavailable(); }
 Result makeCylinder(const Placement&, double, double) { return unavailable(); }
 Result makeCone(const Placement&, double, double, double) { return unavailable(); }
@@ -267,13 +291,30 @@ QVector3D toQ(const gp_Pnt& point) {
     return QVector3D(static_cast<float>(point.X()), static_cast<float>(point.Y()), static_cast<float>(point.Z()));
 }
 
-Result makeResult(const TopoDS_Shape& shape, ShapeKind kind) {
+Result makeResult(const TopoDS_Shape& shape, ShapeKind kind,
+                  const Shape::Data* source = nullptr, const gp_Trsf& transform = gp_Trsf()) {
     if (shape.IsNull()) {
         return failure(QStringLiteral("几何运算没有生成结果。"));
     }
     auto data = std::make_shared<Shape::Data>();
     data->kind = kind;
     data->shape = shape;
+    data->reference = source ? source->reference : std::make_shared<Shape::Data::Reference>();
+    if (source) {
+        data->placement = transform * source->placement;
+        // 纯变换带走截面；布尔、倒角等改变拓扑的操作不沿用旧母线。
+        if (!source->section.points.empty()) {
+            auto& section = data->section;
+            section = source->section;
+            const auto& o = source->section.origin;
+            const auto& a = source->section.axis;
+            const auto point = gp_Pnt(o.x(),o.y(),o.z()).Transformed(transform);
+            const auto axis = gp_Vec(a.x(),a.y(),a.z()).Transformed(transform);
+            section.origin = QVector3D(float(point.X()), float(point.Y()), float(point.Z()));
+            section.axis = QVector3D(float(axis.X()), float(axis.Y()), float(axis.Z())).normalized();
+            for (auto& p : section.points) p *= std::abs(transform.ScaleFactor());
+        }
+    }
     Result result;
     result.shape = Shape(std::move(data));
     return result;
@@ -668,10 +709,130 @@ PointKey keyFor(const gp_Pnt& point, double tolerance) {
                     std::llround(point.Z() / tolerance)};
 }
 
+bool validMeshSolid(const TopoDS_Shape& shape) {
+    // 除拓扑外还要检查自交和微小边，否则显示正常的实体可能无法布尔运算。
+    BRepAlgoAPI_Check check(shape);
+    return !check.HasErrors() && check.IsValid();
+}
+
+TopoDS_Shape mergeMeshFaces(const TopoDS_Solid& solid, double volume) {
+    try {
+        // 仅合并内核默认公差内的共面碎面，不把网格拟合成近似的圆柱或其他基本体。
+        const TopoDS_Shape result = unified(solid);
+        if (result.IsSame(solid) || result.ShapeType() != TopAbs_SOLID) {
+            return {};
+        }
+        GProp_GProps props;
+        BRepGProp::VolumeProperties(result, props);
+        if (std::abs(props.Mass() - volume) <= 1.0e-9 * volume && validMeshSolid(result)) {
+            return result;
+        }
+    } catch (const Standard_Failure&) {
+        // 合并只是简化编辑界面，失败时仍可使用原始的三角面实体。
+    }
+    return {};
+}
+
 } // namespace
 
 bool kernelAvailable() {
     return true;
+}
+
+Result solidFromMesh(const std::vector<QVector3D>& vertices,
+                     const std::vector<std::array<int, 3>>& faces) {
+    if (vertices.size() < 4 || faces.size() < 4) {
+        return failure(QStringLiteral("封闭实体至少需要 4 个顶点、4 个三角面。"));
+    }
+    return guarded(QStringLiteral("网格转实体"), [&]() {
+        // STL 等网格按面重复顶点。仅去重坐标相同的点，不自动缝合孔洞或薄壁。
+        std::map<std::array<float, 3>, int> index;
+        std::vector<int> ids;
+        std::vector<TopoDS_Vertex> points;
+        ids.reserve(vertices.size());
+        for (const auto& p : vertices) {
+            if (!std::isfinite(p.x()) || !std::isfinite(p.y()) || !std::isfinite(p.z())) {
+                return failure(QStringLiteral("网格顶点坐标无效。"));
+            }
+            const auto [it, added] = index.emplace(std::array{p.x(), p.y(), p.z()}, int(points.size()));
+            if (added) {
+                points.push_back(BRepBuilderAPI_MakeVertex(toPnt(p)).Vertex());
+            }
+            ids.push_back(it->second);
+        }
+
+        struct Edge {
+            TopoDS_Edge shape;
+            int uses = 0;
+        };
+        std::map<std::pair<int, int>, Edge> edges;
+        BRep_Builder builder;
+        TopoDS_Shell shell;
+        builder.MakeShell(shell);
+        for (const auto& f : faces) {
+            for (int i : f) {
+                if (i < 0 || std::size_t(i) >= vertices.size()) {
+                    return failure(QStringLiteral("网格三角面的顶点索引越界。"));
+                }
+            }
+            const gp_Pnt a = toPnt(vertices[f[0]]), b = toPnt(vertices[f[1]]), c = toPnt(vertices[f[2]]);
+            const gp_Vec normal = gp_Vec(a, b).Crossed(gp_Vec(a, c));
+            const auto lengths = {a.Distance(b), b.Distance(c), c.Distance(a)};
+            if (normal.Magnitude() <= Precision::Confusion() * std::max(lengths)) {
+                return failure(QStringLiteral("网格中存在退化或过小的三角面。"));
+            }
+            BRepBuilderAPI_MakeWire wire;
+            for (int k = 0; k < 3; ++k) {
+                const int u = ids[f[k]], v = ids[f[(k + 1) % 3]];
+                auto& edge = edges[std::minmax(u, v)];
+                if (++edge.uses > 2) {
+                    return failure(QStringLiteral("网格中存在超过两个三角面共用的非流形边。"));
+                }
+                if (edge.shape.IsNull()) {
+                    edge.shape = BRepBuilderAPI_MakeEdge(points[std::min(u, v)], points[std::max(u, v)]).Edge();
+                }
+                wire.Add(u < v ? edge.shape : TopoDS::Edge(edge.shape.Reversed()));
+            }
+            builder.Add(shell, BRepBuilderAPI_MakeFace(gp_Pln(a, gp_Dir(normal)), wire.Wire()).Face());
+        }
+        for (const auto& [key, edge] : edges) {
+            if (edge.uses != 2) {
+                return failure(QStringLiteral("网格有开放边，无法生成封闭实体。"));
+            }
+        }
+
+        // 允许输入三角面绕序不一致，拒绝丢面或把多层壳体误作同一个实体。
+        ShapeFix_Shell fix;
+        fix.FixFaceOrientation(shell);
+        if (fix.NbShells() != 1) {
+            return failure(QStringLiteral("网格必须为单一连通的封闭外壳，请先拆分独立部件。"));
+        }
+        shell = fix.Shell();
+        if (!BRep_Tool::IsClosed(shell) || countSubShapes(shell, TopAbs_FACE) != int(faces.size())) {
+            return failure(QStringLiteral("网格面方向冲突或无法闭合。"));
+        }
+        shell.Closed(Standard_True);
+        TopoDS_Solid solid;
+        builder.MakeSolid(solid);
+        builder.Add(solid, shell);
+        if (!BRepLib::OrientClosedSolid(solid)) {
+            return failure(QStringLiteral("无法确定网格实体的内外方向。"));
+        }
+
+        GProp_GProps props;
+        BRepGProp::VolumeProperties(solid, props);
+        if (!std::isfinite(props.Mass()) || props.Mass() <= 0.0) {
+            return failure(QStringLiteral("网格未围成有效体积。"));
+        }
+        const TopoDS_Shape merged = mergeMeshFaces(solid, props.Mass());
+        if (!merged.IsNull()) {
+            return makeResult(merged, ShapeKind::Solid);
+        }
+        if (!validMeshSolid(solid)) {
+            return failure(QStringLiteral("网格存在自交、过短边或无效拓扑，无法生成可编辑实体。"));
+        }
+        return makeResult(solid, ShapeKind::Solid);
+    });
 }
 
 // —— 基本实体 ——
@@ -2729,11 +2890,28 @@ Result transformedShape(const Shape& shape, const gp_Trsf& transform, const QStr
         if (shape.kind() == ShapeKind::Solid) {
             result = orientSolids(result);
         }
-        return makeResult(result, shape.kind());
+        return makeResult(result, shape.kind(), shape.data().get(), transform);
     });
 }
 
 } // namespace
+
+bool placementChange(const Shape& from, const Shape& to, std::array<double, 12>* affine) {
+    if (!affine || from.isNull() || to.isNull() || from.data()->reference != to.data()->reference) {
+        return false;
+    }
+    try {
+        const gp_Trsf delta = to.data()->placement * from.data()->placement.Inverted();
+        for (int row = 0; row < 3; ++row) {
+            for (int col = 0; col < 4; ++col) {
+                (*affine)[4 * row + col] = delta.Value(row + 1, col + 1);
+            }
+        }
+        return true;
+    } catch (const Standard_Failure&) {
+        return false;
+    }
+}
 
 Result translated(const Shape& shape, const QVector3D& delta) {
     gp_Trsf transform;

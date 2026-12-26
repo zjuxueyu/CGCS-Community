@@ -1,6 +1,7 @@
 #include "ui/UiLanguage.h"
 #include <QCoreApplication>
 #include "geometry/GeometryWorkbench.h"
+#include "modelling/TurnedSection.h"
 
 #include <QAbstractItemView>
 #include <QApplication>
@@ -2008,6 +2009,21 @@ void GeometryWorkbench::setObjectBodyNode(int id, int nodeId) {
     }
 }
 
+void GeometryWorkbench::refreshBodyProperties(const gt::model::GuiModel& model) {
+    bool redraw = false;
+    for (WorkspaceObject& object : objects_) {
+        if (object.bodyNodeId <= 0) continue;
+        const auto* body = model.findGeneralizedNode(object.bodyNodeId);
+        if (!body) continue;
+        redraw |= object.appearance != body->appearance || object.density < 0.;
+        object.appearance = body->appearance;
+        object.collision = body->collision;
+        object.density = body->density;
+    }
+    // 显示缓存不参与形体版本管理，不应触发重建或使分析结果失效。
+    if (redraw) refreshPreview();
+}
+
 void GeometryWorkbench::finishExternalChanges() {
     snapPointsValid_ = false;
     refreshAll();
@@ -2279,7 +2295,22 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
     struct Change {
         QList<int> removed;
         std::vector<std::pair<int, solid::Shape>> replaced;
-        std::vector<std::pair<solid::Shape, QString>> added;
+        struct NewObject {
+            solid::Shape shape;
+            QString name;
+            gt::rendering::AssetAppearance appearance;
+            gt::model::CollisionProxy collision;
+            double density = -1.;
+            NewObject(const solid::Shape& value, const QString& label, const WorkspaceObject* source = nullptr)
+                : shape(value), name(label) {
+                if (source) {
+                    appearance = source->appearance;
+                    collision = source->collision;
+                    density = source->density;
+                }
+            }
+        };
+        std::vector<NewObject> added;
     } change;
     const bool deleteSources = variantBool(values, QStringLiteral("delete"), true);
     QString regionNote;
@@ -2344,6 +2375,8 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
         const QList<int> ids = variantIds(values, QStringLiteral("solids"));
         std::vector<solid::Shape> shapes;
         shapesOf(ids, &shapes);
+        if (ids.size() < 2 || shapes.size() != std::size_t(ids.size()) || QSet<int>(ids.begin(),ids.end()).size() != ids.size())
+            return fail(QStringLiteral("请选择至少两个不同的有效对象。"));
         const solid::Result result = key == QStringLiteral("union") ? solid::booleanUnion(shapes) : solid::booleanIntersect(shapes);
         if (!result.ok()) {
             return fail(result.error);
@@ -2354,9 +2387,11 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
                 change.added.emplace_back(part, QStringLiteral("面域"));
             }
         } else {
-            change.added.emplace_back(result.shape, spec->title);
+            // 保留第一实体的身份、外观及其关联节点。
+            change.replaced.emplace_back(ids.front(), result.shape);
         }
         change.removed = ids;
+        if (!change.replaced.empty()) change.removed.removeAll(ids.front());
     } else if (key == QStringLiteral("subtract")) {
         const QList<int> baseIds = variantIds(values, QStringLiteral("base"));
         QList<int> toolIds = variantIds(values, QStringLiteral("tools"));
@@ -2378,7 +2413,7 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
             result.shape.kind() == solid::ShapeKind::Profile ? solid::profileParts(result.shape) : std::vector<solid::Shape>{result.shape};
         change.replaced.emplace_back(base->id, parts.front());
         for (std::size_t index = 1; index < parts.size(); ++index) {
-            change.added.emplace_back(parts[index], base->name + QStringLiteral("-"));
+            change.added.emplace_back(parts[index], base->name + QStringLiteral("-"), base);
         }
         change.removed = toolIds;
     } else if (key == QStringLiteral("move") || key == QStringLiteral("copy") || key == QStringLiteral("rotate")
@@ -2412,7 +2447,7 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
                 return fail(QStringLiteral("%1：%2").arg(object->name, result.error));
             }
             if (keepOriginal) {
-                change.added.emplace_back(result.shape, object->name + QStringLiteral("-"));
+                change.added.emplace_back(result.shape, object->name + QStringLiteral("-"), object);
             } else {
                 change.replaced.emplace_back(id, result.shape);
             }
@@ -2422,6 +2457,8 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
         if (ids.isEmpty()) {
             return fail(QStringLiteral("请先勾选要阵列的对象。"));
         }
+        if (QSet<int>(ids.begin(),ids.end()).size() != ids.size())
+            return fail(QStringLiteral("阵列对象不能重复。"));
         const int count = std::max(2, variantInt(values, QStringLiteral("count"), 4));
         const bool polar = variantInt(values, QStringLiteral("mode"), 0) == 1;
         const double totalAngle = d(QStringLiteral("angle"), 360.0);
@@ -2446,7 +2483,7 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
                 if (object->shape.kind() == solid::ShapeKind::Solid) {
                     fuseShapes.push_back(result.shape);
                 }
-                change.added.emplace_back(result.shape, object->name + QStringLiteral("-"));
+                change.added.emplace_back(result.shape, object->name + QStringLiteral("-"), object);
             }
         }
         if (variantBool(values, QStringLiteral("fuse"), false) && fuseShapes.size() >= 2) {
@@ -2454,13 +2491,13 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
             if (!fused.ok()) {
                 return fail(fused.error);
             }
-            std::erase_if(change.added, [](const auto& entry) { return entry.first.kind() == solid::ShapeKind::Solid; });
+            std::erase_if(change.added, [](const auto& entry) { return entry.shape.kind() == solid::ShapeKind::Solid; });
             for (int id : ids) {
                 if (const WorkspaceObject* object = findObject(id); object != nullptr && object->shape.kind() == solid::ShapeKind::Solid) {
-                    change.removed.push_back(id);
+                    if (change.replaced.empty()) change.replaced.emplace_back(id, fused.shape);
+                    else change.removed.push_back(id);
                 }
             }
-            change.added.emplace_back(fused.shape, spec->title);
         }
     } else if (key == QStringLiteral("fillet") || key == QStringLiteral("chamfer")) {
         const QList<int> ids = variantIds(values, QStringLiteral("solids"));
@@ -2529,7 +2566,7 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
             }
             if (keep == 2) {
                 change.replaced.emplace_back(id, parts.positive);
-                change.added.emplace_back(parts.negative, object->name + QStringLiteral("-"));
+                change.added.emplace_back(parts.negative, object->name + QStringLiteral("-"), object);
             } else {
                 change.replaced.emplace_back(id, keep == 0 ? parts.positive : parts.negative);
             }
@@ -2670,7 +2707,7 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
                 }
                 change.replaced.emplace_back(it.key(), parts.front());
                 for (std::size_t index = 1; index < parts.size(); ++index) {
-                    change.added.emplace_back(parts[index], object->name + QStringLiteral("-"));
+                    change.added.emplace_back(parts[index], object->name + QStringLiteral("-"), object);
                 }
             }
         }
@@ -2731,8 +2768,11 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
         resultIds.push_back(id);
     }
     removeObjects(change.removed);
-    for (const auto& [shape, baseName] : change.added) {
-        resultIds.push_back(addObject(shape, baseName));
+    for (const auto& entry : change.added) {
+        resultIds.push_back(addObject(entry.shape, entry.name));
+        objects_.back().appearance = entry.appearance;
+        objects_.back().collision = entry.collision;
+        objects_.back().density = entry.density;
     }
     resultIds.erase(std::remove_if(resultIds.begin(), resultIds.end(), [this](int id) { return findObject(id) == nullptr; }),
                     resultIds.end());
@@ -2851,6 +2891,8 @@ void GeometryWorkbench::refreshPreview() {
                 item.edges = halfMesh.edgePolylines;
                 item.color = colorForKind(solid::ShapeKind::Solid);
                 item.ghost = !kept;
+                item.appearance = object.appearance;
+                item.bodyNodeId = object.bodyNodeId;
                 items.push_back(std::move(item));
             }
             continue;
@@ -2859,6 +2901,8 @@ void GeometryWorkbench::refreshPreview() {
         const solid::Tessellation& mesh = entry.mesh;
         GeometryViewLayer::Item item;
         item.id = object.id;
+        item.appearance = object.appearance;
+        item.bodyNodeId = object.bodyNodeId;
         item.kind = object.shape.kind() == solid::ShapeKind::Profile ? GeometryViewLayer::ItemKind::Profile
                     : object.shape.kind() == solid::ShapeKind::Path  ? GeometryViewLayer::ItemKind::Path
                                                                      : GeometryViewLayer::ItemKind::Solid;
@@ -3020,6 +3064,7 @@ QJsonObject GeometryWorkbench::saveState() const {
                                    {QStringLiteral("visible"), object.visible},
                                    {QStringLiteral("revision"), static_cast<double>(object.revision)},
                                    {QStringLiteral("body"), object.bodyNodeId},
+                                   {QStringLiteral("turnedSection"), solid::turnedSection(object.shape).toJson()},
                                    {QStringLiteral("brep"), QString::fromLatin1(qCompress(data, 9).toBase64())}});
     }
     QJsonObject state{{QStringLiteral("version"), 1},
@@ -3061,7 +3106,7 @@ bool GeometryWorkbench::loadState(const QJsonObject& state, QString* error) {
             failures.push_back(object.name.isEmpty() ? QStringLiteral("#%1").arg(object.id) : object.name);
             continue;
         }
-        object.shape = shape.shape;
+        object.shape = solid::withTurnedSection(shape.shape, solid::TurnedSection::fromJson(json["turnedSection"].toObject()));
         objects_.push_back(object);
         rememberShape(object);
         maxId = std::max(maxId, object.id);

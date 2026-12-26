@@ -683,6 +683,17 @@ bool drawGlyph(GlyphPainter& painter, const QString& rawKey,
         drawNode(painter, QPointF(9, 6), accent, 1.7);
         drawNode(painter, QPointF(16, 12), accent, 1.7);
         drawNode(painter, QPointF(11, 18), accent, 1.7);
+    } else if (key == QStringLiteral("appearance")) {
+        painter.drawEllipse(QRectF(3, 3, 18, 18));
+        drawNode(painter, QPointF(8, 10), ink, 2.3);
+        drawNode(painter, QPointF(15, 9), accent, 2.8);
+        drawNode(painter, QPointF(12, 16), ink, 2.1);
+    } else if (key == QStringLiteral("turned_part")) {
+        painter.drawRect(QRectF(3, 6, 12, 12));
+        painter.drawLine(QPointF(6, 6), QPointF(6, 18));
+        setStroke(painter, accent);
+        painter.drawRect(QRectF(15, 9, 6, 6));
+        painter.drawLine(QPointF(12, 6), QPointF(12, 18));
     } else if (key == QStringLiteral("model_import") || key == QStringLiteral("model_export")) {
         // 导入=箭头落入托盘，导出=箭头自托盘升出：方向语义直接可辨，避免两键同貌。
         QPainterPath tray;

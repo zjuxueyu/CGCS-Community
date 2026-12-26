@@ -1,4 +1,5 @@
 #include "geometry/GeometryBodyLink.h"
+#include "modelling/SolidFromMesh.h"
 
 #include <QHash>
 #include <QJsonArray>
@@ -93,7 +94,7 @@ std::unordered_set<int> referencedSubnodeIds(const gt::model::GuiModel& model) {
     return ids;
 }
 
-// 恢复位姿用的参考顶点：沿 ±X/±Y/±Z 与四条体对角线方向的极值点（去重），空间上张开、不会共线。
+// 恢复位姿用的参考顶点：沿 ±X/±Y/±Z 与四条体对角线方向的极值点（去重）。
 void chooseReferenceVertices(const std::vector<QVector3D>& vertices, std::vector<int>* indices) {
     indices->clear();
     if (vertices.empty()) {
@@ -114,6 +115,31 @@ void chooseReferenceVertices(const std::vector<QVector3D>& vertices, std::vector
         }
         if (std::find(indices->begin(), indices->end(), best) == indices->end()) {
             indices->push_back(best);
+        }
+    }
+    // 沿斜轴的细长件可能只有两端入选。补上离轴、离平面最远的点，才能区分绕轴转动与镜像。
+    if (indices->size() >= 2 && indices->size() < 4) {
+        const gt::math::Vector3 origin = toVector3(vertices[indices->front()]);
+        const gt::math::Vector3 axis = toVector3(vertices[indices->at(1)]) - origin;
+        auto farthest = [&](const auto& distance) {
+            double maximum = 0.0;
+            int best = -1;
+            for (std::size_t i = 0; i < vertices.size(); ++i) {
+                const double value = distance(toVector3(vertices[i]) - origin);
+                if (value > maximum) {
+                    maximum = value;
+                    best = static_cast<int>(i);
+                }
+            }
+            if (best >= 0 && std::find(indices->begin(), indices->end(), best) == indices->end()) {
+                indices->push_back(best);
+            }
+            return best;
+        };
+        const int third = farthest([&](const gt::math::Vector3& v) { return axis.cross(v).squaredNorm(); });
+        if (third >= 0) {
+            const gt::math::Vector3 normal = axis.cross(toVector3(vertices[third]) - origin);
+            farthest([&](const gt::math::Vector3& v) { return std::abs(normal.dot(v)); });
         }
     }
 }
@@ -252,6 +278,7 @@ QJsonObject BodyLink::toJson() const {
                        {QStringLiteral("topology"), topology},
                        {QStringLiteral("names"), QJsonArray::fromStringList(generatedNames)},
                        {QStringLiteral("settings"), settings.toJson()},
+                       {QStringLiteral("preserveAnchors"), preserveAnchors ? QJsonValue(true) : QJsonValue(QJsonValue::Undefined)},
                        {QStringLiteral("name"), name}};
 }
 
@@ -278,6 +305,7 @@ bool BodyLink::fromJson(const QJsonObject& object, BodyLink* link) {
     }
     result.settings = RigidBodySettings::fromJson(object.value(QStringLiteral("settings")).toObject());
     result.name = object.value(QStringLiteral("name")).toString();
+    result.preserveAnchors = object.value(QStringLiteral("preserveAnchors")).toBool();
     if (result.objectIds.isEmpty() || result.objectIds.size() != result.revisions.size()
         || result.referenceIndices.size() != result.referencePoints.size() || result.referenceIndices.size() < 3) {
         return false;
@@ -289,21 +317,23 @@ bool BodyLink::fromJson(const QJsonObject& object, BodyLink* link) {
 void BodyLink::rebase(const gt::model::GeneralizedNode& node, int objectId, qint64 revision) {
     objectIds = {objectId};
     revisions = {revision};
-    for (std::size_t k = 0; k < referenceIndices.size(); ++k) {
-        const int index = referenceIndices[k];
-        if (index >= 0 && index < static_cast<int>(node.meshVertices.size())) {
-            referencePoints[k] = node.meshVertices[static_cast<std::size_t>(index)];
-        }
+    chooseReferenceVertices(node.meshVertices, &referenceIndices);
+    referencePoints.clear();
+    for (int index : referenceIndices) {
+        referencePoints.push_back(node.meshVertices[static_cast<std::size_t>(index)]);
     }
 }
 
 // —— 生成与同步 ——
 
-BuiltBody buildBody(const solid::Shape& shape,
-                    const RigidBodySettings& settings,
-                    const RigidTransform& transform,
-                    const QList<int>& objectIds,
-                    const QList<qint64>& revisions) {
+namespace {
+
+BuiltBody buildBodyImpl(const solid::Shape& shape,
+                        const RigidBodySettings& settings,
+                        const RigidTransform& transform,
+                        const QList<int>& objectIds,
+                        const QList<qint64>& revisions,
+                        bool preserveAnchors) {
     BuiltBody body;
     if (shape.isNull() || shape.kind() != solid::ShapeKind::Solid) {
         body.error = QStringLiteral("只有实体可以生成刚体。");
@@ -315,10 +345,13 @@ BuiltBody buildBody(const solid::Shape& shape,
         body.error = QStringLiteral("网格划分失败。");
         return body;
     }
-    const std::vector<solid::Anchor> anchors = solid::extractAnchors(shape, settings.anchors);
-    if (anchors.empty()) {
-        body.error = QStringLiteral("按当前设置没有子节点，请在刚体设置中至少勾选一种子节点。");
-        return body;
+    std::vector<solid::Anchor> anchors;
+    if (!preserveAnchors) {
+        anchors = solid::extractAnchors(shape, settings.anchors);
+        if (anchors.empty()) {
+            body.error = QStringLiteral("按当前设置没有子节点，请在刚体设置中至少勾选一种子节点。");
+            return body;
+        }
     }
     body.vertices.reserve(mesh.vertices.size());
     for (const QVector3D& vertex : mesh.vertices) {
@@ -346,7 +379,18 @@ BuiltBody buildBody(const solid::Shape& shape,
     body.link.revisions = revisions;
     body.link.topology = solid::topologySignature(shape);
     body.link.settings = settings;
+    body.link.preserveAnchors = preserveAnchors;
     return body;
+}
+
+} // namespace
+
+BuiltBody buildBody(const solid::Shape& shape,
+                    const RigidBodySettings& settings,
+                    const RigidTransform& transform,
+                    const QList<int>& objectIds,
+                    const QList<qint64>& revisions) {
+    return buildBodyImpl(shape, settings, transform, objectIds, revisions, false);
 }
 
 namespace {
@@ -467,6 +511,52 @@ BodySync syncBody(const gt::model::GuiModel& model,
     if (!recoverTransform(node, link, &transform, &residual) || !transformTrusted(node, residual)) {
         result.error = QStringLiteral("刚体网格已被改动（变形、镜像或合并），无法与几何对象对应。");
         result.transformLost = true;
+        return result;
+    }
+    if (link.preserveAnchors) {
+        // 结构定义的连接点可能在体内，运动副导向点甚至在体外。只有明确的整体变换才能改变它们。
+        std::array<double, 12> affine{};
+        const bool placementOnly = solid::placementChange(oldShape, newShape, &affine);
+        const Eigen::Map<const Eigen::Matrix<double, 3, 4, Eigen::RowMajor>> matrix(affine.data());
+        const auto mapGeometry = [&](const gt::math::Vector3& p) -> gt::math::Vector3 {
+            return matrix.leftCols<3>() * p + matrix.col(3);
+        };
+        const auto mapWorld = [&](const gt::math::Vector3& p) {
+            return transform.map(mapGeometry(transform.mapInverse(p)));
+        };
+        if (placementOnly && settings.meshQuality == link.settings.meshQuality) {
+            // 保留原始网格的索引、分面和绕向，避免移动后重新剖分引起惯量、碰撞外形变化。
+            result.body.vertices.reserve(node.meshVertices.size());
+            for (const QVector3D& vertex : node.meshVertices) {
+                result.body.vertices.push_back(toQ(mapWorld(toVector3(vertex))));
+            }
+            result.body.faces = node.meshFaces;
+            if (matrix.leftCols<3>().determinant() < 0.0) {
+                for (auto& face : result.body.faces) {
+                    std::swap(face[1], face[2]);
+                }
+            }
+            result.body.faceGroups = node.meshFaceGroups;
+            result.body.volume = solid::properties(newShape).volume;
+            result.body.link = link;
+            result.body.link.revisions = newRevisions;
+            result.body.link.settings = settings;
+            for (QVector3D& p : result.body.link.referencePoints) {
+                p = toQ(mapGeometry(toVector3(p)));
+            }
+        } else {
+            result.body = buildBodyImpl(newShape, settings, transform, link.objectIds, newRevisions, true);
+            if (!result.body.ok()) {
+                result.error = result.body.error;
+                return result;
+            }
+            result.body.link.name = link.name;
+        }
+        result.subnodeCoords.reserve(node.subnodes.size());
+        for (const gt::model::Subnode& subnode : node.subnodes) {
+            const gt::math::Vector3& p = subnode.preciseLocalCoord;
+            result.subnodeCoords.push_back(placementOnly ? mapWorld(p) : p);
+        }
         return result;
     }
     result.body = buildBody(newShape, settings, transform, link.objectIds, newRevisions);

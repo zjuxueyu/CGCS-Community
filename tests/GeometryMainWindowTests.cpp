@@ -19,6 +19,10 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QTableWidget>
+#include "modelling/TurnedSection.h"
 #include <QDir>
 #include <QEventLoop>
 #include <QJsonArray>
@@ -581,13 +585,25 @@ void run(MainWindow& window) {
                                         QStringLiteral("Cable"), 1.0e6, 4.0);
     check(boxCorner > 0 && cableC > 0, "cable C on the box corner");
     reconcile();
+    // 交集选取顺序与创建顺序相反，仍应沿用第一件及其刚体。撤销后恢复两件和连接关系。
+    check(bench->executeCommand(QStringLiteral("intersect"), {{QStringLiteral("solids"), ids({boxObject, plateObject})}}, &message),
+          "intersection: " + message.toStdString());
+    drainEvents();
+    check(bench->findObject(boxObject) && linkedBodyOf(model, boxObject) == boxBody && !bench->findObject(plateObject)
+              && !model.findGeneralizedNode(plateId), "intersection retains the first selected solid and body");
+    check(bench->undo(), "undo intersection");
+    drainEvents();
+    check(linkedBodyOf(model, plateObject) == plateId && linkedBodyOf(model, boxObject) == boxBody
+              && model.findElement(cableA) && model.findElement(cableB) && model.findElement(cableC)
+              && ownerOf(model, cornerId) == plateId && ownerOf(model, boxCorner) == boxBody,
+          "undo restores both bodies and cable ends");
     check(bench->executeCommand(QStringLiteral("union"), {{QStringLiteral("solids"), ids({plateObject, boxObject})}}, &message),
           "union: " + message.toStdString());
-    const int unionObject = bench->objects().back().id;
+    const int unionObject = plateObject;
     drainEvents();
     const int unionBody = linkedBodyOf(model, unionObject);
-    check(unionBody > 0 && model.findGeneralizedNode(plateId) == nullptr && model.findGeneralizedNode(boxBody) == nullptr,
-          "the union is one body; the two old bodies are gone");
+    check(bench->findObject(unionObject) && unionBody == plateId && !bench->findObject(boxObject) && !model.findGeneralizedNode(boxBody),
+          "union retains the first selected solid and body and consumes the other");
     check(model.findElement(cableA) != nullptr && model.findElement(cableB) != nullptr && model.findElement(cableC) != nullptr
               && ownerOf(model, cornerId) == unionBody && ownerOf(model, boxCorner) == unionBody,
           "cables keep their subnodes, which moved onto the union body");
@@ -654,6 +670,84 @@ void run(MainWindow& window) {
     bench->executeCommand(QStringLiteral("erase"), {{QStringLiteral("objects"), ids({line3})}});
     drainEvents();
     check(pathEndNodes(reloaded).empty(), "erasing the last line removes its end nodes");
+
+    const auto tool = [&](const char* key) -> QToolButton* {
+        for (auto* button : window.findChildren<QToolButton*>())
+            if (button->property("geometryTool").toString() == QLatin1String(key)) return button;
+        return nullptr;
+    };
+    check(tool("material") && tool("turnedPart") && tool("linkBodies"), "geometry bridge toolbar is available");
+    const int blockId = model.addCuboidNode("legacy block", {10,0,0}, 1., 1., 1., 3.f, 2.);
+    const auto original = *model.findGeneralizedNode(blockId);
+    const auto oldCount = model.generalizedNodes().size();
+    (window.*member(EditInGeometry()))(blockId);
+    drainEvents();
+    const auto blockObjectId = bench->selectedObjectIds().value(0);
+    const auto* block = model.findGeneralizedNode(blockId);
+    check(block && block->meshVertices == original.meshVertices && block->meshFaces == original.meshFaces
+          && block->mass == 3.f && block->density == 2. && block->kind == original.kind
+          && bench->findObject(blockObjectId) && bench->findObject(blockObjectId)->bodyNodeId == blockId,
+          "attaching a primitive must not change its mesh, properties or identity");
+    (window.*member(EditInGeometry()))(blockId);
+    check(model.generalizedNodes().size() == oldCount && bench->selectedObjectIds() == QList<int>{blockObjectId},
+          "link is idempotent");
+    check((window.*member(UndoStep()))() && !bench->findObject(blockObjectId)
+          && model.findGeneralizedNode(blockId)->geometryLink.isEmpty(), "undo only unlinks the original");
+    check((window.*member(RedoStep()))() && bench->findObject(blockObjectId)
+          && !model.findGeneralizedNode(blockId)->geometryLink.isEmpty(), "redo restores both ends of the link");
+    bench->setSelectedObjectIds({blockObjectId});
+    QTimer::singleShot(40, &window, [&]() {
+        auto* dialog = QApplication::activeModalWidget();
+        if (!dialog) return;
+        auto* materials = dialog->findChild<QComboBox*>("assetMaterial");
+        auto* density = dialog->findChild<QDoubleSpinBox*>("assetDensity");
+        if (materials && density) {
+            materials->setCurrentIndex(materials->findData("rubber"));
+            density->setValue(1234.);
+        }
+        if (auto* box = dialog->findChild<QDialogButtonBox*>()) box->button(QDialogButtonBox::Ok)->click();
+    });
+    tool("material")->click();
+    drainEvents();
+    const auto* styled = model.findGeneralizedNode(blockId);
+    check(styled && styled->appearance.material == "rubber" && styled->density == 1234.
+          && styled->mass == 3.f && bench->findObject(blockObjectId)->appearance == styled->appearance,
+          "material and density apply to the selected owner, preserving extra mass");
+    check(bench->executeCommand("copy", {{"objects", ids({blockObjectId})}, {"delta", QVector3D(0,0,2)}}),
+          "copy a colored component");
+    reconcile();
+    const auto* copied = model.findGeneralizedNode(bench->objects().back().bodyNodeId);
+    check(copied && copied->appearance.material == "rubber" && copied->density == 1234., "copy inherits the material and density");
+    const auto editSection = [&](bool update) {
+        bool opened = false;
+        QTimer::singleShot(50, &window, [&]() {
+            auto* dialog = QApplication::activeModalWidget();
+            if (!dialog) return;
+            if (auto* table = dialog->findChild<QTableWidget*>("turnedProfile")) {
+                opened = table->rowCount() == 18;
+                if (update && opened) table->item(2,1)->setText("41");
+            }
+            if (auto* box = dialog->findChild<QDialogButtonBox*>()) box->button(QDialogButtonBox::Ok)->click();
+        });
+        tool("turnedPart")->click();
+        drainEvents();
+        check(opened, "sleeve section editor opened");
+    };
+    bench->setSelectedObjectIds({});
+    editSection(false);
+    const int turnedId = bench->selectedObjectIds().value(0);
+    const int turnedOwner = bench->findObject(turnedId)->bodyNodeId;
+    check(model.findGeneralizedNode(turnedOwner) != nullptr, "sleeve is a structural rigid body");
+    check((window.*member(SaveProject()))(projectPath) && window.loadProjectFromPath(projectPath, &loadError),
+          "save and reload section parameters");
+    (window.*member(EditInGeometry()))(turnedOwner);
+    editSection(true);
+    const auto* changed = bench->findObject(turnedId);
+    check(changed && changed->bodyNodeId == turnedOwner
+          && gt::modelling::solid::turnedSection(changed->shape).points.at(2).y() == 41.,
+          "re-editing the stored section updates the original rigid body");
+    check(model.findGeneralizedNode(blockId)->appearance.material == "rubber"
+          && bench->findObject(blockObjectId)->appearance.material == "rubber", "surface reloaded in both workspaces");
 }
 
 } // namespace

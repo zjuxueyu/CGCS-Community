@@ -333,6 +333,8 @@ add_executable(general_tensegrity_native
     src/modelling/ShapeLibraryService.h
     src/modelling/SolidModelingKernel.cpp
     src/modelling/SolidModelingKernel.h
+    src/modelling/SolidFromMesh.h
+    src/modelling/TurnedSection.h
     src/geometry/GeometryBodyLink.cpp
     src/geometry/GeometryBodyLink.h
     src/geometry/GeometryInteraction.cpp
@@ -342,6 +344,7 @@ add_executable(general_tensegrity_native
     src/geometry/GeometryWorkbench.cpp
     src/geometry/GeometryWorkbench.h
     src/geometry/MainWindowGeometry.cpp
+    src/geometry/MainWindowTurnedPart.cpp
     src/rendering/MeshShading.cpp
     src/rendering/MeshShading.h
     src/toolbox/MainWindowToolboxTools.cpp

@@ -13,6 +13,7 @@ public:
     void setSelectedIds(const QSet<int>& owners, const QSet<int>& elements, const QSet<int>& beams);
     bool changed() const;
     bool collisionChanged() const;
+    bool physicsChanged() const;
     void applyTo(gt::model::GuiModel& model) const;
 
 private:

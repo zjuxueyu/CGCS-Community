@@ -57,11 +57,12 @@ struct BodyLink {
     RigidBodySettings settings;
     // 上次对上时实体与刚体共同的名称：据此判断是哪一边改了名。
     QString name;
+    // 已有结构刚体接入几何后，保留其连接点和运动副导向点，仅随实体整体变换。
+    bool preserveAnchors = false;
 
     QJsonObject toJson() const;
     static bool fromJson(const QJsonObject& object, BodyLink* link);
-    // 几何对象已按刚体的现位姿变换过（刚体在建模中被移动/复制）：参考点改取刚体网格上的现坐标，
-    // 对象与版本换成 objectId / revision。
+    // 首次接入或刚体在建模中被移动/复制后：在当前网格上选取参考点，绑定对象与版本。
     void rebase(const gt::model::GeneralizedNode& node, int objectId, qint64 revision);
 };
 

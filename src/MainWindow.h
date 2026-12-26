@@ -281,6 +281,8 @@ private:
     void refreshGeometryDisplayState();
     // 在几何工作区中编辑刚体对应的实体。
     void editBodyInGeometry(int nodeId);
+    QList<int> linkRigidBodiesToGeometry(const QList<int>& nodeIds);
+    void createTurnedPart();
     std::vector<std::pair<QVector3D, QString>> geometrySnapCandidates() const;
     // 导入的模型里的关联指向别的工程的几何对象：去掉。
     static void stripGeometryLinks(gt::model::GuiModel& model);
@@ -1301,7 +1303,8 @@ private:
     struct ModellingUndoEntry {
         gt::model::GuiModel model;
         gt::geometry::GeometryWorkbench::Snapshot geometry;
-        bool appearanceOnly = false;
+        enum class Scope { Structure, Appearance, GeometryLinks };
+        Scope scope = Scope::Structure;
     };
     ModellingUndoEntry currentModellingUndoEntry() const;
     void restoreModellingUndoEntry(ModellingUndoEntry&& entry);

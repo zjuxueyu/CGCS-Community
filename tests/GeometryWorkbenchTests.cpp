@@ -9,6 +9,7 @@
 #include "managers/SubnodeEditManager.h"
 #include "model/GuiModel.h"
 #include "modelling/ShapeLibraryService.h"
+#include "modelling/SolidFromMesh.h"
 #include "rendering/MeshShading.h"
 #include "ui/CgcsIcon.h"
 
@@ -1044,6 +1045,79 @@ void testViewportTools() {
     check(!lost.ok() && lost.transformLost, "a stretched body mesh can no longer be matched");
 }
 
+// —— 结构刚体接入几何后，连接点、棱柱副及驱动仍归原刚体所有 ——
+void testStructureBodyLink() {
+    context = "structure body link";
+    namespace solid = gt::modelling::solid;
+    using gt::geometry::BodyLink;
+    using gt::math::Vector3;
+    using gt::model::Subnode;
+    gt::model::GuiModel model;
+    const auto mesh = solid::tessellate(solid::makeBox({}, 2, 2, 2).shape);
+    const auto original = solid::solidFromMesh(mesh.vertices, mesh.faces);
+    check(original.ok(), "closed structural body imports");
+    const std::vector<Subnode> anchors{
+        {0, "tip", {}, Vector3(0, 0, 0)}, {0, "axis", {}, Vector3(0, 0, 1.123456789)},
+        {0, "guide", {}, Vector3(3.123456789, 0, 1)}, {0, "spare", {}, Vector3(2, 3, 1), false}};
+    const int id = model.addMeshSolidNode("sleeve", "Rigid body", mesh.vertices, mesh.faces, anchors, 1.25f, 0, mesh.faceGroups);
+    const int other = model.addMeshSolidNode("piston", "Rigid body", mesh.vertices, mesh.faces,
+                                           {{0, "a", {0, 0, 1}}, {0, "b", {0, 0, 2}}, {0, "c", {3, 0, 1}}, {0, "d", {3, 0, 2}}});
+    const auto before = *model.findGeneralizedNode(id);
+    const auto& a = before.subnodes;
+    const auto& b = model.findGeneralizedNode(other)->subnodes;
+    const std::vector<int> pins{a[0].id, a[1].id, b[0].id, b[1].id, a[2].id, b[2].id, b[3].id};
+    const int joint = model.addPrismaticConstraint("drive", pins);
+    gt::model::JointMotor motor;
+    motor.axis = "translation";
+    motor.mode = "ideal";
+    motor.points.push_back({0.5, 0.12, 0, 0});
+    check(model.setConstraintMotors(joint, {motor}), "linear motor configured");
+    BodyLink link;
+    link.name = before.name;
+    link.rebase(before, 1, 10);
+    BodyLink parsed;
+    check(BodyLink::fromJson(link.toJson(), &parsed) && !parsed.preserveAnchors, "legacy link defaults to CAD anchors");
+    link.preserveAnchors = true;
+    check(BodyLink::fromJson(link.toJson(), &parsed) && parsed.preserveAnchors, "preserved anchor link round trips");
+
+    // 合并多步变换，包含对称实体绕轴旋转、镜像、缩放。体内轴线点、体外导向点和停用点都必须随动。
+    const auto rotated = solid::rotated(original.shape, {}, {0, 0, 1}, 90);
+    const auto mirrored = solid::mirrored(rotated.shape, {}, {1, 0, 0});
+    const auto scaled = solid::scaled(mirrored.shape, {}, 2);
+    const auto moved = solid::translated(scaled.shape, {1, -3, 1});
+    const auto apply = [&](const solid::Shape& from, const solid::Shape& to, qint64 revision) {
+        auto sync = gt::geometry::syncBody(model, *model.findGeneralizedNode(id), parsed, from, to, {revision}, parsed.settings);
+        check(sync.ok() && sync.deactivateIds.empty() && sync.additions.empty() && sync.projected.empty() && sync.renames.empty(),
+              "mesh updates without generated points or projection");
+        check(model.replaceMeshSolidGeometry(id, sync.body.vertices, sync.body.faces, sync.body.faceGroups, sync.subnodeCoords,
+                                             sync.additions, sync.deactivateIds, sync.body.link.toJson()), "update body in place");
+        const auto* node = model.findGeneralizedNode(id);
+        check(BodyLink::fromJson(node->geometryLink, &parsed) && parsed.preserveAnchors && parsed.revisions.front() == revision,
+              "updated body stays linked");
+        check(node->mass == before.mass && node->subnodes.size() == anchors.size(), "mass and pin count retained");
+        check(model.findConstraint(joint) && model.findConstraint(joint)->subnodeIds == pins
+                  && model.findConstraint(joint)->motors == gt::model::JointMotors{motor}, "joint and drive retained");
+        for (std::size_t i = 0; i < anchors.size(); ++i) {
+            const auto& pin = node->subnodes[i];
+            const auto& p = a[i].preciseLocalCoord;
+            check(pin.id == a[i].id && pin.name == a[i].name && pin.active == a[i].active
+                      && (pin.preciseLocalCoord - Vector3(2 * p.y() + 1, 2 * p.x() - 3, 2 * p.z() + 1)).norm() < 1e-11,
+                  "structural pin ID, state and double precision coordinates follow placement only");
+        }
+    };
+    apply(original.shape, moved.shape, 11);
+    auto reflectedFaces = before.meshFaces;
+    for (auto& face : reflectedFaces) {
+        std::swap(face[1], face[2]);
+    }
+    check(model.findGeneralizedNode(id)->meshFaces == reflectedFaces && model.findGeneralizedNode(id)->meshFaceGroups == mesh.faceGroups,
+          "mirror maintains outward winding without changing face groups");
+    const auto tool = solid::makeBox({{3, -1, 2}}, 1, 1, 2);
+    const auto cut = solid::booleanSubtract(moved.shape, {tool.shape});
+    check(cut.ok() && solid::properties(cut.shape).volume < solid::properties(moved.shape).volume, "body cut changed solid");
+    apply(moved.shape, cut.shape, 12);
+}
+
 // —— 剖切（AutoCAD SLICE）：切面的各种定义方式、单击要保留的部分、回车两侧都保留、预览与取消 ——
 void testSliceCommand() {
     namespace solid = gt::modelling::solid;
@@ -1729,6 +1803,7 @@ int main(int argc, char** argv) {
     }
     try {
         testModelLayer();
+        testStructureBodyLink();
         testWorkbenchCommands();
         testInteractiveModeling();
         testRotateAxisAndNavigation();

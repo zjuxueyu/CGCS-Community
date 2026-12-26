@@ -8,6 +8,9 @@
 #include <QLineEdit>
 #include <QScopedValueRollback>
 #include <QTimer>
+#include <QMessageBox>
+#include "modelling/SolidFromMesh.h"
+#include "ui/UiLanguage.h"
 #include <QToolButton>
 #include <algorithm>
 #include <cmath>
@@ -394,9 +397,13 @@ void MainWindow::reconcileGeometry() {
             }
             const QString name = uniqueNodeName(guiModel_, object.name);
             const int nodeId = guiModel_.addMeshSolidNode(name, QStringLiteral("Solid body"), body.vertices, body.faces, anchors, 0.0f,
-                                                          settings.density, body.faceGroups);
+                                                          object.density >= 0. ? object.density : settings.density, body.faceGroups);
             if (nodeId <= 0) {
                 continue;
+            }
+            if (auto* created = guiModel_.findGeneralizedNodeMutable(nodeId)) {
+                created->appearance = object.appearance;
+                created->collision = object.collision;
             }
             body.link.name = name;
             writeLink(nodeId, body.link);
@@ -460,7 +467,7 @@ void MainWindow::reconcileGeometry() {
                                 }
                             }
                         }
-                        if (std::abs(node->density - previousDensity) < 1.0e-12 && std::abs(settings.density - previousDensity) > 1.0e-12) {
+                        if (!link.preserveAnchors && std::abs(node->density - previousDensity) < 1.0e-12 && std::abs(settings.density - previousDensity) > 1.0e-12) {
                             guiModel_.setGeneralizedNodeDensity(sync.nodeId, settings.density);
                         }
                         for (const gt::geometry::BodySync::Moved& moved : sync.projected) {
@@ -933,6 +940,7 @@ void MainWindow::refreshGeometryDisplayState() {
     geometryHiddenOwnerIds_.clear();
     geometryHiddenSubnodeOwnerIds_.clear();
     if (geometryWorkbench_ != nullptr) {
+        geometryWorkbench_->refreshBodyProperties(guiModel_);
         for (const LinkedBody& linked : linkedBodies(guiModel_)) {
             const gt::model::GeneralizedNode* node = guiModel_.findGeneralizedNode(linked.nodeId);
             const GeometryWorkbench::WorkspaceObject* object =
@@ -954,18 +962,69 @@ void MainWindow::refreshGeometryDisplayState() {
     }
 }
 
-void MainWindow::editBodyInGeometry(int nodeId) {
-    const gt::model::GeneralizedNode* node = guiModel_.findGeneralizedNode(nodeId);
-    BodyLink link;
-    if (node == nullptr || geometryWorkbench_ == nullptr || !BodyLink::fromJson(node->geometryLink, &link)) {
-        return;
-    }
+QList<int> MainWindow::linkRigidBodiesToGeometry(const QList<int>& nodeIds) {
     QList<int> ids;
-    for (int id : link.objectIds) {
-        if (geometryWorkbench_->findObject(id) != nullptr) {
-            ids.push_back(id);
-        }
+    if (!geometryWorkbench_) return ids;
+    const auto tr = [](const char* zh, const char* en) { return QString::fromUtf8(gt::ui::isEnglish() ? en : zh); };
+    const auto title = tr("接入刚体", "Link rigid bodies");
+    if (modelFileOpenRunning() || projectSaveInProgress_ || solveInProgress_ || constructionSimulationRunning()
+        || sectionOptimizationRunning_ || structuralOptimizationRunning()
+        || std::any_of(backgroundSolveJobs_.cbegin(), backgroundSolveJobs_.cend(), [](const auto& j) { return j.running; })) {
+        QMessageBox::information(this, title, tr("请在当前任务完成后编辑模型。", "Wait for the current task to finish."));
+        return ids;
     }
+    if (geometryReconcileQueued_) reconcileGeometry();
+    if (geometryWorkbench_->sessionActive()) geometryWorkbench_->cancelSession();
+    bool changed = false;
+    QStringList failures;
+    const auto settings = geometryWorkbench_->rigidBodySettings();
+    // 接入时只建几何和双向索引，不重剖分结构网格，不替换刚体或重建其连接点。
+    for (const auto& node : guiModel_.generalizedNodes()) {
+        if (!nodeIds.isEmpty() && !nodeIds.contains(node.id)) continue;
+        if (node.meshVertices.empty() || node.meshFaces.empty()) continue;
+        BodyLink link;
+        if (BodyLink::fromJson(node.geometryLink, &link)) {
+            for (int id : link.objectIds)
+                if (geometryWorkbench_->findObject(id)) ids.push_back(id);
+            continue;
+        }
+        const auto result = solid::solidFromMesh(node.meshVertices, node.meshFaces);
+        if (!result.ok()) {
+            failures << QStringLiteral("%1 · %2").arg(node.name, result.error);
+            continue;
+        }
+        if (!changed) {
+            pushModellingUndoSnapshot();
+            modellingUndoStack_.back().scope = ModellingUndoEntry::Scope::GeometryLinks;
+            changed = true;
+        }
+        const int id = geometryWorkbench_->addLinkedObject(result.shape, uniqueObjectName(*geometryWorkbench_, node.name));
+        link.preserveAnchors = true;
+        link.settings = settings;
+        link.name = node.name;
+        link.rebase(node, id, geometryWorkbench_->findObject(id)->revision);
+        guiModel_.setGeometryLink(node.id, link.toJson());
+        geometryWorkbench_->setObjectBodyNode(id, node.id);
+        ids.push_back(id);
+    }
+    if (changed) {
+        geometryWorkbench_->finishExternalChanges();
+        reconcileGeometry();
+        refreshModelTreeView();
+        refreshSceneModelBindings();
+    }
+    if (!failures.isEmpty()) {
+        for (const auto& failure : failures) geometryWorkbench_->appendCommandLog(failure, true);
+        QMessageBox::warning(this, title, tr("%1 个刚体保留原网格，未接入几何区。", "%1 bodies kept their original mesh and were skipped.")
+            .arg(failures.size()) + QStringLiteral("\n") + failures.mid(0, 4).join(QStringLiteral("\n")));
+    } else if (ids.isEmpty()) {
+        QMessageBox::information(this, title, tr("没有可接入的封闭刚体。", "No closed rigid bodies available."));
+    }
+    return ids;
+}
+
+void MainWindow::editBodyInGeometry(int nodeId) {
+    const auto ids = linkRigidBodiesToGeometry(nodeId > 0 ? QList<int>{nodeId} : QList<int>{});
     if (ids.isEmpty()) {
         return;
     }

@@ -4694,6 +4694,24 @@ QWidget* MainWindow::buildGeometryToolbarPage() {
     auto* outputLayout = new QHBoxLayout(outputSection);
     outputLayout->setContentsMargins(0, 0, 0, 0);
     outputLayout->setSpacing(gt::ui::dp(1));
+    auto bodyTool = [&](const QString& icon, const QString& title, const QString& tip, const char* name) {
+        QToolButton* button = nullptr;
+        outputLayout->addWidget(createToolbarSingleTool(outputSection, icon, title,
+            QSize(60, 50), QSize(58, 34), QSize(24, 24), tip, &button), 0, Qt::AlignVCenter);
+        button->setAccessibleName(title);
+        button->setProperty("geometryTool", QString::fromLatin1(name));
+        return button;
+    };
+    const bool english = gt::ui::isEnglish();
+    connect(bodyTool(QStringLiteral("model_import"), english ? QStringLiteral("Link") : QStringLiteral("接入刚体"),
+                     english ? QStringLiteral("Link closed structural bodies for geometry editing") : QStringLiteral("将结构区所有封闭刚体接入几何区，保留原节点与连接"),
+                     "linkBodies"), &QToolButton::clicked, this, [this] { editBodyInGeometry(0); });
+    connect(bodyTool(QStringLiteral("turned_part"), english ? QStringLiteral("Turned") : QStringLiteral("轴与套筒"),
+                     english ? QStringLiteral("Create a stepped shaft or sleeve") : QStringLiteral("用旋转截面创建台阶轴、盲孔套筒或通孔套筒"),
+                     "turnedPart"), &QToolButton::clicked, this, &MainWindow::createTurnedPart);
+    connect(bodyTool(QStringLiteral("appearance"), english ? QStringLiteral("Material") : QStringLiteral("构件材质"),
+                     english ? QStringLiteral("Edit color, surface, density and collision") : QStringLiteral("设置选中实体的颜色、表面材质、密度与碰撞外形"),
+                     "material"), &QToolButton::clicked, this, &MainWindow::editAssetAppearance);
     QToolButton* settingsButton = nullptr;
     outputLayout->addWidget(createToolbarSingleTool(outputSection, QStringLiteral("viewsettings"), QStringLiteral("刚体设置"),
                                                     QSize(60, 50), QSize(58, 34), QSize(24, 24),
@@ -5138,13 +5156,13 @@ QWidget* MainWindow::buildLeftInfoPanel() {
                                     : guiModel_.ownerNodeIdForSubnode(itemRef.id);
             const gt::model::GeneralizedNode* owner = ownerId > 0 ? guiModel_.findGeneralizedNode(ownerId) : nullptr;
             const bool canEditSubnodes = ownerId > 0 && guiModel_.canEditSubnodesOf(ownerId);
-            const bool linked = owner != nullptr && !owner->geometryLink.isEmpty();
-            if (!canEditSubnodes && !linked) {
+            const bool canEditGeometry = owner && !owner->meshVertices.empty() && !owner->meshFaces.empty();
+            if (!canEditSubnodes && !canEditGeometry) {
                 return;
             }
             QMenu menu(modelTree_);
             QAction* editSubnodesAction = canEditSubnodes ? menu.addAction(QCoreApplication::translate("CGCS", "编辑子节点…")) : nullptr;
-            QAction* editGeometryAction = linked ? menu.addAction(QCoreApplication::translate("CGCS", "在几何工作区中编辑")) : nullptr;
+            QAction* editGeometryAction = canEditGeometry ? menu.addAction(QCoreApplication::translate("CGCS", "在几何工作区中编辑")) : nullptr;
             QAction* chosen = menu.exec(modelTree_->viewport()->mapToGlobal(position));
             if (chosen != nullptr && chosen == editSubnodesAction && subnodeEditManager_ != nullptr) {
                 if (nodePlacementManager_ != nullptr) {
@@ -13074,6 +13092,8 @@ void MainWindow::editAssetAppearance() {
             : QStringLiteral("请在当前任务完成后编辑模型。"));
         return;
     }
+    const bool geometry = currentWorkspaceTab_ == GeometryTab && geometryWorkbench_;
+    if (geometry && geometryReconcileQueued_) reconcileGeometry();
     if (guiModel_.beamElements().empty()
         && std::none_of(guiModel_.elements().begin(), guiModel_.elements().end(),
                         [](const auto& e) { return !gt::model::isContactElement(e); })
@@ -13086,14 +13106,28 @@ void MainWindow::editAssetAppearance() {
     }
     auto ids = [](const QVector<int>& values) { return QSet<int>(values.begin(), values.end()); };
     AssetAppearanceDialog dialog(guiModel_, this);
-    dialog.setSelectedIds(ids(selectedOwnerNodeIds()), ids(aiSelectedLineElementIds()), ids(aiSelectedBeamElementIds()));
+    if (geometry) {
+        QSet<int> owners;
+        for (int id : geometryWorkbench_->selectedObjectIds()) {
+            if (const auto* object = geometryWorkbench_->findObject(id); object && object->bodyNodeId > 0)
+                owners.insert(object->bodyNodeId);
+        }
+        if (owners.isEmpty() && !geometryWorkbench_->selectedObjectIds().isEmpty()) {
+            QMessageBox::information(this, title, gt::ui::isEnglish() ? QStringLiteral("Select a solid body.") : QStringLiteral("请选择实体构件。"));
+            return;
+        }
+        dialog.setSelectedIds(owners, {}, {});
+    } else {
+        dialog.setSelectedIds(ids(selectedOwnerNodeIds()), ids(aiSelectedLineElementIds()), ids(aiSelectedBeamElementIds()));
+    }
     if (dialog.exec() != QDialog::Accepted || !dialog.changed()) return;
-    const auto impact = dialog.collisionChanged() ? ModellingMutationImpact::StructuralInvalidating
+    const auto impact = dialog.physicsChanged() ? ModellingMutationImpact::StructuralInvalidating
                                                    : ModellingMutationImpact::DisplayOnly;
     if (!prepareModellingMutation(impact, title)) return;
     dialog.applyTo(guiModel_);
+    if (geometryWorkbench_) geometryWorkbench_->refreshBodyProperties(guiModel_);
     if (impact == ModellingMutationImpact::DisplayOnly) {
-        modellingUndoStack_.back().appearanceOnly = true;
+        modellingUndoStack_.back().scope = ModellingUndoEntry::Scope::Appearance;
         synchronizeAssetAppearances(modellingUndoStack_.back().model, guiModel_);
     } else {
         markProjectDirty();
@@ -13128,6 +13162,7 @@ void MainWindow::synchronizeAssetAppearances(const gt::model::GuiModel& previous
         for (const auto& [id, style] : beams) model.setBeamAppearance(id, style);
     };
     if (&next != &guiModel_) apply(guiModel_);
+    if (geometryWorkbench_) geometryWorkbench_->refreshBodyProperties(guiModel_);
     apply(designedModel_);
     apply(topologyDesignState_.designModel);
     apply(parameterDesignState_.designModel);

@@ -3399,7 +3399,8 @@ bool GuiModel::replaceMeshSolidGeometry(int nodeId,
         setError(errorMessage, QStringLiteral("找不到该刚体。"));
         return false;
     }
-    if (!hasExternalRigidMesh(*node)) {
+    const bool linkedPrimitive = isPrimitiveRigidBodyNode(*node) && !node->geometryLink.isEmpty() && !geometryLink.isEmpty();
+    if (!hasExternalRigidMesh(*node) && !linkedPrimitive) {
         setError(errorMessage, QStringLiteral("该节点不是网格实体刚体。"));
         return false;
     }
@@ -3413,6 +3414,8 @@ bool GuiModel::replaceMeshSolidGeometry(int nodeId,
             return false;
         }
     }
+    // 仅在实体真正改形后转为通用网格刚体，避免按旧基本体规则重新生成表面。
+    if (linkedPrimitive) node->kind = QStringLiteral("Solid body");
     node->meshVertices = meshVertices;
     node->meshFaces = meshFaces;
     node->meshFaceGroups = meshFaceGroups.size() == meshFaces.size() ? meshFaceGroups : std::vector<int>{};

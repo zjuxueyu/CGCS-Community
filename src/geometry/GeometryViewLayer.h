@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "rendering/MeshShading.h"
+#include "rendering/AssetAppearance.h"
 
 class QPainter;
 
@@ -44,6 +45,8 @@ public:
         QColor color = QColor(120, 170, 210);
         // 虚影：半透明面、淡色棱线（剖切时将被去掉的部分）。
         bool ghost = false;
+        int bodyNodeId = 0;
+        gt::rendering::AssetAppearance appearance;
     };
 
     enum class ViewPreset {

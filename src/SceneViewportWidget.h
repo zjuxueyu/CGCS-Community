@@ -1203,7 +1203,8 @@ private:
     gt::rendering::RenderSettings renderSettings_;
     std::unique_ptr<gt::rendering::StudioRenderer> studio_;
     bool studioRendered_ = false;
-    bool renderStudio(const QRectF& canvas, const QRectF& safeRect, const ProjectionFrame& frame, const QPointF& pan);
+    bool renderStudio(const QRectF& canvas, const QRectF& safeRect, const ProjectionFrame& frame,
+                      const QPointF& pan, bool imageExport);
     DisplayStyle displayStyle_ = defaultDisplayStyle();
     QOpenGLShaderProgram* sectionShaderProgram_ = nullptr;
     bool sectionShaderTried_ = false;

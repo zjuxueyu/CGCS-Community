@@ -4,6 +4,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QMenu>
+#include <QMouseEvent>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QSurfaceFormat>
@@ -88,6 +89,134 @@ void checkRigidSelection() {
     }
     view.hide();
     std::cout << "PASS front-most hit, rigid selection and clean presentation export\n";
+}
+
+void checkPresentationSelection() {
+    using namespace gt::model;
+    std::vector<GeneralizedNode> nodes;
+    auto point = [&](float x, float z) {
+        GeneralizedNode node;
+        node.id = int(nodes.size()) + 1;
+        node.kind = "Single node";
+        Subnode marker;
+        marker.id = node.id;
+        marker.localCoord = QVector3D(x, 0, z);
+        marker.preciseLocalCoord = gt::math::Vector3(x, 0, z);
+        node.subnodes.push_back(marker);
+        nodes.push_back(node);
+    };
+    for (float z : {.8f, .5f, .2f, -.1f, -.4f}) {
+        point(-.85f, z);
+        point(.85f, z);
+    }
+    point(0, -.8f);
+    Element cable, rod, membrane;
+    cable.id = 1;
+    cable.role = "Cable";
+    cable.subnodeIds = {1, 2};
+    cable.area = .0001;
+    rod.id = 2;
+    rod.role = "Rod";
+    rod.subnodeIds = {3, 4};
+    rod.area = .003;
+    membrane.id = 3;
+    membrane.family = "membrane";
+    membrane.subnodeIds = {9, 10, 11};
+    BeamElement beam;
+    beam.id = 4;
+    beam.startSubnodeId = 5;
+    beam.endSubnodeId = 6;
+    beam.referenceStart = nodes[4].subnodes.front().preciseLocalCoord;
+    beam.referenceEnd = nodes[5].subnodes.front().preciseLocalCoord;
+    SuperElement super;
+    super.id = 5;
+    super.subnodeIds = {7, 8};
+    super.stiffnessMatrix = gt::math::Matrix::Identity(6, 6);
+    Constraint fixed;
+    fixed.id = 1;
+    fixed.type = "Fixed";
+    fixed.subnodeIds = {1};
+    fixed.fixedTranslations = {true, true, true};
+    PointLoad load;
+    load.id = 1;
+    load.targetSubnodeId = 1;
+    load.groupId = 1;
+    load.force = {0, 0, -1};
+    load.preciseForce = gt::math::Vector3(0, 0, -1);
+    GuiModel model;
+    model.replaceData(nodes, {cable, rod, membrane}, {{1, "Load"}}, {load}, {}, {}, {fixed}, {super}, {}, {}, {beam});
+    check(model.beamElements().size() == 1 && model.superElements().size() == 1, "presentation fixture");
+    SceneViewportWidget view;
+    view.setAttribute(Qt::WA_ShowWithoutActivating);
+    view.resize(900, 540);
+    view.move(-12000, -12000);
+    view.setGuiModel(&model);
+    auto settings = view.renderSettings();
+    settings.mode = gt::rendering::RenderMode::Presentation;
+    settings.ground = false;
+    view.setRenderSettings(settings);
+    view.show();
+    view.move(-12000, -12000);
+    QApplication::processEvents();
+    view.setViewAngles(0, 0);
+    auto capture = [&] {
+        view.repaint();
+        return view.grabFramebuffer();
+    };
+    const auto original = capture();
+    const auto clean = view.renderToImage(view.size());
+    check(!original.isNull() && !clean.isNull() && view.studioRendered(), "presentation rendering");
+    auto checkSelection = [&](QVector<int> elements, QVector<int> supers, QVector<int> beams, const char* label) {
+        view.setDisplaySelection({}, elements, {}, {}, supers, beams);
+        const auto selected = capture();
+        check(selected != original, label);
+        check(view.renderToImage(view.size()) == clean, "element highlight leaked into export");
+        check(capture() == selected, "export invalidated presentation highlight");
+        view.setDisplaySelection({}, {});
+        check(capture() == original, "stale element highlight");
+    };
+    checkSelection({1}, {}, {}, "cable selection");
+    checkSelection({2}, {}, {}, "rod selection");
+    checkSelection({3}, {}, {}, "membrane selection");
+    checkSelection({}, {}, {4}, "beam selection");
+    checkSelection({}, {5}, {}, "super element selection");
+
+    QVector<int> picked;
+    bool pickedMarkers = false;
+    QObject::connect(&view, &SceneViewportWidget::boxSelectionRequested, &view,
+        [&](const QVector<int>& subnodes, const QVector<int>& elements, const QVector<int>& loads,
+            const QVector<int>& constraints) {
+            picked = elements;
+            pickedMarkers = !subnodes.isEmpty() || !loads.isEmpty() || !constraints.isEmpty();
+        });
+    auto send = [&](QEvent::Type type, QPointF pos) {
+        QMouseEvent event(type, pos, view.mapToGlobal(pos),
+                          type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                          type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(&view, &event);
+    };
+    auto drag = [&](QPointF start, QPointF end) {
+        picked.clear();
+        send(QEvent::MouseButtonPress, start);
+        send(QEvent::MouseMove, end);
+        check(capture() != original, "missing selection box");
+        check(view.renderToImage(view.size()) == clean, "selection box leaked into export");
+        send(QEvent::MouseButtonRelease, end);
+        check(capture() == original, "stale selection box");
+        check(picked == QVector<int>{1} && !pickedMarkers, "box picked hidden markers or missed the cable");
+    };
+    const auto left = view.layerProjectToScreen({-.85f, 0, .8f});
+    const auto right = view.layerProjectToScreen({.85f, 0, .8f});
+    const auto middle = (left + right) / 2.;
+    drag(left - QPointF(16, 16), right + QPointF(16, 16));
+    drag(middle + QPointF(32, -12), middle + QPointF(-32, 12));
+    picked.clear();
+    send(QEvent::MouseButtonPress, left);
+    send(QEvent::MouseButtonRelease, left);
+    check(picked == QVector<int>{1} && !pickedMarkers, "point picked hidden markers or missed the cable");
+    check(view.hitTestAt(left).kind == "lineElement", "hidden marker masked the cable endpoint");
+    view.hide();
+    std::cout << "PASS presentation element highlights, point/window/crossing picks and clean exports\n";
 }
 }
 
@@ -187,6 +316,7 @@ int main(int argc, char** argv) try {
     }
     window.hide();
     checkRigidSelection();
+    checkPresentationSelection();
     std::cout << "PASS 3D-off drawing, selection and menu switches\n";
     return 0;
 } catch (const std::exception& e) {

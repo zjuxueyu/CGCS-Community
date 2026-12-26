@@ -39,8 +39,9 @@ struct Entry {
     int id;
     Appearance initialStyle, style;
     Proxy initialProxy, proxy;
+    double initialDensity = 0., density = 0.;
     bool supportsDiameter() const { return kind != Body && kind != Membrane; }
-    bool modified() const { return style != initialStyle || proxy != initialProxy; }
+    bool modified() const { return style != initialStyle || proxy != initialProxy || density != initialDensity; }
 };
 
 QDoubleSpinBox* number(QWidget* parent, const char* name, bool length = false) {
@@ -63,6 +64,7 @@ struct AssetAppearanceDialog::Impl {
     QPushButton *color = nullptr, *reset = nullptr, *clearColor = nullptr;
     QGroupBox *visual = nullptr, *collision = nullptr;
     QFormLayout *surface = nullptr, *proxyForm = nullptr;
+    QDoubleSpinBox* density = nullptr;
     QDoubleSpinBox *metal = nullptr, *rough = nullptr, *diameter = nullptr, *radius = nullptr;
     std::array<QDoubleSpinBox*, 3> box{};
     std::vector<Entry> entries;
@@ -139,6 +141,10 @@ struct AssetAppearanceDialog::Impl {
         show(rough, [](const Entry& e) { return e.style.roughness; }, false);
         if (lines) show(diameter, [](const Entry& e) { return e.style.diameter; }, true);
         if (bodies) {
+            const bool multiple = mixed([](const Entry& e) { return e.density; });
+            density->setMinimum(multiple ? -1. : 0.);
+            density->setSpecialValueText(multiple ? different : QString{});
+            density->setValue(multiple ? -1. : first.density);
             const bool same = !mixed([](const Entry& e) { return e.proxy.shape; });
             shape->setCurrentIndex(same ? int(p.shape) : -1);
             proxyForm->setRowVisible(radius, same && p.shape == Shape::Sphere);
@@ -200,8 +206,8 @@ AssetAppearanceDialog::AssetAppearanceDialog(const gt::model::GuiModel& model, Q
     d->list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     d->list->setTextElideMode(Qt::ElideRight);
     left->addWidget(d->list, 1);
-    auto add = [&](Kind k, int id, const QString& name, const Appearance& style, const Proxy& proxy = {}) {
-        d->entries.push_back({k, id, style, style, proxy, proxy});
+    auto add = [&](Kind k, int id, const QString& name, const Appearance& style, const Proxy& proxy = {}, double density = 0.) {
+        d->entries.push_back({k, id, style, style, proxy, proxy, density, density});
         const auto title = QStringLiteral("%1  #%2   %3").arg(types[k]).arg(id).arg(name);
         auto* item = new QListWidgetItem(title, d->list);
         item->setToolTip(title);
@@ -209,7 +215,7 @@ AssetAppearanceDialog::AssetAppearanceDialog(const gt::model::GuiModel& model, Q
     };
     for (const auto& node : model.generalizedNodes())
         if (!node.meshVertices.empty() && !node.meshFaces.empty())
-            add(Body, node.id, node.name, node.appearance, node.collision);
+            add(Body, node.id, node.name, node.appearance, node.collision, node.density);
     for (const auto& e : model.elements()) {
         if (gt::model::isContactElement(e)) continue;
         add(gt::model::isMembraneElement(e) ? Membrane : gt::model::isCableRole(e.role) ? Cable : Rod,
@@ -258,9 +264,23 @@ AssetAppearanceDialog::AssetAppearanceDialog(const gt::model::GuiModel& model, Q
     d->surface->addRow(d->reset);
     right->addWidget(d->visual);
 
-    d->collision = new QGroupBox(txt("碰撞几何", "Collision geometry"), this);
+    d->collision = new QGroupBox(txt("刚体密度与碰撞", "Body density and collision"), this);
     d->proxyForm = new QFormLayout(d->collision);
     d->proxyForm->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    d->density = new QDoubleSpinBox(this);
+    d->density->setObjectName("assetDensity");
+    d->density->setRange(0., 1.e12);
+    d->density->setDecimals(6);
+    d->density->setKeyboardTracking(false);
+    d->density->setToolTip(txt("总质量 = 附加质量 + 密度 × 实体体积。外观材质不改变密度。",
+                               "Total mass = added mass + density × volume. Surface finishes do not set density."));
+    d->proxyForm->addRow(txt("密度 (kg/m³)", "Density (kg/m³)"), d->density);
+    connect(d->density, &QDoubleSpinBox::valueChanged, this, [this](double value) {
+        if (d->loading || value < 0.) return;
+        d->density->setMinimum(0.);
+        d->density->setSpecialValueText({});
+        d->edit([&](Entry& e) { if (e.kind == Body) e.density = value; });
+    });
     d->shape = new QComboBox(this);
     d->shape->setObjectName("collisionShape");
     d->shape->setPlaceholderText(txt("多个值", "Mixed"));
@@ -381,6 +401,11 @@ bool AssetAppearanceDialog::collisionChanged() const {
     return std::any_of(d->entries.begin(), d->entries.end(), [](const Entry& e) { return e.initialProxy != e.proxy; });
 }
 
+bool AssetAppearanceDialog::physicsChanged() const {
+    return collisionChanged() || std::any_of(d->entries.begin(), d->entries.end(),
+        [](const Entry& e) { return e.initialDensity != e.density; });
+}
+
 void AssetAppearanceDialog::applyTo(gt::model::GuiModel& model) const {
     for (const auto& e : d->entries) {
         if (!e.modified()) continue;
@@ -388,6 +413,7 @@ void AssetAppearanceDialog::applyTo(gt::model::GuiModel& model) const {
             if (auto* body = model.findGeneralizedNodeMutable(e.id)) {
                 if (e.initialStyle != e.style) body->appearance = e.style;
                 if (e.initialProxy != e.proxy) body->collision = e.proxy;
+                if (e.initialDensity != e.density) model.setGeneralizedNodeDensity(e.id, e.density);
             }
         } else if (e.kind == Beam) {
             model.setBeamAppearance(e.id, e.style);

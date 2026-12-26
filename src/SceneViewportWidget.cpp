@@ -81,6 +81,22 @@ bool isCrossingSelection(const QPoint& pressPos, const QPoint& currentPos) {
     return delta.y() < 0;
 }
 
+void drawSelectionBox(QPainter& painter, const QRectF& box, bool crossing, double uiScale) {
+    if (box.isEmpty()) return;
+    const QColor fill = crossing ? QColor(50, 170, 110, 36) : QColor(80, 180, 255, 36);
+    const QColor stroke = crossing ? QColor(72, 190, 126, 220) : QColor(124, 208, 255, 220);
+    painter.setBrush(fill);
+    painter.setPen(QPen(stroke, 1.5 * uiScale, Qt::DashLine));
+    painter.drawRect(box);
+}
+
+// Explicit modelling tools can still request nodes and constraints. For ordinary
+// selection match only the visible objects when the studio hides annotations.
+bool presentationPicking(const SceneViewportWidget& view) {
+    return view.studioRendered() && view.renderSettings().mode == gt::rendering::RenderMode::Presentation
+           && view.pickMode() == SceneViewportWidget::PickMode::None;
+}
+
 struct ElementVisualStyle {
     QColor color;
     float lineWidth = 2.4f;
@@ -1357,6 +1373,10 @@ RuntimeNodeTopology buildRuntimeNodeTopologyUncached(const gt::model::Generalize
     return buildFallbackNodeTopology(displayPoints);
 }
 
+bool usesGeometryEdges(const gt::model::GeneralizedNode& node) {
+    return !node.geometryLink.isEmpty() && !node.geometryLink.value(QStringLiteral("preserveAnchors")).toBool();
+}
+
 const RuntimeNodeTopology& runtimeNodeTopology(const gt::model::GeneralizedNode& node,
                                                const gt::model::GuiModel* model,
                                                bool showSolidEdges) {
@@ -1364,8 +1384,8 @@ const RuntimeNodeTopology& runtimeNodeTopology(const gt::model::GeneralizedNode&
     if (model == nullptr) {
         return emptyTopology;
     }
-    // 几何实体对应的刚体总按实际外形画（与几何工作区一致），不用子节点包络。
-    showSolidEdges = showSolidEdges || !node.geometryLink.isEmpty();
+    // 几何生成的实体按实际外形画。结构区接入的网格仍遵循原来的线框设置。
+    showSolidEdges = showSolidEdges || usesGeometryEdges(node);
 
     auto& cache = runtimeTopologyCache();
     const RuntimeTopologyCacheKey key{model, node.id, showSolidEdges};
@@ -1404,6 +1424,12 @@ struct SceneViewportWidget::GeometryLayerGpuCache {
     bool valid = false;
     bool uploadPending = true;
     std::vector<SceneLitVertex> opaque;
+    struct SurfaceBatch {
+        std::size_t first;
+        int owner;
+        gt::rendering::AssetAppearance appearance;
+    };
+    std::vector<SurfaceBatch> surfaces;
     std::vector<SceneLitVertex> translucent;
     std::vector<SceneLitVertex> ghost;
     QOpenGLBuffer opaqueBuffer{QOpenGLBuffer::VertexBuffer};
@@ -1416,11 +1442,18 @@ struct SceneViewportWidget::GeometryLayerGpuCache {
 
 namespace {
 
+QColor surfaceTint(QColor fill, const gt::rendering::AssetAppearance& appearance) {
+    if (!appearance.color.isValid() && appearance.material.isEmpty()) return fill;
+    const auto c = gt::rendering::StudioMaterial(fill, .34f, .32f, appearance).base;
+    return QColor::fromRgbF(c.x(), c.y(), c.z(), fill.alphaF());
+}
+
 // 刚体表面颜色（选中/悬停不改表面颜色，只靠棱线发光表示）。
 QColor rigidSurfaceFill(const SceneViewportWidget::DisplayStyle& style,
                         bool actualSections,
                         const QColor& preview,
-                        bool renderable) {
+                        bool renderable,
+                        const gt::rendering::AssetAppearance& appearance) {
     QColor fill = preview.isValid()
                       ? QColor(preview.red(), preview.green(), preview.blue(), renderable ? 112 : 96)
                       : (style.useDefaultRigidColor
@@ -1435,7 +1468,7 @@ QColor rigidSurfaceFill(const SceneViewportWidget::DisplayStyle& style,
     if (actualSections) {
         fill.setAlpha(255);
     }
-    return fill;
+    return preview.isValid() ? fill : surfaceTint(fill, appearance);
 }
 
 // 未选中刚体的棱线颜色。
@@ -3924,7 +3957,30 @@ void SceneViewportWidget::paintGL() {
     if (!modernRendered) {
         renderGeometryGL(canvasRect, safeRect, frame, projectedPoints);
     }
-    if (studioRendered_ && (renderSettings_.mode == gt::rendering::RenderMode::Presentation || renderSettings_.transparentBackground)) return;
+    if (studioRendered_ && renderSettings_.transparentBackground) return;
+    if (studioRendered_ && renderSettings_.mode == gt::rendering::RenderMode::Presentation) {
+        if (dragSelecting_ || geometryLayerActive()) {
+            QPainter painter(this);
+            painter.setRenderHint(QPainter::Antialiasing, true);
+            if (geometryLayerActive()) {
+                // 曲线、轮廓与命令预览只属于编辑视图，不写入展示导出。
+                for (const auto& item : geometryLayer_->items()) {
+                    if ((!item.ghost && item.kind == gt::geometry::GeometryViewLayer::ItemKind::Solid)
+                        || geometryLayer_->selectedIds().contains(item.id)) continue;
+                    const QColor color = item.ghost ? geometryLayer_->itemEdgeColor(item) : item.color.lighter(125);
+                    painter.setPen(QPen(color, geometryLayer_->itemEdgeWidth(item)));
+                    for (const auto& line : item.edges)
+                        for (std::size_t i = 1; i < line.size(); ++i)
+                            painter.drawLine(layerProjectToScreen(line[i-1]), layerProjectToScreen(line[i]));
+                }
+                geometryLayer_->paintOverlay(painter, QRectF(rect()));
+            }
+            if (dragSelecting_)
+                drawSelectionBox(painter, selectionRect().intersected(safeRect),
+                                 isCrossingSelection(pressPos_, currentPos_), gt::ui::UiScale::instance().scale());
+        }
+        return;
+    }
 
     {
         QPainter painter(this);
@@ -4405,7 +4461,7 @@ void SceneViewportWidget::renderGeometryPainter(QPainter& painter,
             const bool highlightedOwner = isOwnerHighlighted(node.id) || isOwnerSelected(node.id);
             const bool ghostedOwner = !highlightedOwner && isOwnerGhostedBySpotlight(node);
             const QColor previewOwnerColor = previewColorForOwner(node.id);
-            const bool useRenderableGeometry = displayOptions_.showSolidEdges || !node.geometryLink.isEmpty();
+            const bool useRenderableGeometry = displayOptions_.showSolidEdges || usesGeometryEdges(node);
             QColor fillColor = ghostedOwner
                                    ? QColor(150, 155, 162, 26)
                                    : previewOwnerColor.isValid()
@@ -4426,6 +4482,7 @@ void SceneViewportWidget::renderGeometryPainter(QPainter& painter,
                                                                                                 * 255.0)),
                                                                     0,
                                                                     255)));
+            if (!ghostedOwner && !previewOwnerColor.isValid()) fillColor = surfaceTint(fillColor, node.appearance);
             QColor nodalOwnerColor;
             if (tryNodalScalarColorForOwner(node, useRenderableGeometry ? 0.82f : 0.70f, &nodalOwnerColor)) {
                 fillColor = nodalOwnerColor;
@@ -5729,10 +5786,10 @@ void SceneViewportWidget::ensureRigidBodyCache() {
             }
             cache.ownerIds.insert(node.id);
             const QColor preview = previewColorForOwner(node.id);
-            const bool renderable = displayOptions_.showSolidEdges || !node.geometryLink.isEmpty();
+            const bool renderable = displayOptions_.showSolidEdges || usesGeometryEdges(node);
             const int meshVertexCount = static_cast<int>(topology.vertices.size());
             if (topology.hasSurface()) {
-                const QColor fill = rigidSurfaceFill(displayStyle_, actual, preview, renderable);
+                const QColor fill = rigidSurfaceFill(displayStyle_, actual, preview, renderable, node.appearance);
                 const float contourAlpha = actual ? 1.0f : (renderable ? 0.82f : 0.70f);
                 // 云图颜色只随网格顶点变，每个顶点求一次。
                 vertexColors.assign(topology.vertices.size(), fill);
@@ -6544,7 +6601,7 @@ void SceneViewportWidget::setRenderSettings(const gt::rendering::RenderSettings&
 }
 
 bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeRect,
-                                      const ProjectionFrame& frame, const QPointF& pan) {
+                                      const ProjectionFrame& frame, const QPointF& pan, bool imageExport) {
     using namespace gt::rendering;
     // Contour colors represent analysis values and must never be tone-mapped.
     if (!renderSettings_.studio() || nodalScalarStyle_.enabled || elementScalarStyle_.enabled
@@ -6575,6 +6632,10 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
 
     StudioMesh mesh;
     const bool interactive = renderSettings_.mode == RenderMode::Realistic && !renderSettings_.transparentBackground;
+    // Use the actual section surfaces, so thicker members and custom finishes
+    // can be highlighted without drawing through the front of other objects.
+    const bool highlightElements = interactive || (!imageExport && !renderSettings_.transparentBackground);
+    const StudioMaterial highlightMaterial(QColor("#ffdc53"),.15f,.42f);
     const auto minSize = float(renderSettings_.minDiameter * canvas.height() / std::max(1,height())) / scale;
     view.autoFloor = !groundPlaneDisplay_.enabled;
     if (!studio_) studio_=std::make_unique<StudioRenderer>();
@@ -6582,7 +6643,9 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
     // Layers with independent editable geometry have their own invalidation rules.
     const quint64 key = geometryLayerActive() ? 0 : qHashMulti(size_t(0),computeWireframeCacheSignature(),
         displayOptions_.showEntities, interactive, minSize, renderSettings_.edgeRadius,
-        displayStyle_.membraneOpacity.value_or(1.),flashingOwnerIds_,flashingBeamElementIds_);
+        displayStyle_.membraneOpacity.value_or(1.),flashingOwnerIds_,flashingBeamElementIds_,
+        highlightElements,selectedSuperElementIds_,flashingElementIds_,
+        flashingElementSegmentElementId_,flashingElementSegmentIndex_);
     if (studio_->cached(key)) return studio_->draw(mesh,view,renderSettings_,key);
     const auto world = [this](int id, QVector3D* p) {
         const auto it = modelCache_.subnodeCoords.find(id);
@@ -6590,33 +6653,47 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
         *p = it->second;
         return true;
     };
-    if (geometryLayerActive()) {
-        ensureGeometryLayerGpuCache();
-        if (geometryLayerGpu_) for (const auto& v : geometryLayerGpu_->opaque) {
-            const auto* p=v.position;
-            const auto* n=v.normal;
-            const QColor c=QColor::fromRgbF(v.color[0],v.color[1],v.color[2]);
-            mesh.indices.push_back(unsigned(mesh.vertices.size()));
-            mesh.vertices.push_back({{p[0],p[1],p[2]},{n[0],n[1],n[2]},StudioMaterial(c,.33f,.37f)});
-        }
-    }
-    if (displayOptions_.showEntities) {
-        struct Shaft { QVector3D end,axis; bool piston; };
-        std::unordered_map<int,Shaft> shafts;
-        for (const auto& c : guiModel_->constraints()) {
-            if (c.type == QStringLiteral("Prismatic") && c.subnodeIds.size() >= 4) {
-                const auto& ids=c.subnodeIds;
-                for (int side=0;side<2;++side) {
-                    const int endId=ids[side?3:0];
-                    const auto owner=modelCache_.subnodeOwners.find(endId);
-                    QVector3D end,guide;
-                    if (owner!=modelCache_.subnodeOwners.end() && world(endId,&end) &&
-                        world(ids[side?2:1],&guide) && (guide-end).lengthSquared()>1.e-12f) {
-                        shafts.emplace(owner->second,Shaft{end,(guide-end).normalized(),side==1});
-                    }
+    struct Shaft { QVector3D end,axis; bool piston; };
+    std::unordered_map<int,Shaft> shafts;
+    for (const auto& c : guiModel_->constraints()) {
+        if (c.type == QStringLiteral("Prismatic") && c.subnodeIds.size() >= 4) {
+            const auto& ids=c.subnodeIds;
+            for (int side=0;side<2;++side) {
+                const int endId=ids[side?3:0];
+                const auto owner=modelCache_.subnodeOwners.find(endId);
+                QVector3D end,guide;
+                if (owner!=modelCache_.subnodeOwners.end() && world(endId,&end) &&
+                    world(ids[side?2:1],&guide) && (guide-end).lengthSquared()>1.e-12f) {
+                    shafts.emplace(owner->second,Shaft{end,(guide-end).normalized(),side==1});
                 }
             }
         }
+    }
+    const auto bodyMaterial = [&](bool slide, bool box, const AssetAppearance& appearance) {
+        const QColor base = !displayStyle_.useDefaultRigidColor ? displayStyle_.rigidColor
+            : slide ? QColor("#c1cede") : box ? QColor("#ff8b14") : QColor("#126ee8");
+        return StudioMaterial(base, slide ? .85f : .34f, slide ? .26f : .32f, appearance);
+    };
+    if (geometryLayerActive()) {
+        ensureGeometryLayerGpuCache();
+        const auto& gpu = *geometryLayerGpu_;
+        for (std::size_t i = 0; i < gpu.surfaces.size(); ++i) {
+            const auto& surface = gpu.surfaces[i];
+            const auto shaft = shafts.find(surface.owner);
+            const auto* body = guiModel_->findGeneralizedNode(surface.owner);
+            const auto mat = bodyMaterial(shaft != shafts.end() && shaft->second.piston,
+                                          body && body->meshVertices.size() == 8, surface.appearance);
+            const auto end = i + 1 < gpu.surfaces.size() ? gpu.surfaces[i + 1].first : gpu.opaque.size();
+            for (std::size_t j = surface.first; j < end; ++j) {
+                const auto& v = gpu.opaque[j];
+                const auto* p = v.position;
+                const auto* n = v.normal;
+                mesh.indices.push_back(unsigned(mesh.vertices.size()));
+                mesh.vertices.push_back({{p[0],p[1],p[2]}, {n[0],n[1],n[2]}, mat});
+            }
+        }
+    }
+    if (displayOptions_.showEntities) {
         for (const auto& node : guiModel_->generalizedNodes()) {
             if (!shouldRenderOwnerBySelection(node)) continue;
             const auto& t = runtimeNodeTopology(node,guiModel_,true);
@@ -6624,9 +6701,7 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
             const auto shaft=shafts.find(node.id);
             const bool slide=shaft!=shafts.end() && shaft->second.piston;
             const bool box = t.vertices.size() == 8;
-            const QColor base = !displayStyle_.useDefaultRigidColor ? displayStyle_.rigidColor
-                : slide ? QColor("#c1cede") : box ? QColor("#ff8b14") : QColor("#126ee8");
-            StudioMaterial mat(base,slide?.85f:.34f,slide?.26f:.32f,node.appearance);
+            StudioMaterial mat = bodyMaterial(slide, box, node.appearance);
             if (interactive) {
                 const QColor preview=previewColorForOwner(node.id);
                 if (preview.isValid()) mat=StudioMaterial(preview,.15f,.44f);
@@ -6688,7 +6763,7 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
                        const QVector3D& y, QColor color,bool highlight) {
         const bool cable=type==SectionRenderMaterial::Cable;
         StudioMaterial mat(color,cable?.14f:.58f,cable?.46f:.33f,e.appearance);
-        if (interactive && highlight) mat=StudioMaterial(QColor("#ffdc53"),.15f,.42f);
+        if (highlightElements && highlight) mat=highlightMaterial;
         const double physical=sectionDisplayDiameter(e.sectionParameters,e.area);
         const double visible=e.appearance.diameter>0?e.appearance.diameter:std::max(physical,double(minSize));
         if (!(visible>0)) return;
@@ -6711,7 +6786,7 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
     std::unordered_set<quint64> hardEdges;
     for (const auto& e:guiModel_->elements()) {
         if (!shouldRenderElementBySelection(e)) continue;
-        const bool selected=interactive && (isElementSelected(e.id) || isElementHighlighted(e.id));
+        const bool selected=highlightElements && (isElementSelected(e.id) || isElementHighlighted(e.id));
         if (gt::model::isMembraneElement(e)) {
             if (!displayOptions_.showMembranes || displayStyle_.membraneOpacity==0. || e.subnodeIds.size()!=3) continue;
             SurfaceTriangle tri;
@@ -6724,7 +6799,8 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
             tri.material=qHashMulti(size_t(0),e.analysisType,e.stiffness,e.thickness,e.poissonRatio,
                 e.membraneMaterialModel,e.membraneE1,e.membraneE2,e.membraneG12,e.membraneNu12,e.membraneMaterialAngle);
             surfaces.push_back(tri);
-            materials.emplace_back(membraneFabricColor(e,1.f,selected,false),.03f,.72f,e.appearance);
+            if (selected) materials.push_back(highlightMaterial);
+            else materials.emplace_back(membraneFabricColor(e,1.f,false,false),.03f,.72f,e.appearance);
             continue;
         }
         if (!gt::model::isLineElement(e) && !gt::model::isContactElement(e)) continue;
@@ -6732,11 +6808,14 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
         QColor color = cable ? (displayStyle_.useDefaultCableColor ? QColor("#16f5df") : displayStyle_.cableColor)
                              : (displayStyle_.useDefaultRodColor ? QColor("#829fcb") : displayStyle_.rodColor);
         if (interactive && groupPreviewStyle_.elementColors.count(e.id)) color=colorForElement(e);
+        size_t segmentIndex=0;
         for (const auto& edge:elementEdgePairs(e)) {
+            const bool highlighted=selected || isElementSegmentHighlighted(e.id,segmentIndex);
+            ++segmentIndex;
             hardEdges.insert(surfaceEdgeKey(edge.first,edge.second));
             QVector3D a,b;
             if (world(edge.first,&a) && world(edge.second,&b))
-                section(a,b,e,cable?SectionRenderMaterial::Cable:SectionRenderMaterial::Rod,{},color,selected);
+                section(a,b,e,cable?SectionRenderMaterial::Cable:SectionRenderMaterial::Rod,{},color,highlighted);
         }
     }
     const auto normals=smoothSurfaceNormals(surfaces,hardEdges);
@@ -6757,7 +6836,8 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
     }
     for (const auto& e:guiModel_->superElements()) {
         if (!e.enabled || !shouldRenderSuperElementBySelection(e)) continue;
-        const StudioMaterial mat(superElementVisualColor(),.25f,.45f);
+        const StudioMaterial mat=highlightElements && isSuperElementSelected(e.id)
+            ? highlightMaterial : StudioMaterial(superElementVisualColor(),.25f,.45f);
         for (const auto& edge:superElementEdgePairs(e)) {
             QVector3D a,b;
             if (world(edge.first,&a) && world(edge.second,&b)) mesh.tube(a,b,minSize,mat);
@@ -6791,7 +6871,7 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
         }
         frame.extent=std::max(frame.extent,1.15f*std::sqrt(reach2));
     }
-    studioRendered_ = renderStudio(canvasRect, safeRect, frame, effectivePanOffset);
+    studioRendered_ = renderStudio(canvasRect, safeRect, frame, effectivePanOffset, imageExport);
 
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -6995,12 +7075,12 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
             }
             const bool highlightedOwner = isOwnerHighlighted(node.id) || isOwnerSelected(node.id);
             const QColor previewOwnerColor = previewColorForOwner(node.id);
-            const bool useRenderableGeometry = displayOptions_.showSolidEdges || !node.geometryLink.isEmpty();
+            const bool useRenderableGeometry = displayOptions_.showSolidEdges || usesGeometryEdges(node);
 
             if (topology.hasSurface()) {
                 // 选中/悬停不改表面颜色，只靠下面的棱线发光表示。
                 const QColor baseFillColor = rigidSurfaceFill(displayStyle_, displayOptions_.showActualSections,
-                                                              previewOwnerColor, useRenderableGeometry);
+                                                              previewOwnerColor, useRenderableGeometry, node.appearance);
                 // 刚体表面：逐角法向（B-rep 面内平滑、折边处分开）+ 逐像素光照，曲面上看不到三角形。
                 // 顶点数据与相机无关，旋转/缩放时不必在 CPU 上逐顶点重算明暗。
                 const float contourAlpha =
@@ -8727,7 +8807,7 @@ void SceneViewportWidget::renderGeometryGL(const QRectF& canvasRect,
             const bool highlightedOwner = isOwnerHighlighted(node.id) || isOwnerSelected(node.id);
             const QColor previewOwnerColor = previewColorForOwner(node.id);
             const bool hasPreviewOwnerColor = previewOwnerColor.isValid();
-            const bool useRenderableGeometry = displayOptions_.showSolidEdges || !node.geometryLink.isEmpty();
+            const bool useRenderableGeometry = displayOptions_.showSolidEdges || usesGeometryEdges(node);
 
             std::vector<QPointF> projectedMesh;
             std::vector<QVector3D> rotatedMesh;
@@ -8740,28 +8820,8 @@ void SceneViewportWidget::renderGeometryGL(const QRectF& canvasRect,
             }
 
             if (topology.hasSurface()) {
-                QColor baseFillColor = hasPreviewOwnerColor
-                                                 ? QColor(previewOwnerColor.red(),
-                                                          previewOwnerColor.green(),
-                                                          previewOwnerColor.blue(),
-                                                          useRenderableGeometry ? 112 : 96)
-                                                 : (displayStyle_.useDefaultRigidColor
-                                                        ? (useRenderableGeometry
-                                                               ? (displayOptions_.showActualSections
-                                                                      ? defaultRigidBodyActualSectionColor(true)
-                                                                      : defaultRigidBodyVisualColor(true))
-                                                               : (displayOptions_.showActualSections
-                                                                      ? defaultRigidBodyActualSectionColor(false)
-                                                                      : defaultRigidBodyVisualColor(false)))
-                                                        : QColor(displayStyle_.rigidColor.red(),
-                                                                 displayStyle_.rigidColor.green(),
-                                                                 displayStyle_.rigidColor.blue(),
-                                                                 std::clamp(static_cast<int>(std::lround(std::clamp(displayStyle_.rigidOpacity,
-                                                                                                                     0.0,
-                                                                                                                     1.0)
-                                                                                                    * 255.0)),
-                                                                            0,
-                                                                            255)));
+                QColor baseFillColor = rigidSurfaceFill(displayStyle_, displayOptions_.showActualSections,
+                                                         previewOwnerColor, useRenderableGeometry, node.appearance);
                 if (displayOptions_.showActualSections) {
                     baseFillColor.setAlpha(255);
                     glDisable(GL_BLEND);
@@ -11017,15 +11077,8 @@ void SceneViewportWidget::renderForegroundOverlay(QPainter& painter,
     }
 
     if (dragSelecting_ && !galleryCell) {
-        const QRectF box = selectionRect().intersected(safeRect);
-        if (!box.isEmpty()) {
-            const bool useCrossing = isCrossingSelection(pressPos_, currentPos_);
-            const QColor fillColor = useCrossing ? QColor(50, 170, 110, 36) : QColor(80, 180, 255, 36);
-            const QColor strokeColor = useCrossing ? QColor(72, 190, 126, 220) : QColor(124, 208, 255, 220);
-            painter.setBrush(fillColor);
-            painter.setPen(QPen(strokeColor, sp(1.5), Qt::DashLine));
-            painter.drawRect(box);
-        }
+        drawSelectionBox(painter, selectionRect().intersected(safeRect),
+                         isCrossingSelection(pressPos_, currentPos_), overlayUi);
     }
 }
 
@@ -12315,7 +12368,9 @@ SceneViewportWidget::ViewportHit SceneViewportWidget::hitTestAt(const QPointF& p
         pointMap[point.id] = point.screenPoint;
     }
     double subnodeDistance = 1.0e100;
-    const int subnodeId = shouldRenderSubnodes() ? nearestSubnodeAt(position, points, &subnodeDistance) : 0;
+    const bool presentation = presentationPicking(*this);
+    const int subnodeId = !presentation && shouldRenderSubnodes()
+        ? nearestSubnodeAt(position, points, &subnodeDistance) : 0;
     const PickedElement picked = nearestElementAt(position, pointMap);
     if (subnodeId > 0 && subnodeDistance <= std::max(8.0, picked.distance + 2.0)) {
         const int ownerId = guiModel_->ownerNodeIdForSubnode(subnodeId);
@@ -12340,7 +12395,7 @@ SceneViewportWidget::ViewportHit SceneViewportWidget::hitTestAt(const QPointF& p
         hit.id = picked.elementId;
         return hit;
     }
-    if (displayOptions_.showConstraints) {
+    if (!presentation && displayOptions_.showConstraints) {
         double constraintDistance = 1.0e100;
         const int constraintId = nearestConstraintAt(position, pointMap, &constraintDistance);
         if (constraintId > 0 && constraintDistance <= 12.0) {
@@ -12540,7 +12595,8 @@ SceneViewportWidget::PickedElement SceneViewportWidget::nearestElementAt(
         if (element.analysisType != 0 && element.analysisType != 1) {
             continue;
         }
-        if (gt::model::isMembraneElement(element) && !displayOptions_.showMembranes) {
+        if (gt::model::isMembraneElement(element)
+            && (!displayOptions_.showMembranes || (presentationPicking(*this) && displayStyle_.membraneOpacity == 0.0))) {
             continue;
         }
         if (lineOnly && gt::model::isMembraneElement(element)) {
@@ -12735,6 +12791,7 @@ int SceneViewportWidget::ownerAt(const QPointF& screenPoint,
             return hitOwnerId;
         }
     }
+    if (presentationPicking(*this)) return 0;
 
     double nearestDistance = 1.0e100;
     const int nearestSubnodeId = nearestSubnodeAt(screenPoint, points, &nearestDistance);
@@ -13461,6 +13518,9 @@ bool SceneViewportWidget::ownerHitsRect(const gt::model::GeneralizedNode& node,
     }
 
     const RuntimeNodeTopology& topology = runtimeNodeTopology(node, guiModel_, studioRendered_ || displayOptions_.showSolidEdges);
+    const bool presentation = presentationPicking(*this);
+    if (presentation && (!displayOptions_.showEntities || !shouldRenderOwnerBySelection(node)
+                         || !topology.hasRenderableEntity())) return false;
     if (topology.hasRenderableEntity()) {
         std::vector<QPointF> projectedMesh;
         projectedMesh.reserve(topology.vertices.size());
@@ -13517,6 +13577,7 @@ bool SceneViewportWidget::ownerHitsRect(const gt::model::GeneralizedNode& node,
         }
     }
 
+    if (presentation) return false;
     bool foundActiveSubnode = false;
     bool allActiveSubnodesInside = true;
     for (const auto& subnode : node.subnodes) {
@@ -13562,7 +13623,8 @@ SceneViewportWidget::BoxSelectionHits SceneViewportWidget::collectSelectionHits(
 
     std::unordered_map<int, QPointF> pointMap;
     pointMap.reserve(points.size());
-    const bool collectSubnodeHits = !elementPickFilterActiveForElementPick();
+    const bool presentation = presentationPicking(*this);
+    const bool collectSubnodeHits = !presentation && !elementPickFilterActiveForElementPick();
     for (const ProjectedSubnode& point : points) {
         if (selectionOnlyActive() && !selectionFilterHasSubnode(point.id)) {
             continue;
@@ -13573,7 +13635,7 @@ SceneViewportWidget::BoxSelectionHits SceneViewportWidget::collectSelectionHits(
         }
     }
 
-    const bool scanElements = displayOptions_.showEntities
+    const bool scanElements = (presentation || displayOptions_.showEntities)
                               && (displayOptions_.showMembranes || !guiModel_->elements().empty());
     if (scanElements) {
     for (const auto& element : guiModel_->elements()) {
@@ -13584,7 +13646,7 @@ SceneViewportWidget::BoxSelectionHits SceneViewportWidget::collectSelectionHits(
             continue;
         }
         const bool isMembrane = gt::model::isMembraneElement(element);
-        if (isMembrane && !displayOptions_.showMembranes) {
+        if (isMembrane && (!displayOptions_.showMembranes || (presentation && displayStyle_.membraneOpacity == 0.0))) {
             continue;
         }
         bool hitElement = false;
@@ -13660,7 +13722,7 @@ SceneViewportWidget::BoxSelectionHits SceneViewportWidget::collectSelectionHits(
     }
     }
 
-    if (displayOptions_.showEntities) {
+    if (presentation || displayOptions_.showEntities) {
     for (const auto& superElement : guiModel_->superElements()) {
         if (!superElement.enabled || superElement.subnodeIds.size() < 2) {
             continue;
@@ -13713,6 +13775,7 @@ SceneViewportWidget::BoxSelectionHits SceneViewportWidget::collectSelectionHits(
     }
     }
 
+    if (presentation) return hits;
     if (displayOptions_.showLoads) {
         // Same arrow length the overlay draws.
         const double pointLoadArrowLength =
@@ -15404,6 +15467,7 @@ void SceneViewportWidget::ensureGeometryLayerGpuCache() {
         return v;
     };
     gpu.opaque.clear();
+    gpu.surfaces.clear();
     gpu.translucent.clear();
     gpu.ghost.clear();
     // 棱线按线宽分组，按下标顺序绘制：选中图元的光晕、实体/轮廓棱边、路径、选中图元的芯线；
@@ -15418,7 +15482,8 @@ void SceneViewportWidget::ensureGeometryLayerGpuCache() {
         // 只让棱线发光。
         const bool solidBody = item.kind == Layer::ItemKind::Solid && !item.ghost;
         const bool highlighted = !item.ghost && selected.contains(item.id);
-        const QColor faceColor = solidBody ? rigidBodyFillColor() : geometryLayer_->itemFaceColor(item);
+        const QColor faceColor = solidBody ? surfaceTint(rigidBodyFillColor(), item.appearance) : geometryLayer_->itemFaceColor(item);
+        if (solidBody) gpu.surfaces.push_back({gpu.opaque.size(), item.bodyNodeId, item.appearance});
         std::vector<SceneLitVertex>& target = item.ghost ? gpu.ghost : (item.kind == Layer::ItemKind::Solid ? gpu.opaque : gpu.translucent);
         const int vertexCount = static_cast<int>(item.vertices.size());
         const bool smooth = item.normals.size() == item.faces.size();
