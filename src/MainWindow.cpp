@@ -6236,7 +6236,7 @@ QWidget* MainWindow::buildViewportPanel() {
         if (!settings.studio() && !viewportActualSectionButton_->property("showRigidBody3d").toBool()
             && !viewportActualSectionButton_->property("showActualSections3d").toBool()) {
             settings.mode = RenderMode::Wireframe;
-        } else if (settings.mode == RenderMode::Wireframe) {
+        } else if (on && settings.mode == RenderMode::Wireframe) {
             settings.mode = RenderMode::Engineering;
         }
         applyViewportRenderSettings(settings, true);

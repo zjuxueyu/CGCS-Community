@@ -28,6 +28,7 @@ def main():
     parser.add_argument("--rigid-contact", action="store_true", help="Run rigid mesh contact tests and save the solved projects in the work directory")
     parser.add_argument("--asset-appearance", action="store_true", help="Run appearance editor, project and collision proxy tests")
     parser.add_argument("--rigid-geometry", action="store_true", help="Run convex hull, closest feature and manifold geometry tests")
+    parser.add_argument("--wireframe", action="store_true", help="Check the 3D switch and original wireframe drawing")
     parser.add_argument("--studio", action="store_true", help="Run desktop OpenGL studio rendering tests")
     parser.add_argument("--movie", action="store_true", help="Run playback time and rigid interpolation tests")
     args = parser.parse_args()
@@ -55,7 +56,7 @@ def main():
     if args.motor_ui:
         source = root / "tests/JointMotorUiTests.cpp"
         obj, exe = work / "motor-ui-tests.obj", work / "motor-ui-tests.exe"
-    if args.robot_ui:
+    if args.robot_ui or args.wireframe:
         source = root / "tests/RobotUiTests.cpp"
         obj, exe = work / "robot-ui-tests.obj", work / "robot-ui-tests.exe"
         if work != build:
@@ -63,6 +64,9 @@ def main():
             assets.mkdir(parents=True, exist_ok=True)
             for example in ("Motor-cable.cgcs", "Backflip.cgcs"):
                 shutil.copy2(build / "tools/robotics" / example, assets)
+    if args.wireframe:
+        source = root / "tests/ViewportWireframeTests.cpp"
+        obj, exe = work / "wireframe-tests.obj", work / "wireframe-tests.exe"
     if args.rigid_contact:
         source = root / "tests/RigidContactDynamicsTests.cpp"
         obj, exe = work / "rigid-contact-tests.obj", work / "rigid-contact-tests.exe"
@@ -99,7 +103,7 @@ def main():
     subprocess.run(["cmd.exe", "/d", "/c", str(script)], check=True)
     environment = os.environ.copy()
     environment["PATH"] = str(build) + os.pathsep + environment.get("PATH", "")
-    environment["QT_QPA_PLATFORM"] = "windows" if args.studio else "offscreen"
+    environment["QT_QPA_PLATFORM"] = "windows" if args.studio or args.wireframe else "offscreen"
     environment.setdefault("QT_PLUGIN_PATH", str(args.qt_plugins))
     command = [str(exe)]
     if args.rigid_contact:

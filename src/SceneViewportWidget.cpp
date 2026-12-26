@@ -6791,7 +6791,6 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
         }
         frame.extent=std::max(frame.extent,1.15f*std::sqrt(reach2));
     }
-    const bool wireMode = renderSettings_.mode == gt::rendering::RenderMode::Wireframe;
     studioRendered_ = renderStudio(canvasRect, safeRect, frame, effectivePanOffset);
     if (studioRendered_ && (renderSettings_.mode == gt::rendering::RenderMode::Presentation || renderSettings_.transparentBackground)) return true;
 
@@ -6927,15 +6926,13 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
         // 世界坐标下的视线方向（指向场景内），选中刚体的外轮廓按它求。
         const QVector3D viewDirection = applyInverseViewRotation(QVector3D(0.0f, 1.0f, 0.0f), QVector3D(0.0f, 0.0f, 0.0f));
         // 未选中的刚体一次性进缓存（缩放/旋转只改 uniform）；下面只逐帧画选中/悬停的。
-        if (!wireMode) {
-            ensureRigidBodyCache();
-            drawRigidBodyCache(safeRect, frame, effectivePanOffset);
-        }
+        ensureRigidBodyCache();
+        drawRigidBodyCache(safeRect, frame, effectivePanOffset);
         for (const auto& node : guiModel_->generalizedNodes()) {
-            if (!shouldRenderOwnerBySelection(node) || (!wireMode && rigidBodyCachedOwner(node.id))) {
+            if (!shouldRenderOwnerBySelection(node) || rigidBodyCachedOwner(node.id)) {
                 continue;
             }
-            const RuntimeNodeTopology& topology = runtimeNodeTopology(node, guiModel_, wireMode || displayOptions_.showSolidEdges);
+            const RuntimeNodeTopology& topology = runtimeNodeTopology(node, guiModel_, displayOptions_.showSolidEdges);
             if (!topology.hasRenderableEntity()) {
                 continue;
             }
@@ -6943,7 +6940,7 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
             const QColor previewOwnerColor = previewColorForOwner(node.id);
             const bool useRenderableGeometry = displayOptions_.showSolidEdges || !node.geometryLink.isEmpty();
 
-            if (!wireMode && topology.hasSurface()) {
+            if (topology.hasSurface()) {
                 // 选中/悬停不改表面颜色，只靠下面的棱线发光表示。
                 const QColor baseFillColor = rigidSurfaceFill(displayStyle_, displayOptions_.showActualSections,
                                                               previewOwnerColor, useRenderableGeometry);
@@ -7013,8 +7010,7 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
             if (highlightedOwner) {
                 glowEdges = selectionGlowEdges(topology, viewDirection);
             }
-            if (wireMode && topology.edges.empty() && glowEdges.empty()) glowEdges = edgesFromFaces(topology.faces);
-            const auto& lineEdges = (highlightedOwner || (wireMode && topology.edges.empty())) ? glowEdges : topology.edges;
+            const std::vector<std::array<int, 2>>& lineEdges = highlightedOwner ? glowEdges : topology.edges;
 
             if (highlightedOwner && !glowEdges.empty()) {
                 std::vector<SceneBatchVertex> glow;
@@ -7088,7 +7084,7 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
     }
 
     // —— 4) 膜（平铺半透明，逐像素织物光照）——
-    if (!wireMode && !studioRendered_ && displayOptions_.showMembranes && displayStyle_.membraneOpacity != 0.0 && !displayOptions_.showActualSections) {
+    if (!studioRendered_ && displayOptions_.showMembranes && displayStyle_.membraneOpacity != 0.0 && !displayOptions_.showActualSections) {
         std::vector<SceneLitVertex> membrane;
         for (const auto& element : guiModel_->elements()) {
             if (!shouldRenderElementBySelection(element)) {
@@ -7134,10 +7130,10 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
     }
 
     // —— 5) 实际截面（复用已有 GPU 截面渲染路径）——
-    if (!wireMode && !studioRendered_) renderActualSectionsGL(safeRect, frame, projectedPointMap, effectivePanOffset);
+    if (!studioRendered_) renderActualSectionsGL(safeRect, frame, projectedPointMap, effectivePanOffset);
 
     // —— 6) 膜（实际截面模式：不透明布面，逐像素织物光照）——
-    if (!wireMode && !studioRendered_ && displayOptions_.showMembranes && displayStyle_.membraneOpacity != 0.0 && displayOptions_.showActualSections) {
+    if (!studioRendered_ && displayOptions_.showMembranes && displayStyle_.membraneOpacity != 0.0 && displayOptions_.showActualSections) {
         const quint64 signature = computeWireframeCacheSignature();
         bool upload = !membraneSurfaceValid_ || membraneSurfaceSignature_ != signature;
         if (upload) {
@@ -15477,17 +15473,15 @@ void SceneViewportWidget::renderGeometryLayerGL(const QRectF& canvasRect,
     glEnable(GL_CULL_FACE);
     glFrontFace(GL_CCW);
     glCullFace(GL_BACK);
-    if (!studioRendered_ && renderSettings_.mode != gt::rendering::RenderMode::Wireframe) {
+    if (!studioRendered_) {
         drawSceneLitBatch(safeRect, frame, effectivePanOffset, 0.0f, gpu.opaque, 0.18f, 0.55f,
                           gpu.opaqueBuffer.isCreated() ? &gpu.opaqueBuffer : nullptr, upload);
     }
     glDisable(GL_CULL_FACE);
     // 2) 半透明轮廓面（不写深度）。
     glDepthMask(GL_FALSE);
-    if (renderSettings_.mode != gt::rendering::RenderMode::Wireframe) {
-        drawSceneLitBatch(safeRect, frame, effectivePanOffset, 0.0f, gpu.translucent, 0.0f, 0.8f,
-                          gpu.translucentBuffer.isCreated() ? &gpu.translucentBuffer : nullptr, upload);
-    }
+    drawSceneLitBatch(safeRect, frame, effectivePanOffset, 0.0f, gpu.translucent, 0.0f, 0.8f,
+                      gpu.translucentBuffer.isCreated() ? &gpu.translucentBuffer : nullptr, upload);
     glDisable(GL_POLYGON_OFFSET_FILL);
     // 3) 棱线（被前面的实体遮住的部分不画）。选中实体沿视线的外轮廓随视角变，逐帧求：它的光晕接在
     //    缓存的光晕组后面、芯线最后画，所有光晕都压在线条下面。

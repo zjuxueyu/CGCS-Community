@@ -108,6 +108,8 @@ QString modeName(RenderMode mode) {
 
 Settings load() {
     Settings settings;
+    // With no saved preference the original 3D master switch starts off.
+    settings.mode = RenderMode::Wireframe;
     transfer(settings, false);
     return settings;
 }
