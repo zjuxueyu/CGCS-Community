@@ -1339,9 +1339,11 @@ RuntimeNodeTopology buildRuntimeNodeTopologyUncached(const gt::model::Generalize
         topology.faces = node.meshFaces;
         const auto smoothing = meshSmoothingFor(node.meshVertices, node.meshFaces, node.meshFaceGroups);
         topology.cornerNormals = gt::rendering::evaluateCornerNormals(*smoothing, node.meshVertices, node.meshFaces);
+        // Keep feature edges and face adjacency even when the unselected
+        // body has no visible wires. Selection never needs triangulation seams.
+        topology.smoothing = smoothing;
         if (gt::model::isMeshSolidKind(node.kind) || isRealJointBody(node)) {
             topology.edges = smoothing->edges;
-            topology.smoothing = smoothing;
         } else if (shouldDrawMeshWireframeForNode(node)) {
             topology.edges = edgesFromFaces(node.meshFaces);
         }
@@ -1379,7 +1381,7 @@ const RuntimeNodeTopology& runtimeNodeTopology(const gt::model::GeneralizedNode&
 
 // 选中刚体发光的线：棱线，加上网格实体沿视线 viewDirection 的外轮廓（球面这类没有棱的曲面靠它显出选中）。
 std::vector<std::array<int, 2>> selectionGlowEdges(const RuntimeNodeTopology& topology, const QVector3D& viewDirection) {
-    std::vector<std::array<int, 2>> edges = topology.edges;
+    std::vector<std::array<int, 2>> edges = topology.smoothing ? topology.smoothing->edges : topology.edges;
     if (topology.smoothing != nullptr) {
         const std::vector<std::array<int, 2>> outline =
             gt::rendering::silhouetteEdges(*topology.smoothing, topology.vertices, topology.faces, viewDirection);
@@ -4287,7 +4289,7 @@ QImage SceneViewportWidget::renderToImage(const QSize& imageSize) {
 
     renderBackgroundGL(canvasRect, safeRect);
     // 导出与实时视口一致：默认现代路径，回退旧固定管线。
-    if (!modernSceneGlEnabled_ || !renderSceneModernGL(canvasRect, safeRect, frame, projectedPoints)) {
+    if (!modernSceneGlEnabled_ || !renderSceneModernGL(canvasRect, safeRect, frame, projectedPoints, true)) {
         renderGeometryGL(canvasRect, safeRect, frame, projectedPoints);
     }
 
@@ -6628,8 +6630,6 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
             if (interactive) {
                 const QColor preview=previewColorForOwner(node.id);
                 if (preview.isValid()) mat=StudioMaterial(preview,.15f,.44f);
-                if (isOwnerSelected(node.id) || isOwnerHighlighted(node.id))
-                    mat=StudioMaterial(QColor("#ffdc53"),.15f,.42f);
             }
             auto valid = [&](int i){return i>=0 && size_t(i)<t.vertices.size();};
             if (!t.hasSurface()) {
@@ -6644,8 +6644,7 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
             // Explicit finishes, arbitrary guide blocks and selection colors take precedence.
             bool stepped=shaft!=shafts.end() && displayStyle_.useDefaultRigidColor
                 && node.appearance==AssetAppearance{} && t.vertices.size()>=48
-                && !(interactive && (isOwnerSelected(node.id) || isOwnerHighlighted(node.id)
-                                    || previewColorForOwner(node.id).isValid()));
+                && !(interactive && previewColorForOwner(node.id).isValid());
             float length=0, radius=0;
             if (stepped) {
                 for (const auto& v:t.vertices) {
@@ -6771,7 +6770,8 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
 bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
                                               const QRectF& safeRect,
                                               const ProjectionFrame& projection,
-                                              const std::vector<ProjectedSubnode>& projectedPoints) {
+                                              const std::vector<ProjectedSubnode>& projectedPoints,
+                                              bool imageExport) {
     if (sceneBatchShaderProgram_ == nullptr || guiModel_ == nullptr || !projection.hasGeometry) {
         return false;
     }
@@ -6792,7 +6792,6 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
         frame.extent=std::max(frame.extent,1.15f*std::sqrt(reach2));
     }
     studioRendered_ = renderStudio(canvasRect, safeRect, frame, effectivePanOffset);
-    if (studioRendered_ && (renderSettings_.mode == gt::rendering::RenderMode::Presentation || renderSettings_.transparentBackground)) return true;
 
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -6834,6 +6833,64 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
         v.color[3] = static_cast<float>(c.alphaF());
         return v;
     };
+    // Selection lives above the cached lighting pass. It can change while the
+    // model, shadow map and camera stay fixed. Keep presentation exports clean.
+    if (studioRendered_) {
+        const bool presentation = renderSettings_.mode == gt::rendering::RenderMode::Presentation;
+        if (renderSettings_.transparentBackground || (presentation && imageExport)) return true;
+
+        const bool showOwners = displayOptions_.showEntities &&
+            (!selectedOwnerIds_.isEmpty() || !highlightedOwnerIds_.isEmpty() || !flashingOwnerIds_.isEmpty());
+        const bool showSolids = presentation && geometryLayerActive() && !geometryLayer_->selectedIds().isEmpty();
+        if (showOwners || showSolids) {
+            const QColor tint(255, 197, 42, 61);
+            const QColor halo(255, 180, 18, 144);
+            const QColor line(255, 252, 192);
+            std::vector<SceneBatchVertex> fills, glow, outlines;
+            const auto edge = [&](const QVector3D& a, const QVector3D& b) {
+                glow.push_back(makeVertex(a, halo));
+                glow.push_back(makeVertex(b, halo));
+                outlines.push_back(makeVertex(a, line));
+                outlines.push_back(makeVertex(b, line));
+            };
+            if (showOwners) {
+                const auto direction = applyInverseViewRotation(QVector3D(0, 1, 0), QVector3D());
+                for (const auto& node : guiModel_->generalizedNodes()) {
+                    if (!(isOwnerSelected(node.id) || isOwnerHighlighted(node.id))
+                        || !shouldRenderOwnerBySelection(node)) continue;
+                    const auto& topology = runtimeNodeTopology(node, guiModel_, true);
+                    const auto& points = topology.vertices;
+                    const auto valid = [&](int id) { return id >= 0 && size_t(id) < points.size(); };
+                    for (const auto& face : topology.faces) {
+                        if (!valid(face[0]) || !valid(face[1]) || !valid(face[2])) continue;
+                        for (int id : face) fills.push_back(makeVertex(points[id], tint));
+                    }
+                    for (const auto& e : selectionGlowEdges(topology, direction)) {
+                        if (valid(e[0]) && valid(e[1])) edge(points[e[0]], points[e[1]]);
+                    }
+                }
+            }
+            // The normal geometry overlay is hidden in presentation mode.
+            if (showSolids) {
+                for (const auto& item : geometryLayer_->items()) {
+                    if (item.ghost || !geometryLayer_->selectedIds().contains(item.id)) continue;
+                    for (const auto& polyline : item.edges) {
+                        for (size_t i = 1; i < polyline.size(); ++i) edge(polyline[i - 1], polyline[i]);
+                    }
+                    for (const auto& segment : geometryLayer_->selectionOutline(item)) edge(segment[0], segment[1]);
+                }
+            }
+            glDepthMask(GL_FALSE);
+            glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            drawSceneBatch(GL_TRIANGLES, safeRect, frame, effectivePanOffset, 1.0e-5f, fills);
+            drawSceneBatch(GL_LINES, safeRect, frame, effectivePanOffset, 0.001f, glow, 6.2f);
+            drawSceneBatch(GL_LINES, safeRect, frame, effectivePanOffset, 0.001f, outlines, 2.2f);
+            glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+            glDepthMask(GL_TRUE);
+        }
+        if (presentation) return true;
+    }
+
     const auto makeLit = [](const QVector3D& p, const QVector3D& n, const QColor& c) {
         SceneLitVertex v;
         v.position[0] = p.x(); v.position[1] = p.y(); v.position[2] = p.z();
@@ -7014,8 +7071,9 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
 
             if (highlightedOwner && !glowEdges.empty()) {
                 std::vector<SceneBatchVertex> glow;
-                const QColor glowColor(selectedGlowColor().red(), selectedGlowColor().green(),
-                                       selectedGlowColor().blue(), 61);
+                const QColor glowColor = displayOptions_.showSolidEdges
+                    ? QColor(255, 180, 18, 144)
+                    : QColor(selectedGlowColor().red(), selectedGlowColor().green(), selectedGlowColor().blue(), 61);
                 for (const auto& edge : glowEdges) {
                     if (edge[0] < 0 || edge[1] < 0
                         || edge[0] >= static_cast<int>(topology.vertices.size())
@@ -7054,7 +7112,8 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
                     glDisable(GL_BLEND);
                 }
                 drawSceneBatch(GL_LINES, safeRect, frame, effectivePanOffset, 1.0e-4f, wire,
-                               highlightedOwner ? 1.8f : (useRenderableGeometry ? 1.2f : 1.0f));
+                               highlightedOwner ? (displayOptions_.showSolidEdges ? 2.2f : 1.8f)
+                                                : (useRenderableGeometry ? 1.2f : 1.0f));
                 if (displayOptions_.showActualSections) {
                     glEnable(GL_BLEND);
                     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -12701,7 +12760,7 @@ int SceneViewportWidget::entityOwnerAt(const QPointF& screenPoint,
         if (!shouldRenderOwnerBySelection(node)) {
             continue;
         }
-        const RuntimeNodeTopology& topology = runtimeNodeTopology(node, guiModel_, displayOptions_.showSolidEdges);
+        const RuntimeNodeTopology& topology = runtimeNodeTopology(node, guiModel_, studioRendered_ || displayOptions_.showSolidEdges);
         if (!topology.hasRenderableEntity()) {
             continue;
         }
@@ -12727,14 +12786,18 @@ int SceneViewportWidget::entityOwnerAt(const QPointF& screenPoint,
                 const QPointF& a = projectedMesh[static_cast<std::size_t>(face[0])];
                 const QPointF& b = projectedMesh[static_cast<std::size_t>(face[1])];
                 const QPointF& c = projectedMesh[static_cast<std::size_t>(face[2])];
-                if (!pointInTriangle(screenPoint, a, b, c)) {
-                    continue;
-                }
-                const double avgDepth = (normalizedDepth(rotatedMesh[static_cast<std::size_t>(face[0])], frame.extent)
-                                         + normalizedDepth(rotatedMesh[static_cast<std::size_t>(face[1])], frame.extent)
-                                         + normalizedDepth(rotatedMesh[static_cast<std::size_t>(face[2])], frame.extent)) / 3.0;
-                if (avgDepth < bestDepth) {
-                    bestDepth = avgDepth;
+                // Orthographic picking uses the same depth as the GL projection:
+                // smaller rotated Y is nearer. Evaluate at the click, not the centroid.
+                const auto cross = [](QPointF u, QPointF v) { return u.x()*v.y() - u.y()*v.x(); };
+                const double area = cross(b - a, c - a);
+                if (std::abs(area) < 1.e-12) continue;
+                const double u = cross(screenPoint - a, c - a) / area;
+                const double v = cross(b - a, screenPoint - a) / area;
+                if (u < 0.0 || v < 0.0 || u + v > 1.0) continue;
+                const double depth = (1.0 - u - v) * rotatedMesh[face[0]].y()
+                                     + u * rotatedMesh[face[1]].y() + v * rotatedMesh[face[2]].y();
+                if (depth < bestDepth) {
+                    bestDepth = depth;
                     hitOwnerId = node.id;
                 }
             }
@@ -12752,10 +12815,13 @@ int SceneViewportWidget::entityOwnerAt(const QPointF& screenPoint,
                 if (pointToSegmentDistance(screenPoint, a, b) > 6.0) {
                     continue;
                 }
-                const double avgDepth = 0.5 * (normalizedDepth(rotatedMesh[static_cast<std::size_t>(edge[0])], frame.extent)
-                                               + normalizedDepth(rotatedMesh[static_cast<std::size_t>(edge[1])], frame.extent));
-                if (avgDepth < bestDepth) {
-                    bestDepth = avgDepth;
+                const QPointF ab = b - a;
+                const double length2 = QPointF::dotProduct(ab, ab);
+                const double t = length2 > 1.e-12
+                    ? std::clamp(QPointF::dotProduct(screenPoint - a, ab) / length2, 0.0, 1.0) : 0.0;
+                const double depth = std::lerp(double(rotatedMesh[edge[0]].y()), double(rotatedMesh[edge[1]].y()), t);
+                if (depth < bestDepth) {
+                    bestDepth = depth;
                     hitOwnerId = node.id;
                 }
             }
@@ -13394,7 +13460,7 @@ bool SceneViewportWidget::ownerHitsRect(const gt::model::GeneralizedNode& node,
         return false;
     }
 
-    const RuntimeNodeTopology& topology = runtimeNodeTopology(node, guiModel_, displayOptions_.showSolidEdges);
+    const RuntimeNodeTopology& topology = runtimeNodeTopology(node, guiModel_, studioRendered_ || displayOptions_.showSolidEdges);
     if (topology.hasRenderableEntity()) {
         std::vector<QPointF> projectedMesh;
         projectedMesh.reserve(topology.vertices.size());

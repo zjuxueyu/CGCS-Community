@@ -741,7 +741,8 @@ private:
     bool renderSceneModernGL(const QRectF& canvasRect,
                              const QRectF& safeRect,
                              const ProjectionFrame& frame,
-                             const std::vector<ProjectedSubnode>& projectedPoints);
+                             const std::vector<ProjectedSubnode>& projectedPoints,
+                             bool imageExport = false);
     void setSceneProjectionUniforms(QOpenGLShaderProgram* program,
                                     const QRectF& safeRect,
                                     const ProjectionFrame& frame,

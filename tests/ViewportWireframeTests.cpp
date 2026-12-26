@@ -16,6 +16,79 @@ namespace {
 void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
+
+// Two overlapping boxes check front-most picking, the third checks moving and
+// clearing selection without touching the camera or the lighting cache.
+void checkRigidSelection() {
+    using gt::rendering::RenderMode;
+    auto box = [](int id, float x, float y, const QString& kind) {
+        gt::model::GeneralizedNode node;
+        node.id = id;
+        node.kind = kind;
+        for (int i = 0; i < 8; ++i) {
+            const QVector3D v(x + (i & 1 ? .3f : -.3f), y + (i & 2 ? .3f : -.3f), i & 4 ? .6f : 0.f);
+            node.meshVertices.push_back(v);
+            gt::model::Subnode marker;
+            marker.id = 8 * id + i;
+            marker.localCoord = v;
+            marker.preciseLocalCoord = gt::math::Vector3(v.x(), v.y(), v.z());
+            node.subnodes.push_back(marker);
+        }
+        node.meshFaces = {{0,2,3}, {0,3,1}, {4,5,7}, {4,7,6}, {0,1,5}, {0,5,4},
+                          {2,6,7}, {2,7,3}, {0,4,6}, {0,6,2}, {1,3,7}, {1,7,5}};
+        return node;
+    };
+    gt::model::GuiModel model;
+    model.replaceData({box(1, -.5f, .85f, "Rigid body"), box(2, -.5f, 0.f, "Rigid body"),
+                       box(3, .5f, 0.f, "STL")}, {}, {}, {}, {}, {}, {});
+    SceneViewportWidget view;
+    view.setAttribute(Qt::WA_ShowWithoutActivating);
+    view.resize(900, 540);
+    view.move(-12000, -12000);
+    view.setGuiModel(&model);
+    auto options = view.displayOptions();
+    options.showActualSections = options.showSolidEdges = true;
+    options.showNodes = options.showGround = false;
+    view.setDisplayOptions(options);
+    view.show();
+    view.move(-12000, -12000);
+    QApplication::processEvents();
+    view.setViewAngles(0, 0);
+    auto capture = [&] {
+        view.repaint();
+        const auto image = view.grabFramebuffer();
+        check(!image.isNull(), "selected framebuffer");
+        return image;
+    };
+    for (auto mode : {RenderMode::Engineering, RenderMode::Realistic, RenderMode::Presentation}) {
+        auto settings = view.renderSettings();
+        settings.mode = mode;
+        settings.ground = false;
+        view.setRenderSettings(settings);
+        const auto original = capture();
+        check(view.studioRendered() == settings.studio(), "rendering path");
+        const auto pick = view.hitTestAt(view.layerProjectToScreen({-.43f, -.3f, .37f}));
+        check(pick.ownerId == 2, "front box not picked");
+        QImage clean;
+        if (mode == RenderMode::Presentation) clean = view.renderToImage({900, 540});
+        view.setDisplaySelection({2}, {});
+        const auto selected = capture();
+        check(selected != original, "missing highlight on a rigid body");
+        if (mode == RenderMode::Presentation) {
+            check(!clean.isNull() && view.renderToImage({900, 540}) == clean, "highlight leaked into presentation export");
+        }
+        view.setDisplaySelection({3}, {});
+        const auto second = capture();
+        check(second != original && second != selected, "moving selection left stale highlight");
+        view.setDisplaySelection({2, 3}, {});
+        const auto both = capture();
+        check(both != selected && both != second, "missing multiple highlights");
+        view.setDisplaySelection({}, {});
+        check(capture() == original, "highlight remained after deselection");
+    }
+    view.hide();
+    std::cout << "PASS front-most hit, rigid selection and clean presentation export\n";
+}
 }
 
 int main(int argc, char** argv) try {
@@ -113,6 +186,7 @@ int main(int argc, char** argv) try {
         compare("-selected");
     }
     window.hide();
+    checkRigidSelection();
     std::cout << "PASS 3D-off drawing, selection and menu switches\n";
     return 0;
 } catch (const std::exception& e) {
