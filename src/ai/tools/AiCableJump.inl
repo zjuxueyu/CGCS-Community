@@ -48,6 +48,9 @@ aiToolRegistry_.registerTool(
             if (task->runtimeStatus == "running" || constructionSimulationRunning())
                 return gt::ai::toolError(QStringLiteral("正在计算，请等待任务完成。"), "task_busy", false);
             const auto& options = task->dynamicOptions;
+            if (iterations > 0 && (options.rigidBodyContact ||
+                    (options.contactStickSlip && (options.frictionMu > 0. || options.staticFrictionMu > 0.))))
+                return invalid(QStringLiteral("索长梯度暂不支持刚体表面碰撞及静动摩擦历史。如需保留这些接触设置，可传 iterations=0 仅复算。"));
             const auto gridError = gt::ai::dynamic::checkTimeGrid(options);
             if (!gridError.isEmpty())
                 return invalid(gridError);

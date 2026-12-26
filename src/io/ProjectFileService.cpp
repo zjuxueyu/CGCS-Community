@@ -2825,6 +2825,13 @@ QJsonObject serializeAnalysisTask(const gt::analysis::AnalysisTask& task) {
             dynamicOptions.insert(QStringLiteral("stepTolerance"), dyn.stepTolerance);
             dynamicOptions.insert(QStringLiteral("considerStaticLoads"), dyn.considerStaticLoads);
             dynamicOptions.insert(QStringLiteral("considerGroundContact"), dyn.considerGroundContact);
+            dynamicOptions.insert(QStringLiteral("rigidBodyContact"), dyn.rigidBodyContact);
+            dynamicOptions.insert(QStringLiteral("rigidNodeContact"), dyn.rigidNodeContact);
+            dynamicOptions.insert(QStringLiteral("excludeJointContacts"), dyn.excludeJointContacts);
+            dynamicOptions.insert(QStringLiteral("contactStiffness"), dyn.contactStiffness);
+            dynamicOptions.insert(QStringLiteral("contactDampingRatio"), dyn.contactDampingRatio);
+            dynamicOptions.insert(QStringLiteral("contactStickSlip"), dyn.contactStickSlip);
+            dynamicOptions.insert(QStringLiteral("staticFrictionMu"), dyn.staticFrictionMu);
             dynamicOptions.insert(QStringLiteral("startFromCurrentState"), dyn.startFromCurrentState);
             dynamicOptions.insert(QStringLiteral("frictionMu"), dyn.frictionMu);
             dynamicOptions.insert(QStringLiteral("frictionRegularizationVelocity"),
@@ -3360,6 +3367,14 @@ gt::analysis::AnalysisTask deserializeAnalysisTask(const QJsonObject& object,
                 dyn.value(QStringLiteral("considerStaticLoads")).toBool(d.considerStaticLoads);
             d.considerGroundContact = dyn.value(QStringLiteral("considerGroundContact"))
                                           .toBool(d.considerGroundContact);
+            d.rigidBodyContact = dyn.value(QStringLiteral("rigidBodyContact")).toBool(d.rigidBodyContact);
+            d.rigidNodeContact = dyn.value(QStringLiteral("rigidNodeContact")).toBool(d.rigidNodeContact);
+            d.excludeJointContacts = dyn.value(QStringLiteral("excludeJointContacts")).toBool(d.excludeJointContacts);
+            d.contactStiffness = dyn.value(QStringLiteral("contactStiffness")).toDouble(d.contactStiffness);
+            d.contactDampingRatio = dyn.value(QStringLiteral("contactDampingRatio")).toDouble(d.contactDampingRatio);
+            d.contactStickSlip = dyn.value(QStringLiteral("contactStickSlip")).toBool(d.contactStickSlip);
+            d.staticFrictionMu = dyn.value(QStringLiteral("staticFrictionMu")).toDouble(d.staticFrictionMu);
+            task.options.includeRigidContact = d.rigidBodyContact;
             d.startFromCurrentState = dyn.value(QStringLiteral("startFromCurrentState"))
                                           .toBool(d.startFromCurrentState);
             d.frictionMu = dyn.value(QStringLiteral("frictionMu")).toDouble(d.frictionMu);

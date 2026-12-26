@@ -77,6 +77,8 @@
 
 动力时程与关节驱动
 
+- 需要刚体碰撞、实体接地、节点接触或静动摩擦时，加载 `joint_drives` 和 `static_analysis`。先查任务的 `rigidBodyContact`、`rigidNodeContact`、`contactStickSlip` 和地面开关。模型中有实体并不意味着已启用表面碰撞。
+
 - 地震、断索、冲击和按时间定义的驱动用 `analysis.create_dynamic_task`，再用 `analysis.run_task`。缺少基准、激励、步长或时长且无法推断时先问用户，禁止编造地震波或擅自改变起步状态。
 - 机器人、运动副、电机、索长时程用 `joint_drives` 指南包。先用 `analysis.read_drives` 核对轴。按秒新建选 `analysisType="driven"`，修改已有任务用 `analysis.update_drives`，调关节幅值用 `analysis.optimize_drives`。对指定时刻的跳跃高度做索长幅值优化时，用 `analysis.optimize_cable_jump`。
 - 已有结果直接读取。关节跟踪、力矩、推力、功率和做功用 `post.read_drive_results`，节点时程和索力峰值用 `post.read_dynamic_results`。常规动力分析可加载 `static_analysis` 和 `result_reading`。

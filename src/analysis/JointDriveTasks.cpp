@@ -86,15 +86,27 @@ AnalysisTask makeJointDriveTask(int id, const QString& name, const model::GuiMod
         for (const auto key : {"bodies", "tensionOnly"})
             if (!ref.robotDynamics.value(key).toArray().isEmpty())
                 o.robotDynamics.insert(key, ref.robotDynamics.value(key));
+        o.considerGroundContact = ref.considerGroundContact && model.groundContactOptions().enabled;
+        o.rigidBodyContact = ref.rigidBodyContact;
+        o.rigidNodeContact = ref.rigidNodeContact;
+        o.excludeJointContacts = ref.excludeJointContacts;
+        o.contactStiffness = ref.contactStiffness;
+        o.contactDampingRatio = ref.contactDampingRatio;
+        o.contactStickSlip = ref.contactStickSlip;
+        o.staticFrictionMu = ref.staticFrictionMu;
         o.frictionMu = ref.frictionMu;
         o.frictionRegularizationVelocity = ref.frictionRegularizationVelocity;
         o.timeStep = ref.timeStep;
         o.totalTime = ref.totalTime;
         o.outputEveryNSteps = std::max(1, ref.outputEveryNSteps);
         o.autoContactTimeStep = ref.autoContactTimeStep;
+        o.contactStepsPerPeriod = ref.contactStepsPerPeriod;
+        o.maxAutomaticContactSubsteps = ref.maxAutomaticContactSubsteps;
         if (source.isEmpty()) source = ref.robotDynamics.value("jointDrives").toArray();
         break;
     }
+    task.options.considerGroundContact = o.considerGroundContact;
+    task.options.includeRigidContact = o.rigidBodyContact;
     QJsonArray axes;
     double end = 0.;
     for (const auto& v : source) {
@@ -164,6 +176,7 @@ model::GuiModel jointDriveModel(const model::GuiModel& model, const DynamicAnaly
 SolverTables buildDynamicTables(const model::GuiModel& model, FormFindingOptions form,
                                 const DynamicAnalysisOptions& options) {
     form.includeJointMotors = options.useJointMotors && options.analysisType == "driven";
+    form.includeRigidContact = options.rigidBodyContact;
     if (form.includeJointMotors && options.robotDynamics.contains("jointDrives"))
         return FormFindingModelBuilder::build(jointDriveModel(model, options), form);
     return FormFindingModelBuilder::build(model, form);

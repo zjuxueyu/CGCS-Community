@@ -1,4 +1,5 @@
 #include "dialogs/JointDriveDialog.h"
+#include "dialogs/ContactSettingsDialog.h"
 
 #include "analysis/AnalysisTaskTypes.h"
 #include "analysis/IdealJointDrive.h"
@@ -395,6 +396,7 @@ class DriveEditor final : public QDialog {
     QLineEdit* name;
     QDoubleSpinBox *duration, *step, *mu;
     QCheckBox *gravity, *ground, *autoSteps;
+    ContactSettingsButton* contacts;
     QPushButton *apply, *ideal, *motor, *add, *remove, *paste;
     QSlider* timeline;
     QPushButton* play;
@@ -984,13 +986,14 @@ public:
                       model.selfWeightGroupId()) != task.options.activeLoadGroupIds.end());
         ground = new QCheckBox(label("地面接触", "Ground contact"));
         ground->setObjectName("driveGround");
-        ground->setChecked(o.considerGroundContact);
-        mu = spin("driveFriction", 0., 10., 4, o.frictionMu);
-        mu->setFixedWidth(dp(76));
+        mu = spin("driveFriction", 0., 10., 6, o.frictionMu);
+        mu->setFixedWidth(dp(94));
         autoSteps = new QCheckBox(label("自动子步", "Auto substeps"));
         autoSteps->setToolTip(label("按接触刚度自动细分时间步", "Subdivide the time step based on contact stiffness"));
         autoSteps->setObjectName("driveAutoSteps");
-        autoSteps->setChecked(o.autoContactTimeStep);
+        contacts = new ContactSettingsButton(ground, mu, autoSteps, this);
+        contacts->setModel(model);
+        contacts->load(o);
         env->addWidget(gravity);
         env->addSpacing(dp(14));
         env->addWidget(ground);
@@ -998,6 +1001,7 @@ public:
         env->addWidget(mu);
         env->addSpacing(dp(10));
         env->addWidget(autoSteps);
+        env->addWidget(contacts);
         env->addStretch();
         QPushButton* settings = nullptr;
         if (withSettings) {
@@ -1034,10 +1038,6 @@ public:
         connect(actions, &QDialogButtonBox::accepted, this, [finish] { finish(QDialog::Accepted); });
         if (settings)
             connect(settings, &QPushButton::clicked, this, [finish] { finish(OpenDynamics); });
-        for (QWidget* w : {static_cast<QWidget*>(mu), static_cast<QWidget*>(autoSteps)}) {
-            w->setEnabled(ground->isChecked());
-            connect(ground, &QCheckBox::toggled, w, &QWidget::setEnabled);
-        }
         connect(duration, &QDoubleSpinBox::valueChanged, this, [this] {
             play->setChecked(false);
             setTimeRange();
@@ -1067,9 +1067,8 @@ public:
         auto& o = task.dynamicOptions;
         o.useJointMotors = true;
         o.analysisType = "driven";
-        o.considerGroundContact = ground->isChecked();
-        o.autoContactTimeStep = autoSteps->isChecked();
-        o.frictionMu = mu->value();
+        contacts->save(o);
+        task.options.includeRigidContact = o.rigidBodyContact;
         o.totalTime = duration->value();
         o.timeStep = step->value() * .001;
         o.robotDynamics.remove("motorOverrides");

@@ -172,6 +172,11 @@
       "packs": ["design_topology"]
     },
     {
+      "name": "dynamic_contact",
+      "keywords": ["刚体碰撞", "实体碰撞", "刚体接触", "实体接触", "接触设置", "接触单元", "碰撞检测", "表面碰撞", "静摩擦", "静动摩擦", "切向锚点", "rigidbodycontact", "rigidnodecontact", "contactstickslip", "rigid contact", "collision", "stick-slip"],
+      "packs": ["joint_drives", "static_analysis"]
+    },
+    {
       "name": "modal_or_dynamic",
       "keywords": ["模态", "振型", "固有频率", "频率", "周期", "modal", "frequency", "动力", "时程", "断索", "地震", "冲击", "阻尼", "dynamic", "time history", "seismic", "impact", "cable rupture"],
       "packs": ["static_analysis", "result_reading"]

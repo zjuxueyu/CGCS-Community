@@ -130,6 +130,7 @@ void MainWindow::registerAiAnalysisTools() {
                     if(o.analysisType=="driven") item.insert("drives",gt::ai::drives::counts(task));
                     item.insert("startFromCurrentState", o.startFromCurrentState);
                     item.insert("baseStaticTaskId", o.baseStaticTaskId);
+                    gt::ai::dynamic::describeContact(item, o);
                     item.insert("timeStep", o.timeStep);
                     item.insert("totalTime", o.totalTime);
                     item.insert("frameCount", int(task.staticResult.steps.size()));

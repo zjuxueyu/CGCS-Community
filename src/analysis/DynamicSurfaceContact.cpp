@@ -1,0 +1,337 @@
+#include "analysis/DynamicSurfaceContact.h"
+#include "analysis/RigidContactGeometry.h"
+#include "analysis/ContactLaw.h"
+#include <Eigen/Geometry>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <limits>
+#include <numbers>
+#include <set>
+#include <stdexcept>
+
+namespace gt::analysis {
+namespace {
+using namespace gt::math;
+using casadi::SX;
+using casadi::DM;
+using casadi::Slice;
+
+// Rotate material offsets with the same Rx Ry Rz convention as the structural
+// kinematics. All torque terms and their derivatives come from the point map.
+SX rotate(const SX& q, SX point) {
+    for (int axis=2; axis>=0; --axis) {
+        const int i=(axis+1)%3, j=(axis+2)%3;
+        const SX c=SX::cos(q(axis)), s=SX::sin(q(axis));
+        const SX a=point(i), b=point(j);
+        point(i)=c*a-s*b;
+        point(j)=s*a+c*b;
+    }
+    return point;
+}
+
+casadi::Function buildKernel(const DynamicAnalysisOptions& o) {
+    // Evaluate a local two-body patch. Inactive columns (plane, translational
+    // node) are eliminated on scatter. The two tractions act at the SAME
+    // spatial point so their resultant force and moment cancel exactly.
+    const SX q=SX::sym("q",12), b=SX::sym("velocity_intercept",12);
+    const SX p=SX::sym("point_data",18);
+    const SX aPos=q(Slice(0,3))+rotate(q(Slice(3,6)),p(Slice(0,3)));
+    const SX bPos=q(Slice(6,9))+rotate(q(Slice(9,12)),p(Slice(3,6)));
+    const SX delta=aPos-bPos, n=p(Slice(6,9)), k=p(10), width=p(11);
+    const SX J=SX::jacobian(delta,q);
+    const SX v=SX::mtimes(J,b+p(14)*q);
+    const SX gap=SX::dot(n,delta)+p(9);
+    // Compact unilateral penalty, C1 compression from zero up to width.
+    // It has exactly zero energy and damping outside the contact patch.
+    const SX depth=SX::if_else(gap<0.,-gap,SX(0.));
+    const SX u=depth/width;
+    const SX compression=SX::if_else(depth<width,.5*depth*u,depth-.5*width);
+    const SX weight=SX::if_else(depth<width,u,SX(1.));
+    const SX energy=.5*k*compression*compression;
+    const SX elastic=k*compression*weight;
+    const SX trial=elastic-p(12)*weight*weight*SX::dot(v,n);
+    const SX total=SX::if_else(trial>0.,trial,SX(0.));
+    const double mu=o.frictionMu;
+    const auto friction=contact::tangentResponse(v,n,total,mu,
+        std::max(1.e-9,o.frictionRegularizationVelocity),o.contactStickSlip,
+        o.staticFrictionMu>0. ? o.staticFrictionMu : mu,k,p(Slice(15,18)),p(13));
+    const SX f=-SX::gradient(energy,q)+SX::mtimes(J.T(),(total-elastic)*n+friction.force);
+    return casadi::Function("surface_patch",{q,b,p},{SX::densify(f),
+        SX::densify(SX::jacobian(f,q)),SX::densify(friction.slip),total});
+}
+
+struct Object {
+    int id=-1, base=-1;
+    bool solid=false;
+    RigidContactShape shape;
+    RigidContactPose pose;
+    Eigen::Matrix3d axes=Eigen::Matrix3d::Zero();
+    void update(const Vector& q) {
+        pose.center=q.segment<3>(base);
+        if (!solid) return;
+        const auto rx=Eigen::AngleAxisd(q[base+3],Eigen::Vector3d::UnitX()).toRotationMatrix();
+        const Eigen::Matrix3d rxy=rx*Eigen::AngleAxisd(q[base+4],Eigen::Vector3d::UnitY());
+        pose.rotation=rxy*Eigen::AngleAxisd(q[base+5],Eigen::Vector3d::UnitZ());
+        axes.col(0)=Eigen::Vector3d::UnitX();
+        axes.col(1)=rx.col(1);
+        axes.col(2)=rxy.col(2);
+    }
+};
+
+struct Anchor {
+    int a,b;
+    Vec3 armA,armB,n,slip;
+};
+using BodyPair=std::pair<int,int>;
+BodyPair ordered(int a,int b) {return {std::min(a,b),std::max(a,b)};}
+} // namespace
+
+struct DynamicSurfaceContact::Impl {
+    const DynamicAnalysisOptions& o;
+    casadi::Function kernel;
+    std::vector<Object> solids,nodes;
+    std::set<BodyPair> exclude;
+    std::vector<Anchor> history;
+    bool plane=false;
+    double z=0., groundK=0., groundWidth=0., groundRatio=0.;
+    double minLength=std::numeric_limits<double>::infinity();
+    double maxDepth=0., maxNormal=0.;
+    int maxPoints=0;
+    int size=0, projectSize=0;
+    SparseLUSolver projected;
+    Vector inverseDiagonal;
+    bool factored=false;
+
+    explicit Impl(const DynamicAnalysisOptions& options) : o(options), kernel(buildKernel(o)) {}
+    double inverseMass(const Vector& dir) {
+        if (factored) {
+            Vector rhs=Vector::Zero(projectSize);
+            rhs.head(size)=dir;
+            Vector sol=projected.solve(rhs);
+            if (projected.info()==Eigen::Success && sol.allFinite())
+                return std::max(0.,sol.head(size).dot(dir));
+        }
+        return dir.cwiseProduct(dir).dot(inverseDiagonal);
+    }
+};
+
+DynamicSurfaceContact::~DynamicSurfaceContact()=default;
+
+DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalysisOptions& o,
+        std::vector<QString>& warnings):p(std::make_unique<Impl>(o)) {
+    if (o.excludeJointContacts)
+        p->exclude.insert(t.jointBodyPairs.begin(),t.jointBodyPairs.end());
+    std::set<int> solidSites;
+    std::unordered_map<int,int> owners;
+    for (const auto& body : t.bodyRecords) {
+        for (int id:body.solverNodeIds) owners.emplace(id,body.nodeId);
+        if (body.baseIndex<0) continue;
+        const auto m=std::find_if(t.contactMeshes.begin(),t.contactMeshes.end(),
+            [&](const auto& mesh){return mesh.nodeId==body.nodeId;});
+        if (m==t.contactMeshes.end()) {
+            if (o.rigidNodeContact && (body.solverType==4 || body.solverType==6)
+                && body.ownedSubnodeIds.size()==1) {
+                Object node;
+                node.base=body.baseIndex;
+                node.id=body.nodeId;
+                p->nodes.push_back(std::move(node));
+            }
+            continue;
+        }
+        auto& solid=p->solids.emplace_back();
+        solid.id=body.nodeId;
+        solid.base=body.baseIndex;
+        solid.solid=true;
+        if (body.solverType!=3 || !buildRigidContactShape(m->vertices,m->triangles,solid.shape))
+            throw std::invalid_argument(QStringLiteral("刚体 #%1 没有可用的三维碰撞体积，请检查网格和子节点。")
+                                           .arg(body.nodeId).toStdString());
+        if (solid.shape.convexified)
+            warnings.push_back(QStringLiteral("刚体 #%1 含凹面，碰撞采用单一外凸包，孔洞和内腔会被填充。").arg(body.nodeId));
+        solidSites.insert(body.solverNodeIds.begin(),body.solverNodeIds.end());
+        p->minLength=std::min(p->minLength,solid.shape.minThickness);
+    }
+    if (p->solids.empty())
+        throw std::invalid_argument("已启用刚体接触，但模型中没有可参与动力分析的实体网格。请先将实体生成带子节点的结构刚体。");
+    // An explicitly specified contact element takes precedence over the
+    // automatic interaction of the same two owners (including adhesion).
+    for (int i=0;i<t.contactPairTable.rows();++i) {
+        const int a=int(t.contactPairTable(i,0)), b=int(t.contactPairTable(i,1));
+        if (owners.contains(a) && owners.contains(b)) p->exclude.insert(ordered(owners[a],owners[b]));
+    }
+    auto& g=t.groundContactTable;
+    int retained=0;
+    for (int i=0;i<g.rows();++i) {
+        if (!solidSites.contains(int(g(i,0)))) {
+            if (i!=retained) g.row(retained)=g.row(i);
+            ++retained;
+            continue;
+        }
+        p->plane=true;
+        p->z=g(i,2)+g(i,4);
+        p->groundK=g(i,3);
+        p->groundWidth=std::max(g(i,5),1.e-12);
+        p->groundRatio=g.cols()>6 ? g(i,6) : 0.;
+    }
+    if (retained!=g.rows()) g.conservativeResize(retained,g.cols());
+    warnings.push_back(QStringLiteral("外形接触：%1 个凸体，%2 个结构节点，%3；运动副过滤%4，显式接触单元优先。")
+        .arg(int(p->solids.size())).arg(int(p->nodes.size()))
+        .arg(p->plane ? QStringLiteral("刚体由外形接地") : QStringLiteral("无实体地面"))
+        .arg(o.excludeJointContacts ? QStringLiteral("开启") : QStringLiteral("关闭")));
+}
+
+double DynamicSurfaceContact::initialize(const SparseMatrix& mass,const SparseMatrix& projection,
+        std::vector<QString>& warnings) {
+    p->size=int(mass.rows());
+    p->projectSize=int(projection.rows());
+    p->projected.compute(projection);
+    p->factored=p->projected.info()==Eigen::Success;
+    if (!p->factored)
+        warnings.push_back(QStringLiteral("实体接触有效质量投影失败，阻尼回退至质量对角近似。请检查支座和冗余约束。"));
+    p->inverseDiagonal=mass.diagonal().unaryExpr([](double x){return x>1.e-15 ? 1./x : 0.;});
+    // Estimate maximum contact mobility from projected translation and
+    // rotation. Four simultaneous patch points, with both bodies moving.
+    double worst=0.;
+    const auto bound=[&](const Object& b) {
+        double translation=0.,rotation=0.;
+        for (int i=0;i<(b.solid ? 6 : 3);++i) {
+            Vector dir=Vector::Zero(p->size);
+            dir[b.base+i]=1.;
+            const double m=p->inverseMass(dir);
+            if (i<3) translation=std::max(translation,m);
+            else rotation=std::max(rotation,m);
+        }
+        worst=std::max(worst,translation+b.shape.radius*b.shape.radius*rotation);
+    };
+    for (const auto& obj:p->solids) bound(obj);
+    for (const auto& obj:p->nodes) bound(obj);
+    const double stiffness=std::max(p->groundK,p->o.contactStiffness);
+    const double scale=p->solids.size()>1 || !p->nodes.empty() ? 8. : 4.;
+    if (!(worst>0.)) return 0.;
+    return 2.*std::numbers::pi/(std::max(4,p->o.contactStepsPerPeriod)
+        *std::sqrt(scale*stiffness*worst)*std::max({1.,p->o.contactDampingRatio,p->groundRatio}));
+}
+
+bool DynamicSurfaceContact::needsSubdivision(const Vector& v,double h) const {
+    double speed=0.;
+    for (const auto& s:p->solids)
+        speed=std::max(speed,v.segment<3>(s.base).norm()+s.shape.radius*v.segment<3>(s.base+3).lpNorm<1>());
+    for (const auto& node:p->nodes) speed=std::max(speed,v.segment<3>(node.base).norm());
+    return p->minLength>0. && 2.*speed*h>0.4*p->minLength;
+}
+
+Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,double slope,
+                                   SparseMatrix* tangent,bool commit) {
+    for (auto& b:p->solids) b.update(x);
+    for (auto& b:p->nodes) b.update(x);
+    Vector force=Vector::Zero(p->size);
+    std::vector<Triplet> triplets;
+    std::vector<Anchor> next;
+    std::vector<bool> used(p->history.size());
+    int nActive=0;
+    const auto process=[&](const Object& a,const Object* b,const SurfaceContact& pair) {
+        const auto& o=p->o;
+        const Vec3 n=pair.normal;
+        const double gap=n.dot(pair.pointA-pair.pointB);
+        if (gap>=0.) return;
+        const double k=b ? o.contactStiffness : p->groundK;
+        const double width=b ? std::max(1.e-10,std::min(1.e-5,1.e-4*p->minLength)) : p->groundWidth;
+        const double ratio=b ? o.contactDampingRatio : p->groundRatio;
+        const Vec3 point=b && a.solid ? Vec3(0.5*(pair.pointA+pair.pointB)) : pair.pointA;
+        std::array<int,12> indices;
+        indices.fill(-1);
+        std::vector<double> q(12), intercept(12), params(18);
+        Vector dir=Vector::Zero(p->size);
+        const auto bind=[&](const Object& obj,int start,int offset,double sign)->Vec3 {
+            const Vec3 arm=point-obj.pose.center;
+            const Vec3 local=obj.pose.rotation.transpose()*arm;
+            for (int i=0;i<(obj.solid?6:3);++i) {
+                const int col=obj.base+i;
+                indices[start+i]=col;
+                q[start+i]=x[col];
+                intercept[start+i]=v[col]-slope*x[col];
+                dir[col]=sign*(i<3 ? n[i] : obj.axes.col(i-3).dot(arm.cross(n)));
+            }
+            for (int i=0;i<3;++i) params[offset+i]=local[i];
+            return local;
+        };
+        const Vec3 localA=bind(a,0,0,1.);
+        Vec3 localB=Vec3::Zero();
+        if (b) localB=bind(*b,6,3,-1.);
+        else for (int i=0;i<3;++i) params[3+i]=point[i]; // Fixed plane has zero q and velocity.
+        const double mobility=ratio>0. ? p->inverseMass(dir) : 0.;
+        const double c=mobility>1.e-12 ? 2.*ratio*std::sqrt(k/mobility) : 0.;
+        const int idB=b ? b->id : -1;
+        if (o.contactStickSlip) {
+            double best=0.04*std::pow(a.shape.radius+(b ? b->shape.radius : 0.),2);
+            int matched=-1;
+            for (int i=0;i<int(p->history.size());++i) {
+                const auto& old=p->history[i];
+                if (used[i] || old.a!=a.id || old.b!=idB || old.n.dot(n)<.9) continue;
+                const double d=(old.armA-localA).squaredNorm()+(old.armB-localB).squaredNorm();
+                if (d<best) {matched=i; best=d;}
+            }
+            if (matched>=0) {
+                used[matched]=true;
+                for (int i=0;i<3;++i) params[15+i]=p->history[matched].slip[i];
+            }
+        }
+        for (int i=0;i<3;++i) params[6+i]=n[i];
+        params[9]=gap; params[10]=k; params[11]=width; params[12]=c;
+        params[13]=h; params[14]=slope;
+        const auto out=p->kernel(std::vector<DM>{DM(q),DM(intercept),DM(params)});
+        const auto& f=out[0].nonzeros();
+        const auto& jac=out[1].nonzeros();
+        for (int i=0;i<12;++i) {
+            if (indices[i]<0) continue;
+            force[indices[i]]+=f[i];
+            if (tangent) for (int j=0;j<12;++j)
+                if (indices[j]>=0 && jac[i+12*j]!=0.)
+                    triplets.emplace_back(indices[i],indices[j],jac[i+12*j]);
+        }
+        if (commit) {
+            const double normal=double(out[3]);
+            p->maxDepth=std::max(p->maxDepth,-gap);
+            p->maxNormal=std::max(p->maxNormal,normal);
+            if (normal>0.) {
+                ++nActive;
+                if (o.contactStickSlip) {
+                    const auto& slip=out[2].nonzeros();
+                    next.push_back({a.id,idB,localA,localB,n,Vec3(slip[0],slip[1],slip[2])});
+                }
+            }
+        }
+    };
+    for (std::size_t i=0;i<p->solids.size();++i) {
+        const auto& a=p->solids[i];
+        if (p->plane)
+            for (const auto& point:groundSurfaceContacts(a.shape,a.pose,p->z,0.))
+                process(a,nullptr,point);
+        for (std::size_t j=i+1;j<p->solids.size();++j) {
+            const auto& b=p->solids[j];
+            if (p->exclude.contains(ordered(a.id,b.id))) continue;
+            for (const auto& point:rigidSurfaceContacts(a.shape,a.pose,b.shape,b.pose,0.))
+                process(a,&b,point);
+        }
+        for (const auto& node:p->nodes) {
+            if (p->exclude.contains(ordered(a.id,node.id))) continue;
+            for (const auto& point:nodeSurfaceContacts(node.pose.center,a.shape,a.pose,0.))
+                process(node,&a,point);
+        }
+    }
+    if (tangent) {
+        tangent->resize(p->size,p->size);
+        tangent->setFromTriplets(triplets.begin(),triplets.end());
+    }
+    if (commit) {
+        p->history=std::move(next);
+        p->maxPoints=std::max(p->maxPoints,nActive);
+    }
+    return force;
+}
+
+void DynamicSurfaceContact::summarize(std::vector<QString>& warnings) const {
+    warnings.push_back(QStringLiteral("实体接触：最多同时受压 %1 点，单点峰值法向力 %2 N，最大嵌入 %3 mm。")
+                       .arg(p->maxPoints).arg(p->maxNormal,0,'g',6).arg(1000.*p->maxDepth,0,'g',6));
+}
+} // namespace gt::analysis

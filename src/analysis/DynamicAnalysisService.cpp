@@ -1,3 +1,4 @@
+#include "analysis/DynamicSurfaceContact.h"
 #include "analysis/CableTrajectoryDerivative.h"
 #include <QJsonArray>
 #include "analysis/DynamicAnalysisService.h"
@@ -410,7 +411,7 @@ void fixJointReactionGauge(SparseMatrix& kkt, const Matrix& constraints, int dof
 
 } // namespace
 
-static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
+static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTables,
         const Vector& equilibriumState, const DynamicAnalysisOptions& options,
         const std::unordered_set<int>* stressRuptureCableIds,
         const CableTrajectoryDerivative* requested) {
@@ -420,6 +421,23 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
         || options.maxNewtonIterations < 1 || options.outputEveryNSteps < 1) {
         throw std::runtime_error("动力分析需要正步长、至少一个完整时间步，迭代次数和输出间隔必须为正。");
     }
+    if (!std::isfinite(options.frictionMu) || options.frictionMu<0. ||
+        !std::isfinite(options.staticFrictionMu) || options.staticFrictionMu<0. ||
+        (options.contactStickSlip && options.staticFrictionMu>0. && options.staticFrictionMu<options.frictionMu) ||
+        !std::isfinite(options.frictionRegularizationVelocity) || options.frictionRegularizationVelocity<=0. ||
+        (options.rigidBodyContact && (!std::isfinite(options.contactStiffness) || options.contactStiffness<=0.
+         || !std::isfinite(options.contactDampingRatio) || options.contactDampingRatio<0. || options.contactDampingRatio>5.)))
+        throw std::invalid_argument("接触参数无效，请检查刚度、阻尼比、摩擦系数及摩擦正则化速度。");
+    if (requested && (options.rigidBodyContact || (options.contactStickSlip && (options.frictionMu>0. || options.staticFrictionMu>0.))))
+        throw std::invalid_argument("索长轨迹梯度暂不包含碰撞特征切换和切向历史，请使用正则摩擦与节点接触。");
+    std::optional<SolverTables> collisionTables;
+    std::unique_ptr<DynamicSurfaceContact> surfaces;
+    if (options.rigidBodyContact) {
+        collisionTables.emplace(inputTables);
+        surfaces=std::make_unique<DynamicSurfaceContact>(*collisionTables,options,result.warnings);
+    }
+    const SolverTables& tables=collisionTables ? *collisionTables : inputTables;
+
     for (const auto& motion : options.groundMotions) {
         if (motion.direction < 0 || motion.direction > 2 || !std::isfinite(motion.scale)
             || motion.accelTable.size() < 2) {
@@ -649,7 +667,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
     // when loading a model with inactive motor definitions. Native motors,
     // explicit robot settings and driven cable histories opt into M(q), h(q,v).
     // The nominal trajectory and sensitivity runs must make the same choice.
-    massOptions.buildDynamics = (massOptions.enableJointMotors && !activeTables.jointMotors.empty()) ||
+    massOptions.buildDynamics = options.rigidBodyContact || (massOptions.enableJointMotors && !activeTables.jointMotors.empty()) ||
         !massOptions.robotDynamics.value("motors").toArray().isEmpty() ||
         !massOptions.robotDynamics.value("bodies").toArray().isEmpty() || !tensionOnly.empty() ||
         (options.analysisType.trimmed().toLower() == "driven" && !options.cableDrives.empty());
@@ -694,7 +712,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
     const bool motorKinematics = bool(massSystem.motorResponse) ||
                                  !massOptions.robotDynamics.value("motors").toArray().isEmpty();
     const auto fixJointGauge = [&](SparseMatrix& matrix) {
-        if (motorKinematics)
+        if (motorKinematics || surfaces)
             fixJointReactionGauge(matrix, tables.constraintTable, dofNumber);
     };
     const auto constrainedMassMatrix = [&](const SparseMatrix& jacobian, int count,
@@ -1127,24 +1145,33 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
         }
     }
 
-    // 2.5) 地面摩擦（正则化库仑，μ>0 且模型有接触表时启用）。函数只建一次：Newmark 步内
-    // 速度以 qPrev/vPrev/aPrev+系数作运行期输入，断索/驱动重建系统也无需重建摩擦函数。
-    CasadiGroundFrictionForce groundFriction;
-    const double frictionMu = std::max(0.0, options.frictionMu);
-    const double frictionV0 = std::max(1.0e-9, options.frictionRegularizationVelocity);
-    bool useGroundFriction = frictionMu > 0.0 && tables.groundContactTable.rows() > 0;
-    if (useGroundFriction) {
-        groundFriction = CasadiEquilibriumSystemBuilder::buildGroundFriction(tables);
-        useGroundFriction =
-            groundFriction.contactCount > 0 && groundFriction.dofNumber == dofNumber;
-        if (useGroundFriction) {
-            result.warnings.push_back(
-                QStringLiteral("地面摩擦：正则化库仑 μ=%1、v₀=%2 m/s（%3 个接触点）。"
-                               "粘滞以 ~v₀ 量级蠕滑近似，长时间斜坡停驻会缓慢漂移。")
-                    .arg(frictionMu)
-                    .arg(frictionV0)
-                    .arg(groundFriction.contactCount));
+    if (surfaces) {
+        const int rows=constraintNumber-slipNumber;
+        SparseMatrix projection=mass;
+        if (rows>0) {
+            const SparseMatrix jac=system.sparseJacobianFunction ? system.sparseJacobianFunction(x0)
+                : SparseMatrix(system.jacobianFunction(x0).sparseView());
+            projection=constrainedMassMatrix(jac,rows,mass);
+            fixJointGauge(projection);
         }
+        const double candidate=surfaces->initialize(mass,projection,result.warnings);
+        if (candidate>0. && (!(recommendedContactTimeStep>0.) || candidate<recommendedContactTimeStep))
+            recommendedContactTimeStep=candidate;
+    }
+    // Ground and explicit repulsive pairs use the same positive reaction as the normal law.
+    CasadiGroundFrictionForce groundFriction;
+    const double frictionMu=options.frictionMu;
+    const double frictionV0=std::max(1.e-9,options.frictionRegularizationVelocity);
+    if (frictionMu>0. || (options.contactStickSlip && options.staticFrictionMu>0.))
+        groundFriction=CasadiEquilibriumSystemBuilder::buildGroundFriction(tables,
+            normalContactDamping,options.contactStickSlip,options.staticFrictionMu);
+    const bool useGroundFriction=groundFriction.contactCount>0 && groundFriction.dofNumber==dofNumber;
+    if ((useGroundFriction || surfaces) && (frictionMu>0. || options.staticFrictionMu>0.)) {
+        result.warnings.push_back(options.contactStickSlip
+            ? QStringLiteral("接触摩擦：切向弹性粘滑，μ静=%1、μ动=%2，按含阻尼的实际支撑力限幅。")
+                .arg(options.staticFrictionMu>0. ? options.staticFrictionMu : frictionMu).arg(frictionMu)
+            : QStringLiteral("接触摩擦：正则库仑 μ=%1、v₀=%2 m/s，法向支撑力为零时无摩擦。")
+                .arg(frictionMu).arg(frictionV0));
     }
     // 前 5 个 Newmark 系数全零 → vNext=vPrev，用当前速度直接求摩擦力（a₀/断索瞬间用）。
     const std::array<double, 7> frictionNowParams{
@@ -1268,11 +1295,6 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
         result.warnings.push_back(
             QStringLiteral("局部接触阻尼与全局结构阻尼同时启用；实际恢复系数会叠加全局阻尼影响"
                            "（质量比例项、接触单元的刚度比例项），冲击标定时建议将全局阻尼设为 0。"));
-    }
-    if (useNormalContactDamping && useGroundFriction) {
-        result.warnings.push_back(
-            QStringLiteral("地面摩擦目前按弹性法向力 μN_e 计算，不含法向阻尼对总法向力的瞬态修正；"
-                           "强冲击伴随摩擦时切向脉冲为近似。"));
     }
     // 阻尼矩阵 C = αM·M + βK·K0。断索会改变结构刚度，故 K0 须用"当前(断索后)系统"重算，
     // 否则被断索的刚度残留在阻尼里 = 断索仍对结构施加速度比例约束力。在下方时间积分系数
@@ -1761,6 +1783,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                                    normalContactNowParams, normalContactDamping,
                                    &normalContact0, nullptr);
         }
+        if (surfaces) normalContact0 += surfaces->force(x,velocity,0.,0.);
         Vector imbalanceVector = r0 - f0 - friction0 - normalContact0 + eventBias(0.0);
         if (useDamping) {
             imbalanceVector += damping * velocity;
@@ -2108,6 +2131,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                                    &normalContactNow, nullptr);
             rhs += normalContactNow;
         }
+        if (surfaces) rhs += surfaces->force(x,velocity,0.,0.);
         if (useDamping) {
             rhs -= damping * velocity;
         }
@@ -2147,6 +2171,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                                    &normalContactNow, nullptr);
             rhs += normalContactNow;
         }
+        if (surfaces) rhs += surfaces->force(x,velocity,0.,0.);
         if (useDamping) {
             rhs -= damping * velocity;
         }
@@ -2500,6 +2525,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
         return false;
     };
     bool angularSubstepWarned = false;
+    bool travelWarning = false;
+    int travelSplits = 0;
     for (int step = 1; step <= totalSteps; ++step) {
         const double tNext = static_cast<double>(step) * dt;
         const bool predictAfterVelocityImpulse = velocityImpulseAppliedOnPreviousFrame;
@@ -2583,6 +2610,24 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                 pendingPieces.push_back({piece.tEnd - half, half, piece.depth});
                 continue;
             }
+            // In addition to the contact period, bound motion relative to
+            // the thinnest solid. This is discrete subdivision, not exact CCD.
+            if (surfaces && (surfaces->needsSubdivision(velocity,piece.h)
+                             || surfaces->needsSubdivision(velocity+piece.h*accel,piece.h))) {
+                if (options.autoContactTimeStep && piece.depth<kMaxDynamicStepBisections &&
+                    piece.h*std::clamp(options.maxAutomaticContactSubsteps,1,100000)>=2.*requestedDt) {
+                    const double half=.5*piece.h;
+                    pendingPieces.push_back({piece.tEnd,half,piece.depth+1});
+                    pendingPieces.push_back({piece.tEnd-half,half,piece.depth+1});
+                    ++travelSplits;
+                    continue;
+                }
+                if (!travelWarning) {
+                    result.warnings.push_back(QStringLiteral("刚体单步位移相对最薄实体过大，可能漏检高速碰撞。"
+                        "请减小步长、开启自动接触子步或提高子步上限。"));
+                    travelWarning=true;
+                }
+            }
             setNewmarkStepSize(piece.h);
             const double pieceConvTol = convergenceToleranceFor(piece.h);
 
@@ -2645,6 +2690,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
             const auto compatible = [&](const Vector &residual) {
                 return !idealCount || residual.segment(dofNumber, kinematicRows).lpNorm<Eigen::Infinity>() <= 1.e-9;
             };
+            SparseMatrix surfaceJacobian;
             SparseMatrix frictionJacobianBlock;
             SparseMatrix normalContactJacobianBlock;
             const auto assembleStepResidual = [&](const Vector& xTrial,
@@ -2662,7 +2708,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                 if (movingMass) {
                     const SparseMatrix M = massSystem.sparseMassMatrixFunction(qTrial);
                     const Vector absAccel = aTrial + baseAccel;
-                    const bool linearize = aOut && (!options.modifiedNewton || !factorized);
+                    const bool linearize = aOut && (surfaces || !options.modifiedNewton || !factorized);
                     dofResidual = M*absAccel + massSystem.velocityBias(qTrial,vTrial,absAccel,
                         piece.tEnd,a1,linearize ? &inertiaTangent : nullptr);
                     if (linearize) inertiaTangent = inertiaTangent + a0*M;
@@ -2686,6 +2732,9 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                                            &normalContactForce, normalContactJacobianOut);
                     dofResidual -= normalContactForce;
                 }
+                if (surfaces)
+                    dofResidual -= surfaces->force(xTrial,vTrial,piece.h,a1,
+                        frictionJacobianOut ? &surfaceJacobian : nullptr);
                 residual.head(dofNumber) += dofResidual;
                 // 连续索摩擦滑移律的正则项：R_slip = −φ(主系统已含) + D·(s − s_prev)，
                 // s_prev 取本步起点（上一收敛步）的 slip 段。
@@ -2713,7 +2762,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                 if (!residual.allFinite()) {
                     break; // 迭代点发散到非有限值：本段按不收敛处理，交给二分重试
                 }
-                if ((useGroundFriction || useNormalContactDamping || motorKinematics) && !backtrackingArmed
+                if ((surfaces || useGroundFriction || useNormalContactDamping || motorKinematics) && !backtrackingArmed
                     && iter > 0 && !(residualNorm < 0.9 * previousResidualNorm)) {
                     backtrackingArmed = true;
                 }
@@ -2725,11 +2774,14 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                 }
 
                 // 有效雅可比 J_eff = K_T(x) + a0*M + a1*C。
-                const bool needFactorize = !options.modifiedNewton || !factorized;
+                // A new contact patch can add off-diagonal blocks even when
+                // a modified Newton factorization is still cached.
+                const bool needFactorize = surfaces || !options.modifiedNewton || !factorized;
                 if (needFactorize) {
                     SparseMatrix jacobian = currentJacobian(x);
                     SparseMatrix jeff = jacobian + effMassDamp;
                     if (movingMass) jeff = jeff + embedDofBlock(inertiaTangent, unknownNumber);
+                    if (surfaces) jeff -= embedDofBlock(surfaceJacobian, unknownNumber);
                     if (useGroundFriction && frictionJacobianBlock.rows() == dofNumber) {
                         // 残差含 −F_fric → 雅可比并入 −dF/dq（含 ∂F/∂v·γ/(βΔt) 项，非对称）。
                         jeff = jeff - embedDofBlock(frictionJacobianBlock, unknownNumber);
@@ -2983,6 +3035,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
             const Vector qFinal = x.head(dofNumber);
             accel = a0 * (qFinal - qPrev) - a2 * vPrev - a3 * aPrev;
             velocity = vPrev + a6 * aPrev + a7 * accel;
+            if (groundFriction.commit) groundFriction.commit(x,qPrev,vPrev,aPrev,frictionStepParams);
+            if (surfaces) surfaces->force(x,velocity,piece.h,0.,nullptr,true);
             if (idealCount) {
                 // A position-only Newmark solve can oscillate in the normal
                 // velocity and acceleration. Recover the instantaneous
@@ -3166,6 +3220,9 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
         }
     }
 
+    if (surfaces) surfaces->summarize(result.warnings);
+    if (travelSplits)
+        result.warnings.push_back(QStringLiteral("已按实体厚度与相对运动速度额外细分 %1 次，输出时刻不变。").arg(travelSplits));
     result.completed = !aborted && result.completedSteps == totalSteps;
     return result;
 }

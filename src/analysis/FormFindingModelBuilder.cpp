@@ -340,6 +340,14 @@ std::vector<int> collectReferencedSubnodeIds(const GuiModel& guiModel,
         }
     }
 
+    if (options.includeRigidContact) {
+        // Two free solids can have no other load, member or joint referencing them.
+        for (const auto& node : guiModel.generalizedNodes())
+            if (!node.meshVertices.empty() && !node.meshFaces.empty() && !isSingleNodeKind(node.kind))
+                for (const auto& point : node.subnodes)
+                    if (point.active) ids.push_back(point.id);
+    }
+
     // Include off-axis points in the inertia of motorized links, including
     // links with only the two axis points referenced by elements.
     std::unordered_set<int> drivenEnds;
@@ -1745,6 +1753,38 @@ SolverTables FormFindingModelBuilder::build(const GuiModel& guiModel,
                                           tables.referencedSubnodeIds,
                                           tables.subnodeIdToSolverId,
                                           options);
+
+    if (options.includeRigidContact) {
+        std::unordered_map<int,int> owner;
+        for (const auto& record : tables.bodyRecords) {
+            for (int id : record.ownedSubnodeIds) owner[id] = record.nodeId;
+            const auto* body = guiModel.findGeneralizedNode(record.nodeId);
+            if (!body || body->meshVertices.empty() || body->meshFaces.empty() || isSingleNodeKind(body->kind))
+                continue;
+            if (record.solverType != 3 || record.initialActiveCoords.empty())
+                throw std::invalid_argument(QStringLiteral("刚体 #%1 的实体接触需要完整的六个自由度，请启用至少三个不共线的子节点。")
+                                            .arg(record.nodeId).toStdString());
+            auto& mesh = tables.contactMeshes.emplace_back();
+            mesh.nodeId = record.nodeId;
+            gt::math::Vector3 center = gt::math::Vector3::Zero();
+            for (const auto& point : record.initialActiveCoords) center += point;
+            center /= double(record.initialActiveCoords.size());
+            mesh.vertices.reserve(body->meshVertices.size());
+            for (const auto& v : body->meshVertices)
+                mesh.vertices.push_back(gt::math::Vector3(v.x(), v.y(), v.z()) - center);
+            mesh.triangles = body->meshFaces;
+        }
+        for (const auto& joint : guiModel.constraints()) {
+            const auto type = joint.type.trimmed().toLower();
+            if (type != "revolute" && type != "spherical" && type != "prismatic" && type != "cylindrical") continue;
+            for (int a : joint.subnodeIds) for (int b : joint.subnodeIds)
+                if (owner.contains(a) && owner.contains(b) && owner[a] < owner[b])
+                    tables.jointBodyPairs.emplace_back(owner[a], owner[b]);
+        }
+        auto& pairs = tables.jointBodyPairs;
+        std::sort(pairs.begin(), pairs.end());
+        pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
+    }
 
     for (const auto& joint : guiModel.constraints()) {
         if (!options.includeJointMotors || joint.motors.empty())

@@ -255,9 +255,15 @@ struct DynamicAnalysisOptions {
     // 典型用法：断索释放悬挂结构 → 自由下落 → 落地弹跳。注意配合纯刚度阻尼，
     // 质量比例阻尼会过阻尼自由下落。
     bool considerGroundContact = false;
-    // 地面摩擦系数 μ（>0 且模型有接触表时启用；仅动力分析，静力摩擦走驱动式粘滑状态机）。
-    // 正则化库仑摩擦 F_t=−μN·v_t/√(|v_t|²+v₀²)：|v_t|≫v₀ 为滑动摩擦，|v_t|→0 平滑过零，
-    // 粘滞以 ~v₀ 量级蠕滑近似（长时间斜坡停驻会缓慢漂移；真粘滞的锚点弹簧模型为后续工作）。
+    // Surface contact is opt-in. Old projects retain their nodal contact geometry.
+    bool rigidBodyContact = false;
+    bool rigidNodeContact = false;
+    bool excludeJointContacts = true;
+    double contactStiffness = 1.e5;
+    double contactDampingRatio = 0.45;
+    bool contactStickSlip = false;
+    double staticFrictionMu = 0.0; // zero inherits frictionMu
+    // Dynamic friction against the compressive normal reaction, including damping.
     double frictionMu = 0.0;
     // 摩擦正则化速度 v₀ (m/s)。越小越接近理想库仑，但切向等效阻尼 μN/v₀ 越大、矩阵越刚。
     double frictionRegularizationVelocity = 1.0e-3;

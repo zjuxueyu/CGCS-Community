@@ -1,0 +1,253 @@
+// tests/run_solid_modeling_integration_tests.py --source tests/AiDynamicContactTests.cpp
+#include "MainWindow.h"
+#include "ai/tools/AiDynamicAnalysis.h"
+#include "analysis/JointDriveTasks.h"
+#include "dialogs/DynamicAnalysisTaskDialog.h"
+#include "dialogs/JointDriveDialog.h"
+#include "io/ProjectFileService.h"
+#include "templates/MotorQuadruped.h"
+#include "ui/UiScale.h"
+#include <QApplication>
+#include <QCheckBox>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QDoubleSpinBox>
+#include <QFileInfo>
+#include <QFontDatabase>
+#include <QJsonArray>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <cstdlib>
+#include <iostream>
+
+namespace {
+using Obj = QJsonObject;
+using Arr = QJsonArray;
+template<class Tag, typename Tag::type Member> struct Access {
+    friend typename Tag::type member(Tag) { return Member; }
+};
+struct Registry { using type = gt::ai::ToolRegistry MainWindow::*; friend type member(Registry); };
+template struct Access<Registry, &MainWindow::aiToolRegistry_>;
+struct Route {
+    using type = QStringList (MainWindow::*)(const QString&, const QStringList&) const;
+    friend type member(Route);
+};
+template struct Access<Route, &MainWindow::aiGuidePacksForRequest>;
+
+int passed = 0;
+void check(bool ok, const char* message) {
+    if (!ok) {
+        std::cerr << "Failure after " << passed << " checks: " << message << std::endl;
+        std::_Exit(1);
+    }
+    ++passed;
+}
+
+template<class Widget> Widget* find(QWidget* parent, const char* name) {
+    Widget* w = parent ? parent->findChild<Widget*>(name) : nullptr;
+    check(w != nullptr, name);
+    return w;
+}
+
+void checkContact(const gt::analysis::AnalysisTask& task) {
+    const auto& o = task.dynamicOptions;
+    check(!o.considerGroundContact && task.options.includeRigidContact && o.rigidBodyContact &&
+          o.rigidNodeContact && !o.excludeJointContacts, "rigid surface options");
+    check(o.frictionMu == .42 && o.contactStickSlip && o.staticFrictionMu == .65 &&
+          o.contactStiffness == 123456. && o.contactDampingRatio == .55, "contact law values");
+    check(o.autoContactTimeStep && o.contactStepsPerPeriod == 50 && o.maxAutomaticContactSubsteps == 88,
+          "contact time controls");
+}
+
+void verifyEditors(gt::io::ProjectWorkspace& project, const QString& shots) {
+    auto& model = project.modellingModel;
+    auto& task = project.analysisTaskState.tasks.front();
+    task.dynamicOptions.contactStepsPerPeriod = 50;
+    task.dynamicOptions.maxAutomaticContactSubsteps = 88;
+    DynamicAnalysisTaskDialog editor;
+    editor.setJointMotorModel(model);
+    editor.setTask(task);
+    auto* mu = find<QDoubleSpinBox>(&editor, "dynamicFriction");
+    auto* steps = find<QCheckBox>(&editor, "dynamicAutoSteps");
+    check(!mu->isEnabled() && !steps->isEnabled(), "contact controls without any contact");
+    QTimer::singleShot(0, [&] {
+        auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        auto* rigid = find<QCheckBox>(dlg, "rigidBodyContact");
+        auto* nodes = find<QCheckBox>(dlg, "rigidNodeContact");
+        check(!rigid->isChecked() && !nodes->isEnabled(), "old projects opt out");
+        rigid->click();
+        nodes->click();
+        find<QCheckBox>(dlg, "excludeJointContacts")->setChecked(false);
+        find<QDoubleSpinBox>(dlg, "contactStiffness")->setValue(123456.);
+        find<QDoubleSpinBox>(dlg, "contactDampingRatio")->setValue(.55);
+        find<QCheckBox>(dlg, "contactStickSlip")->click();
+        check(find<QDoubleSpinBox>(dlg, "frictionRegularizationVelocity")->isEnabled(),
+              "stick-slip uses velocity scale too");
+        find<QDoubleSpinBox>(dlg, "contactKineticMu")->setValue(.42);
+        auto* st = find<QDoubleSpinBox>(dlg, "staticFrictionMu");
+        auto* ok = dlg->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+        st->setValue(.3);
+        check(!ok->isEnabled(), "invalid static friction");
+        st->setValue(0.);
+        check(ok->isEnabled(), "inherit kinetic coefficient");
+        st->setValue(.65);
+        if (!shots.isEmpty()) dlg->grab().save(QDir(shots).filePath("contact.png"));
+        ok->click();
+    });
+    find<QPushButton>(&editor, "contactSettings")->click();
+    check(mu->isEnabled() && mu->value() == .42 && steps->isEnabled(), "enable without ground");
+    steps->setChecked(true);
+    task = editor.resultTask();
+    checkContact(task);
+    if (!shots.isEmpty()) {
+        editor.show();
+        QApplication::processEvents();
+        editor.grab().save(QDir(shots).filePath("dynamic.png"));
+        editor.hide();
+    }
+
+    QTimer::singleShot(0, [&] {
+        auto* page = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        check(find<QDoubleSpinBox>(page, "driveFriction")->isEnabled() &&
+              find<QCheckBox>(page, "driveAutoSteps")->isEnabled(), "joint editor without ground");
+        if (!shots.isEmpty()) {
+            page->resize(1190, 690);
+            page->grab().save(QDir(shots).filePath("joint.png"));
+        }
+        QTimer::singleShot(0, [] {
+            auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            auto* box = find<QCheckBox>(dlg, "rigidBodyContact");
+            check(box->isChecked(), "joint editor reopens stored settings");
+            box->click();
+            dlg->reject();
+        });
+        find<QPushButton>(page, "contactSettings")->click();
+        find<QPushButton>(page, "driveAccept")->click();
+    });
+    check(gt::ui::editJointDrives(nullptr, model, task), "accept joint editor");
+    checkContact(task);
+    checkContact(gt::analysis::makeJointDriveTask(5, "inherit", model, project.analysisTaskState));
+}
+
+void verifyTools(MainWindow& window, const QString& path) {
+    QString error;
+    check(window.loadProjectFromPath(path, &error), "load contact project");
+    const auto packs = (window.*member(Route{}))("打开刚体碰撞和静动摩擦", {});
+    check(packs.contains("joint_drives") && packs.contains("static_analysis"), "contact help routing");
+    auto& registry = window.*member(Registry{});
+    auto call = [&](const QString& name, const Obj& args, bool success = true) {
+        const auto reply = registry.execute({name, args});
+        if (reply.ok != success) std::cerr << reply.message.toStdString() << std::endl;
+        check(reply.ok == success, name.toStdString().c_str());
+        return reply.data;
+    };
+    const QString edit = "analysis.update_drives", read = "analysis.read_drives",
+                  create = "analysis.create_dynamic_task";
+    auto existing = call(read, {{"taskId", 1}});
+    check(existing["contactStickSlip"].toBool() && existing["staticFrictionMu"] == .65 &&
+          existing["rigidNodeContact"].toBool() && !existing["considerGroundContact"].toBool(),
+          "AI receives saved contacts");
+    call(edit, {{"taskId", 1}, {"staticFrictionMu", .1}}, false);
+    call(edit, {{"taskId", 1}, {"contactStiffness", 0}}, false);
+    call(edit, {{"taskId", 1}, {"contactDampingRatio", 5.1}}, false);
+    call(edit, {{"taskId", 1}, {"rigidBodyContact", false}, {"rigidNodeContact", true}}, false);
+    check(call(read, {{"taskId", 1}})["contactStiffness"] == 123456., "invalid edit is atomic");
+    call(edit, {{"taskId", 1}, {"contactStiffness", 87654.}, {"staticFrictionMu", 0.}});
+    auto changed = call(read, {{"taskId", 1}});
+    check(changed["contactStiffness"] == 87654. && changed["staticFrictionMu"] == 0. &&
+          changed["frictionMu"] == .42 && changed["rigidBodyContact"].toBool(), "partial contact edit");
+    Obj impact{{"analysisType", "impact"}, {"startFromCurrentState", true}, {"timeStep", .001}, {"totalTime", .01},
+               {"velocityImpacts", Arr{Obj{{"nodeId", 1}, {"direction", Arr{0, 0, -1}}, {"speed", .1}}}},
+               {"rigidBodyContact", true}, {"frictionMu", .3}, {"contactStickSlip", true},
+               {"staticFrictionMu", .4}, {"autoContactTimeStep", true}, {"contactStepsPerPeriod", 60}};
+    auto created = call(create, impact);
+    check(created["rigidBodyContact"].toBool() && created["staticFrictionMu"] == .4 &&
+          created["contactStepsPerPeriod"] == 60, "impact task supports the same contact options");
+    call(edit, {{"taskId", 1}, {"rigidBodyContact", false}});
+    auto off = call(read, {{"taskId", 1}});
+    check(!off["rigidNodeContact"].toBool() && off["frictionMu"] == 0., "disable last contact source");
+    call(edit, {{"taskId", 1}, {"frictionMu", .2}}, false);
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    qputenv("QT_QPA_PLATFORM", "offscreen");
+    QApplication app(argc, argv);
+    QTemporaryDir temp;
+    QCoreApplication::setOrganizationName("CGCS-Contact");
+    QCoreApplication::setApplicationName("AiDynamicContactTests");
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, temp.path());
+    app.setStyle("Fusion");
+    auto palette = app.palette();
+    palette.setColor(QPalette::Window, QColor("#1e242b"));
+    palette.setColor(QPalette::WindowText, QColor("#d5dde5"));
+    palette.setColor(QPalette::Text, QColor("#c9d3dc"));
+    palette.setColor(QPalette::Base, QColor("#1c2127"));
+    palette.setColor(QPalette::AlternateBase, QColor("#20262d"));
+    palette.setColor(QPalette::Button, QColor("#262d35"));
+    palette.setColor(QPalette::ButtonText, QColor("#d5dde5"));
+    palette.setColor(QPalette::Highlight, QColor("#2f6fed"));
+    app.setPalette(palette);
+    gt::ui::UiScale::instance().initialize(app.primaryScreen());
+    app.setStyleSheet(gt::ui::UiScale::instance().globalStyleSheet());
+    const auto font = QFontDatabase::addApplicationFont("C:/Windows/Fonts/msyh.ttc");
+    const auto families = QFontDatabase::applicationFontFamilies(font);
+    if (!families.isEmpty()) app.setFont(QFont(families.front(), 10));
+    QTimer guard;
+    QObject::connect(&guard, &QTimer::timeout, [] {
+        if (auto* msg = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            std::cerr << msg->text().toStdString() << std::endl;
+            std::_Exit(2);
+        }
+    });
+    guard.start(100);
+    const auto shots = argc > 1 ? QString::fromLocal8Bit(argv[1]) : QString{};
+    if (!shots.isEmpty()) QDir().mkpath(shots);
+    auto project = gt::templates::makeIdealQuadruped();
+    {
+        gt::io::ProjectWorkspace legacy;
+        const auto file = QFileInfo(QString::fromUtf8(__FILE__)).dir().filePath("../tools/robotics/Jump.cgcs");
+        check(gt::io::ProjectFileService::loadProjectWorkspace(file, legacy) &&
+              !legacy.analysisTaskState.tasks.empty(), "load pre-contact project");
+        const auto& o = legacy.analysisTaskState.tasks.front().dynamicOptions;
+        check(!o.rigidBodyContact && !o.rigidNodeContact && o.excludeJointContacts &&
+              !o.contactStickSlip && o.staticFrictionMu == 0. && o.contactDampingRatio == .45 &&
+              o.contactStiffness == 1.e5, "legacy defaults");
+    }
+    auto& model = project.modellingModel;
+    auto ground = model.groundContactOptions();
+    ground.enabled = false;
+    model.setGroundContactOptions(ground, false);
+    auto& first = project.analysisTaskState.tasks.front();
+    first.options.considerGroundContact = first.dynamicOptions.considerGroundContact = false;
+    first.dynamicOptions.frictionMu = 0.;
+    verifyEditors(project, shots);
+    const auto path = temp.filePath("contacts.cgcs");
+    QString error;
+    check(gt::io::ProjectFileService::saveProjectWorkspace(path, project, &error), "save contact project");
+    gt::io::ProjectWorkspace loaded;
+    check(gt::io::ProjectFileService::loadProjectWorkspace(path, loaded, &error), "reload contact project");
+    checkContact(loaded.analysisTaskState.tasks.front());
+    MainWindow window;
+    verifyTools(window, path);
+
+    const auto& bodies = model.generalizedNodes();
+    check(model.addContactElement("pair", bodies.front().subnodes.front().id, bodies.back().subnodes.front().id,
+                                  1.e5, .005, .01, .001, .2) > 0, "repulsive pair");
+    DynamicAnalysisTaskDialog pair;
+    pair.setJointMotorModel(model);
+    auto onlyPair = gt::analysis::makeDynamicTask(7, "pair");
+    onlyPair.dynamicOptions.considerGroundContact = false;
+    pair.setTask(onlyPair);
+    check(find<QDoubleSpinBox>(&pair, "dynamicFriction")->isEnabled() &&
+          find<QCheckBox>(&pair, "dynamicAutoSteps")->isEnabled(), "explicit pair without ground");
+    check(gt::ai::dynamic::configureContact({{"frictionMu", .35}, {"contactStickSlip", true}},
+                                           model, onlyPair).isEmpty() && onlyPair.dynamicOptions.frictionMu == .35,
+          "AI accepts friction on explicit pairs without ground");
+    std::cout << "PASS " << passed << " dynamic contact checks" << std::endl;
+    return 0;
+}

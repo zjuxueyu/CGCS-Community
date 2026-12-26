@@ -1,3 +1,4 @@
+#include "analysis/ContactLaw.h"
 #include "analysis/CableTrajectoryDerivative.h"
 #include "analysis/MembraneConstitutive.h"
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
@@ -2666,7 +2667,7 @@ CasadiEquilibriumSystem detail::buildParametric(const SolverTables& tables,
 }
 
 CasadiGroundFrictionForce CasadiEquilibriumSystemBuilder::buildGroundFriction(
-    const SolverTables& tables) {
+    const SolverTables& tables, const Vector& damping, bool stickSlip, double staticMu) {
     CasadiGroundFrictionForce result;
     const int rigidBodyNumber = countBodies(tables.bodyRecords, 3);
     const int strutNumber = countBodies(tables.bodyRecords, 2);
@@ -2675,7 +2676,7 @@ CasadiGroundFrictionForce CasadiEquilibriumSystemBuilder::buildGroundFriction(
     const int dofNumber =
         6 * rigidBodyNumber + 5 * strutNumber + 6 * beamNodeNumber + 3 * otherNodeNumber;
     result.dofNumber = dofNumber;
-    if (dofNumber <= 0 || tables.groundContactTable.rows() <= 0) {
+    if (dofNumber <= 0 || (tables.groundContactTable.rows() == 0 && tables.contactPairTable.rows() == 0)) {
         return result;
     }
 
@@ -2693,80 +2694,75 @@ CasadiGroundFrictionForce CasadiEquilibriumSystemBuilder::buildGroundFriction(
     const auto [modifiedNodeC, initialGuessUnused] = buildModifiedNodeCoordinates(tables, q);
     (void)initialGuessUnused;
 
-    casadi::SX force = casadi::SX::zeros(dofNumber, 1);
-    int contactCount = 0;
-    for (int row = 0; row < tables.groundContactTable.rows(); ++row) {
-        if (tables.groundContactTable.cols() < 6) {
-            continue;
-        }
-        const int solverNodeId =
-            static_cast<int>(std::llround(tables.groundContactTable(row, 0))) - 1;
-        if (solverNodeId < 0 || solverNodeId >= tables.nodeTable.rows()) {
-            continue;
-        }
-        const double groundZ = tables.groundContactTable(row, 2);
-        const double stiffness = tables.groundContactTable(row, 3);
-        const double activationDistance = tables.groundContactTable(row, 4);
-        const double smoothWidth = std::max(tables.groundContactTable(row, 5), 1.0e-12);
-        if (!(stiffness > 0.0)) {
-            continue;
-        }
-
-        // 与接触能量（buildEnergy 的 E=½k·p²）同一光滑罚公式，N=k·p·∂p/∂a ≥ 0，
-        // 保证摩擦用的法向力与实际施加的接触力切线一致。
-        const casadi::SX gap = modifiedNodeC(solverNodeId, 2) - groundZ;
-        const casadi::SX activation = activationDistance - gap;
-        const casadi::SX root =
-            casadi::SX::sqrt(activation * activation + smoothWidth * smoothWidth);
-        const casadi::SX penetration = 0.5 * (activation + root);
-        const casadi::SX normalForce =
-            stiffness * penetration * 0.5 * (1.0 + activation / root);
-
-        // 接触点水平速度与正则化库仑力；广义力 = J_xyᵀ·F_t，刚体运动学链式求导由 AD 完成。
-        const casadi::SX posXY = concatVertical(
-            {modifiedNodeC(solverNodeId, 0), modifiedNodeC(solverNodeId, 1)});
-        const casadi::SX jacXY = casadi::SX::jacobian(posXY, q); // 2×dof
-        const casadi::SX velXY = casadi::SX::mtimes(jacXY, vNext);
-        const casadi::SX speed = casadi::SX::sqrt(
-            velXY(0) * velXY(0) + velXY(1) * velXY(1) + par(6) * par(6));
-        const casadi::SX frictionXY = -(par(5) * normalForce / speed) * velXY;
-        force = force + casadi::SX::mtimes(jacXY.T(), frictionXY);
-        ++contactCount;
-    }
-    result.contactCount = contactCount;
-    if (contactCount == 0) {
-        return result;
-    }
-
-    const casadi::SX frictionJacobian = casadi::SX::jacobian(force, q);
-    auto function = std::make_shared<casadi::Function>(
-        "gtm_cpp_ground_friction",
-        std::vector<casadi::SX>{q, qPrev, vPrev, aPrev, par},
-        std::vector<casadi::SX>{force, frictionJacobian});
-    const int dof = dofNumber;
-    result.evaluate = [function, dof](const Vector& x,
-                                      const Vector& qPrevValue,
-                                      const Vector& vPrevValue,
-                                      const Vector& aPrevValue,
-                                      const std::array<double, 7>& params,
-                                      Vector* forceOut,
-                                      gt::math::SparseMatrix* jacobianOut) {
-        const Vector qValue = x.size() >= dof ? Vector(x.head(dof)) : Vector::Zero(dof);
-        casadi::DM parDm = casadi::DM::zeros(7, 1);
-        for (int idx = 0; idx < 7; ++idx) {
-            parDm(idx) = params[static_cast<std::size_t>(idx)];
-        }
-        const std::vector<casadi::DM> outputs = (*function)(std::vector<casadi::DM>{
-            vectorToDm(qValue), vectorToDm(qPrevValue), vectorToDm(vPrevValue),
-            vectorToDm(aPrevValue), parDm});
-        if (forceOut != nullptr) {
-            *forceOut = !outputs.empty() ? dmToVector(outputs[0]) : Vector::Zero(dof);
-        }
-        if (jacobianOut != nullptr) {
-            *jacobianOut = outputs.size() > 1 ? dmToSparseMatrix(outputs[1])
-                                              : gt::math::SparseMatrix(dof, dof);
-        }
+    using casadi::SX;
+    const int historyCount = int(tables.groundContactTable.rows()+tables.contactPairTable.rows());
+    SX force = SX::zeros(dofNumber,1);
+    const SX previous = SX::sym("tangent_history",3*historyCount,1);
+    SX next = SX::zeros(3*historyCount,1);
+    int index = 0;
+    const auto append = [&](const SX& relative, const SX& normal, const SX& gap,
+                            double k, double width) {
+        const SX J = SX::jacobian(relative,q);
+        const SX v = SX::mtimes(J,vNext);
+        const double c = index < damping.size() ? damping[index] : 0.;
+        const auto reaction = contact::normalResponse(gap,SX::dot(normal,v),k,width,c);
+        const auto slot = casadi::Slice(3*index,3*index+3);
+        const auto friction = contact::tangentResponse(v, normal, reaction.total,
+            par(5), par(6), stickSlip, staticMu>0. ? SX(staticMu) : SX(par(5)), k,
+            previous(slot), par(3)+par(4));
+        next(slot) = friction.slip;
+        force += SX::mtimes(J.T(), friction.force);
+        ++index;
+        ++result.contactCount;
     };
+    // Keep damping indices in exactly the same order as buildNormalContact.
+    const auto& g = tables.groundContactTable;
+    for (int row=0; g.cols()>=6 && row<g.rows(); ++row) {
+        const int id = int(std::llround(g(row,0)))-1;
+        if (id<0 || id>=tables.nodeTable.rows() || !(g(row,3)>0.)) continue;
+        const SX point = vectorFromRow(modifiedNodeC,id,0);
+        append(point,vector3(0.,0.,1.),point(2)-g(row,2)-g(row,4),g(row,3),
+               std::max(g(row,5),1.e-12));
+    }
+    const auto& pairs = tables.contactPairTable;
+    for (int row=0; pairs.cols()>=7 && row<pairs.rows(); ++row) {
+        const int a = int(std::llround(pairs(row,0)))-1;
+        const int b = int(std::llround(pairs(row,1)))-1;
+        if (a<0 || b<0 || a>=tables.nodeTable.rows() || b>=tables.nodeTable.rows()
+            || a==b || !(pairs(row,4)>0.)) continue;
+        if (pairs.cols()>=8 && pairs(row,7)<0.) { ++index; continue; }
+        const SX rel = vectorFromRow(modifiedNodeC,a,0)-vectorFromRow(modifiedNodeC,b,0);
+        const double radius = std::max(0.,pairs(row,3));
+        const double eps = 1.e-6*std::max(1.e-3,radius);
+        const SX distance = SX::sqrt(SX::dot(rel,rel)+eps*eps);
+        append(rel,rel/distance,distance-radius-pairs(row,5),pairs(row,4),
+               std::max(pairs(row,6),1.e-12));
+    }
+    if (result.contactCount==0) return result;
+    if (damping.size()!=0 && damping.size()!=index)
+        throw std::logic_error("Inconsistent contact damping and friction rows.");
+    const auto history = std::make_shared<Vector>(Vector::Zero(3*historyCount));
+    auto function = std::make_shared<casadi::Function>(
+        "cgcs_contact_friction", std::vector<SX>{q,qPrev,vPrev,aPrev,par,previous},
+        std::vector<SX>{force,SX::jacobian(force,q),next});
+    const auto evaluate = [function,history,dofNumber](const Vector& x, const Vector& qp,
+            const Vector& vp,const Vector& ap,const std::array<double,7>& params) {
+        return (*function)(std::vector<casadi::DM>{vectorToDm(x.head(dofNumber)),
+            vectorToDm(qp),vectorToDm(vp),vectorToDm(ap),
+            casadi::DM(std::vector<double>(params.begin(),params.end())),vectorToDm(*history)});
+    };
+    result.evaluate = [evaluate](const Vector& x,const Vector& qp,const Vector& vp,const Vector& ap,
+            const std::array<double,7>& params, Vector* f, gt::math::SparseMatrix* j) {
+        const auto out = evaluate(x,qp,vp,ap,params);
+        if (f) *f=dmToVector(out[0]);
+        if (j) *j=dmToSparseMatrix(out[1]);
+    };
+    if (stickSlip) {
+        result.commit = [evaluate,history](const Vector& x,const Vector& qp,const Vector& vp,
+                const Vector& ap,const std::array<double,7>& params) {
+            *history=dmToVector(evaluate(x,qp,vp,ap,params)[2]);
+        };
+    }
     return result;
 }
 
@@ -2906,22 +2902,9 @@ CasadiNormalContactForce CasadiEquilibriumSystemBuilder::buildNormalContact(
         }
         hasDampingContact = true;
 
-        const casadi::SX activation = -gap;
-        const casadi::SX root = casadi::SX::sqrt(
-            activation * activation + contact.smoothWidth * contact.smoothWidth);
-        const casadi::SX penetration = 0.5 * (activation + root);
-        const casadi::SX activationWeight = 0.5 * (1.0 + activation / root);
-        const casadi::SX elasticNormal =
-            contact.stiffness * penetration * activationWeight;
-        const casadi::SX gapVelocity = casadi::SX::mtimes(gapJac, vNext);
-        const casadi::SX dampingNormal =
-            -damping(contactIndex) * activationWeight * activationWeight * gapVelocity;
-
-        // 单边 Kelvin-Voigt：回弹阶段允许阻尼降低法向力，但总法向力不得变成拉力。
-        const casadi::SX trialNormal = elasticNormal + dampingNormal;
-        const casadi::SX totalNormal =
-            casadi::SX::if_else(trialNormal > 0.0, trialNormal, casadi::SX(0.0));
-        const casadi::SX dampingContribution = totalNormal - elasticNormal;
+        const auto normal = contact::normalResponse(gap,casadi::SX::mtimes(gapJac,vNext),
+            contact.stiffness,contact.smoothWidth,damping(contactIndex));
+        const casadi::SX dampingContribution = normal.total-normal.elastic;
         force = force + casadi::SX::mtimes(gapJac.T(), dampingContribution);
     }
 

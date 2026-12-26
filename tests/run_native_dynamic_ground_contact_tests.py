@@ -25,6 +25,8 @@ def main():
     parser.add_argument("--motor", action="store_true", help="Run joint motor integration tests")
     parser.add_argument("--motor-ui", action="store_true", help="Run motor editor and persistence tests")
     parser.add_argument("--robot-ui", action="store_true", help="Run the native joint drive desktop workflow")
+    parser.add_argument("--rigid-contact", action="store_true", help="Run rigid mesh contact tests and save the solved projects in the work directory")
+    parser.add_argument("--rigid-geometry", action="store_true", help="Run convex hull, closest feature and manifold geometry tests")
     args = parser.parse_args()
     build, work = args.build_dir.resolve(), args.work_dir.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -58,6 +60,15 @@ def main():
             assets.mkdir(parents=True, exist_ok=True)
             for example in ("Motor-cable.cgcs", "Backflip.cgcs"):
                 shutil.copy2(build / "tools/robotics" / example, assets)
+    if args.rigid_contact:
+        source = root / "tests/RigidContactDynamicsTests.cpp"
+        obj, exe = work / "rigid-contact-tests.obj", work / "rigid-contact-tests.exe"
+    if args.rigid_geometry:
+        source = root / "tests/RigidContactGeometryTests.cpp"
+        obj, exe = work / "rigid-geometry-tests.obj", work / "rigid-geometry-tests.exe"
+        objects = [p for p in objects if p.name == "RigidContactGeometry.cpp.obj"]
+        if len(objects) != 1:
+            parser.error("Expected one RigidContactGeometry.cpp object. Rebuild cgcs.exe first.")
     compile_response, link_response = work / "compile.rsp", work / "link.rsp"
     flags = "\n".join(setting(compile_start, key) for key in ("DEFINES", "FLAGS", "INCLUDES"))
     compile_response.write_text(flags + "\n" + subprocess.list2cmdline(
@@ -78,7 +89,10 @@ def main():
     environment["PATH"] = str(build) + os.pathsep + environment.get("PATH", "")
     environment["QT_QPA_PLATFORM"] = "offscreen"
     environment.setdefault("QT_PLUGIN_PATH", str(args.qt_plugins))
-    return subprocess.run([str(exe)], cwd=work, env=environment).returncode
+    command = [str(exe)]
+    if args.rigid_contact:
+        command += ["--export", str(work)]
+    return subprocess.run(command, cwd=work, env=environment).returncode
 
 
 if __name__ == "__main__":

@@ -87,8 +87,15 @@ AI 单次最多 100 万个外部时间步，常规输出最多 2 万步，输出
 - seismic 用 groundMotions 数组，每方向一条，格式 `{"direction":"x","scale":1,"accelTable":[[时间,加速度],...]}`，时间非负严格递增，单位 m/s²。已有长记录可由用户在动力对话框导入并保存任务后再运行。
 - impact 用 velocityImpacts 数组，元素 `{"nodeId":3,"direction":[0,0,-1],"speed":1,"applicationTime":0}`，广义节点整体平动增量，m/s。可单独或同时用 impactLoad 对象 `{"loadGroupId":2,"shape":"half_sine","amplitude":1,"startTime":0,"duration":0.05}`，仅节点力，幅值为倍率，也可用 rectangular。
 - cable_rupture 用 cableRuptures 数组，用户明确要求自动断索时传 ruptureStressMPa。
+- 地震、断索、冲击和驱动任务均可显式设置 `rigidBodyContact`、`rigidNodeContact`、`excludeJointContacts`、`contactStiffness`、`contactDampingRatio`、`contactStickSlip`、`staticFrictionMu`、`frictionMu` 和 `autoContactTimeStep`。用 `analysis.query_tasks` 核对设置。刚体表面碰撞及静动摩擦默认关闭。刚体须有有效网格、活动子节点、转动自由度、质量与惯量。单体采用单一凸包近似，显式接触单元优先，运动副直接连接的刚体对默认排除。实体对独立结构节点检测需同时启用两个刚体接触开关，索杆梁只检测符合条件的端点。接地单独用 `considerGroundContact`，地面参数来自建模。摩擦、自动细分和适用范围见 `joint_drives` 指南。
 - `driven` 可同时给出 `jointDrives` 和 `cableDrives`。用 `analysis.read_drives` 查轴及已有任务设置，`analysis.update_drives` 按轴修改，`analysis.optimize_drives` 同步缩放指定轴的目标。详细参数和单位见 `joint_drives` 指南包。
 - 已保存的轴结果用 `post.read_drive_results`。只给 `taskId` 查看各轴摘要，再给 `jointId` 和 `axis` 读单轴时程。按 `nextOffset` 分页。`analysis.read_drives` 的 `atTime` 只采样指令。
+
+以下示例中，刚体 3 在零时刻获得 X 向速度增量，检测刚体间碰撞，不启用地面。请用实际模型编号和已确认的速度、接触参数替换示例值。
+
+```json
+{"tool":"analysis.create_dynamic_task","parameters":{"analysisType":"impact","startFromCurrentState":true,"considerGroundContact":false,"timeStep":0.001,"totalTime":0.5,"velocityImpacts":[{"nodeId":3,"direction":[1,0,0],"speed":1.0,"applicationTime":0}],"rigidBodyContact":true,"contactStiffness":100000,"contactDampingRatio":0.45,"frictionMu":0.3,"contactStickSlip":true,"staticFrictionMu":0.4,"autoContactTimeStep":true}}
+```
 - 按步求平衡路径用 `analysis.create_driven_task`，支持 `line / air / joint / support`。查询和更新分别用 `analysis.get_driven_task`、`analysis.update_driven_task`，详见 `driven_simulation`。
 
 `post.read_dynamic_results` 传 taskId 得到保存帧位移峰值和线单元绝对轴力峰值 peakAbsLineForce（signedForceN 保留正负号）。指定 subnodeId 可读该子节点峰值及 XYZ 时程，offset 从 0 开始，limit 最大 200。位移相对起步参考几何，单位 m。速度和加速度为广义节点平动量，地震工况相对地面，工程重开后不可读。solverMetadataAvailable=false 时无求解警告与实际断索记录，不能推断未断索。内力用 post.read_result_steps，stepIndices 为保存帧号，从 1 开始，timeS 为秒。动画、包络和末态取 post.query_results 的 previews。

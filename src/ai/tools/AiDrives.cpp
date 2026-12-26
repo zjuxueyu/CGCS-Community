@@ -52,9 +52,7 @@ QJsonObject extendSchema(QJsonObject schema) {
           "kp":{"type":"number"},"kd":{"type":"number"},"maxTorque":{"type":"number"},"maxPower":{"type":"number"},"maxSpeed":{"type":"number"},
           "points":{"type":"array","items":{"type":"array","items":{"type":"number"}}}
         }}},
-      "autoContactTimeStep":{"type":"boolean"},"contactStepsPerPeriod":{"type":"integer"},
-      "maxAutomaticContactSubsteps":{"type":"integer","minimum":1,"maximum":100000},
-      "frictionRegularizationVelocity":{"type":"number"},"considerCableFriction":{"type":"boolean"},
+      "considerCableFriction":{"type":"boolean"},
       "cableFrictionMu":{"type":"number"},"linearSolver":{"type":"string","enum":["auto","lu","damped_lm"]},
       "maxNewtonIterations":{"type":"integer"},"modifiedNewton":{"type":"boolean"},"autoResidualTolerance":{"type":"boolean"},
       "residualTolerance":{"type":"number"},"stepTolerance":{"type":"number"},
@@ -350,21 +348,9 @@ void numericalOptions(const QJsonObject& p, DynamicAnalysisOptions& o) {
     o.stepTolerance = p["stepTolerance"].toDouble(o.stepTolerance);
     require(o.maxNewtonIterations > 0 && o.residualTolerance > 0 && o.stepTolerance > 0,
             "牛顿迭代次数与容差须为正。");
-    o.considerGroundContact = p["considerGroundContact"].toBool(o.considerGroundContact);
-    o.autoContactTimeStep = p["autoContactTimeStep"].toBool(o.autoContactTimeStep);
-    o.contactStepsPerPeriod = p["contactStepsPerPeriod"].toInt(o.contactStepsPerPeriod);
-    o.maxAutomaticContactSubsteps = p["maxAutomaticContactSubsteps"].toInt(o.maxAutomaticContactSubsteps);
-    require(o.contactStepsPerPeriod >= 10 && o.contactStepsPerPeriod <= 1000 &&
-                o.maxAutomaticContactSubsteps >= 1 && o.maxAutomaticContactSubsteps <= 100000,
-            "每个接触周期为 10 到 1000 步，自动子步上限为 1 到 100000。");
-    o.frictionMu = p["frictionMu"].toDouble(o.considerGroundContact ? o.frictionMu : 0.);
-    o.frictionRegularizationVelocity =
-        p["frictionRegularizationVelocity"].toDouble(o.frictionRegularizationVelocity);
     o.considerCableFriction = p["considerCableFriction"].toBool(o.considerCableFriction);
     o.cableFrictionMu = p["cableFrictionMu"].toDouble(o.cableFrictionMu);
-    require(o.frictionMu >= 0 && (o.considerGroundContact || o.frictionMu == 0) &&
-                o.frictionRegularizationVelocity > 0 && o.cableFrictionMu >= 0 && o.cableFrictionMu <= 5.,
-            "请核对接触开关、非负摩擦系数、正则化速度和接触细分。");
+    require(o.cableFrictionMu >= 0 && o.cableFrictionMu <= 5., "连续索摩擦系数须在 0 到 5 之间。");
 }
 
 void initialState(const QJsonObject& p, const model::GuiModel& m, const AnalysisTaskState& state,
@@ -436,12 +422,7 @@ void describeSettings(QJsonObject& data, const AnalysisTask& task) {
     data["considerCableFriction"] = o.considerCableFriction;
     data["cableFrictionMu"] = o.cableFrictionMu;
     data["useJointMotors"] = o.useJointMotors;
-    data["autoContactTimeStep"] = o.autoContactTimeStep;
-    data["contactStepsPerPeriod"] = o.contactStepsPerPeriod;
-    data["maxAutomaticContactSubsteps"] = o.maxAutomaticContactSubsteps;
-    data["considerGroundContact"] = o.considerGroundContact;
-    data["frictionMu"] = o.frictionMu;
-    data["frictionRegularizationVelocity"] = o.frictionRegularizationVelocity;
+    dynamic::describeContact(data, o);
 }
 } // namespace
 
@@ -509,7 +490,8 @@ QString configure(const QJsonObject& p, const model::GuiModel& m, const Analysis
         auto& o = t.dynamicOptions;
         numericalOptions(p, o);
         initialState(p, m, state, t);
-        t.options.considerGroundContact = o.considerGroundContact;
+        if (const auto contactError = dynamic::configureContact(p, m, t); !contactError.isEmpty())
+            return contactError;
         o.useJointMotors = p["useJointMotors"].toBool((!editing && p.contains("jointDrives")) || o.useJointMotors);
         t.options.includeJointMotors = o.useJointMotors;
         if (p.contains("cableDrives"))

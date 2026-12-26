@@ -20,6 +20,7 @@ class QStackedWidget;
 class QPushButton;
 class QStandardItemModel;
 class QTableWidget;
+namespace gt::ui { class ContactSettingsButton; }
 
 // 动力时程分析任务配置对话框。
 // 顶部"分析类型"下拉：地震分析 / 断索分析 / 驱动分析 / 冲击模拟。
@@ -112,7 +113,8 @@ private:
     QComboBox* integratorCombo_ = nullptr;
     QComboBox* massModelCombo_ = nullptr;
     QCheckBox* groundContactCheck_ = nullptr; // 考虑地面接触（复用建模页接触配置）
-    QDoubleSpinBox* frictionMuSpin_ = nullptr; // 地面摩擦系数 μ（0=无摩擦，随接触勾选启用）
+    QDoubleSpinBox* frictionMuSpin_ = nullptr;
+    gt::ui::ContactSettingsButton* contactSettings_ = nullptr;
     QComboBox* startStateCombo_ = nullptr;    // 起步状态：先解平衡态 / 以当前状态直接起步
     // 初始静力工况（静力平衡起步模式引用的已求解静力任务；当前状态起步时禁用）。
     std::vector<StaticTaskOption> staticTasks_;

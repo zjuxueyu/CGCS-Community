@@ -22,6 +22,7 @@
 #include <QTextStream>
 
 #include "analysis/AnalysisTaskTypes.h"
+#include "analysis/CasadiEquilibriumSystemBuilder.h"
 #include "analysis/DynamicAnalysisService.h"
 #include "dialogs/DynamicAnalysisTaskDialog.h"
 
@@ -371,13 +372,69 @@ void testDialogInheritsStaticGroundContact(QTextStream& out) {
     out << "dialog_ground_contact_inheritance,OK" << Qt::endl;
 }
 
+void testContactFrictionLaw(QTextStream& out) {
+    using gt::analysis::CasadiEquilibriumSystemBuilder;
+    using gt::math::Vector;
+    auto t=makeParticleTables({gt::math::Vector3::Zero()},0.);
+    t.groundContactTable(0,3)=80000.;
+    t.groundContactTable(0,5)=.0003;
+    const auto damping=Vector::Constant(1,467.63445647);
+    auto friction=CasadiEquilibriumSystemBuilder::buildGroundFriction(t,damping);
+    Vector q=Vector::Zero(3), v=Vector::Zero(3), zero=Vector::Zero(3), f;
+    q[2]=-.001183;
+    v << 0.,1.149,.21;
+    const std::array<double,7> instant{0.,0.,0.,0.,0.,.65,.05};
+    friction.evaluate(q,zero,v,zero,instant,&f,nullptr);
+    check(f.norm()==0., "no compressive reaction must imply no friction");
+    q[2]=0.;
+    v << 1.,0.,-.2;
+    gt::math::SparseMatrix jac;
+    friction.evaluate(q,zero,v,zero,instant,&f,&jac);
+    const double normal=6.+.25*467.63445647*.2;
+    check(std::abs(f[0]+.65*normal/std::hypot(1.,.05))<1.e-8 && f.dot(v)<0.,
+          "friction must use the damped positive reaction");
+    Vector fp,fm;
+    Vector dx=Vector::Zero(3); dx[2]=1.e-9;
+    friction.evaluate(q+dx,zero,v,zero,instant,&fp,nullptr);
+    friction.evaluate(q-dx,zero,v,zero,instant,&fm,nullptr);
+    check(((fp-fm)/2.e-9-jac.col(2)).norm()<.001,"incorrect contact tangent");
+    auto anchor=CasadiEquilibriumSystemBuilder::buildGroundFriction(t,damping,true,.8);
+    const std::array<double,7> step{0.,0.,0.,.0005,.0005,.65,.05};
+    v << .005,0.,0.;
+    anchor.evaluate(q,zero,v,zero,step,&f,nullptr);
+    anchor.evaluate(q,zero,v,zero,step,&fp,nullptr);
+    check(std::abs(f[0]+.2)<1.e-10 && fp.isApprox(f),"rejected trial updated the stick state");
+    anchor.commit(q,zero,v,zero,step);
+    anchor.evaluate(q,zero,zero,zero,instant,&fp,nullptr);
+    check(fp.isApprox(f),"committed static friction did not survive zero speed");
+    v << 0.,0.,1.;
+    anchor.commit(q,zero,v,zero,step);
+    anchor.evaluate(q,zero,zero,zero,instant,&fp,nullptr);
+    check(fp.norm()==0.,"lift-off did not clear the tangent anchor");
+
+    t=makeParticleTables({gt::math::Vector3::Zero(),gt::math::Vector3(0.,0.,1.)},0.);
+    t.groundContactTable.resize(0,7);
+    t.contactPairTable.resize(1,9);
+    t.contactPairTable << 1,2,3,1.01,1000.,0.,.00001,1.,.5;
+    friction=CasadiEquilibriumSystemBuilder::buildGroundFriction(t,Vector::Constant(1,5.));
+    q=Vector::Zero(6);q[5]=1.;
+    zero=Vector::Zero(6);v=zero;v[0]=.2;
+    friction.evaluate(q,zero,v,zero,instant,&f,nullptr);
+    check(f[0]<0. && (f.head(3)+f.tail(3)).norm()<1.e-10,"explicit pair lost action/reaction");
+    t.contactPairTable(0,7)=-1.;
+    check(!CasadiEquilibriumSystemBuilder::buildGroundFriction(t).evaluate,
+          "adhesion must not produce compressive dry friction");
+    out << "contact_friction_law,OK" << Qt::endl;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     QTextStream out(stdout);
     bool pass = true;
-    for (void (*test)(QTextStream&) : {testFrozenRayleighIgnoresGroundPenalty,
+    for (void (*test)(QTextStream&) : {testContactFrictionLaw,
+                                       testFrozenRayleighIgnoresGroundPenalty,
                                        testTangentDampingHasNoGroundAdhesion,
                                        testDialogInheritsStaticGroundContact,
                                        testSupportedNodeContactExcluded,

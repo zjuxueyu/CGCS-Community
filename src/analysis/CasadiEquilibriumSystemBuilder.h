@@ -26,15 +26,14 @@ struct CasadiEquilibriumSystem {
     std::function<bool(int elementTableRow, double restLength)> setLineRestLength;
 };
 
-// 地面摩擦广义力（动力分析专用；静力路径不调用，见 DrivenSimulationService 的准静态
-// 粘滑状态机）。正则化库仑摩擦：F_t = −μ·N(q)·v_t/√(|v_t|²+v₀²)，N 与接触能量同一
-// 光滑罚公式（保证切线一致）。Newmark 步内速度 v(q) 是 q 的仿射函数，qPrev/vPrev/aPrev
-// 与积分系数作运行期输入 → 函数只需构建一次，断索/驱动重建系统时也无需重建（摩擦只依赖
-// 节点运动学与接触表，两者不随断索/改原长变化）。
+// Tangential force for ground and repulsive point contacts. The Newton trials
+// share the last accepted elastic slip. Commit once per converged substep.
 // params = [a0, a2, a3, a6, a7, mu, v0]（Newmark 系数 + 摩擦系数 + 正则化速度）。
 // 全零 Newmark 系数（a0..a7=0）时 vNext 退化为 vPrev，可用当前速度直接求摩擦力
 // （初始加速度/断索瞬间 a 重算用）。
 struct CasadiGroundFrictionForce {
+    std::function<void(const gt::math::Vector&, const gt::math::Vector&, const gt::math::Vector&,
+                       const gt::math::Vector&, const std::array<double, 7>&)> commit;
     int dofNumber = 0;
     int contactCount = 0;
     // 输出：作用于结构的广义摩擦力 F（dof 维，残差中取 −F）与 dF/dx 的 dof×dof 稀疏块
@@ -82,7 +81,8 @@ class CasadiEquilibriumSystemBuilder {
 public:
     static CasadiEquilibriumSystem build(const SolverTables& tables,
         const std::unordered_set<int>& tensionOnlyIds = {});
-    static CasadiGroundFrictionForce buildGroundFriction(const SolverTables& tables);
+    static CasadiGroundFrictionForce buildGroundFriction(const SolverTables& tables,
+        const gt::math::Vector& damping = {}, bool stickSlip = false, double staticMu = 0.);
     static CasadiNormalContactForce buildNormalContact(const SolverTables& tables);
 };
 

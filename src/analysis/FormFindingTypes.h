@@ -101,6 +101,12 @@ struct InflationLoadRecord {
     std::vector<std::array<int, 3>> capTriangles;
 };
 
+struct ContactMesh {
+    int nodeId = 0;
+    std::vector<gt::math::Vector3> vertices; // offsets from mean of active subnodes
+    std::vector<std::array<int, 3>> triangles;
+};
+
 struct SolverTables {
     gt::math::Matrix nodeTable;
     gt::math::Matrix elementTable;
@@ -121,6 +127,8 @@ struct SolverTables {
     std::vector<int> solverNodeToSubnodeId;
     std::vector<int> referencedSubnodeIds;
     std::vector<BodyRecord> bodyRecords;
+    std::vector<ContactMesh> contactMeshes;
+    std::vector<std::pair<int,int>> jointBodyPairs;
     std::vector<gt::model::MotorChannel> jointMotors;
     // Self weight already applied at the active-node centroid, including the load factor.
     // Used only for the additional moment of an explicit offset center of mass.
@@ -232,6 +240,7 @@ struct FormFindingOptions {
     bool considerSelfWeight = false;
     // Only driven histories that request joint actuation need extra orientation DOFs.
     bool includeJointMotors = false;
+    bool includeRigidContact = false;
     bool considerGroundContact = false;
     bool estimateInitialLagrangeMultipliers = false;
     std::vector<int> activeLoadGroupIds;

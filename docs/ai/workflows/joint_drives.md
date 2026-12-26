@@ -42,9 +42,23 @@
 - 新建关节驱动默认从当前构形起步并考虑自重。时间用 s，`totalTime` 是 `timeStep` 的整数倍。核对刚体质量、支座、轴向、初始平衡和零位。当前构形起步可传 `considerSelfWeight`、`activeLoadGroupIds`，初始不平衡会产生加速度。需继承静力平衡时给已收敛的 `baseStaticTaskId`，省略直接起步开关和荷载设置。
 - 新建关节驱动默认沿用首个驱动动力任务的惯量和摩擦设置。新建对照任务可用 `inheritDriveTaskId` 从指定驱动任务复制惯量、仅受拉列表、摩擦和接地设置。新动作只启用显式指定的轴，需单独提供指令和索计划。`useJointMotors` 控制所有关节驱动，`enabled` 控制单轴。未驱动的坐标保留运动副本身的被动刚度。
 - `bodies` 每项形如 `{"id":1,"com":[0,0,0],"inertia":[0.1,0.1,0.08,0,0,0]}`。刚体质量来自模型。质心偏移由初始有效点的形心量起，单位 m。惯量绕质心，分量为 xx、yy、zz、xy、xz、yz，单位 kg·m²，均按初始全局轴表示。`tensionOnly` 填仅受拉的弹性线单元编号数组。
-- 需要地面时先核对模型已启用接触，再设置 `considerGroundContact`、`frictionMu`、`frictionRegularizationVelocity` 和 `autoContactTimeStep`。自动细分可设置每周期步数 `contactStepsPerPeriod`（10 至 1000）和每步内部子步上限 `maxAutomaticContactSubsteps`（1 至 100000）。检查接触或冲击峰值时缩小步长并增密保存帧，核对收敛和步长敏感性。
 - `cableDrives` 每个 type1 弹性线单元只给一条。单段可填 `{"elementId":8,"startTime":0,"duration":0.2,"deltaLength":-0.01}`。多点改用 `timeDeltaTable`，至少两行 `[时间,原长增量]`，分段线性插值，区间外保持端值。两种格式互斥。增量单位 m，负值收索，正值放长，目标原长须大于原始原长的 10⁻⁶ 倍。
 - 创建仅保存任务。求解时使用返回的任务号，下一轮传给 `analysis.run_task`。检查 `resultSummary`、完成状态、末帧时刻与警告。仅查询已有结果时不要重算。
+
+## 接触与摩擦
+
+先用 `analysis.read_drives` 传 `taskId` 读取驱动任务的接触设置。关节驱动和动力分析共用「接触设置」。以下示例给已有驱动任务启用刚体间碰撞和静动摩擦，保留驱动曲线，不启用地面。
+
+```json
+{"tool":"analysis.update_drives","parameters":{"taskId":3,"considerGroundContact":false,"rigidBodyContact":true,"rigidNodeContact":false,"excludeJointContacts":true,"contactStiffness":100000,"contactDampingRatio":0.45,"frictionMu":0.4,"contactStickSlip":true,"staticFrictionMu":0.55,"autoContactTimeStep":true}}
+```
+
+- `rigidBodyContact` 默认关闭。先把几何实体生成结构刚体，核对有效表面网格、至少三个不共线的活动子节点、转动自由度、质量与惯量。每个实体按一个凸包近似，孔洞和凹腔会被填平。旧工程保留原有节点接触方式。
+- `excludeJointContacts` 默认排除运动副直接连接的刚体对，需要检测相连构件间干涉时可显式关闭。若同一对对象之间已有显式接触单元，优先采用该单元，避免重复计算。
+- `rigidNodeContact` 默认关闭，依赖 `rigidBodyContact`。开启后检测实体与独立结构单节点。索、杆、梁只检测符合条件的端点，构件中段不会自动参与检测。
+- `contactStiffness` 为正，单位 N/m。`contactDampingRatio` 在 0 至 5 之间。两项仅适用于自动刚体间、刚体与节点的接触。需要接地时核对建模地面已启用，再传 `considerGroundContact:true`。刚体碰撞开启时，带碰撞网格的刚体以表面替代子节点接地，地面位置、刚度与阻尼仍由建模地面设置决定。
+- `frictionMu` 是非负动摩擦系数，适用于地面、排斥接触单元和刚体碰撞。`contactStickSlip:false` 默认用正则化库仑摩擦。`contactStickSlip:true` 采用切向锚点记录粘着位移，超过摩擦限值后滑移。`staticFrictionMu` 填 0 沿用 `frictionMu`，非零时不小于它。`frictionRegularizationVelocity` 以 m/s 计且须为正，控制低速正则化或静动摩擦过渡。连续索过节点滑移由 `considerCableFriction` 单独控制。
+- 无地面时也可为刚体接触或显式点对接触开启 `autoContactTimeStep`。每周期最少步数 `contactStepsPerPeriod` 取 10 至 1000，内部子步上限 `maxAutomaticContactSubsteps` 取 1 至 100000。求解后检查 `post.read_dynamic_results` 的实际步长、子步和警告。碰撞峰值要缩小步长并加密输出复核。
 
 ## 轴指令与单位
 
@@ -96,6 +110,7 @@
 {"tool":"analysis.optimize_cable_jump","parameters":{"example":true,"targetTime":0.355,"iterations":2}}
 ```
 
+- `iterations>0` 的索长轨迹梯度暂不支持刚体碰撞特征切换和静动摩擦的切向历史。要求优化时，先核对 `rigidBodyContact` 和 `contactStickSlip`。需要保留表面碰撞或锚点摩擦时可做正向求解，不要擅自关掉接触来报告优化成功。
 - `targetTime` 是目标时刻，单位 s，默认 0.355。目标为该时刻有质量刚体参考点的质量加权平均竖向位移。报告时区分此值与最高离地间隙。
 - `iterations` 可取 0 到 12 的整数，默认 0，只复算原始时程。正值表示最多优化的轮数，每根索按独立倍率缩放原长增量曲线。
 - 检查返回状态，成功后向用户提供 `resultProject`。结果保存在新的 `.cgcs` 文件，当前工程的任务和结果保持原样。

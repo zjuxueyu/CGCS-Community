@@ -1,0 +1,26 @@
+#pragma once
+#include "analysis/DynamicAnalysisTypes.h"
+#include "analysis/FormFindingTypes.h"
+#include <memory>
+
+namespace gt::analysis {
+
+// A run-local set of contact patches. The structural solver owns the state,
+// Newton iteration and acceptance. No position or velocity projection here.
+class DynamicSurfaceContact {
+public:
+    DynamicSurfaceContact(SolverTables& tables, const DynamicAnalysisOptions& options,
+                          std::vector<QString>& warnings);
+    ~DynamicSurfaceContact();
+    double initialize(const gt::math::SparseMatrix& mass, const gt::math::SparseMatrix& projection,
+                      std::vector<QString>& warnings);
+    gt::math::Vector force(const gt::math::Vector& x, const gt::math::Vector& v,
+                           double h, double velocitySlope, gt::math::SparseMatrix* tangent = nullptr,
+                           bool commit = false);
+    bool needsSubdivision(const gt::math::Vector& v, double h) const;
+    void summarize(std::vector<QString>& warnings) const;
+private:
+    struct Impl;
+    std::unique_ptr<Impl> p;
+};
+} // namespace gt::analysis

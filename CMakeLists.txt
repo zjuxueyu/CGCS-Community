@@ -460,6 +460,11 @@ add_executable(general_tensegrity_native
     src/ui/JointDrivePreview.h
     src/templates/MotorQuadruped.cpp
     src/templates/MotorQuadruped.h
+    src/analysis/ContactLaw.h
+    src/analysis/DynamicSurfaceContact.h
+    src/analysis/DynamicSurfaceContact.cpp
+    src/analysis/RigidContactGeometry.cpp
+    src/analysis/RigidContactGeometry.h
     src/analysis/DynamicAnalysisService.cpp
     src/analysis/DynamicAnalysisService.h
     src/analysis/DynamicAnalysisTypes.h
@@ -684,6 +689,8 @@ add_executable(general_tensegrity_native
     src/dialogs/DrivenResponseCurveDialog.cpp
     src/dialogs/DrivenResponseCurveDialog.h
     src/dialogs/NativeDriveExamples.cpp
+    src/dialogs/ContactSettingsDialog.cpp
+    src/dialogs/ContactSettingsDialog.h
     src/dialogs/DynamicAnalysisTaskDialog.cpp
     src/dialogs/DynamicAnalysisTaskDialog.h
     src/dialogs/DynamicResponseCurveDialog.cpp

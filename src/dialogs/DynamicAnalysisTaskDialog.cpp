@@ -2,6 +2,7 @@
 #include "ui/UiLanguage.h"
 #include <QCoreApplication>
 #include "dialogs/DynamicAnalysisTaskDialog.h"
+#include "dialogs/ContactSettingsDialog.h"
 #include "dialogs/JointDrivePanel.h"
 #include "dialogs/JointDriveDialog.h"
 #include "analysis/JointDriveTasks.h"
@@ -229,17 +230,19 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     groundContactCheck_->setToolTip(groundContactToolTip());
     basicForm->addRow(QCoreApplication::translate("CGCS", "总时长 (s)"), totalTimeSpin_);
     basicForm->addRow(QCoreApplication::translate("CGCS", "分析步长 dt (s)"), timeStepSpin_);
-    basicForm->addRow(QCoreApplication::translate("CGCS", "接触时间步控制"), autoContactTimeStepCheck_);
+    groundContactCheck_->setObjectName("dynamicGround");
+    autoContactTimeStepCheck_->setObjectName("dynamicAutoSteps");
+    frictionMuSpin_ = makeDoubleSpin(0.0, 10.0, 6, 0.05);
+    frictionMuSpin_->setObjectName("dynamicFriction");
+    contactSettings_ = new gt::ui::ContactSettingsButton(groundContactCheck_, frictionMuSpin_,
+                                                        autoContactTimeStepCheck_, this);
+    auto* contactTools = new QHBoxLayout();
+    contactTools->addWidget(autoContactTimeStepCheck_);
+    contactTools->addStretch();
+    contactTools->addWidget(contactSettings_);
+    basicForm->addRow(QCoreApplication::translate("CGCS", "接触"), contactTools);
     basicForm->addRow(QCoreApplication::translate("CGCS", "时间积分"), integratorCombo_);
     basicForm->addRow(QCoreApplication::translate("CGCS", "质量模型"), massModelCombo_);
-    frictionMuSpin_ = makeDoubleSpin(0.0, 10.0, 4, 0.05);
-    frictionMuSpin_->setValue(0.0);
-    frictionMuSpin_->setEnabled(false);
-    frictionMuSpin_->setToolTip(
-        QCoreApplication::translate("CGCS", "地面摩擦系数 μ（0 = 无摩擦）。正则化库仑摩擦：滑动时 F=μN，"
-                       "低速段平滑过零，粘滞以缓慢蠕滑近似。仅在勾选地面接触后生效。"));
-    connect(groundContactCheck_, &QCheckBox::toggled, this,
-            [this](bool checked) { frictionMuSpin_->setEnabled(checked); });
     basicForm->addRow(QCoreApplication::translate("CGCS", "起步状态"), startStateCombo_);
     basicForm->addRow(QCoreApplication::translate("CGCS", "初始静力工况"), baseStaticTaskCombo_);
     if (gt::ui::isEnglish()) {
@@ -924,6 +927,7 @@ void DynamicAnalysisTaskDialog::openAdvancedSettings() {
 }
 
 void DynamicAnalysisTaskDialog::setJointMotorModel(const gt::model::GuiModel& model) {
+    contactSettings_->setModel(model);
     motorSearchModel_ = gt::analysis::hasDriveAxes(model)
         ? std::make_shared<const gt::model::GuiModel>(model) : nullptr;
     motorJoints_.clear();
@@ -1341,9 +1345,6 @@ void DynamicAnalysisTaskDialog::updateGroundContactInheritance() {
                                    "此处不可取消。\n\n")
                         + groundContactToolTip()
                   : groundContactToolTip());
-    if (frictionMuSpin_ != nullptr) {
-        frictionMuSpin_->setEnabled(groundContactCheck_->isChecked());
-    }
 }
 
 void DynamicAnalysisTaskDialog::setVelocityImpactTargets(
@@ -1736,14 +1737,11 @@ void DynamicAnalysisTaskDialog::rebuildFromTask() {
 
     totalTimeSpin_->setValue(options.totalTime > 0.0 ? options.totalTime : 10.0);
     timeStepSpin_->setValue(options.timeStep > 0.0 ? options.timeStep : 2.0e-3);
-    autoContactTimeStepCheck_->setChecked(options.autoContactTimeStep);
+    contactSettings_->load(options);
     integratorCombo_->setCurrentIndex(
         options.integrator == gt::analysis::DynamicIntegrator::HHTAlpha ? 1 : 0);
     massModelCombo_->setCurrentIndex(
         options.massModel.trimmed().toLower() == QStringLiteral("consistent") ? 0 : 1);
-    groundContactCheck_->setChecked(options.considerGroundContact);
-    frictionMuSpin_->setValue(std::max(0.0, options.frictionMu));
-    frictionMuSpin_->setEnabled(options.considerGroundContact);
     startStateCombo_->setCurrentIndex(options.startFromCurrentState ? 1 : 0);
     if (baseStaticTaskCombo_ != nullptr) {
         const int idx = baseStaticTaskCombo_->findData(options.baseStaticTaskId);
@@ -1896,15 +1894,15 @@ gt::analysis::AnalysisTask DynamicAnalysisTaskDialog::resultTask() const {
     options.analysisType = analysisTypeCombo_->currentData().toString();
     options.totalTime = totalTimeSpin_->value();
     options.timeStep = timeStepSpin_->value();
-    options.autoContactTimeStep = autoContactTimeStepCheck_->isChecked();
+    contactSettings_->save(options);
+    task.options.considerGroundContact = options.considerGroundContact;
+    task.options.includeRigidContact = options.rigidBodyContact;
     options.contactStepsPerPeriod = advContactStepsPerPeriod_;
     options.maxAutomaticContactSubsteps = advMaxAutomaticContactSubsteps_;
     options.integrator = integratorCombo_->currentData().toString() == QStringLiteral("hht")
                              ? gt::analysis::DynamicIntegrator::HHTAlpha
                              : gt::analysis::DynamicIntegrator::Newmark;
     options.massModel = massModelCombo_->currentData().toString();
-    options.considerGroundContact = groundContactCheck_->isChecked();
-    options.frictionMu = frictionMuSpin_->value();
     options.useJointMotors = motorsEnabled_->isChecked();
     options.startFromCurrentState = startStateCombo_->currentData().toBool();
     options.baseStaticTaskId =
