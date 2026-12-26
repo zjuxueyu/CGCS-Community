@@ -71,6 +71,7 @@
 - `analysis.read_drives` / `analysis.update_drives` / `analysis.optimize_drives` 分别查询运动副轴和时程、编辑动力驱动、优化指令幅值。按秒新建用 `analysis.create_dynamic_task` 的 `analysisType="driven"`。
 - `post.read_drive_results` 读取已求解任务的关节目标、实际值、力矩或推力、功率和做功。
 - `analysis.get_driven_task` / `analysis.update_driven_task` 查询、编辑按步加载的准静态驱动任务。
+- 荷载–位移曲线使用 post.read_result_steps。先用 taskId、forceDisplacement="catalog" 读取 nodes、forces、defaults，再用 forceDisplacement="curve" 和 selection 对象。nodeId 为位移子节点，referenceId 为可选参考子节点，component 选 x/y/z/norm，forceKey 及 forceComponent 从清单选择，xSign 和 ySign 可取 1 或 -1。查询施加的外力时选择对应的外力项。按 nextOffset 翻页，保留 rows 原有顺序以呈现卸载和滞回。单位见 columns。
 - `post.query_results` / `post.summarize_result` / `post.read_result_steps` / `post.read_modal_results` / `post.read_dynamic_results` / `post.show_result` / `post.export_image`：查询可用结果、摘要/前 N 名、明细读取、云图/动画显示、导出图片。
 - `section.optimize_full_stress`：满应力截面选配（内部运行静力分析并写回截面）。
 - `structure.optimize`：工程结构优化（节点形状变量与 type1 预应力分组联合优化）。

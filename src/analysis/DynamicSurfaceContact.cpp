@@ -187,6 +187,7 @@ struct DynamicSurfaceContact::Impl {
     std::vector<Profile> profiles;
     std::set<BodyPair> exclude;
     std::vector<Anchor> history;
+    std::vector<FrameForce> reactions;
     bool plane=false;
     double z=0., groundK=0., groundWidth=0., groundRatio=0.;
     double minLength=std::numeric_limits<double>::infinity();
@@ -350,6 +351,10 @@ bool DynamicSurfaceContact::needsSubdivision(const Vector& v,double h) const {
     return p->minLength>0. && 2.*speed*h>0.4*p->minLength;
 }
 
+const std::vector<FrameForce>& DynamicSurfaceContact::lastReactions() const {
+    return p->reactions;
+}
+
 Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,double slope,
                                    SparseMatrix* tangent,bool commit) {
     for (auto& b:p->solids) b.update(x);
@@ -359,6 +364,8 @@ Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,dou
     std::vector<Anchor> next;
     std::vector<bool> used(p->history.size());
     int nActive=0;
+    const bool record=commit || h==0.;
+    if (record) p->reactions.clear();
     const auto process=[&](const Object& a,const Object* b,const SurfaceContact& pair,
                            const Profile* profile=nullptr, double dn=0.) {
         const auto& o=p->o;
@@ -436,6 +443,17 @@ Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,dou
             if (tangent) for (int j=0;j<12;++j)
                 if (indices[j]>=0 && jac[i+12*j]!=0.)
                     triplets.emplace_back(indices[i],indices[j],jac[i+12*j]);
+        }
+        if (record) {
+            // Sum all patches of this pair. Output order follows the ordered
+            // pairs visited by each loop below, including profile identities.
+            auto& rows=p->reactions;
+            const int other=b ? b->id : 0;
+            if (rows.empty() || rows.back().a!=a.id || rows.back().b!=other ||
+                rows.back().profile!=profileId)
+                rows.push_back({FrameForce::Kind::Surface,a.id,other,profileId});
+            rows.back().value+=Vec3(f[0],f[1],f[2]);
+            rows.back().normal+=double(out[3]);
         }
         if (commit) {
             const double normal=double(out[3]);

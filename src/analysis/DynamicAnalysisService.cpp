@@ -1,4 +1,6 @@
 #include "analysis/DynamicSurfaceContact.h"
+#include "analysis/DynamicLoadScale.h"
+#include "analysis/FrameReactions.h"
 #include "analysis/CableTrajectoryDerivative.h"
 #include "analysis/PulleyCableTables.h"
 #include <QJsonArray>
@@ -85,61 +87,6 @@ SparseMatrix embedDofBlock(const SparseMatrix& block, int unknownNumber) {
     return embedded;
 }
 
-double evaluateTimeFunction(const DynamicLoadCase& loadCase, double t) {
-    switch (loadCase.timeFunction) {
-    case DynamicLoadTimeFunction::Constant:
-        return loadCase.amplitude;
-    case DynamicLoadTimeFunction::Ramp: {
-        if (t < loadCase.startTime) {
-            return 0.0;
-        }
-        if (!(loadCase.duration > 0.0)) {
-            return loadCase.amplitude;
-        }
-        const double frac = (t - loadCase.startTime) / loadCase.duration;
-        return loadCase.amplitude * std::clamp(frac, 0.0, 1.0);
-    }
-    case DynamicLoadTimeFunction::HalfSinePulse: {
-        if (!(loadCase.duration > 0.0) || t < loadCase.startTime
-            || t > loadCase.startTime + loadCase.duration) {
-            return 0.0;
-        }
-        const double phase = M_PI * (t - loadCase.startTime) / loadCase.duration;
-        return loadCase.amplitude * std::sin(phase);
-    }
-    case DynamicLoadTimeFunction::Rectangular: {
-        if (t < loadCase.startTime) {
-            return 0.0;
-        }
-        if (!(loadCase.duration > 0.0)) {
-            return loadCase.amplitude;
-        }
-        return t <= loadCase.startTime + loadCase.duration ? loadCase.amplitude : 0.0;
-    }
-    case DynamicLoadTimeFunction::Table: {
-        const auto& tbl = loadCase.timeAmplitudeTable;
-        if (tbl.empty()) {
-            return 0.0;
-        }
-        if (t <= tbl.front()[0]) {
-            return loadCase.amplitude * tbl.front()[1];
-        }
-        if (t >= tbl.back()[0]) {
-            return loadCase.amplitude * tbl.back()[1];
-        }
-        for (std::size_t idx = 0; idx + 1 < tbl.size(); ++idx) {
-            const double t0 = tbl[idx][0];
-            const double t1 = tbl[idx + 1][0];
-            if (t >= t0 && t <= t1 && t1 > t0) {
-                const double w = (t - t0) / (t1 - t0);
-                return loadCase.amplitude * (tbl[idx][1] * (1.0 - w) + tbl[idx + 1][1] * w);
-            }
-        }
-        return loadCase.amplitude * tbl.back()[1];
-    }
-    }
-    return 0.0;
-}
 
 // 分段线性插值地面加速度；超出记录区间按 0（地震记录前后地面静止）。
 double interpolateGroundAccel(const std::vector<std::array<double, 2>>& table, double t) {
@@ -1514,7 +1461,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     const auto externalForce = [&](double t) {
         Vector f = Vector::Zero(dofNumber);
         for (std::size_t idx = 0; idx < options.loadCases.size(); ++idx) {
-            const double scale = evaluateTimeFunction(options.loadCases[idx], t);
+            const double scale = dynamicLoadScale(options.loadCases[idx], t);
             if (scale != 0.0) {
                 f += scale * loadPatterns[idx];
             }
@@ -2377,6 +2324,13 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             ? kineticEnergy(massSystem.sparseMassMatrixFunction(x.head(dofNumber)), velocity)
             : kineticEnergy(mass, velocity);
         state.displacement = x.head(dofNumber);
+        state.frameForces = frameReactions(tables, x, dofNumber);
+        if (surfaces) {
+            // At t=0 no accepted contact patch has been recorded yet.
+            if (!index) surfaces->force(x, velocity, 0., 0.);
+            const auto& forces = surfaces->lastReactions();
+            state.frameForces.insert(state.frameForces.end(), forces.begin(), forces.end());
+        }
         state.velocity = velocity;
         state.acceleration = accel;
         if (massSystem.motorResponse) {

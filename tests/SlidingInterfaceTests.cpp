@@ -78,6 +78,18 @@ QJsonObject solve(const QJsonObject& input, bool regression) {
         opts.outputEveryNSteps = 5;
     }
     const auto tables = buildDynamicTables(model, task.options, opts);
+    if (cfg["assembly"]=="paper") {
+        check(cfg["rollerSites"].toArray().size()==4, "Missing roller centers");
+        const auto contacts=opts.robotDynamics["profileContacts"].toArray();
+        check(contacts.size()==(mode=="drop"?7:4),"Wrong number of working faces");
+        double sum=0.;
+        for(int i=0;i<4;++i) {
+            const auto c=contacts[i].toObject();
+            sum+=c["stiffness"].toDouble();
+            check(c["points"].toArray().size()==cfg["samples"].toInt(),"Loss of profile resolution");
+        }
+        check(std::abs(sum-opts.contactStiffness)<1.e-6,"Incorrect parallel contact stiffness");
+    }
     check(tables.pulleys.size() == 1, "Lost finite-radius pulley configuration");
     const auto sys = CasadiEquilibriumSystemBuilder::build(tables);
     task.dynamicResult = DynamicAnalysisService::analyze(tables, {}, opts);
@@ -103,6 +115,7 @@ QJsonObject solve(const QJsonObject& input, bool regression) {
         frame.residualNorm = step.residualNorm;
         frame.formFindingResult = makeRuntimeResultFrame(
             buildResultFrame(tables, sys.coordinateFunction, step.displacement, result.dofNumber));
+        frame.formFindingResult.frameForces = step.frameForces;
         frames.responseXAxisValues.push_back(step.time);
         if (regression) {
             const auto& fr = frame.formFindingResult;
@@ -171,6 +184,7 @@ int main(int argc, char** argv) {
         for (const auto preset : {"trilinear", "bistable", "drop_bistable", "multistable"})
             checkProfile(preset);
         solve({{"preset", "trilinear"}}, true);
+        solve({{"preset", "trilinear"},{"assembly","simple"}}, true);
         solve({{"preset", "bistable"}}, true);
         solve({{"preset", "trilinear"}, {"mode", "drive"}, {"duration", .2}}, true);
         solve({{"preset", "drop_bistable"}}, true);

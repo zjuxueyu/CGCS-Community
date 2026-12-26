@@ -38,6 +38,7 @@
 #include "dialogs/DynamicAnalysisTaskDialog.h"
 #include "dialogs/DynamicResponseCurveDialog.h"
 #include "dialogs/DrivenResponseCurveDialog.h"
+#include "dialogs/ForceDisplacementDialog.h"
 #include "dialogs/InflatableCapsuleTemplateDialog.h"
 #include "dialogs/ViewportExportDialog.h"
 #include "dialogs/SolveMonitorDialog.h"
@@ -5211,6 +5212,19 @@ QWidget* MainWindow::buildLeftInfoPanel() {
     populateTaskTree();
     connect(taskTree_, &QTreeWidget::itemSelectionChanged, this, &MainWindow::handleTaskTreeSelectionChanged);
     connect(taskTree_, &QTreeWidget::itemSelectionChanged, this, &MainWindow::refreshContextInspector);
+    // Explicit activation also works on re-click. Restoring the tree when a
+    // project reopens must never launch a modal chart by itself.
+    auto showForceCurve = [this](QTreeWidgetItem* item) {
+        if (currentWorkspaceTab_ != AnalysisTab || !item ||
+            item->data(0, kTaskPreviewKindRole).toString() != QStringLiteral("force_displacement"))
+            return;
+        const auto* task = findAnalysisTask(item->data(0, kTaskIdRole).toInt());
+        if (!task || !task->hasResult) return;
+        const auto* baseline = analysisBaselineModel();
+        gt::ui::showForceDisplacementDialog(this, *task, baseline ? *baseline : guiModel_);
+    };
+    connect(taskTree_, &QTreeWidget::itemClicked, this, showForceCurve);
+    connect(taskTree_, &QTreeWidget::itemActivated, this, showForceCurve);
 
     connect(projectSearchEdit_, &QLineEdit::textChanged, this, [this](const QString& text) {
         const QString query = text.trimmed();
@@ -6514,6 +6528,12 @@ void MainWindow::populateTaskTree() {
             handleTaskTreeSelectionChanged();
             return;
         }
+        const auto addForceDisplacement = [](QTreeWidgetItem* parent, int taskId) {
+            addAnalysisPreviewItem(parent, taskId,
+                                   gt::ui::isEnglish() ? QStringLiteral("Force–displacement curve")
+                                                       : QStringLiteral("荷载–位移曲线"),
+                                   QStringLiteral("force_displacement"));
+        };
         for (const gt::analysis::AnalysisTask& task : analysisTaskState_.tasks) {
             auto* taskItem = new QTreeWidgetItem(
                 root,
@@ -6569,6 +6589,7 @@ void MainWindow::populateTaskTree() {
                 curveItem->setData(0, kTaskPreviewKindRole, QStringLiteral("driven_response_curve"));
                 applyTaskSectionAppearance(curveItem);
 
+                addForceDisplacement(resultItem, task.id);
                 auto* stepsRootItem = new QTreeWidgetItem(resultItem, {QStringLiteral("Steps")});
                 stepsRootItem->setData(0, kTaskItemKindRole, QStringLiteral("analysis_result_group"));
                 stepsRootItem->setData(0, kTaskIdRole, task.id);
@@ -6675,6 +6696,7 @@ void MainWindow::populateTaskTree() {
                                      QStringLiteral("internalforce"),
                                      !task.resultModel.beamElements().empty());
 
+                addForceDisplacement(resultItem, task.id);
                 if (!task.staticResult.frictionSteps.empty()) {
                     auto* frictionItem = new QTreeWidgetItem(resultItem, {QStringLiteral("摩擦状态表")});
                     frictionItem->setData(0, kTaskItemKindRole, QStringLiteral("analysis_preview"));
@@ -6763,6 +6785,7 @@ void MainWindow::populateTaskTree() {
                 curveItem->setData(0, kTaskPreviewKindRole, QStringLiteral("static_response_curve"));
                 applyTaskSectionAppearance(curveItem);
 
+                addForceDisplacement(resultItem, task.id);
                 auto* kinematicCurveItem =
                     new QTreeWidgetItem(resultItem, {task.dynamicResult.motorHistory.empty()
                         ? QStringLiteral("速度/加速度时程曲线")

@@ -82,6 +82,8 @@ class Mechanism final : public QWidget {
 public:
     QPolygonF center, surface;
     double halfSpan = 135., pulley = 12., roller = 6.5;
+    bool assembly = false;
+    double dx = 82., dy = 45.;
     int index = 0;
 
     void paintEvent(QPaintEvent*) override {
@@ -99,7 +101,7 @@ public:
         const double r = std::max(pulley, roller);
         const auto bounds = center.boundingRect().adjusted(-r, -r, r, r).united(surface.boundingRect());
         const double mid = center.last().x() * .5;
-        const double half = std::max({halfSpan, mid - bounds.left(), bounds.right() - mid});
+        const double half = std::max({halfSpan, mid - bounds.left(), bounds.right() - mid}) + (assembly ? dx : 0.);
         const double maxY = std::max(1., bounds.bottom());
         const double top = dp(20) + fontMetrics().height();
         const double scale = std::min((width() - dp(50)) / (2. * half), (height() - top - dp(28)) / maxY);
@@ -116,19 +118,21 @@ public:
         line(ink.grid, 1.);
         p.drawLine(left, right);
         p.drawLine(map({mid, maxY}), map({mid, 0.}));
-        QPolygonF contour;
-        for (const auto& q : surface) contour << map(q);
-        QPainterPath plate;
-        plate.addPolygon(contour);
-        const double bottom = contour.boundingRect().bottom() + dp(9);
-        plate.lineTo(contour.last().x(), bottom);
-        plate.lineTo(contour.first().x(), bottom);
-        plate.closeSubpath();
-        auto fill = ink.teal;
-        fill.setAlpha(48);
-        p.fillPath(plate, fill);
-        line(ink.teal, 2.);
-        p.drawPolyline(contour);
+        for (double offset : (assembly ? std::vector<double>{-dx,dx} : std::vector<double>{0.})) {
+            QPolygonF contour;
+            for (const auto& q : surface) contour << map(q + QPointF(offset, assembly ? -dy : 0.));
+            QPainterPath plate;
+            plate.addPolygon(contour);
+            const double bottom = contour.boundingRect().bottom() + dp(9);
+            plate.lineTo(contour.last().x(), bottom);
+            plate.lineTo(contour.first().x(), bottom);
+            plate.closeSubpath();
+            auto fill = ink.teal;
+            fill.setAlpha(48);
+            p.fillPath(plate, fill);
+            line(ink.teal, 2.);
+            p.drawPolyline(contour);
+        }
         QPolygonF path;
         for (const auto& q : center) path << map(q);
         line(ink.muted, 1., Qt::DashLine);
@@ -164,7 +168,17 @@ public:
         }
         line(ink.orange, 2.);
         p.setBrush(ink.paper);
-        p.drawEllipse(c, roller * scale, roller * scale);
+        if (assembly) {
+            for(double sign : {-1.,1.}) {
+                QPointF follower=map(point+QPointF(dx*sign,-dy));
+                line(ink.muted, 1.5, Qt::DashLine);
+                p.drawLine(c, follower);
+                line(ink.orange, 2.);
+                p.drawEllipse(follower, roller*scale, roller*scale);
+            }
+        } else {
+            p.drawEllipse(c, roller * scale, roller * scale);
+        }
         p.setBrush(ink.orange);
         p.drawEllipse(c, dp(2), dp(2));
         p.setPen(ink.blue);
@@ -421,7 +435,7 @@ private:
     QJsonObject base, preview;
     QHash<QString, QDoubleSpinBox*> numbers;
     QComboBox *preset = new QComboBox, *mode = new QComboBox, *input = new QComboBox;
-    QComboBox *interpolation = new QComboBox, *curve = new QComboBox;
+    QComboBox *interpolation = new QComboBox, *curve = new QComboBox, *assembly = new QComboBox;
     QTabWidget *pages = new QTabWidget, *editor = new QTabWidget;
     QTableWidget* points = new QTableWidget(0, 2);
     QWidget* dataPage = new QWidget;
@@ -480,6 +494,17 @@ private:
 
     void addControls() {
         geometry = form("机构");
+        assembly->addItem("双滑板 · 论文装配","paper");
+        assembly->addItem("单轨 · 简化模型","simple");
+        assembly->setObjectName("sliding_assembly");
+        geometry->addRow("模型",assembly);
+        field(geometry,"offsetXMm","滚轮轴半间距","mm",.01,1.e4,3);
+        field(geometry,"offsetYMm","滚轮横向偏距","mm",.01,1.e4,3);
+        for (auto key:{"offsetXMm","offsetYMm"})
+            numbers[key]->setToolTip("按图 1 与补充图 3 估算，可填入实际尺寸。上下滑板厚度各 5 mm。");
+        connect(assembly,&QComboBox::currentIndexChanged,this,[this] {
+            if(!loading) { updateFields(); changed(true); }
+        });
         field(geometry, "halfSpanMm", "锚点半间距", "mm", .001, 1.e5, 3);
         field(geometry, "referenceMm", "中位轮心高度", "mm", .001, 1.e5, 3);
         field(geometry, "pulleyMm", "滑轮半径", "mm", .001, 1.e4, 3, .5);
@@ -520,6 +545,7 @@ private:
         designNote->setText(type == "energy" ? "由目标能量确定" : "按输入轨迹建模");
         const bool drop = mode->currentData() == "drop";
         const bool cycle = mode->currentData() == "cycle";
+        for(auto key:{"offsetXMm","offsetYMm"}) geometry->setRowVisible(numbers[key],assembly->currentData()=="paper");
         for (auto key : {"startMm", "hammerMass", "heightMm", "speed", "impactStiffness", "impactDamping"})
             analysis->setRowVisible(numbers[key], drop);
         numbers["heightMm"]->setEnabled(numbers["speed"]->value() == 0.);
@@ -750,6 +776,7 @@ private:
                 box->setCurrentIndex(i);
             };
             select(preset, "preset");
+            select(assembly, "assembly");
             select(input, "input");
             select(interpolation, "interpolation");
             select(mode, "mode");
@@ -775,6 +802,7 @@ private:
     QJsonObject collect() const {
         auto config = base;
         config["preset"] = preset->currentData().toString();
+        config["assembly"] = assembly->currentData().toString();
         config["mode"] = mode->currentData().toString();
         config["input"] = input->currentData().toString();
         config["interpolation"] = interpolation->currentData().toString();
@@ -852,12 +880,15 @@ private:
             mechanism->surface = xy(preview["surfaceMm"].toArray());
             if (mechanism->center.isEmpty() || mechanism->surface.isEmpty())
                 throw std::runtime_error("未生成有效轮廓。");
+            mechanism->assembly = draft["assembly"]=="paper";
+            mechanism->dx = draft["offsetXMm"].toDouble();
+            mechanism->dy = draft["offsetYMm"].toDouble();
             mechanism->halfSpan = draft["halfSpanMm"].toDouble();
             mechanism->pulley = draft["pulleyMm"].toDouble();
             mechanism->roller = draft["rollerMm"].toDouble();
             drawTrace();
             moveRoller();
-            message->clear();
+            message->setText(preview["warning"].toString());
             slider->setEnabled(true);
             run->setEnabled(true);
             saveDesign->setEnabled(true);

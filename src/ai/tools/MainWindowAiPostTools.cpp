@@ -1,5 +1,6 @@
 #include "ui/UiLanguage.h"
 #include "MainWindow.h"
+#include "analysis/ForceDisplacement.h"
 
 #include "ai/AiToolHelpers.h"
 #include "ai/tools/AiViewportRendering.h"
@@ -1147,7 +1148,7 @@ void MainWindow::registerAiPostTools() {
         });
 
     aiToolRegistry_.registerTool(
-        {QStringLiteral("post.read_result_steps"), QStringLiteral("Read numeric analysis result steps. Fixed schema: {taskId, optional stepIndices, subnodeIds, lineElementIds, beamElementIds, includeNodes, includeLineForces, includeBeamForces, includeBeamMoments, includeElementStress, maxItems}. Use after post.query_results."), gt::ai::toolSchema(R"JSON({"required":["taskId"],"properties":{"taskId":{"type":"integer"},"stepIndices":{"type":"array","items":{"type":"integer"}},"subnodeIds":{"type":"array","items":{"type":"integer"}},"lineElementIds":{"type":"array","items":{"type":"integer"}},"beamElementIds":{"type":"array","items":{"type":"integer"}},"includeNodes":{"type":"boolean"},"includeLineForces":{"type":"boolean"},"includeBeamForces":{"type":"boolean"},"includeBeamMoments":{"type":"boolean"},"includeElementStress":{"type":"boolean"},"maxItems":{"type":"integer","description":"最大 5000"}},"type":"object"})JSON")},
+        {QStringLiteral("post.read_result_steps"), QStringLiteral("Read steps. For load vs displacement use forceDisplacement=catalog then forceDisplacement=curve with selection, offset, maxItems. Otherwise: {taskId, optional stepIndices, subnodeIds, lineElementIds, beamElementIds, includeNodes, includeLineForces, includeBeamForces, includeBeamMoments, includeElementStress, maxItems}. Use after post.query_results."), gt::ai::toolSchema(R"JSON({"required":["taskId"],"properties":{"forceDisplacement":{"type":"string","enum":["catalog","curve"]},"offset":{"type":"integer"},"selection":{"type":"object","properties":{"nodeId":{"type":"integer"},"referenceId":{"type":"integer"},"component":{"type":"string","enum":["x","y","z","norm"]},"forceKey":{"type":"string"},"forceComponent":{"type":"string"},"xSign":{"type":"integer"},"ySign":{"type":"integer"}}},"taskId":{"type":"integer"},"stepIndices":{"type":"array","items":{"type":"integer"}},"subnodeIds":{"type":"array","items":{"type":"integer"}},"lineElementIds":{"type":"array","items":{"type":"integer"}},"beamElementIds":{"type":"array","items":{"type":"integer"}},"includeNodes":{"type":"boolean"},"includeLineForces":{"type":"boolean"},"includeBeamForces":{"type":"boolean"},"includeBeamMoments":{"type":"boolean"},"includeElementStress":{"type":"boolean"},"maxItems":{"type":"integer","description":"最大 5000"}},"type":"object"})JSON")},
         [this](const QJsonObject& parameters) {
             const int taskId = parameters.value(QStringLiteral("taskId")).toInt();
             const gt::analysis::AnalysisTask* task = findAnalysisTask(taskId);
@@ -1156,6 +1157,36 @@ void MainWindow::registerAiPostTools() {
             }
             if (!task->hasResult) {
                 return gt::ai::ToolResult{false, QStringLiteral("Analysis task has no result."), {}};
+            }
+            if(parameters.contains("forceDisplacement")) {
+                try {
+                    const auto* base=analysisBaselineModel();
+                    if(!base) return gt::ai::toolError("当前工程缺少分析基准构形。","missing_model",false);
+                    const auto action=parameters["forceDisplacement"].toString();
+                    if(action!="curve" && action!="catalog")
+                        return gt::ai::toolError("需要 catalog 或 curve。","invalid_arguments",true);
+                    if(parameters.contains("selection") && !parameters["selection"].isObject())
+                        return gt::ai::toolError("selection 需要对象。","invalid_arguments",true);
+                    const int offset=parameters.value("offset").toInt(0);
+                    const int limit=std::clamp(parameters.value("maxItems").toInt(60),1,500);
+                    if(offset<0) return gt::ai::toolError("offset 不得为负。","invalid_arguments",true);
+                    QJsonObject data=action=="catalog" ? gt::analysis::fd::catalog(*task,*base) :
+                        gt::analysis::fd::curve(*task,*base,parameters.value("selection").toObject());
+                    bool more=false;
+                    for(const auto key:{"nodes","forces","rows"}) if(data.contains(key)) {
+                        auto entries=data[key].toArray();
+                        QJsonArray page;
+                        for(int i=offset;i<entries.size() && page.size()<limit;++i) page.append(entries.at(i));
+                        data[QString(key)+"Count"]=entries.size();data[key]=page;
+                        more=more || (offset<entries.size() && page.size()<entries.size()-offset);
+                    }
+                    if(more) data["nextOffset"]=offset+limit;
+                    data["taskId"]=taskId;
+                    return gt::ai::ToolResult{true,action=="catalog" ? QString("位移与力源清单") :
+                                              QString("荷载–位移曲线，依求解帧排序"),data};
+                } catch(const std::exception& e) {
+                    return gt::ai::toolError(QString::fromUtf8(e.what()),"force_displacement",true);
+                }
             }
             if (parameters.contains(QStringLiteral("nodeIds"))) {
                 QJsonObject data;

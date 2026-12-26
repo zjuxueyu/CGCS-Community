@@ -2,6 +2,7 @@
 
 #include <QHash>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <array>
 #include <optional>
 #include <QString>
@@ -46,6 +47,8 @@ struct GeneralizedNode {
     // 可选：与 meshFaces 等长时为各三角形所属的 B-rep 面序号（三维实体建模结果），
     // 显示时同一面内平滑着色、只在面与面交界画棱线；长度不符时按折角判断。
     std::vector<int> meshFaceGroups;
+    // Optional surface finish ranges of a compound mesh. All parts share one pose.
+    QJsonArray meshParts;
     std::vector<QVector3D> candidatePoints;
     std::vector<bool> selectedAnchorMask;
     // Versioned template parameters; connectivity is read from the live model on rebuild.

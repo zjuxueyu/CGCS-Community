@@ -1,0 +1,267 @@
+#include "analysis/ForceDisplacement.h"
+#include "analysis/DynamicAnalysisService.h"
+#include "analysis/FormFindingResultFrame.h"
+#include "analysis/FormFindingService.h"
+#include "analysis/JointDriveTasks.h"
+#include "analysis/SlidingInterface.h"
+#include "io/ProjectFileService.h"
+
+#include <QCoreApplication>
+#include <QTemporaryDir>
+#include <cmath>
+#include <iostream>
+#include <source_location>
+#include <stdexcept>
+
+namespace {
+using namespace gt::analysis;
+using Model=gt::model::GuiModel;
+using V=gt::math::Vector3;
+using Obj=QJsonObject;
+using Arr=QJsonArray;
+
+void check(bool ok,const char* what) {
+    if(!ok) throw std::runtime_error(what);
+}
+void near(double actual,double expected,double tol=1.e-9,
+          std::source_location location=std::source_location::current()) {
+    if(std::abs(actual-expected)<=tol) return;
+    throw std::runtime_error(QString("Line %1 expected %2, got %3")
+        .arg(location.line()).arg(expected,0,'g',16).arg(actual,0,'g',16).toStdString());
+}
+double at(const Arr& rows,int i,int j) {
+    const auto row=rows.at(i).toArray();
+    check(row.size()==4 && row.at(j).isDouble(),"Invalid sample");
+    return row.at(j).toDouble();
+}
+Arr rows(const AnalysisTask& task,const Obj& params={}) {
+    const Model empty; // reference geometry must come from the saved task
+    return fd::curve(task,empty,params)["rows"].toArray();
+}
+AnalysisTask reloaded(const AnalysisTask& task) {
+    QTemporaryDir temp;
+    check(temp.isValid(),"No temporary directory");
+    auto file=temp.filePath("curves.cgcs");
+    gt::io::ProjectWorkspace out,in;
+    out.modellingModel=task.staticResult.referenceModel;
+    out.analysisTaskState.tasks.append(task);
+    QString error;
+    using Files=gt::io::ProjectFileService;
+    if(!Files::saveProjectWorkspace(file,out,&error) || !Files::loadProjectWorkspace(file,in,&error))
+        throw std::runtime_error(error.toStdString());
+    check(in.analysisTaskState.tasks.size()==1,"Lost task");
+    return in.analysisTaskState.tasks.first();
+}
+
+void staticHistory() {
+    Model m;
+    m.addSingleNode("support",{});
+    m.addSingleNode("load",{1,0,0});
+    m.addSupportConstraint("fix",1,{true,true,true},{});
+    m.addSupportConstraint("slider",2,{false,true,true},{1,0,0});
+    int member=m.addElement("cable",1,2,1,"Cable",1000.,1.);
+    int group=m.addLoadGroup("tension"),point=m.addPointLoad("load",2,group,{10,0,0});
+    int other=m.addLoadGroup("permanent");
+    int constant=m.addPointLoad("constant",2,other,{0,4,0});
+    check(member>0 && point>0 && constant>0,"Input fixture");
+    AnalysisTask task;
+    task.id=1;task.hasResult=true;task.runtimeStatus="completed";
+    task.options.considerLoads=true;
+    task.options.activeLoadGroupIds={group,other};
+    task.options.loadGroupFactors={{group,2.},{other,-.75}};
+    auto& history=task.staticResult;
+    history.referenceModel=m;history.loadSteppingEnabled=true;
+    history.steppedLoadGroupIds={group};history.loadFactors={.5,1.,.5};
+    for(double factor:history.loadFactors) {
+        Model current=m;
+        current.scaleLoadGroupForPreview(group,factor);
+        auto& step=history.steps.emplace_back();
+        step.index=int(history.steps.size());step.loadFactor=factor;
+        task.result=FormFindingService::run(current,task.options);
+        check(task.result.exitFlag>0,"Axial test did not converge");
+        step.formFindingResult=makeRuntimeResultFrame(task.result);
+        step.success=true;step.exitFlag=1;
+    }
+    history.stepCount=history.completedStepCount=int(history.steps.size());
+    history.finalStep=history.steps.back();
+    for(const auto& key:QStringList{"external:all","external:2","point:"+QString::number(point),
+                                    "group:"+QString::number(group),"element:"+QString::number(member),
+                                    "support:1","support:all"}) {
+        const auto data=rows(task,{{"forceKey",key},{"nodeId",2},{"referenceId",1},
+                                   {"ySign",key.startsWith("support")?-1:1}});
+        check(data.size()==3,"Lost reversal");
+        near(at(data,0,0),.01,1.e-6);near(at(data,1,0),.02,1.e-6);near(at(data,2,0),.01,1.e-6);
+        near(at(data,0,1),10.,1.e-4);near(at(data,1,1),20.,1.e-4);near(at(data,2,1),10.,1.e-4);
+        near(at(data,0,2),.5);near(at(data,2,3),3.);
+    }
+    const auto constantCurve=rows(task,{{"forceKey","group:"+QString::number(other)},{"forceComponent","y"}});
+    near(at(constantCurve,0,1),-3.);near(at(constantCurve,1,1),-3.);
+    auto opened=reloaded(task);
+    near(at(rows(opened,{{"forceKey","external:2"},{"forceComponent","norm"}}),0,1),std::hypot(10.,3.));
+    near(at(rows(opened,{{"forceKey","group:"+QString::number(other)},{"forceComponent","y"}}),1,1),-3.);
+    near(at(rows(opened,{{"forceKey","support:1"}}),0,1),-10.,1.e-4);
+    near(at(rows(opened,{{"forceKey","external:2"}}),1,1),20.);
+
+    task.typeKey="drivensimulation";task.drivenResult.baseModel=m;
+    auto& drive=task.drivenResult.steps.emplace_back();
+    drive.success=true;drive.index=5;drive.formFindingResult=history.steps.front().formFindingResult;
+    auto data=rows(task,{{"forceKey","support:1"},{"component","x"},{"nodeId",2}});
+    near(at(data,0,1),-10.,1.e-4);near(at(data,0,2),5.);
+    task.typeKey="static";history={};
+    check(fd::catalog(task,m)["frameCount"].toInt()==1,"Static point without steps");
+    check(!fd::catalog(task,m)["warningsEn"].toArray().isEmpty(),"Expected single-step advice");
+}
+
+void dynamicHistory() {
+    AnalysisTask task;
+    task.typeKey="dynamic";task.hasResult=true;
+    auto& m=task.staticResult.referenceModel;
+    m.addSingleNode("base",{0,1,0});m.addSingleNode("tip",{1,1,0});
+    const int group=m.addLoadGroup("pulse");
+    m.addPointLoad("point",1,group,{0,4,0});
+    task.dynamicOptions.analysisType="impact";
+    auto& pulse=task.dynamicOptions.loadCases.emplace_back();
+    pulse.timeFunction=DynamicLoadTimeFunction::HalfSinePulse;
+    pulse.nodalForces={{2.,3.,0.,0.}};pulse.sourceLoadGroupIds={group};
+    pulse.duration=1.;pulse.amplitude=2.;
+    auto& ramp=task.dynamicOptions.loadCases.emplace_back();
+    ramp.timeFunction=DynamicLoadTimeFunction::Table;
+    ramp.timeAmplitudeTable={{0.,0.},{1.,-6.}};
+    ramp.nodalForces={{2.,1.,0.,0.}};
+    for(int i=0;i<3;++i) {
+        auto& s=task.staticResult.steps.emplace_back();
+        s.success=true;s.loadFactor=.5*i;s.index=i+1;
+        s.formFindingResult.solvedSubnodeCoords={{1,V(i,1,0)},{2,V(1+4*i,1+4*i,0)}};
+    }
+    auto data=rows(task,{{"nodeId",2},{"referenceId",1},{"component","norm"},{"xSign",-1},
+                         {"forceKey","case:1"},{"forceComponent","norm"}});
+    near(at(data,1,0),-5.);near(at(data,1,1),10.);
+    near(at(data,2,1),0.);near(at(data,1,2),.5);
+    near(at(rows(task,{{"forceKey","external:all"},{"forceComponent","norm"}}),1,1),std::hypot(3.,8.));
+    near(at(rows(task,{{"forceKey","external:2"},{"forceComponent","x"}}),1,1),3.);
+    near(at(rows(task,{{"forceKey","group:"+QString::number(group)},{"forceComponent","y"}}),1,1),8.);
+    for(const Obj& invalid:std::vector<Obj>{{{"nodeId",99}},{{"forceKey","no"}},{{"xSign",0}},
+                                            {{"component","bad"}},{{"forceComponent","scalar"}}}) {
+        bool caught=false;
+        try { rows(task,invalid); } catch(const std::invalid_argument&) {caught=true;}
+        check(caught,"Invalid selection was accepted");
+    }
+    // A drop rig stores hammer-side reactions. Default to the opposite force
+    // on the carriage when present, without changing signs on other channels.
+    const int hammer=m.ownerNodeIdForSubnode(1),carriage=m.ownerNodeIdForSubnode(2);
+    task.dynamicOptions.robotDynamics["slidingInterface"]=Obj{
+        {"mode","drop"},{"hammerSite",1},{"rollerSite",2},{"rollerBody",carriage}};
+    check(fd::catalog(task,m)["defaults"].toObject()["forceKey"]=="external:all","Legacy drop fallback");
+    auto& contact=task.staticResult.steps[1].formFindingResult.frameForces;
+    contact.push_back({FrameForce::Kind::Surface,hammer,carriage,4,V(-123.,0.,0.),123.});
+    const auto defaults=fd::catalog(task,m)["defaults"].toObject();
+    check(defaults["nodeId"]==2 && defaults["ySign"]==1,"Carriage sign or displacement node");
+    const auto impact=rows(task);
+    near(at(impact,0,1),0.);near(at(impact,1,1),123.);near(at(impact,2,1),0.);
+    near(at(rows(task,{{"forceKey","external:all"}}),1,1),3.);
+    contact.clear();
+    task.dynamicOptions.loadCases.clear();
+    check(fd::catalog(task,m)["forces"].toArray().isEmpty(),"No synthetic load channels");
+}
+
+AnalysisTask slidingSolution(bool dynamic) {
+    auto config=sliding::defaults("trilinear");
+    config["assembly"]="paper";
+    config["samples"]=101;
+    if(dynamic) {config["mode"]="drive";config["duration"]=.2;}
+    Model m;
+    auto task=sliding::build(config,m);
+    if(dynamic) {
+        auto& o=task.dynamicOptions;
+        o.totalTime=60*o.timeStep;
+        o.outputEveryNSteps=5;
+        const auto site=o.robotDynamics["slidingInterface"].toObject()["rollerSite"].toDouble();
+        auto& ramp=o.loadCases.emplace_back();
+        ramp.timeFunction=DynamicLoadTimeFunction::Ramp;
+        ramp.duration=o.totalTime;
+        ramp.nodalForces={{site,12.,0.,0.}};
+    }
+    const auto tables=buildDynamicTables(m,task.options,task.dynamicOptions);
+    const auto sys=CasadiEquilibriumSystemBuilder::build(tables);
+    task.id=1;task.hasResult=true;task.runtimeStatus="completed";
+    task.dynamicResult=DynamicAnalysisService::analyze(tables,{},task.dynamicOptions);
+    check(task.dynamicResult.completed,"Cycle failed");
+    auto& frames=task.staticResult;
+    frames.referenceModel=m;
+    for(const auto& step:task.dynamicResult.steps) {
+        auto& s=frames.steps.emplace_back();
+        s.success=true;s.loadFactor=step.time;s.index=int(frames.steps.size());s.exitFlag=1;
+        auto full=buildResultFrame(tables,sys.coordinateFunction,step.displacement,sys.dofNumber);
+        full.frameForces=step.frameForces;
+        s.formFindingResult=makeRuntimeResultFrame(full);
+    }
+    frames.completedStepCount=frames.stepCount=int(frames.steps.size());
+    task.result=frames.steps.back().formFindingResult;
+    return task;
+}
+
+void slidingTransient() {
+    auto task=slidingSolution(true);
+    const auto applied=rows(task,{{"forceKey","external:all"},{"forceComponent","x"}});
+    const auto drive=rows(task);
+    check(applied.size()==13 && drive.size()==13,"Expected 13 accepted output frames");
+    const auto& options=task.dynamicOptions;
+    const auto patch=options.robotDynamics["profileContacts"].toArray().first().toObject();
+    auto contact=[&](QString side) {
+        const auto key=QString("bodyContact:%1").arg(patch[side].toInt());
+        return rows(task,{{"forceKey",key},{"forceComponent","y"}});
+    };
+    auto a=contact("roller"),b=contact("rail");
+    bool compressed=false;
+    for(int i=0;i<13;++i) {
+        near(at(applied,i,1),double(i));
+        near(at(drive,i,1),task.dynamicResult.motorHistory.at(0).samples.at(i)[5]);
+        near(at(a,i,1),-at(b,i,1));
+        compressed|=at(a,i,1)>1.;
+    }
+    check(compressed,"Expected a positive contact force");
+    auto opened=reloaded(task);
+    const auto saved=rows(opened,{{"forceKey","case:1"},{"forceComponent","x"}});
+    near(at(saved,6,1),6.);near(at(saved,12,1),12.);
+}
+
+void slidingCycle() {
+    auto task=slidingSolution(false);
+    const auto& m=task.staticResult.referenceModel;
+    const auto expected=sliding::results(task)["rows"].toArray();
+    const auto data=rows(task);
+    check(data.size()==202 && data.size()==expected.size(),"Cycle frame count");
+    check(at(data,50,1)>at(data,151,1),"Lost friction hysteresis");
+    check(at(data,100,0)>.139 && at(data,201,0)<.001,"Lost reversal");
+    for(int i=0;i<int(data.size());++i) {
+        // The chart starts at the stored mesh anchor (float). The dedicated
+        // path report starts at exact -span/2. Allow 1 nm of anchor rounding.
+        near(at(data,i,0)*1000.,expected.at(i).toArray().at(0).toDouble(),1.e-6);
+        near(at(data,i,1),expected.at(i).toArray().at(1).toDouble());
+    }
+    auto opened=reloaded(task);
+    const auto reread=rows(opened);
+    near(at(reread,50,1),at(data,50,1),1.e-6);
+    double total=0.;int n=0;
+    for(const auto& f:fd::catalog(opened,m)["forces"].toArray()) {
+        auto item=f.toObject();
+        if(item["kind"]=="normal") {
+            total+=at(rows(opened,{{"forceKey",item["key"]}}),50,1);
+            ++n;
+        }
+    }
+    check(n==4,"Missing saved profiles");
+    near(total,expected.at(50).toArray().at(4).toDouble(),1.e-5);
+}
+}
+
+int main(int argc,char** argv) {
+    QCoreApplication app(argc,argv);
+    try {
+        staticHistory();dynamicHistory();slidingCycle();slidingTransient();
+        std::cout<<"Force-displacement tests passed\n";
+    } catch(const std::exception& e) {
+        std::cerr<<e.what()<<'\n';return 1;
+    }
+    return 0;
+}

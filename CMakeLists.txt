@@ -474,6 +474,12 @@ add_executable(general_tensegrity_native
     src/analysis/JointDriveTasks.h
     src/analysis/SlidingInterface.cpp
     src/analysis/SlidingInterface.h
+    src/analysis/SlidingAssemblyGeometry.h
+    src/analysis/SlidingAssemblyGeometry.cpp
+    src/analysis/ForceDisplacement.h
+    src/analysis/ForceDisplacement.cpp
+    src/dialogs/ForceDisplacementDialog.h
+    src/dialogs/ForceDisplacementDialog.cpp
     src/analysis/ProfileContactGeometry.h
     src/analysis/MechanismSettings.h
     src/analysis/PulleyCable.h

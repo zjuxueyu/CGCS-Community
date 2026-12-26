@@ -1,4 +1,5 @@
 #include "analysis/FormFindingResultFrame.h"
+#include "analysis/FrameReactions.h"
 #include "analysis/BeamBending.h"
 
 #include "analysis/FormFindingModelBuilder.h"
@@ -347,6 +348,8 @@ FormFindingResult makeRuntimeResultFrame(const FormFindingResult& result) {
     FormFindingResult frame;
     frame.tables = makeRuntimeSolverTablesFrame(result.tables);
     frame.solution = result.solution;
+    frame.frameForces = result.frameForces.empty()
+        ? frameReactions(result.tables, result.solution, result.dofNumber) : result.frameForces;
     frame.residual = result.residual;
     frame.convergenceResidualNorm = result.convergenceResidualNorm;
     frame.solvedNodeTable = result.solvedNodeTable;

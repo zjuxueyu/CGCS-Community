@@ -485,6 +485,9 @@ void MainWindow::registerAiViewTools() {
                     for (const gt::model::Subnode& subnode : node.subnodes) {
                         points.push_back(subnode.localCoord);
                     }
+                    // A solid can extend well beyond its mechanical attachment
+                    // points, for example at the two ends of a tensioning screw.
+                    for (const auto& vertex : node.meshVertices) points.push_back(vertex);
                 }
                 if (points.isEmpty()) {
                     return gt::ai::ToolResult{false, QStringLiteral("当前模型没有节点。"), {}};

@@ -3418,6 +3418,7 @@ bool GuiModel::replaceMeshSolidGeometry(int nodeId,
     if (linkedPrimitive) node->kind = QStringLiteral("Solid body");
     node->meshVertices = meshVertices;
     node->meshFaces = meshFaces;
+    node->meshParts = {};
     node->meshFaceGroups = meshFaceGroups.size() == meshFaces.size() ? meshFaceGroups : std::vector<int>{};
     std::vector<bool> mask = node->selectedAnchorMask;
     mask.resize(node->subnodes.size(), false);

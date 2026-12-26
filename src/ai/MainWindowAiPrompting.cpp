@@ -579,7 +579,9 @@ QStringList MainWindow::aiGuidePacksForRequest(const QString& userMessage,
                          QStringLiteral("construction")});
     const bool resultReadingRequest =
         containsAnyText(normalized,
-                        {QStringLiteral("结果"),
+                        {QStringLiteral("荷载位移"), QStringLiteral("力位移"), QStringLiteral("位移曲线"),
+                         QStringLiteral("力–位移"), QStringLiteral("力-位移"), QStringLiteral("force-displacement"),
+                         QStringLiteral("结果"),
                          QStringLiteral("云图"),
                          QStringLiteral("最大位移"),
                          QStringLiteral("高亮"),
@@ -609,7 +611,7 @@ QStringList MainWindow::aiGuidePacksForRequest(const QString& userMessage,
         appendUnique(&packs, QStringLiteral("modelling"));
     if (containsAnyText(normalized, {"接触单元","点接触","吸附","排斥"}))
         appendUnique(&packs, QStringLiteral("line_elements"));
-    if (jointDriveRequest || containsAnyText(normalized, {"碰撞","接触","摩擦","contact_settings","collision","滑动界面","滑轮","落锤","多稳态","双稳态","sliding_interface"})) {
+    if (jointDriveRequest || containsAnyText(normalized, {"碰撞","接触","摩擦","contact_settings","collision","滑动界面","双滑板","滑轮","落锤","多稳态","双稳态","sliding_interface"})) {
         appendUnique(&packs, QStringLiteral("joint_drives"));
     }
     if (drivenRequest) {

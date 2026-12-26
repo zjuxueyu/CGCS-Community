@@ -61,6 +61,7 @@
 #include "ui/UiScale.h"
 #include "rendering/MeshShading.h"
 #include "rendering/SurfaceAppearance.h"
+#include "rendering/CompoundMesh.h"
 
 namespace {
 
@@ -1348,13 +1349,14 @@ std::shared_ptr<const gt::rendering::MeshSmoothing> meshSmoothingFor(const std::
     return smoothing;
 }
 
-RuntimeNodeTopology buildRuntimeNodeTopologyUncached(const gt::model::GeneralizedNode& node, bool showSolidEdges) {
+RuntimeNodeTopology buildRuntimeNodeTopologyUncached(const gt::model::GeneralizedNode& node, bool showSolidEdges, const gt::model::GuiModel& source) {
     RuntimeNodeTopology topology;
     if (showSolidEdges && !node.meshVertices.empty() && !node.meshFaces.empty()) {
         topology.vertices = node.meshVertices;
+        gt::rendering::compound::springs(node, source, topology.vertices);
         topology.faces = node.meshFaces;
         const auto smoothing = meshSmoothingFor(node.meshVertices, node.meshFaces, node.meshFaceGroups);
-        topology.cornerNormals = gt::rendering::evaluateCornerNormals(*smoothing, node.meshVertices, node.meshFaces);
+        topology.cornerNormals = gt::rendering::evaluateCornerNormals(*smoothing, topology.vertices, node.meshFaces);
         // Keep feature edges and face adjacency even when the unselected
         // body has no visible wires. Selection never needs triangulation seams.
         topology.smoothing = smoothing;
@@ -1394,7 +1396,7 @@ const RuntimeNodeTopology& runtimeNodeTopology(const gt::model::GeneralizedNode&
         return existingIt->second;
     }
 
-    auto [insertedIt, inserted] = cache.emplace(key, buildRuntimeNodeTopologyUncached(node, showSolidEdges));
+    auto [insertedIt, inserted] = cache.emplace(key, buildRuntimeNodeTopologyUncached(node, showSolidEdges, *model));
     Q_UNUSED(inserted);
     return insertedIt->second;
 }
@@ -5793,6 +5795,7 @@ void SceneViewportWidget::ensureRigidBodyCache() {
                 const float contourAlpha = actual ? 1.0f : (renderable ? 0.82f : 0.70f);
                 // 云图颜色只随网格顶点变，每个顶点求一次。
                 vertexColors.assign(topology.vertices.size(), fill);
+                if (!preview.isValid()) gt::rendering::compound::paint(node, vertexColors);
                 if (nodalScalarStyle_.enabled) {
                     QColor contour;
                     for (std::size_t i = 0; i < topology.vertices.size(); ++i) {
@@ -6075,6 +6078,13 @@ void SceneViewportWidget::ensureWireframeCache() {
             }
             std::vector<SceneBatchVertex>& batch =
                 byWidth[static_cast<int>(std::lround(style.lineWidth * 100.0f))];
+            if (const auto path=gt::rendering::compound::route(element,worldOf); !path.empty()) {
+                for (size_t i=1;i<path.size();++i) {
+                    batch.push_back(makeVertex(path[i-1],style.color));
+                    batch.push_back(makeVertex(path[i],style.color));
+                }
+                continue;
+            }
             for (std::size_t edgeIdx = 0; edgeIdx < edges.size(); ++edgeIdx) {
                 QVector3D wa;
                 QVector3D wb;
@@ -6731,6 +6741,11 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
                 }
                 stepped=stepped && radius>0 && length>10*radius;
             }
+            std::vector<QColor> partColors;
+            if (!node.meshParts.isEmpty() && !(interactive && previewColorForOwner(node.id).isValid())) {
+                partColors.resize(t.vertices.size());
+                gt::rendering::compound::paint(node,partColors);
+            }
             const StudioMaterial cap(QColor("#126ee8"),.32f,.28f);
             const StudioMaterial collar(QColor("#cad9ed"),.77f,.29f);
             const StudioMaterial seal(QColor("#293b55"),.53f,.38f);
@@ -6739,6 +6754,8 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
                 if (!valid(f[0]) || !valid(f[1]) || !valid(f[2])) continue;
                 const auto &a=t.vertices[f[0]], &b=t.vertices[f[1]], &c=t.vertices[f[2]];
                 auto finish=mat;
+                if (!partColors.empty() && partColors[f[0]].isValid())
+                    finish=StudioMaterial(partColors[f[0]],.48f,.32f);
                 if (stepped) {
                     const auto d=(a+b+c)/3.f-shaft->second.end;
                     const float x=QVector3D::dotProduct(d,shaft->second.axis);
@@ -6808,6 +6825,11 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
         QColor color = cable ? (displayStyle_.useDefaultCableColor ? QColor("#16f5df") : displayStyle_.cableColor)
                              : (displayStyle_.useDefaultRodColor ? QColor("#829fcb") : displayStyle_.rodColor);
         if (interactive && groupPreviewStyle_.elementColors.count(e.id)) color=colorForElement(e);
+        if (const auto path=gt::rendering::compound::route(e,world); !path.empty()) {
+            for (size_t i=1;i<path.size();++i)
+                section(path[i-1],path[i],e,SectionRenderMaterial::Cable,{},color,selected);
+            continue;
+        }
         size_t segmentIndex=0;
         for (const auto& edge:elementEdgePairs(e)) {
             const bool highlighted=selected || isElementSegmentHighlighted(e.id,segmentIndex);
@@ -7081,6 +7103,11 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
                 // 选中/悬停不改表面颜色，只靠下面的棱线发光表示。
                 const QColor baseFillColor = rigidSurfaceFill(displayStyle_, displayOptions_.showActualSections,
                                                               previewOwnerColor, useRenderableGeometry, node.appearance);
+                std::vector<QColor> componentColors;
+                if (!node.meshParts.isEmpty() && !previewOwnerColor.isValid()) {
+                    componentColors.assign(topology.vertices.size(), baseFillColor);
+                    gt::rendering::compound::paint(node, componentColors);
+                }
                 // 刚体表面：逐角法向（B-rep 面内平滑、折边处分开）+ 逐像素光照，曲面上看不到三角形。
                 // 顶点数据与相机无关，旋转/缩放时不必在 CPU 上逐顶点重算明暗。
                 const float contourAlpha =
@@ -7106,7 +7133,7 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
                     }
                     for (int vertexIdx = 0; vertexIdx < 3; ++vertexIdx) {
                         const std::size_t index = static_cast<std::size_t>(face[vertexIdx]);
-                        QColor vertexColor = baseFillColor;
+                        QColor vertexColor = componentColors.empty() ? baseFillColor : componentColors[index];
                         QColor contourColor;
                         if (tryNodalScalarColorForNodePoint(node, topology.vertices[index], contourAlpha,
                                                             &contourColor)) {
@@ -7976,6 +8003,12 @@ bool SceneViewportWidget::buildSectionGpuMesh(const QRectF& safeRect,
                 }
             }
             if (gt::model::isLineElement(element) && gt::model::isCableRole(element.role)) {
+                if (const auto path=gt::rendering::compound::route(element,subnodePoint); !path.empty()) {
+                    if (edgeIndex==0) for (size_t j=1;j<path.size();++j)
+                        appendSectionSegmentGpuMesh(path[j-1],path[j],element.sectionParameters,element.area,
+                            color,SectionRenderMaterial::Cable,QVector3D(),nullptr,stressMpa,selected,verticesOut,indicesOut);
+                    continue;
+                }
                 const double diameter = sectionDisplayDiameter(element.sectionParameters, element.area);
                 const quint64 sectionKey = qHashMulti(size_t(0), element.area,
                     QJsonDocument(element.sectionParameters).toJson(QJsonDocument::Compact));
@@ -8822,6 +8855,11 @@ void SceneViewportWidget::renderGeometryGL(const QRectF& canvasRect,
             if (topology.hasSurface()) {
                 QColor baseFillColor = rigidSurfaceFill(displayStyle_, displayOptions_.showActualSections,
                                                          previewOwnerColor, useRenderableGeometry, node.appearance);
+                std::vector<QColor> componentColors;
+                if (!node.meshParts.isEmpty() && !previewOwnerColor.isValid()) {
+                    componentColors.assign(topology.vertices.size(), baseFillColor);
+                    gt::rendering::compound::paint(node, componentColors);
+                }
                 if (displayOptions_.showActualSections) {
                     baseFillColor.setAlpha(255);
                     glDisable(GL_BLEND);
@@ -8849,7 +8887,7 @@ void SceneViewportWidget::renderGeometryGL(const QRectF& canvasRect,
                     }
                     for (int vertexIdx = 0; vertexIdx < 3; ++vertexIdx) {
                         const std::size_t index = static_cast<std::size_t>(face[vertexIdx]);
-                        QColor vertexColor = baseFillColor;
+                        QColor vertexColor = componentColors.empty() ? baseFillColor : componentColors[index];
                         QColor contourColor;
                         if (tryNodalScalarColorForNodePoint(node,
                                                             topology.vertices[index],

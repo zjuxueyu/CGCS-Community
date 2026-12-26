@@ -11,6 +11,7 @@ QJsonObject editableSlidingParameters(const gt::analysis::AnalysisTask& task) {
     auto saved=task.dynamicOptions.robotDynamics["slidingInterface"].toObject();
     if (saved.isEmpty()) return {};
     auto config=gt::analysis::sliding::defaults(saved["preset"].toString());
+    if(!saved.contains("assembly")) config["assembly"]="simple";
     for(const auto& key:config.keys()) if(saved.contains(key)) config[key]=saved.value(key);
     return config;
 }
@@ -23,6 +24,7 @@ QJsonObject slidingSchema() {
         "taskId":{"type":"integer"},"replace":{"type":"boolean"},
         "offset":{"type":"integer"},"limit":{"type":"integer"},
         "mode":{"type":"string","enum":["cycle","drive","drop"]},
+        "assembly":{"type":"string","enum":["paper","simple"]},
         "input":{"type":"string","enum":["force","energy","center"]},
         "interpolation":{"type":"string","enum":["linear","pchip","spline"]},
         "points":{"type":"array","items":{"type":"array","items":{"type":"number"}}},
@@ -95,6 +97,7 @@ void MainWindow::registerSlidingTools() {
     aiToolRegistry_.registerTool({"analysis.sliding_interface",QStringLiteral(
         "滑动界面机构。defaults 读取模板，preview 预览轮心、工作面、目标力、势阱及势垒，"
         "create 新建独立工程及任务，随后调用 analysis.run_task，read 用 taskId 分页回读参数与结果。"
+        "assembly=paper 双滑板装配，simple 简化模型。offsetXMm 为滚轮轴半间距、offsetYMm 为横向偏距。"
         "cycle 准静态，drive 位移时程，drop 落锤。points 每行为行程 mm 和力 N、能量 J 或轮心高度 mm。"
         "其他量为 SI，Mm 后缀为毫米。只在用户确认切换工程时用 replace。"),schema},
         [this,schema](const QJsonObject& args)->gt::ai::ToolResult {

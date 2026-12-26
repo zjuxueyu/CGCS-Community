@@ -17,6 +17,7 @@ public:
     gt::math::Vector force(const gt::math::Vector& x, const gt::math::Vector& v,
                            double h, double velocitySlope, gt::math::SparseMatrix* tangent = nullptr,
                            bool commit = false);
+    const std::vector<FrameForce>& lastReactions() const;
     bool needsSubdivision(const gt::math::Vector& v, double h) const;
     void summarize(std::vector<QString>& warnings) const;
 private:

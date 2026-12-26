@@ -306,6 +306,18 @@ struct LevenbergMarquardtResult {
     LevenbergMarquardtOutput output;
 };
 
+// Compact, accepted physical reactions. Components are world frame forces
+// acting on body A (node id for contacts, subnode id for a support).
+struct FrameForce {
+    enum class Kind { Support=0, Surface=1, JointForce=2, JointTorque=3, SupportMoment=4 };
+    Kind kind = Kind::Support;
+    int a = 0;
+    int b = 0;        // Opposite body id, 0 for ground.
+    int profile = -1; // Zero-based index within profileContacts, or -1.
+    gt::math::Vector3 value = gt::math::Vector3::Zero();
+    double normal = 0.; // Sum of compressive normal loads at surface patches.
+};
+
 struct FormFindingResult {
     std::shared_ptr<const gt::model::GuiModel> remeshedModel;
     int membraneRemeshingPasses = 0;
@@ -326,6 +338,7 @@ struct FormFindingResult {
     std::unordered_map<int, std::vector<double>> elementSegmentForces;
     std::vector<double> beamElementForces;
     std::vector<BeamEndMomentRecord> beamEndMoments;
+    std::vector<FrameForce> frameForces;
     int exitFlag = 0;
     int dofNumber = 0;
     int constraintNumber = 0;

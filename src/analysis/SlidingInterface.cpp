@@ -1,4 +1,5 @@
 #include "analysis/SlidingInterface.h"
+#include "analysis/SlidingAssemblyGeometry.h"
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
 #include "analysis/ProfileContactGeometry.h"
 #include "analysis/PulleyCable.h"
@@ -190,6 +191,7 @@ Obj defaults(const QString& preset) {
     const bool drop=preset=="drop_bistable" || preset=="multistable";
     Obj p{{"preset",preset},{"mode",drop ? "drop":"cycle"},{"input","force"},{"interpolation","linear"},
           {"points",Arr{Arr{0,0},Arr{50,66.67},Arr{90,66.67},Arr{140,133.33}}},
+          {"assembly",preset=="custom"?"simple":"paper"},{"offsetXMm",82},{"offsetYMm",45},
           {"halfSpanMm",135},{"referenceMm",133.5},{"pulleyMm",12},{"rollerMm",6.5},
           {"stiffness",19931},{"designTension",400},{"tension",400},{"mu",.00903},
           {"contactStiffness",4.e7},{"contactDamping",.5},{"samples",501},{"duration",drop?.8:1.},
@@ -224,10 +226,32 @@ Obj defaults(const QString& preset) {
     return p;
 }
 
+// The SI defines spring capacity at half the 55 mm free length. Preserve
+// the requested trajectory, and report excursions instead of clipping it.
+static void springReport(Obj& data, double peak, bool slack) {
+    data["maxSpringCompressionMm"]=peak;
+    data["springLimitMm"]=27.5;
+    data["cableSlack"]=slack;
+    if (peak>27.5 || slack) data["warning"]=QString("%1%2")
+        .arg(slack?"行程内出现松索。":"")
+        .arg(peak>27.5?QString("单侧弹簧压缩 %1 mm，超过论文上限 27.5 mm。").arg(peak,0,'f',2):QString());
+}
+
 Obj profile(const Obj& p) {
     Track a(p);
-    return {{"centerMm",a.centers},{"surfaceMm",a.surface},{"target",a.target},
-            {"wells",a.wells},{"barriers",a.barriers},{"restLengthM",a.l0}};
+    Obj data{{"centerMm",a.centers},{"surfaceMm",a.surface},{"target",a.target},
+             {"wells",a.wells},{"barriers",a.barriers},{"restLengthM",a.l0}};
+    if (p["assembly"]=="paper") {
+        double peak=0.;
+        bool slack=false;
+        for (int i=0;i<int(a.y.size());++i) {
+            const double extra=a.length(a.du*i-a.span*.5,a.y[i])-a.l0;
+            peak=std::max(peak,500.*extra);
+            slack|=extra<=0.;
+        }
+        springReport(data,peak,slack);
+    }
+    return data;
 }
 
 AnalysisTask build(const Obj& p, model::GuiModel& model) {
@@ -235,6 +259,9 @@ AnalysisTask build(const Obj& p, model::GuiModel& model) {
     using V=QVector3D;
     Track a(p);
     GuiModel m;
+    const bool full=p["assembly"]=="paper";
+    const double dx=full?.001*positive(p,"offsetXMm"):0.,dy=full?.001*positive(p,"offsetYMm"):0.;
+    require(!p.contains("assembly") || full || p["assembly"]=="simple","未知机构模型。");
     const bool drop=p["mode"]=="drop", quasi=p["mode"]=="cycle";
     require(drop || quasi || p["mode"]=="drive","未知加载方式。");
     double mass=positive(p,"carriageMass"),duration=positive(p,"duration"),dt=positive(p,"timeStep");
@@ -279,24 +306,70 @@ AnalysisTask build(const Obj& p, model::GuiModel& model) {
             t.push_back({base+1,base+2*j+1,base+2*j+3});
         }
     };
-    double base=*std::min_element(a.y.begin(),a.y.end())-a.r-.022;
-    for(const auto& pt:a.points) {
-        auto xy=pt.toArray();
-        int j=int(v.size());
-        double x=xy[0].toDouble(),y=xy[1].toDouble();
-        v.emplace_back(x,y,-.0025);v.emplace_back(x,y,.0025);
-        v.emplace_back(x,base,.0025);v.emplace_back(x,base,-.0025);
-        if(j) for(int u=0;u<4;u++) quad(j-4+u,j-4+(u+1)%4,j+(u+1)%4,j+u);
+    int rail=0,c=0;
+    if(full) {
+        // SI Fig. 3. Rigid I carries two removable plates. Two *offset*
+        // axes on rigid II carry a follower on each side of the assembly.
+        const double preload=std::max(0.,a.length(x0,y0)-a.l0);
+        const double springLength=.055-preload*.5;
+        require(springLength>0. && dx>a.span/2+a.r && dy>a.r+a.R,
+                "张紧行程或滚轮间距不足，请检查预拉力和滚轮偏距。");
+        const auto parts=slidingAssemblyGeometry({a.h,dx,dy,a.R,a.r,springLength,init,a.points});
+        auto compound=[&](bool moving,QString label,const std::vector<V>& pins,double kg) {
+            Arr ranges;
+            QString bodyColor;
+            for(const auto& part:parts) {
+                if(part.moving!=moving) continue;
+                const int first=int(v.size());
+                v.insert(v.end(),part.vertices.begin(),part.vertices.end());
+                for(const auto& f:part.triangles) t.push_back({first+f[0],first+f[1],first+f[2]});
+                bool primary=part.key=="base" || part.key=="carriage";
+                if(primary) bodyColor=part.color;
+                ranges.append(Obj{{"name",part.name},{"key",part.key},{"color",primary?QString():part.color},
+                                  {"first",first},{"count",int(part.vertices.size())}});
+            }
+            require(!bodyColor.isEmpty(),"装配体缺少主板。");
+            int body=solid(label,pins,kg,bodyColor);
+            auto* owner=m.findGeneralizedNodeMutable(body);
+            owner->meshParts=ranges;
+            owner->appearance.metalness=.5;
+            owner->appearance.roughness=.34;
+            return body;
+        };
+        rail=compound(false,"刚体 I · 双滑板与张紧组件",{{0,.035f,0},{float(-a.h),0,0},
+                                  {float(a.h),0,0},{0,.035f,.012f}},1.);
+        require(m.addSupportConstraint("固定锚板",id(rail,0),{true,true,true},{},{true,true,true})>0,"固定导板失败。");
+        std::vector<V> pins{init,init+V(.012,0,0),init+V(0,0,.01),init+V(.012,0,.01)};
+        for(int side:{-1,1}) for(int z:{1,-1}) pins.push_back(init+V(float(side*dx),float(-dy),z*.018f));
+        c=compound(true,"刚体 II · 双轴滚轮与中心滑轮",pins,mass);
+        auto* fixed=m.findGeneralizedNodeMutable(rail);
+        fixed->subnodes[0].name="基座";
+        fixed->subnodes[1].name="张紧端 A";
+        fixed->subnodes[2].name="张紧端 B";
+        auto* moving=m.findGeneralizedNodeMutable(c);
+        moving->subnodes[0].name="滑轮中心 C";
+        for(int i=0;i<4;++i)
+            moving->subnodes[i+4].name=QString("滚轮 %1 · %2").arg(i/2+1).arg(i%2?"下":"上");
+    } else {
+        double base=*std::min_element(a.y.begin(),a.y.end())-a.r-.022;
+        for(const auto& pt:a.points) {
+            auto xy=pt.toArray();
+            int j=int(v.size());
+            double x=xy[0].toDouble(),y=xy[1].toDouble();
+            v.emplace_back(x,y,-.0025);v.emplace_back(x,y,.0025);
+            v.emplace_back(x,base,.0025);v.emplace_back(x,base,-.0025);
+            if(j) for(int u=0;u<4;u++) quad(j-4+u,j-4+(u+1)%4,j+(u+1)%4,j+u);
+        }
+        int last=int(v.size())-1;
+        quad(3,2,1,0);quad(last-3,last-2,last-1,last);
+        rail=solid("工作轮廓 · 固定锚点",{{0,float(base),0},{float(-a.h),0,.011f},
+                              {float(a.h),0,.011f},{0,float(base),.002f}},1,"#396BA3");
+        require(m.addSupportConstraint("固定导板",id(rail,0),{true,true,true},{},{true,true,true})>0,"固定导板失败。");
+        cylinder(init,a.r,-.004,.004);
+        cylinder(init,a.R,.008,.014);
+        c=solid("随动滚轮与滑轮",{init,init+V(.012,0,0),init+V(0,0,.01),
+                          init+V(.012,0,.01),init+V(0,0,.011)},mass,"#FF9D35");
     }
-    int last=int(v.size())-1;
-    quad(3,2,1,0);quad(last-3,last-2,last-1,last);
-    const int rail=solid("工作轮廓 · 固定锚点",{{0,float(base),0},{float(-a.h),0,.011f},
-                          {float(a.h),0,.011f},{0,float(base),.002f}},1,"#396BA3");
-    require(m.addSupportConstraint("固定导板",id(rail,0),{true,true,true},{},{true,true,true})>0,"固定导板失败。");
-    cylinder(init,a.r,-.004,.004);
-    cylinder(init,a.R,.008,.014);
-    const int c=solid("随动滚轮与滑轮",{init,init+V(.012,0,0),init+V(0,0,.01),
-                      init+V(.012,0,.01),init+V(0,0,.011)},mass,"#FF9D35");
     int guide=0,joint=0;
     if(drop) {
         // Free planar carriage. X is not prescribed during impact, so its
@@ -314,10 +387,22 @@ AnalysisTask build(const Obj& p, model::GuiModel& model) {
         require(joint>0,"移动副生成失败。");
     }
     QString error;
-    int cable=m.addElement("索簧 · 有限半径滑轮",{id(rail,1),id(c,4),id(rail,2)},1,
+    int cable=m.addElement("索簧 · 有限半径滑轮",{id(rail,1),id(c,full?0:4),id(rail,2)},1,
                            "Cable",a.k*a.l0,a.l0,0.,0.,&error);
     if(cable<=0) throw std::invalid_argument(error.toStdString());
+    if(full) {
+        rendering::AssetAppearance wire;
+        wire.diameter=.002;
+        wire.color=QColor("#D65326");
+        wire.metalness=.35;
+        m.setElementAppearance(cable,wire);
+        m.setLineElementSection(cable,"cable","钢丝绳 Ø2",Obj{{"shape","circular"},{"outerDiameter",.002},{"pulleyRadius",a.R}});
+        auto& parts=m.findGeneralizedNodeMutable(rail)->meshParts;
+        parts.append(Obj{{"key","pulleyRoute"},{"element",cable},{"radius",a.R},
+                         {"springLength",.055-.5*std::max(0.,a.length(x0,y0)-a.l0)}});
+    }
     auto task=makeDynamicTask(1,drop?"滑动界面 · 落锤冲击":quasi?"滑动界面 · 准静态循环":"滑动界面 · 位移时程");
+    if(full) task.name.replace("滑动界面","双滑板");
     task.options.considerLoads=false;
     task.options.considerSelfWeight=false;
     task.options.includeJointMotors=!drop;
@@ -340,7 +425,27 @@ AnalysisTask build(const Obj& p, model::GuiModel& model) {
     };
     // The identified coefficient is given per interface. Use a single
     // equivalent tangential resistance for the two dissipative interfaces.
-    Arr pairs{contact(rail,c,init,a.r,a.points,2*mu,o.contactStiffness,damping)};
+    Arr pairs;
+    if(full) {
+        // k is the measured/selected total guide stiffness. Equal parallel
+        // patches share it, and share the resultant dashpot coefficient.
+        Arr sites;
+        for(int i=0;i<4;++i) {
+            int site=id(c,i+4);
+            const V center=m.findSubnode(site)->localCoord;
+            const V offset=center-init;
+            Arr points;
+            for(auto row:a.points) {
+                auto xy=row.toArray();
+                points.append(Arr{xy[0].toDouble()+offset.x(),xy[1].toDouble()+offset.y()});
+            }
+            pairs.append(contact(rail,c,center,a.r,points,2*mu,.25*o.contactStiffness,.5*damping));
+            sites.append(site);
+        }
+        cfg["rollerSites"]=sites;
+    } else {
+        pairs.append(contact(rail,c,init,a.r,a.points,2*mu,o.contactStiffness,damping));
+    }
     o.robotDynamics={{"pulleys",Arr{Obj{{"elementId",cable},{"radius",a.R},{"side",1}}}},
                      {"tensionOnly",Arr{cable}}};
     if(!drop) {
@@ -353,8 +458,8 @@ AnalysisTask build(const Obj& p, model::GuiModel& model) {
         double dampingH=finiteValue(p["impactDamping"]);
         require(v0>=0. && dampingH>=0 && dampingH<=5,"请检查落锤速度和冲击阻尼比。");
         double hr=.015;
-        V hc=init-V(float(a.R+hr),0,0);
-        cylinder(hc,hr,.006,.016);
+        V hc=init-V(float((full?dx+.024:a.R)+hr),0,0);
+        cylinder(hc,hr,full?-.01:.006,full?.01:.016);
         int hammer=solid("导向落锤 · +X",{hc,hc+V(.01,0,0),hc+V(0,.01,0),hc+V(0,0,.01)},kg,"#C85036");
         require(m.addSupportConstraint("落锤导向",id(hammer,0),{false,true,true},{},{true,true,true})>0,"落锤导向失败。");
         cfg["hammerSite"]=id(hammer,0);cfg["hammerX"]=hc.x();cfg["incidentSpeed"]=speed;
@@ -420,6 +525,9 @@ DynamicAnalysisResult cycle(const SolverTables& tables, const DynamicAnalysisOpt
     out.requestedTimeStep=out.timeStepUsed=o.totalTime/out.totalSteps;
     out.motorHistory.push_back({p["jointId"].toInt(),"准静态循环","translation",{},"ideal"});
     const double K=positive(p,"contactStiffness"),mu=finiteValue(p["mu"]);
+    const auto profiles=o.robotDynamics["profileContacts"].toArray();
+    const int patches=p["assembly"]=="paper"?4:1;
+    require(profiles.size()==patches,"准静态工况的轨道数量不匹配。");
     const double x0=p["initialX"].toDouble(), y0=p["initialY"].toDouble();
     require(mu>=0. && mu<1. && std::abs(x0+a.span/2)<1.e-6 && std::abs(y0-a.y.front())<1.e-6,
             "无效的准静态初始条件。");
@@ -448,7 +556,18 @@ DynamicAnalysisResult cycle(const SolverTables& tables, const DynamicAnalysisOpt
             V2 applied=grad-N*n+drag*t;
             force=applied.x();
             state.residualNorm=std::abs(applied.y());state.newtonIterations=it;
-            if(state.residualNorm<1.e-6) { state.converged=true; break; }
+            if(state.residualNorm<1.e-6) {
+                // In pure translation all four congruent tracks have the same
+                // gap and normal. The reduced equilibrium is their exact sum.
+                const V2 reaction=(N*n-drag*t)/patches;
+                for(int i=0;i<patches;++i) {
+                    const auto patch=profiles.at(i).toObject();
+                    state.frameForces.push_back({FrameForce::Kind::Surface,patch["roller"].toInt(),
+                        patch["rail"].toInt(),i,math::Vector3(reaction.x(),reaction.y(),0.),N/patches});
+                }
+                state.converged=true;
+                break;
+            }
             auto J=sys.jacobianFunction(q);
             auto dy=[&](int row){return J(row,roller+1)+J(row,guide+1);};
             V2 dg(dy(roller),dy(roller+1)+dy(guide+1));
@@ -532,6 +651,20 @@ Obj results(const AnalysisTask& task) {
                             a.target[i].toArray()[1],s.loadFactor,work});
         }
     }
+    if(p["assembly"]=="paper") {
+        double peak=0.;
+        bool slack=false;
+        cols.append("单侧弹簧压缩量 (mm)");
+        cols.append("单侧弹簧长度 (mm)");
+        for(int i=0;i<rows.size();++i) {
+            Arr row=rows.at(i).toArray();
+            const double delta=row.at(drop?4:2).toDouble()*500./a.k;
+            row.append(delta);row.append(55.-delta);rows[i]=row;
+            peak=std::max(peak,delta);
+            slack|=delta<=0.;
+        }
+        springReport(data,peak,slack);
+    }
     data["peakIndentationMm"]=maxGap*1000;
     data["columns"]=cols;
     data["rows"]=rows;
@@ -539,6 +672,7 @@ Obj results(const AnalysisTask& task) {
         data["workJ"]=work;
         data["summary"]=QString("%1  ·  %2 个势阱  ·  外力功 %3 J  ·  最大压入 %4 mm")
             .arg(quasi?"准静态循环":"动力时程").arg(a.wells.size()).arg(work,0,'f',4).arg(maxGap*1000,0,'f',4);
+        if(data.contains("warning")) data["summary"]=data["summary"].toString()+"\n"+data["warning"].toString();
         return data;
     }
 
@@ -598,6 +732,7 @@ Obj results(const AnalysisTask& task) {
         QString("\n输入 %1 J  ·  摩擦功估计 %2 J  ·  回弹能 %3 J  ·  余项 %4 J")
             .arg(input,0,'f',3).arg(frictionWork[apex],0,'f',3).arg(rebound,0,'f',3)
             .arg(input-rebound-elastic-frictionWork[apex],0,'f',3);
+    if(data.contains("warning")) data["summary"]=data["summary"].toString()+"\n"+data["warning"].toString();
     return data;
 }
 

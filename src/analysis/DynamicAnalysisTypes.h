@@ -319,6 +319,7 @@ struct DynamicStepState {
     // 与 DynamicAnalysisResult::frictionSegmentElementIds 同下标的逐帧有效原长。
     std::vector<double> frictionSegmentRestLengths;
     gt::math::Matrix nodeTable; // 仅 storeDeformedNodeTables 时填充
+    std::vector<FrameForce> frameForces;
 };
 
 struct DynamicAnalysisResult {

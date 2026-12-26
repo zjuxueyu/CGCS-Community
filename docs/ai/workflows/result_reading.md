@@ -14,3 +14,7 @@
 应力字段口径（`stressMpa`、`segmentStressResults`、`signedMaxStressMpa`、`maxAbsStressMpa` 及 `...Truncated` 分批读取规则）见 `tool_contracts/analysis_post.md`。
 
 如果用户问“刚才的满应力优化结果”，优先根据最近一次工具结果总结；只有用户明确要求核对模型当前截面时，才重新查询截面分配。
+
+## 荷载–位移
+
+通过 post.read_result_steps 传 taskId 和 forceDisplacement=catalog，读取 nodes、forces、defaults。按用户要求区分施加外力、支座反力、驱动力、单元内力或接触力。沿用返回的 key 和对应 components，传 forceDisplacement=curve 和 selection 取 rows。横轴 nodeId、可选 referenceId、component 取位移或相对位移，纵轴 forceKey、forceComponent 取力或力矩。xSign、ySign 分别允许 1 或 -1。按 nextOffset 续取，保留循环加载原顺序，不合并同位移数据。检查 columns、warnings、frameCount，缺少历史时不要捏造曲线。只有一帧的静力结果需设分步加载后重算才能得到路径。

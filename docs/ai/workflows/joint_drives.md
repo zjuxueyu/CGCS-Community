@@ -147,7 +147,9 @@
 
 ## 滑动界面机构
 
-在分析页点“滑动界面”打开参数、机构预览和结果页。程序按参数新建独立工程。建模页的连续索连接点为 A、轮心 C、B。对话框显示两段切线和滑轮弧段，主视口的索线表示连接拓扑。曲线中的输入行程沿 +X，0 为左端。竖直落锤试验等效旋转至 +X，仅对锤施加沿导向的重力。
+在分析页点“滑动界面”打开参数、机构预览和结果页。程序按参数新建独立工程。建模页的连续索连接点为 A、轮心 C、B。论文装配的主视口和对话框均按切线和滑轮弧段绘制钢索。曲线中的输入行程沿 +X，0 为左端。竖直落锤试验等效旋转至 +X，仅对锤施加沿导向的重力。
+
+论文预设默认 assembly=paper，含上下两块开槽滑板、对称滚轮组、中心滑轮、张紧螺杆和双端弹簧。assembly=simple 保留单轨模型。offsetXMm 为两根滚轮轴间距的一半，offsetYMm 为滚轮相对滑轮的横向偏距，默认 82、45 mm 均为估算。外壳、螺栓等外形尺寸须用实测值复核。两端弹簧按串联等效刚度 stiffness 判定索力，分别回算压缩量。检查 warning、maxSpringCompressionMm 和 cableSlack，论文单侧压缩上限为 27.5 mm。四处接触共同分配总刚度，准静态循环下按无转动、等位移合并平衡，动力时程逐处计算。同一刚体内的紧固件、轴和滚轮不单独求转动或应力。
 
 1. 调用 `analysis.sliding_interface`，传 action=defaults 和 preset。三折线用 trilinear，图 2 双稳态用 bistable，图 4 两种吸能机构用 drop_bistable 或 multistable，任意曲线用 custom。
 2. 用 action=preview 检查 centerMm、surfaceMm、target、wells、barriers。points 是行程与纵坐标的二维数组，行程须从 0 mm 开始严格递增。input=force 输入 N，energy 输入 J，center 输入轮心高度 mm。interpolation 选 linear、pchip、spline。半跨 halfSpanMm、基准高度 referenceMm、滚轮半径 rollerMm、滑轮半径 pulleyMm 均用 mm。stiffness 为 N/m。designTension 在力输入下控制设计，tension 只改变初始索长，图 4 的 tension 参考第一能谷，其余参考中点。
@@ -164,3 +166,9 @@
   {"tool":"analysis.sliding_interface","parameters":{"action":"read","taskId":1,"limit":8}}
 ]
 ```
+
+## 荷载–位移曲线
+
+在静力、驱动模拟或动力任务求解后，打开任务树下的“荷载–位移曲线”。调用 post.read_result_steps 并传 taskId、forceDisplacement=catalog，从 nodes 和 forces 读取节点、力源及各自可用的分量。再传 forceDisplacement=curve 与 selection。按 nextOffset 翻页，保留原始帧序和同一位移处的多个点。位移单位为 m，力为 N，力矩为 N·m。
+
+selection 中 nodeId 为位移子节点，referenceId 为可选参考子节点，0 表示直接取相对初始构形的位移。component 选 x、y、z 或 norm，forceKey 和 forceComponent 从目录复制。xSign 和 ySign 可分别设为 1 或 -1。外力与位移可以取不同对象。只有一帧的静力结果只能给出一个点。旧工程缺少反力记录或加载映射时，请重新求解。

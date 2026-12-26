@@ -1857,6 +1857,7 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
             gt::analysis::FormFindingResult fullFrame = gt::analysis::buildResultFrame(
                 frameTablesAt(dynStep), system.coordinateFunction, dynStep.displacement,
                 output.dynamicResult.dofNumber);
+            fullFrame.frameForces = dynStep.frameForces;
             zeroRupturedFrameForces(fullFrame, dynStep.time);
             enforceUnilateralForces(fullFrame,dynOptions);
 
@@ -9036,6 +9037,7 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         }
         gt::analysis::FormFindingResult fullFrame = gt::analysis::buildResultFrame(
             *frameTables, system.coordinateFunction, dynStep.displacement, dynResult.dofNumber);
+        fullFrame.frameForces = dynStep.frameForces;
         zeroRupturedFrameForces(fullFrame, dynStep.time);
         enforceUnilateralForces(fullFrame,task.dynamicOptions);
         frameStep.formFindingResult = gt::analysis::makeRuntimeResultFrame(fullFrame);

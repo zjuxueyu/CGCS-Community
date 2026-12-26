@@ -811,6 +811,7 @@ QJsonObject serializeGuiModelObject(const gt::model::GuiModel& guiModel) {
         nodeObject.insert(QStringLiteral("sourceFile"), node.sourceFile);
         nodeObject.insert(QStringLiteral("meshVertices"), meshVec3ListToJson(node.meshVertices));
         nodeObject.insert(QStringLiteral("meshFaces"), faceListToJson(node.meshFaces));
+        if (!node.meshParts.isEmpty()) nodeObject["meshParts"] = node.meshParts;
         if (!node.meshFaceGroups.empty() && node.meshFaceGroups.size() == node.meshFaces.size()) {
             nodeObject.insert(QStringLiteral("meshFaceGroups"), intVectorToJson(node.meshFaceGroups));
         }
@@ -1114,6 +1115,7 @@ bool deserializeGuiModelObject(const QJsonObject& root,
         node.sourceFile = ownedQString(nodeObject.value(QStringLiteral("sourceFile")).toString());
         node.meshVertices = meshVec3ListFromJson(nodeObject.value(QStringLiteral("meshVertices")));
         node.meshFaces = faceListFromJson(nodeObject.value(QStringLiteral("meshFaces")));
+        node.meshParts = nodeObject["meshParts"].toArray();
         node.meshFaceGroups = intVectorFromJson(nodeObject.value(QStringLiteral("meshFaceGroups")));
         if (node.meshFaceGroups.size() != node.meshFaces.size()) {
             node.meshFaceGroups.clear();
@@ -2000,12 +2002,38 @@ std::shared_ptr<const gt::model::GuiModel> deserializeRemeshedResultModel(const 
     return model;
 }
 
+// A compact frame omits the solver state. Keep the accepted reactions and
+// the nodal mapping needed to interpret the applied load table after reload.
+void saveFrameForces(QJsonObject& object, const gt::analysis::FormFindingResult& result) {
+    if (result.frameForces.empty()) return;
+    QJsonArray rows;
+    for (const auto& row : result.frameForces)
+        rows.append(QJsonArray{int(row.kind),row.a,row.b,row.profile,
+                               row.value.x(),row.value.y(),row.value.z(),row.normal});
+    object.insert("frameForces",rows);
+}
+
+void readFrameForces(const QJsonObject& object, gt::analysis::FormFindingResult& result) {
+    using Force = gt::analysis::FrameForce;
+    result.frameForces.clear();
+    for (const auto& item : object.value("frameForces").toArray()) {
+        const auto row = item.toArray();
+        if (row.size()!=8 || !std::all_of(row.begin(),row.end(),[](auto v){return v.isDouble();}))
+            continue;
+        const int type=row[0].toInt(-1);
+        if (type<0 || type>int(Force::Kind::SupportMoment)) continue;
+        result.frameForces.push_back({Force::Kind(type),row[1].toInt(),row[2].toInt(),row[3].toInt(),
+            gt::math::Vector3(row[4].toDouble(),row[5].toDouble(),row[6].toDouble()),row[7].toDouble()});
+    }
+}
+
 QJsonObject serializeFormFindingResult(const gt::analysis::FormFindingResult& result) {
     QJsonObject object;
     if (result.remeshedModel) {
         object.insert(QStringLiteral("remeshedModel"), serializeGuiModelObject(*result.remeshedModel));
     }
     object.insert(QStringLiteral("membraneRemeshingPasses"), result.membraneRemeshingPasses);
+    saveFrameForces(object,result);
     object.insert(QStringLiteral("tables"), serializeSolverTables(result.tables));
     object.insert(QStringLiteral("solution"), denseVectorToJson(result.solution));
     object.insert(QStringLiteral("residual"), denseVectorToJson(result.residual));
@@ -2050,6 +2078,7 @@ gt::analysis::FormFindingResult deserializeFormFindingResult(const QJsonObject& 
     result.membraneRemeshingPasses =
         std::max(0, object.value(QStringLiteral("membraneRemeshingPasses")).toInt());
     result.tables = deserializeSolverTables(object.value(QStringLiteral("tables")).toObject());
+    readFrameForces(object,result);
     result.solution = denseVectorFromJson(object.value(QStringLiteral("solution")));
     result.residual = denseVectorFromJson(object.value(QStringLiteral("residual")));
     result.convergenceResidualNorm =
@@ -2320,6 +2349,8 @@ void populateCompactResultMetadata(gt::analysis::FormFindingResult* result,
     }
     result->tables.lineElementIds = intVectorFromJson(object.value(QStringLiteral("lineElementIds")));
     result->tables.membraneElementIds = intVectorFromJson(object.value(QStringLiteral("membraneElementIds")));
+    readFrameForces(object,*result);
+    result->tables.solverNodeToSubnodeId = intVectorFromJson(object.value("solverNodeToSubnodeId"));
     result->tables.loadTable = denseMatrixFromJson(object.value(QStringLiteral("loadTable")));
     result->tables.momentLoadTable = denseMatrixFromJson(object.value(QStringLiteral("momentLoadTable")));
     result->tables.beamElementRecords.clear();
@@ -2361,6 +2392,7 @@ const QStringList& sharedFrameTableKeys() {
         QStringLiteral("lineElementIds"),
         QStringLiteral("membraneElementIds"),
         QStringLiteral("loadTable"),
+        QStringLiteral("solverNodeToSubnodeId"),
         QStringLiteral("momentLoadTable"),
         QStringLiteral("beamElementRecords"),
     };
@@ -2426,6 +2458,9 @@ QJsonObject serializeCompactStepResult(const gt::analysis::FormFindingResult& re
                                        int exitFlag) {
     QJsonObject object;
     object.insert(QStringLiteral("format"), QStringLiteral("compact-result-frame-v1"));
+    saveFrameForces(object,result);
+    if (result.tables.loadTable.rows() || result.tables.momentLoadTable.rows())
+        object.insert("solverNodeToSubnodeId",intVectorToJson(result.tables.solverNodeToSubnodeId));
     if (result.remeshedModel) {
         object.insert(QStringLiteral("remeshedModel"), serializeGuiModelObject(*result.remeshedModel));
     }

@@ -31,6 +31,8 @@ template <class Tag, typename Tag::type Member> struct Access {
         friend type member(Name);                                                                                 \
     };                                                                                                            \
     template struct Access<Name, &Field>;
+ACCESS(SetFrame, void (MainWindow::*)(int), MainWindow::handleDrivenAnimationStepChanged)
+ACCESS(Model, gt::model::GuiModel MainWindow::*, MainWindow::guiModel_)
 ACCESS(Registry, gt::ai::ToolRegistry MainWindow::*, MainWindow::aiToolRegistry_)
 ACCESS(Save, bool (MainWindow::*)(const QString&), MainWindow::saveProjectToPath)
 ACCESS(Route, QStringList (MainWindow::*)(const QString&, const QStringList&) const,
@@ -85,6 +87,21 @@ void test() {
     check(task["taskId"].toInt()==1,"task #1");
     check(!tool(win,key,args).ok,"preserve current project");
     if(!dir.isEmpty()) check((win.*member(Save{}))(dir+"/"+preset+"-input.cgcs"),"save template");
+    auto render=[&](const QString& name) {
+        if(dir.isEmpty() || !qEnvironmentVariableIsSet("NC_RENDER")) return;
+        win.resize(1250,930);
+        win.show();
+        QApplication::processEvents();
+        call(win,"view.render_settings",{{"mode","presentation"},{"shadows",true},{"ground",true},
+                                        {"grid",false},{"floorColor","#EAF0F5"},{"background","#EAF0F5"}});
+        call(win,"view.fit");
+        call(win,"view.focus_items",{{"viewDir",QJsonArray{-.69,-.33,-.88}},{"animate",false},{"fillRatio",.83}});
+        QApplication::processEvents();
+        const QString png=dir+"/"+name+".png";
+        call(win,"view.export",{{"path",png},{"width",1400},{"height",1120},{"highQuality",true},{"overwrite",true}});
+        check(QImage(png).size()==QSize(1400,1120),"view export");
+    };
+    render("assembly");
     call(win,run,{{"taskId",1}});
     auto result=call(win,key,{{"action","read"},{"taskId",1},{"limit",5}});
     check(result["completed"].toBool() && result["rows"].toArray().size()==5,"postprocessing");
@@ -97,6 +114,61 @@ void test() {
     check(reopened.loadProjectFromPath(file,&error),"reopen solved project "+error.toStdString());
     auto after=call(reopened,key,{{"action","read"},{"limit",5}});
     check(after["rowsCount"]==result["rowsCount"] && after["summary"]==result["summary"],"reopened curves and summary");
+    const auto cfg=result["config"].toObject();
+    const bool paper=cfg["assembly"]=="paper";
+    if(paper) {
+        const auto& m=reopened.*member(Model{});
+        int parts=0;
+        for(const auto& n:m.generalizedNodes()) for(auto p:n.meshParts)
+            if(p.toObject()["count"].toInt()>0) ++parts;
+        check(parts==16,"reopen all assembly groups");
+    }
+    const QString fd="post.read_result_steps";
+    const auto catalog=call(reopened,fd,{{"taskId",1},{"forceDisplacement","catalog"}});
+    const auto selection=catalog["defaults"].toObject();
+    const int frames=result["rowsCount"].toInt();
+    check(catalog["frameCount"].toInt()==frames && !selection.isEmpty(),"load/displacement sources");
+    check(!tool(reopened,fd,{{"taskId",1},{"forceDisplacement","curve"},
+                   {"selection",Obj{{"forceKey","unavailable"}}}}).ok,"unknown effort must not become zero");
+    QString normal;
+    int contacts=0;
+    for(auto src:catalog["forces"].toArray()) if(src.toObject()["kind"]=="normal") {
+        normal=src.toObject()["key"].toString();++contacts;
+    }
+    if(paper && cfg["mode"]=="cycle") {
+        check(contacts==4,"all four roller contact histories");
+        auto n=call(reopened,fd,{{"taskId",1},{"forceDisplacement","curve"},{"maxItems",5},
+                    {"selection",Obj{{"forceKey",normal},{"component","y"}}}});
+        check(std::abs(n["rows"].toArray()[0].toArray()[1].toDouble()*4.-
+                  result["rows"].toArray()[0].toArray()[4].toDouble())<.1,"parallel patches recover total normal load");
+    }
+    QJsonArray series;
+    for(int offset=0;offset<frames;) {
+        auto page=call(reopened,fd,{{"taskId",1},{"forceDisplacement","curve"},{"selection",selection},
+                                   {"offset",offset},{"maxItems",500}});
+        check(page["rowsCount"].toInt()==frames && !page["rows"].toArray().empty(),"page of ordered XY data");
+        for(auto row:page["rows"].toArray()) series.append(row);
+        if(!page.contains("nextOffset")) break;
+        offset=page["nextOffset"].toInt();
+    }
+    check(series.size()==frames,"complete curve");
+    if(cfg["mode"]=="cycle") {
+        int n=frames/2;
+        check(std::abs(series[0].toArray()[1].toDouble()-result["rows"].toArray()[0].toArray()[1].toDouble())<1.e-5 &&
+            std::abs(series[n-1].toArray()[0].toDouble()-.14)<1.e-6 &&
+            std::abs(series.last().toArray()[0].toDouble())<1.e-6,"ordered loading and unloading in SI");
+    }
+    if(!dir.isEmpty()) {
+        QFile file(dir+"/curve.json");
+        check(file.open(QFile::WriteOnly),"open XY output");
+        file.write(QJsonDocument(Obj{{"catalog",catalog},{"rows",series},{"report",result}}).toJson(QJsonDocument::Compact));
+        file.close();
+    }
+    if(cfg["mode"]=="cycle" && !dir.isEmpty() && qEnvironmentVariableIsSet("NC_RENDER")) {
+        call(win,"post.show_result",{{"taskId",1},{"previewKind","static_animation"}});
+        (win.*member(SetFrame{}))(frames/4+1);
+        render("mid");
+    }
     auto packs=(reopened.*member(Route{}))("滑动界面 落锤", {});
     check(packs.contains("joint_drives"),"guide routing");
     std::cout<<"AI sliding interface OK"<<std::endl;

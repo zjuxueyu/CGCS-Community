@@ -391,6 +391,7 @@ void run(const QString &file, const QString &dest, double target, int iterations
             frame.elementTable(row, 4) = std::max(rest * 1.e-6, rest + drivenCableDeltaAt(d, step.time));
         }
         auto full = buildResultFrame(frame, system.coordinateFunction, step.displacement, result.dofNumber);
+        full.frameForces = step.frameForces;
         for (size_t i = 0; i < std::min(full.tables.modelElementIds.size(), full.elementForces.size()); ++i)
             if (tension.contains(full.tables.modelElementIds[i]) && full.elementForces[i] < 0.)
                 full.elementForces[i] = 0.;
