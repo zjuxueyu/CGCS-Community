@@ -5,7 +5,7 @@
 | 模块 / Module | 核心实现 / Implementation | 验证 / Check |
 |---|---|---|
 | [运动副驱动 / Joint drives](ROBOTICS.md) | [JointMotor](../src/model/JointMotor.h) · [DynamicAnalysisService](../src/analysis/DynamicAnalysisService.cpp) | [电机与索](../tests/JointMotorTests.cpp) · [编辑与保存](../tests/JointMotorUiTests.cpp) |
-| [机器人 / Robotics](ROBOTICS.md) | [RobotWorkbench](../src/dialogs/RobotWorkbench.cpp) · [ArticulatedDynamics](../src/analysis/ArticulatedDynamics.cpp) | [桌面工作流](../tests/RobotUiTests.cpp) · [动力学](../tests/RobotWorkbenchTests.py) |
+| [机器人 / Robotics](ROBOTICS.md) | [MotorQuadruped](../src/templates/MotorQuadruped.cpp) · [CableJumpProject](../src/analysis/CableJumpProject.cpp) | [刚柔四足与索长灵敏度](../tests/RobotDynamicsTests.cpp) · [桌面工作流](../tests/RobotUiTests.cpp) |
 | 动力接触 / Contact | [DynamicAnalysisService](https://github.com/zjuxueyu/CGCS-Community/blob/main/src/analysis/DynamicAnalysisService.cpp) | [接触测试](https://github.com/zjuxueyu/CGCS-Community/blob/main/tests/DynamicGroundContactTests.cpp) · 01 |
 | 平衡与自动微分 / Equilibrium & AD | [CasadiEquilibriumSystemBuilder](https://github.com/zjuxueyu/CGCS-Community/blob/main/src/analysis/CasadiEquilibriumSystemBuilder.cpp) | 节点位移 · 02 |
 | 共旋梁 / Beams | [CorotationalBeamEnergy](https://github.com/zjuxueyu/CGCS-Community/blob/main/src/analysis/CorotationalBeamEnergy.h) | [梁单元测试](https://github.com/zjuxueyu/CGCS-Community/blob/main/tests/CorotationalBeamEnergyTests.cpp) |

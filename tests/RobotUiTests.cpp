@@ -1,32 +1,26 @@
-// Full desktop workflow, including a re-open without the source URDF.
-#include "dialogs/RobotWorkbench.h"
+// Native joint drive editing, analysis, and saved project regression.
 #include "dialogs/DrivenSimulationTaskDialog.h"
-#include "analysis/ArticulatedDynamics.h"
 #include "io/ProjectFileService.h"
 #include "templates/MotorQuadruped.h"
-#include "ui/UiLanguage.h"
 #include "ui/UiScale.h"
 #include "MainWindow.h"
 #include <QAction>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
-#include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
-#include <QFileInfo>
+#include <QFile>
 #include <QFontDatabase>
 #include <QJsonArray>
-#include <QLabel>
+#include <QKeySequence>
 #include <QMessageBox>
-#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSlider>
 #include <QStandardPaths>
 #include <QTableWidget>
-#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
@@ -45,11 +39,6 @@ template <class W> W *find(QWidget *w, const char *name) {
     auto *obj = w->findChild<W *>(name);
     check(obj, name);
     return obj;
-}
-void click(QWidget *d, const char *name) {
-    auto *b = find<QPushButton>(d, name);
-    check(b->isEnabled(), name);
-    b->click();
 }
 void snap(QWidget *d, const QString &name) {
     auto dir = qEnvironmentVariable("CGCS_ROBOT_UI_SCREENSHOTS");
@@ -70,7 +59,72 @@ struct WindowTasks {
 };
 template struct Access<WindowTasks, &MainWindow::analysisTaskState_>;
 
-void driveFromToolbar(MainWindow &window, bool powered, const QJsonObject &properties) {
+struct WindowPath {
+    using type = QString MainWindow::*;
+    friend type member(WindowPath);
+};
+template struct Access<WindowPath, &MainWindow::currentProjectPath_>;
+struct WindowDirty {
+    using type = bool MainWindow::*;
+    friend type member(WindowDirty);
+};
+template struct Access<WindowDirty, &MainWindow::projectDirty_>;
+struct SaveCopy {
+    using type = bool (MainWindow::*)(const QString &);
+    friend type member(SaveCopy);
+};
+template struct Access<SaveCopy, &MainWindow::saveProjectToPath>;
+
+void checkDriveExamples(const QTemporaryDir &tmp) {
+    MainWindow window;
+    const auto &state = window.*member(WindowTasks{});
+    const auto &path = window.*member(WindowPath{});
+    const auto &dirty = window.*member(WindowDirty{});
+    const auto asset = [](const QString &name) {
+        QFile file(QApplication::applicationDirPath() + "/tools/robotics/" + name);
+        check(file.open(QIODevice::ReadOnly), "missing bundled example");
+        return file.readAll();
+    };
+    const auto flip = asset("Backflip.cgcs");
+    const auto cable = asset("Motor-cable.cgcs");
+    for (const QString key : {"quadruped", "backflip", "motor-cable"}) {
+        QString error;
+        if (!window.loadDriveExample(key, &error))
+            throw std::runtime_error((key + ": " + error).toStdString());
+        check(path.isEmpty() && dirty, "example must be an untitled, editable copy");
+        if (key == "motor-cable") {
+            check(state.tasks.size() == 2 && state.tasks[0].dynamicResult.motorHistory.size() == 1
+                      && state.tasks[1].hasResult, "missing coupled results");
+        } else {
+            check(state.tasks.size() == 1, "quadruped task count");
+            const auto &opt = state.tasks.front().dynamicOptions;
+            const auto drives = opt.robotDynamics["jointDrives"].toArray();
+            check(opt.analysisType == "driven" && opt.useJointMotors && drives.size() == 8
+                      && opt.robotDynamics["bodies"].toArray().size() == 9
+                      && opt.robotDynamics["tensionOnly"].toArray().size() == 4,
+                  "expected native eight-axis quadruped");
+            for (const auto &item : drives) {
+                const auto axis = item.toObject();
+                check(axis["mode"] == "ideal" && axis["enabled"].toBool()
+                          && axis["points"].toArray().size() == (key == "backflip" ? 11 : 4),
+                      "wrong quadruped example trajectory");
+            }
+        }
+        const auto copy = tmp.filePath(key + "-copy.cgcs");
+        check((window.*member(SaveCopy{}))(copy) && path == copy && !dirty, "save example as copy");
+        gt::io::ProjectWorkspace reopened;
+        check(gt::io::ProjectFileService::loadProjectWorkspace(copy, reopened, &error)
+                  && reopened.analysisTaskState.tasks.size() == state.tasks.size()
+                  && reopened.analysisTaskState.tasks.front().dynamicOptions.robotDynamics ==
+                     state.tasks.front().dynamicOptions.robotDynamics,
+              "saved example changed on reopen");
+        check(asset("Backflip.cgcs") == flip && asset("Motor-cable.cgcs") == cable,
+              "example save modified a bundled project");
+        std::cout << "Native example passed: " << key.toStdString() << std::endl;
+    }
+}
+
+void driveFromToolbar(MainWindow &window, bool powered) {
     QPushButton *analysis = nullptr;
     for (auto *button : window.findChildren<QPushButton *>("workspaceTabButton"))
         if (button->group() && button->group()->id(button) == 2)
@@ -181,6 +235,8 @@ void nativeDrive(const QTemporaryDir &tmp) {
     overrideAxis["jointId"] = first.id;
     overrideAxis["enabled"] = false;
     source["motorOverrides"] = QJsonArray{overrideAxis}; // Must not leak to the new drive.
+    // Legacy project attachments must survive edits without supplying any task settings.
+    project.legacyRobotWorkspace = QJsonObject{{"scenarios", QJsonObject{{"archived", QJsonArray{1, 2, 3}}}}};
     const auto passivePath = tmp.filePath("passive.cgcs");
     const auto path = tmp.filePath("native-drive.cgcs");
     QString error;
@@ -189,6 +245,8 @@ void nativeDrive(const QTemporaryDir &tmp) {
           "cannot save native test models");
 
     MainWindow window;
+    check(find<QAction>(&window, "openNativeQuadruped")->shortcut() == QKeySequence("Ctrl+Alt+R"),
+          "missing native quadruped shortcut");
     const auto &state = window.*member(WindowTasks{});
     QElapsedTimer elapsed;
     elapsed.start();
@@ -211,11 +269,11 @@ void nativeDrive(const QTemporaryDir &tmp) {
     });
     guard.start(100);
     check(window.loadProjectFromPath(passivePath, &error), "load unpowered model");
-    driveFromToolbar(window, false, {});
+    driveFromToolbar(window, false);
     check(state.tasks.empty(), "created an empty motor task");
     check(window.loadProjectFromPath(path, &error), "load native quadruped");
     check(state.tasks.size() == 1, "missing original quadruped task");
-    driveFromToolbar(window, true, properties);
+    driveFromToolbar(window, true);
     check(state.tasks.size() == 2, "drive did not create exactly one new task");
     while (state.tasks.back().runtimeStatus == "running" && elapsed.elapsed() < 90000) {
         QApplication::processEvents();
@@ -245,6 +303,8 @@ void nativeDrive(const QTemporaryDir &tmp) {
     gt::io::ProjectWorkspace reopened;
     check(ProjectFileService::loadProjectWorkspace(path, reopened, &error)
               && reopened.analysisTaskState.tasks.size() == 2, "reload native drive");
+    check(reopened.legacyRobotWorkspace == project.legacyRobotWorkspace,
+          "legacy attachment changed during native project edits");
     const auto &saved = reopened.analysisTaskState.tasks.back();
     check(saved.hasResult && saved.dynamicResult.completed && saved.dynamicResult.motorHistory.size() == 8
               && saved.dynamicResult.motorHistory.front().samples == result.motorHistory.front().samples
@@ -256,57 +316,11 @@ void nativeDrive(const QTemporaryDir &tmp) {
     std::cout << "Native drive desktop workflow passed" << std::endl;
 }
 
-void run(QWidget *d) {
-    click(d, "robotSolve");
-    QElapsedTimer clock;
-    clock.start();
-    while (!find<QPushButton>(d, "robotSolve")->isEnabled() && clock.elapsed() < 90000) {
-        QApplication::processEvents();
-        QThread::msleep(15);
-    }
-    auto *log = find<QPlainTextEdit>(d, "robotLog");
-    std::cerr << log->toPlainText().toStdString() << "\n"
-              << find<QLabel>(d, "robotStatus")->text().toStdString() << "\n";
-    check(find<QPushButton>(d, "robotSolve")->isEnabled(), "solve timeout");
-    check(find<QPushButton>(d, "robotRestore")->isEnabled(), "missing result");
-}
-void edit(QWidget *d, bool body) {
-    bool visited = false;
-    QTimer::singleShot(0, d, [&] {
-        auto *page = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-        if (!page || page == d)
-            return;
-        if (body) {
-            auto *properties = page->findChild<QTableWidget *>("robotProperties");
-            visited = properties && properties->rowCount() > 2;
-            if (visited)
-                snap(page, "links");
-        } else {
-            auto *axes = page->findChild<QTableWidget *>("robotAxes");
-            auto *knots = page->findChild<QTableWidget *>("robotKnots");
-            visited = axes && knots && axes->rowCount() == 6 && knots->rowCount() > 5;
-            if (visited) {
-                axes->setCurrentCell(2, 0);
-                axes->setCurrentCell(1, 0);
-                snap(page, "drives");
-            }
-        }
-        auto *ok = page->findChild<QDialogButtonBox *>();
-        if (visited && ok)
-            ok->button(QDialogButtonBox::Ok)->click();
-        else
-            page->reject();
-    });
-    click(d, body ? "robotModelEdit" : "robotDrives");
-    check(visited, "editor unavailable");
-}
 } // namespace
 
 int main(int argc, char **argv) {
     QStandardPaths::setTestModeEnabled(true);
     QApplication app(argc, argv);
-    if (app.arguments().value(1) == "--robot-dynamics")
-        return gt::analysis::runRobotAnalysis(app.arguments());
     try {
         app.setStyle("Fusion");
         auto palette = app.palette();
@@ -329,124 +343,7 @@ int main(int argc, char **argv) {
         nativeDrive(tmp);
         if (app.arguments().contains("--native-drive-ui"))
             return 0;
-        gt::io::ProjectWorkspace workspace;
-        auto save = [&](const QJsonObject &s) { workspace.robotDynamicsState = s; };
-        QWidget parent;
-        gt::ui::showRobotWorkbench(&parent, {}, save);
-        auto *d = find<QDialog>(&parent, "robotWorkbench");
-        d->resize(1160, 790);
-        auto *mode = find<QComboBox>(d, "robotMode");
-        gt::io::ProjectWorkspace comparison;
-        QString comparisonError;
-        check(gt::io::ProjectFileService::loadProjectWorkspace(QApplication::applicationDirPath() +
-                                                                   "/tools/robotics/Motor-cable.cgcs",
-                                                               comparison, &comparisonError),
-              "missing coupled example");
-        check(comparison.analysisTaskState.tasks.size() == 2 &&
-                  comparison.analysisTaskState.tasks[0].dynamicResult.motorHistory.size() == 1 &&
-                  comparison.analysisTaskState.tasks[1].hasResult,
-              "missing coupled results");
-        check(mode->currentData() == "biped", "initial model");
-        edit(d, true);
-        edit(d, false);
-        find<QCheckBox>(d, "robotFeedback")->setChecked(true);
-        find<QCheckBox>(d, "robotSelfContact")->setChecked(true);
-        run(d);
-        auto *slider = find<QSlider>(d, "robotSeek");
-        slider->setValue(74);
-        auto *channels = find<QComboBox>(d, "robotCurve");
-        check(slider->maximum() > 100 && channels->count() > 25, "replay/curves");
-        snap(d, "biped");
-        auto scenes = workspace.robotDynamicsState["scenarios"].toObject();
-        auto record = scenes["biped"].toObject();
-        auto m = record["result"].toObject()["summary"].toObject()["metrics"].toObject();
-        check(m["flight"].toDouble() > .18 && m["stableLanding"].toBool(), "biped landing");
-        check(!record["source"].toString().isEmpty(), "missing source");
-        auto path = tmp.filePath("robot.cgcs");
-        QString error;
-        check(gt::io::ProjectFileService::saveProjectWorkspace(path, workspace, &error), "save workspace");
-        auto dir = qEnvironmentVariable("CGCS_ROBOT_UI_SCREENSHOTS");
-        if (!dir.isEmpty())
-            QFile::copy(path, dir + "/Biped.cgcs");
-        d->close();
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        gt::io::ProjectWorkspace loaded;
-        check(gt::io::ProjectFileService::loadProjectWorkspace(path, loaded, &error), "load workspace");
-        check(loaded.robotDynamicsState == workspace.robotDynamicsState, "workspace data changed");
-        gt::ui::showRobotWorkbench(&parent, loaded.robotDynamicsState, save);
-        d = find<QDialog>(&parent, "robotWorkbench");
-        d->resize(1160, 790);
-        check(find<QSlider>(d, "robotSeek")->maximum() > 100, "saved result missing");
-        run(d);
-        auto rerun = workspace.robotDynamicsState["scenarios"].toObject()["biped"].toObject();
-        check(record["result"] == rerun["result"], "embedded rerun changed");
-        mode = find<QComboBox>(d, "robotMode");
-        for (const QString key : {"humanoid", "quad", "quadFlip", "passive", "hopper", "pendulum"}) {
-            const int index = mode->findData(key);
-            check(index >= 0, "missing preset");
-            mode->setCurrentIndex(index);
-            run(d);
-            auto *play = find<QSlider>(d, "robotSeek");
-            if (key == "humanoid" || key == "quad" || key == "quadFlip" || key == "hopper") {
-                click(d, "robotTakeoff");
-                const int first = play->value();
-                click(d, "robotTouchdown");
-                const int end = play->value();
-                click(d, "robotApex");
-                check(first < play->value() && play->value() < end, "event navigation mismatch");
-            } else
-                play->setValue(play->maximum() / 3);
-            snap(d, key);
-        }
-        mode->setCurrentIndex(mode->findData("quadFlip"));
-        bool metrics = false;
-        QTimer::singleShot(0, d, [&] {
-            auto *report = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!report || report == d)
-                return;
-            auto *table = report->findChild<QTableWidget *>("robotEfforts");
-            auto *tabs = report->findChild<QTabWidget *>();
-            metrics = table && table->rowCount() == 12 && tabs && tabs->count() >= 3;
-            if (metrics) {
-                tabs->setCurrentWidget(table);
-                snap(report, "report");
-            }
-            report->reject();
-        });
-        click(d, "robotDetails");
-        check(metrics, "incomplete joint metrics");
-        click(d, "robotAttach");
-        check(gt::io::ProjectFileService::saveProjectWorkspace(path, workspace, &error),
-              "save scene collection");
-        check(gt::io::ProjectFileService::loadProjectWorkspace(path, loaded, &error),
-              "reload scene collection");
-        check(loaded.robotDynamicsState == workspace.robotDynamicsState &&
-                  loaded.robotDynamicsState["scenarios"].toObject().size() == 7,
-              "scene data changed");
-        if (!dir.isEmpty())
-            QFile::copy(path, dir + "/Robots.cgcs");
-        mode->setCurrentIndex(mode->findData("biped"));
-        check(find<QComboBox>(d, "robotCurve")->count() > 25, "scene switch lost result");
-        find<QDoubleSpinBox>(d, "robotStep")->setValue(.25);
-        check(!d->findChild<QSlider *>("robotSeek"), "stale playback after input changed");
-        d->close();
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-        MainWindow window;
-        check(find<QAction>(&window, "openRobotDynamics")->shortcut() == QKeySequence("Ctrl+Alt+R"),
-              "missing action");
-        window.openModelFileInBackground(path);
-        QElapsedTimer wait;
-        wait.start();
-        while (window.modelFileOpenRunning() && wait.elapsed() < 20000) {
-            QApplication::processEvents();
-            QThread::msleep(15);
-        }
-        d = find<QDialog>(&window, "robotWorkbench");
-        check(find<QComboBox>(d, "robotMode")->currentData() == "quadFlip", "wrong active scenario");
-        d->resize(1160, 790);
-        find<QSlider>(d, "robotSeek")->setValue(88);
-        snap(d, "reopen");
-        d->close();
+        checkDriveExamples(tmp);
         std::cout << "Robot desktop workflow passed" << std::endl;
         return 0;
     } catch (const std::exception &e) {

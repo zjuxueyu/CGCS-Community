@@ -32,7 +32,6 @@
 #include "dialogs/JointDriveDialog.h"
 #include "analysis/JointDriveTasks.h"
 #include "dialogs/DynamicAnalysisTaskDialog.h"
-#include "dialogs/RobotWorkbench.h"
 #include "dialogs/DynamicResponseCurveDialog.h"
 #include "dialogs/DrivenResponseCurveDialog.h"
 #include "dialogs/InflatableCapsuleTemplateDialog.h"
@@ -1954,13 +1953,15 @@ QString rootStyleSheet() {
         QToolButton#toolbarMicroButton:hover, QToolButton#toolbarFileMiniButton:hover {
             background: #232a32;
         }
-        QToolButton#modellingMainButton, QToolButton#modellingSmallButton, QToolButton#toolbarModeButton {
+        QToolButton#modellingMainButton, QToolButton#modellingSmallButton, QToolButton#toolbarModeButton,
+        QToolButton#analysisDrive, QToolButton#analysisJointDrive {
             background: transparent;
             border: none;
             border-radius: %11px;
             padding: 0px;
         }
-        QToolButton#modellingMainButton:hover, QToolButton#modellingSmallButton:hover, QToolButton#toolbarModeButton:hover {
+        QToolButton#modellingMainButton:hover, QToolButton#modellingSmallButton:hover, QToolButton#toolbarModeButton:hover,
+        QToolButton#analysisDrive:hover, QToolButton#analysisJointDrive:hover {
             background: #232a32;
         }
         QToolButton#toolbarModeButton:checked {
@@ -3169,20 +3170,11 @@ MainWindow::MainWindow(QWidget* parent)
       guiModel_() {
     guiModel_.clear();
     buildUi();
-    auto *robotAction = new QAction(this);
-    robotAction->setObjectName(QStringLiteral("openRobotDynamics"));
-    robotAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+R")));
-    addAction(robotAction);
-    connect(robotAction, &QAction::triggered, this, [this] {
-        gt::ui::showRobotWorkbench(this, robotDynamicsState_, [this](const QJsonObject &state) {
-            if (state == robotDynamicsState_) return;
-            robotDynamicsState_ = state;
-            // An independent robot scenario does not invalidate structural solutions.
-            projectDirty_ = true;
-            invalidateAiToolCache(QStringLiteral("robot_dynamics"));
-            updateProjectFileLabel();
-        });
-    });
+    auto* quadruped = new QAction(this);
+    quadruped->setObjectName(QStringLiteral("openNativeQuadruped"));
+    quadruped->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+R")));
+    addAction(quadruped);
+    connect(quadruped, &QAction::triggered, this, [this] { launchDriveExample("quadruped"); });
     registerAiTools();
     applyViewportDisplayStyleSettings();
     ensureParameterWorkflow();
@@ -4033,12 +4025,26 @@ QWidget* MainWindow::buildToolboxDockContent(QWidget* parent) {
             QStringLiteral("断索动力分析"),
             QStringLiteral("在指定时刻切断索单元，求解断索引起的非线性动力时程响应。"),
             QStringLiteral("cable rupture break dynamic time history 断索 断缆 失效 动力 时程 冲击"));
-    addTool(QStringLiteral("analysis.robots"),
-            QStringLiteral("分析"),
-            gt::ui::isEnglish() ? QStringLiteral("Robot dynamics") : QStringLiteral("机器人动力学"),
-            gt::ui::isEnglish() ? QStringLiteral("CGCS Lagrangian dynamics, automatic differentiation and cable drive optimization.")
-                                : QStringLiteral("广义拉格朗日动力学与自动微分。索驱动优化、机器人跳跃、URDF 和 MJCF 模型导入。"),
-            QStringLiteral("Go2 robot URDF MJCF motors jump 机器人 跳跃 电机 优化"));
+    addTool(QStringLiteral("analysis.quadruped"), QStringLiteral("分析"),
+            gt::ui::isEnglish() ? QStringLiteral("Flexible quadruped") : QStringLiteral("刚柔四足"),
+            gt::ui::isEnglish() ? QStringLiteral("Open a quadruped with cables, rods and knee flexures in a new window.")
+                                : QStringLiteral("在新窗口打开带膝部索、杆、梁的四足跳跃算例。"),
+            QStringLiteral("robot quadruped jump 机器人 机器狗 跳跃 关节驱动 Ctrl+Alt+R"));
+    addTool(QStringLiteral("analysis.backflip"), QStringLiteral("分析"),
+            gt::ui::isEnglish() ? QStringLiteral("Quadruped backflip") : QStringLiteral("四足后空翻"),
+            gt::ui::isEnglish() ? QStringLiteral("Open an eight-axis ideal joint drive example in a new window.")
+                                : QStringLiteral("在新窗口打开八轴理想位置驱动的后空翻算例。"),
+            QStringLiteral("robot quadruped backflip 机器人 机器狗 关节驱动"));
+    addTool(QStringLiteral("analysis.motor-cable"), QStringLiteral("分析"),
+            gt::ui::isEnglish() ? QStringLiteral("Joint motor and cable") : QStringLiteral("运动副与弹性索"),
+            gt::ui::isEnglish() ? QStringLiteral("Open a motor and elastic cable example in a new window.")
+                                : QStringLiteral("在新窗口打开电机和弹性索耦合算例。"),
+            QStringLiteral("joint motor cable 电机 索 驱动"));
+    addTool(QStringLiteral("analysis.cable_jump"), QStringLiteral("分析"),
+            gt::ui::isEnglish() ? QStringLiteral("Cable drive optimization") : QStringLiteral("索驱动优化"),
+            gt::ui::isEnglish() ? QStringLiteral("Optimize cable commands for height at a specified time.")
+                                : QStringLiteral("以指定时刻的质量加权高度为目标，优化张拉整体的收索幅度。"),
+            QStringLiteral("robot cable optimization jump 张拉整体 机器人 跳跃 梯度"));
     addTool(QStringLiteral("analysis.driven_dynamic"),
             QStringLiteral("分析"),
             QStringLiteral("驱动动力分析"),
@@ -4151,8 +4157,13 @@ QWidget* MainWindow::createToolboxToolCard(QWidget* parent,
             openConstructionSimulationTool();
             return;
         }
-        if (toolId == QStringLiteral("analysis.robots")) {
-            findChild<QAction *>(QStringLiteral("openRobotDynamics"))->trigger();
+        if (toolId == QStringLiteral("analysis.quadruped") || toolId == QStringLiteral("analysis.backflip")
+            || toolId == QStringLiteral("analysis.motor-cable")) {
+            launchDriveExample(toolId.section('.', 1));
+            return;
+        }
+        if (toolId == QStringLiteral("analysis.cable_jump")) {
+            openCableJumpTool();
             return;
         }
         if (toolId == QStringLiteral("analysis.driven_dynamic")) {
@@ -9285,8 +9296,6 @@ void MainWindow::finishBackgroundModelOpen(const std::shared_ptr<BackgroundModel
         }
         return;
     }
-    if (!robotDynamicsState_.isEmpty() && guiModel_.generalizedNodes().empty())
-        findChild<QAction *>(QStringLiteral("openRobotDynamics"))->trigger();
     const QString title = gt::io::ModelFileReader::importTitle(job->kind);
     if (!title.isEmpty()) {
         QString report = buildModelDiagnosticSummary(guiModel_, QCoreApplication::translate("CGCS", "模型导入完成：%1").arg(fileName));
@@ -9377,7 +9386,7 @@ void MainWindow::exchangeProjectWorkspace(gt::io::ProjectWorkspace& workspace) {
     std::swap(analysisTaskState_, workspace.analysisTaskState);
     std::swap(constructionSimulationState_, workspace.constructionSimulationState);
     std::swap(structuralOptimizationState_, workspace.structuralOptimizationState);
-    std::swap(robotDynamicsState_, workspace.robotDynamicsState);
+    std::swap(legacyRobotWorkspace_, workspace.legacyRobotWorkspace);
 }
 
 bool MainWindow::installProjectWorkspace(gt::io::ProjectWorkspace& workspace,
@@ -9416,6 +9425,11 @@ bool MainWindow::installProjectWorkspace(gt::io::ProjectWorkspace& workspace,
     refreshSceneModelBindings();
     reconcileGeometry();
     applyPostImportViewportDefaults();
+    if (!legacyRobotWorkspace_.isEmpty() && guiModel_.generalizedNodes().empty()) {
+        setStatusOverrideText(gt::ui::isEnglish()
+            ? QStringLiteral("This file contains legacy robot scenes. They are preserved but cannot be simulated.")
+            : QStringLiteral("此文件包含旧版机器人场景。数据已保留，当前版本不再运行这些场景。"));
+    }
     return true;
 }
 
@@ -12187,7 +12201,7 @@ bool MainWindow::saveProjectToPath(const QString& filePath) {
         workspace.analysisTaskState = analysisTaskState_;
         workspace.constructionSimulationState = constructionSimulationState_;
         workspace.structuralOptimizationState = currentStructuralOptimizationState();
-        workspace.robotDynamicsState = robotDynamicsState_;
+        workspace.legacyRobotWorkspace = legacyRobotWorkspace_;
         saveOk = gt::io::ProjectFileService::saveProjectWorkspace(filePath, workspace, &errorMessage);
     } catch (const std::bad_alloc&) {
         errorMessage = QStringLiteral("Not enough memory to save the project. Try clearing large analysis/design results and save again.");

@@ -24,7 +24,7 @@ def main():
     parser.add_argument("--robot", action="store_true", help="Run rigid-body and servo regression tests")
     parser.add_argument("--motor", action="store_true", help="Run joint motor integration tests")
     parser.add_argument("--motor-ui", action="store_true", help="Run motor editor and persistence tests")
-    parser.add_argument("--robot-ui", action="store_true", help="Run a complete robot workbench project")
+    parser.add_argument("--robot-ui", action="store_true", help="Run the native joint drive desktop workflow")
     args = parser.parse_args()
     build, work = args.build_dir.resolve(), args.work_dir.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -53,8 +53,11 @@ def main():
     if args.robot_ui:
         source = root / "tests/RobotUiTests.cpp"
         obj, exe = work / "robot-ui-tests.obj", work / "robot-ui-tests.exe"
-    if args.robot_ui or args.robot:
-        shutil.copytree(build / "tools/robotics", work / "tools/robotics", dirs_exist_ok=True)
+        if work != build:
+            assets = work / "tools/robotics"
+            assets.mkdir(parents=True, exist_ok=True)
+            for example in ("Motor-cable.cgcs", "Backflip.cgcs"):
+                shutil.copy2(build / "tools/robotics" / example, assets)
     compile_response, link_response = work / "compile.rsp", work / "link.rsp"
     flags = "\n".join(setting(compile_start, key) for key in ("DEFINES", "FLAGS", "INCLUDES"))
     compile_response.write_text(flags + "\n" + subprocess.list2cmdline(

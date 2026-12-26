@@ -3,6 +3,7 @@ from pathlib import Path
 import argparse
 import hashlib
 import json
+import math
 import os
 import subprocess
 import tempfile
@@ -63,14 +64,56 @@ def files(crt):
                  "docs/QUICKSTART.md", "docs/SOURCE.md", "docs/ROBOTICS.md", "CGCS-Robots.cmd"):
         add(root / name, name)
     tree(reader, "tools/import-reader")
-    for name in ("viewer.html", "lever.urdf", "Jump.cgcs", "Motor-cable.cgcs", "Biped.urdf", "Biped.json",
-                 "Humanoid.urdf", "Humanoid.json", "Quadruped.urdf", "Quadruped.json", "QuadrupedFlip.json"):
+    for name in ("Jump.cgcs", "Motor-cable.cgcs", "Backflip.cgcs"):
         add(binary / "tools/robotics" / name, "tools/robotics/" + name)
     for key in ("platforms/qwindows.dll", "Qt6Core.dll", "Qt6Xml.dll", "casadi.dll", "TKernel.dll", "licenses/oneMKL/license.rtf",
                 "tools/import-reader/cgcs_document_reader.exe", "examples/01-Robot.cgcs"):
         if key not in inventory:
             raise FileNotFoundError(key)
     return inventory
+
+
+def verify_backflip(task):
+    """Check the motion of the bundled Backflip.cgcs using saved solver frames."""
+    options = task["dynamicOptions"]
+    drives = options["robotDynamics"]["jointDrives"]
+    if not task["dynamicResult"]["completed"] or len(drives) != 8 or not all(d["enabled"] for d in drives):
+        raise RuntimeError("Bundled eight-axis quadruped analysis failed")
+    result = task["staticResult"]
+    times, frames = result["responseXAxisValues"], result["steps"]
+    if (not times or times[0] != 0 or len(times) != len(frames) or not math.isclose(times[-1], options["totalTime"])
+            or any(not 0 < b - a <= .01 for a, b in zip(times, times[1:]))):
+        raise RuntimeError("Incomplete backflip time history")
+
+    # This model initially faces +Y and stands on Z=0. Track pitch from the rear to front hip.
+    feet = (9, 24, 39, 54)
+    previous = takeoff = settled = None
+    turns = longest_flight = flight_turns = 0.0
+    for t, frame in zip(times, frames):
+        points = {n: (x, y, z) for n, x, y, z in frame["compactFrame"]["solvedSubnodeCoords"]}
+        if not frame["success"] or not all(math.isfinite(v) for p in points.values() for v in p):
+            raise RuntimeError(f"Invalid backflip frame at {t:g} s")
+        angle = math.atan2(points[1][2] - points[31][2], points[1][1] - points[31][1])
+        if previous is not None:
+            turns += math.remainder(angle - previous, math.tau) / math.tau
+        previous = angle
+        # Require one continuous flight, excluding the smaller rebounds after landing.
+        if min(p[2] for p in points.values()) > .002:
+            if takeoff is None:
+                takeoff = t, turns
+            if t - takeoff[0] > longest_flight:
+                longest_flight, flight_turns = t - takeoff[0], turns - takeoff[1]
+        else:
+            takeoff = None
+        # Require level posture, four feet near the floor and <5 mm drift over the final 100 ms.
+        if t >= times[-1] - .1:
+            if settled is None:
+                settled = points
+            if (abs(angle) > .05 or max(abs(points[k][2]) for k in feet) > .005
+                    or max(math.dist(points[k], settled[k]) for k in (1, 31, *feet)) > .005):
+                raise RuntimeError(f"Quadruped did not settle on four feet at {t:g} s")
+    if abs(turns - 1) > .02 or longest_flight < .45 or flight_turns < .65:
+        raise RuntimeError(f"Backflip failed: {turns:.3f} turns, {flight_turns:.3f} in {longest_flight:.3f} s of flight")
 
 
 def make(dist, crt):
@@ -109,12 +152,15 @@ def make(dist, crt):
         subprocess.run([str(app / "cgcs.exe"), "--verify-examples"], cwd=app, env=env, check=True, timeout=90)
         subprocess.run([str(app / "cgcs.exe"), "--lang=en", "--verify-examples"],
                        cwd=app, env=env, check=True, timeout=90)
-        subprocess.run([str(app / "cgcs.exe"), "--robot-dynamics",
-                        str(app / "tools/robotics/QuadrupedFlip.json"), str(stage / "robot")],
-                       cwd=stage, env=env, check=True, timeout=120)
-        metrics = json.loads((stage / "robot/result.json").read_text(encoding="utf8"))["metrics"]
-        if not metrics["stableLanding"] or abs(metrics["pitchTurns"] + 1) > .02:
-            raise RuntimeError("Bundled quadruped did not complete the flip and land")
+        solved = stage / "backflip.cgcs"
+        subprocess.run([str(app / "cgcs.exe"), "--solve-drive",
+                        str(app / "tools/robotics/Backflip.cgcs"), str(solved), "1"],
+                       cwd=stage, env=env, check=True, timeout=300)
+        dump = stage / "backflip.json"
+        subprocess.run([str(app / "cgcs.exe"), "--dump-cgcs-json", str(solved), str(dump)],
+                       cwd=stage, env=env, check=True, timeout=90)
+        task = json.loads(dump.read_text(encoding="utf8"))["analysis"]["tasks"][0]
+        verify_backflip(task)
         sample = stage / "test.docx"
         with zipfile.ZipFile(sample, "w") as z:
             z.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>CGCS</w:t></w:r></w:p></w:body></w:document>')

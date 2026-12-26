@@ -77,7 +77,6 @@
 #include "io/ProjectFileService.h"
 #include "analysis/CableJumpProject.h"
 #include "templates/MotorQuadruped.h"
-#include "analysis/ArticulatedDynamics.h"
 #include "io/TxtModelFileService.h"
 #include <cstdio>
 
@@ -11212,8 +11211,6 @@ int main(int argc, char* argv[]) {
             << " boundary=6 embedded=2" << Qt::endl;
         return 0;
     }
-    if (args.size() >= 2 && args.at(1) == QStringLiteral("--robot-dynamics"))
-        return gt::analysis::runRobotAnalysis(args);
     if (args.size() >= 2 && args.at(1) == QStringLiteral("--cable-jump")) {
         return gt::analysis::runCableJumpProject(args);
     }
@@ -11399,6 +11396,11 @@ int main(int argc, char* argv[]) {
         return 0;
     }
 
+    const QString command = args.value(1);
+    if (command.startsWith("--") && command != "--welcome" && command != "--robots") {
+        QTextStream(stderr) << "Unknown command or missing arguments: " << command << Qt::endl;
+        return 2;
+    }
     QSplashScreen splash(createStartupSplashPixmap());
     splash.show();
     app.processEvents();
@@ -11412,7 +11414,11 @@ int main(int argc, char* argv[]) {
         if (!path.isEmpty()) QProcess::startDetached(QCoreApplication::applicationFilePath(), QStringList{gt::ui::isEnglish() ? QStringLiteral("--lang=en") : QStringLiteral("--lang=zh"), path});
     });
     if (args.value(1) == QStringLiteral("--robots")) {
-        window.findChild<QAction *>(QStringLiteral("openRobotDynamics"))->trigger();
+        QString error;
+        if (!window.loadDriveExample(args.value(2, QStringLiteral("quadruped")), &error)) {
+            QMessageBox::critical(&window, QStringLiteral("CGCS"), error);
+            return 2;
+        }
     } else if (args.size() == 1 || args.at(1) == QStringLiteral("--welcome")) {
         const auto path = cgcs::community::welcome(&window,args.size() > 1);
         if (!path.isEmpty()) window.openModelFileInBackground(path);

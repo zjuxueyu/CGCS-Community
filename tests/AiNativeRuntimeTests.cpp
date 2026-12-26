@@ -101,8 +101,7 @@ int main(int argc, char** argv) {
                                "analysis__update_drives", "analysis__optimize_drives",
                                "post__read_drive_results", "analysis__create_driven_task",
                                "analysis__get_driven_task", "analysis__update_driven_task",
-                               "analysis__read_robot_drives", "analysis__update_robot_drives",
-                               "analysis__run_robot_drives"};
+                               "analysis__optimize_cable_jump"};
         for (const QJsonValue& tool : tools) {
             const QString name = tool.toObject().value(QStringLiteral("function")).toObject().value(QStringLiteral("name")).toString();
             check(!name.contains(QLatin1Char('.')) && name.size() <= 64, "wire names are valid function names");

@@ -38,9 +38,15 @@ def main():
     # The agent looks up its tool guides relative to applicationDirPath().
     if source.name.startswith("Ai") and work != root:
         shutil.copytree(root / "docs/ai", work / "docs/ai", dirs_exist_ok=True)
-    if source.name == "AiRobotDriveTests.cpp" and work != build:
-        shutil.copytree(build / "tools/robotics", work / "tools/robotics", dirs_exist_ok=True)
-        shutil.copy2(build / "cgcs.exe", work / "cgcs.exe")
+    if source.name in ("AiCableJumpTests.cpp", "RobotUiTests.cpp") and work != build:
+        assets = work / "tools/robotics"
+        assets.mkdir(parents=True, exist_ok=True)
+        if source.name == "AiCableJumpTests.cpp":
+            shutil.copy2(build / "tools/robotics/Jump.cgcs", assets)
+            shutil.copy2(build / "cgcs.exe", work / "cgcs.exe")
+        else:
+            for example in ("Motor-cable.cgcs", "Backflip.cgcs"):
+                shutil.copy2(build / "tools/robotics" / example, assets)
     obj, exe = work / "tests.obj", work / "solid-modeling-integration-tests.exe"
     compile_rsp, link_rsp = work / "compile.rsp", work / "link.rsp"
     flags = "\n".join(setting(compile_start, key) for key in ("DEFINES", "FLAGS", "INCLUDES"))

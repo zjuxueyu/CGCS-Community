@@ -2,8 +2,7 @@
 #include "AiDynamicAnalysis.h"
 #include "analysis/CableJumpProject.h"
 #include "analysis/JointDriveTasks.h"
-#include "analysis/ArticulatedDynamics.h"
-#include "dialogs/RobotWorkbench.h"
+#include "io/ProjectFileService.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -11,7 +10,7 @@
 #include <QProcess>
 #include <QTemporaryDir>
 #include <QStandardPaths>
-#include <stdexcept>
+#include <exception>
 #include <QJsonDocument>
 #include <atomic>
 #include <chrono>
@@ -211,8 +210,7 @@ void MainWindow::registerAiAnalysisTools() {
         });
 
 #include "AiDriveResults.inl"
-#include "AiRobotDrives.inl"
-#include "AiRobotDriveRun.inl"
+#include "AiCableJump.inl"
 
     aiToolRegistry_.registerTool(
         {"analysis.read_drives",

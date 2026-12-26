@@ -46,7 +46,6 @@ bool isRefreshableAiQuery(const QString& toolName) {
     }
     if (toolName.startsWith(QStringLiteral("query.")) || toolName.startsWith(QStringLiteral("diagnose."))
         || toolName == QStringLiteral("analysis.read_drives") || toolName == QStringLiteral("analysis.get_driven_task")
-        || toolName == QStringLiteral("analysis.read_robot_drives")
         || toolName.startsWith(QStringLiteral("post.query")) || toolName.startsWith(QStringLiteral("post.read"))
         || toolName.startsWith(QStringLiteral("post.summarize"))) {
         return true;

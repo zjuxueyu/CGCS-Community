@@ -223,6 +223,7 @@ void testDrives() {
               "native routing " + key.toStdString());
     }
     check((window.*member(Route{}))("给机器人设置关节驱动", {}).contains("joint_drives"), "joint help routing");
+    check((window.*member(Route{}))("收索跳跃", {}).contains("joint_drives"), "cable jump help routing");
     check(call(window, "guide.query", {{"query", "analysis__optimize_drives"}})["excerpt"].toString().contains(
               "budget"),
           "agent can retrieve installed drive guide");

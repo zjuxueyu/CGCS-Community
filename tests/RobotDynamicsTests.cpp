@@ -6,12 +6,7 @@
 #include "analysis/FormFindingResultFrame.h"
 #include "templates/MotorQuadruped.h"
 #include "io/ProjectFileService.h"
-#include "dialogs/RobotWorkbench.h"
-#include <QApplication>
-#include <QComboBox>
-#include <QDialog>
-#include <QPlainTextEdit>
-#include <QSpinBox>
+#include <QCoreApplication>
 #include <QTemporaryDir>
 #include <algorithm>
 #include <cmath>
@@ -272,31 +267,11 @@ static void solveFile(const QString &file, const QString &dest) {
 
 int main(int argc, char **argv) {
     try {
+        QCoreApplication app(argc, argv);
         if (argc == 1) {
-            qputenv("QT_QPA_PLATFORM", "offscreen");
-            QApplication app(argc, argv);
             checkRotor();
             checkMotorQuadruped();
-            QWidget parent;
-            gt::ui::showRobotWorkbench(&parent);
-            auto *dialog = parent.findChild<QDialog *>();
-            check(dialog, "missing workbench");
-            auto *mode = dialog->findChild<QComboBox *>("robotMode");
-            auto *iterations = dialog->findChild<QSpinBox *>("robotIterations");
-            check(mode && mode->count() >= 8 && iterations, "missing robot controls");
-            check(mode->currentData() == "biped", "biped template unavailable");
-            mode->setCurrentIndex(mode->findData("cables"));
-            check(mode->currentData() == "cables" && iterations->maximum() == 12, "cable options");
-            for (int i = 0; i < mode->count(); ++i) {
-                mode->setCurrentIndex(i);
-                auto *editor = dialog->findChild<QPlainTextEdit *>("robotAdvanced");
-                check(editor && QJsonDocument::fromJson(editor->toPlainText().toUtf8()).isObject(),
-                      "invalid control parameters");
-            }
-            std::cout << "Robot workbench: " << mode->count() << " modes" << std::endl;
-            dialog->close();
         } else {
-            QCoreApplication app(argc, argv);
             solveFile(app.arguments().at(1), app.arguments().value(2));
         }
     } catch (const std::exception &e) {

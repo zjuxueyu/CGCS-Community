@@ -416,8 +416,7 @@ add_executable(general_tensegrity_native
     src/ai/tools/AiDrives.cpp
     src/ai/tools/AiDrives.h
     src/ai/tools/AiDriveResults.inl
-    src/ai/tools/AiRobotDrives.inl
-    src/ai/tools/AiRobotDriveRun.inl
+    src/ai/tools/AiCableJump.inl
     src/ai/tools/MainWindowAiAdvancedModelTools.cpp
     src/ai/tools/MainWindowAiAnalysisCreationTools.cpp
     src/ai/tools/AiToolSharedHelpers.cpp
@@ -448,8 +447,6 @@ add_executable(general_tensegrity_native
     src/analysis/DrivenSimulationTypes.h
     src/model/JointMotor.cpp
     src/ui/JointMotorEditor.cpp
-    src/analysis/ArticulatedModel.cpp
-    src/analysis/ArticulatedDynamics.cpp
     src/analysis/CableJumpProject.cpp
     src/dialogs/JointDrivePanel.cpp
     src/dialogs/JointDrivePanel.h
@@ -686,10 +683,7 @@ add_executable(general_tensegrity_native
     src/dialogs/DrivenSimulationTaskDialog.h
     src/dialogs/DrivenResponseCurveDialog.cpp
     src/dialogs/DrivenResponseCurveDialog.h
-    src/dialogs/RobotWorkbench.cpp
-    src/dialogs/RobotModelEditor.cpp
-    src/dialogs/RobotResultsView.cpp
-    src/dialogs/RobotWorkbench.h
+    src/dialogs/NativeDriveExamples.cpp
     src/dialogs/DynamicAnalysisTaskDialog.cpp
     src/dialogs/DynamicAnalysisTaskDialog.h
     src/dialogs/DynamicResponseCurveDialog.cpp
@@ -897,9 +891,8 @@ add_custom_command(TARGET general_tensegrity_native POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_SOURCE_DIR}/START.html" "$<TARGET_FILE_DIR:general_tensegrity_native>/START.html"
     VERBATIM)
 
-# Data for the built-in CGCS robot workbench.
-set(CGCS_ROBOT_FILES viewer.html lever.urdf Jump.cgcs Motor-cable.cgcs Biped.urdf Biped.json
-    Humanoid.urdf Humanoid.json Quadruped.urdf Quadruped.json QuadrupedFlip.json)
+# Editable projects for the standard structural dynamics solver.
+set(CGCS_ROBOT_FILES Jump.cgcs Motor-cable.cgcs Backflip.cgcs)
 list(TRANSFORM CGCS_ROBOT_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/tools/robotics/")
 add_custom_target(cgcs_robot_files
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:general_tensegrity_native>/tools/robotics"

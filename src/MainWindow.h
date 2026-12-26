@@ -106,6 +106,7 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget* parent = nullptr);
     ~MainWindow() override;
+    bool loadDriveExample(const QString& example, QString* errorMessage);
     bool loadProjectFromPath(const QString& filePath, QString* errorMessage = nullptr);
     bool exportCalculationReportWithConfig(const QString& outputPath,
                                            const gt::exporting::CalculationReportConfig& config,
@@ -366,6 +367,8 @@ private:
     void updateGlobalStabilityProgress();
     QPointer<GlobalStabilityWindow> globalStabilityWindow_;
     void openDrivenDynamicTool();
+    void launchDriveExample(const QString& example);
+    void openCableJumpTool();
     QString currentWorkspaceContextText() const;
     // —— AI 与绘图区互动 ——
     // 当前视图（视角、视野范围、可见数量、云图、AI 高亮/标注统计），view.describe 返回与每轮上下文共用。
@@ -1400,7 +1403,7 @@ private:
     bool sectionOptimizationRunning_ = false;
     QString sectionOptimizationStatusText_;
     QJsonObject structuralOptimizationState_;
-    QJsonObject robotDynamicsState_;
+    QJsonObject legacyRobotWorkspace_;
     QPointer<QDialog> structuralOptimizationWindow_;
     bool windowDragActive_ = false;
     QPoint windowDragOffset_;

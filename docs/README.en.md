@@ -14,6 +14,8 @@ CGCS uses **generalized degrees of freedom** to describe nodal translations, rot
 
 **[Built-in AI agent](https://zjuxueyu.github.io/CGCS-Community/?lang=en#ai)**　Once connected to an AI service, the agent interprets natural language instructions in the context of the current model and selection. It breaks design goals into modeling, analysis and optimization steps and calls CGCS tools to carry them out. The agent uses the updated model state, analysis results and solver logs to check design requirements, diagnose convergence issues and adjust subsequent steps.
 
+**[Robot dynamics](ROBOTICS.md)**　Press **Ctrl+Alt+R** to open the rigid–flexible quadruped example in a new window. Edit joint commands, solve the time history and replay the motion in the analysis workspace. Prescribed joint motion and finite-output motors use the same dynamics solver as cables, bars, beams and rigid bodies.
+
 ## Getting started
 
 Press **F1** to open a bundled example and inspect its saved results. No AI service is required.

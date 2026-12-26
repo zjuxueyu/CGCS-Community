@@ -4878,8 +4878,8 @@ bool ProjectFileService::saveProjectWorkspace(const QString& filePath,
     if (!workspace.constructionSimulationState.isEmpty()) {
         root.insert(QStringLiteral("constructionSimulation"), workspace.constructionSimulationState);
     }
-    if (!workspace.robotDynamicsState.isEmpty())
-        root.insert(QStringLiteral("robotDynamicsWorkspace"), workspace.robotDynamicsState);
+    if (!workspace.legacyRobotWorkspace.isEmpty())
+        root.insert(QStringLiteral("robotDynamicsWorkspace"), workspace.legacyRobotWorkspace);
     if (!workspace.structuralOptimizationState.isEmpty()) {
         root.insert(QStringLiteral("structuralOptimization"), workspace.structuralOptimizationState);
     }
@@ -4930,7 +4930,7 @@ bool ProjectFileService::loadProjectWorkspaceObject(const QJsonObject& root,
         workspace.constructionSimulationState = root.value(QStringLiteral("constructionSimulation")).toObject();
     }
     workspace.structuralOptimizationState = root.value(QStringLiteral("structuralOptimization")).toObject();
-    workspace.robotDynamicsState = root.value(QStringLiteral("robotDynamicsWorkspace")).toObject();
+    workspace.legacyRobotWorkspace = root.value(QStringLiteral("robotDynamicsWorkspace")).toObject();
     workspace.geometryState = root.value(QStringLiteral("geometry")).toObject();
   
     if (version <= 1 || !root.contains(QStringLiteral("modellingModel"))) {

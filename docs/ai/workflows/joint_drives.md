@@ -1,6 +1,6 @@
 # 原生关节与索的动力时程
 
-先确认用户正在操作的入口。含索杆梁、运动副约束编号和分析任务的结构工程用下文的 `analysis.read_drives`。用户明确说的是 Ctrl+Alt+R 机器人工作台、URDF 或 MJCF 场景时，使用本页末尾的工作台工具。两者的数据独立。
+机器人和其他结构共用当前工程的运动副、索单元和动力时程任务。对已打开的四足和后空翻算例，先用 `analysis.query_tasks` 查预置任务，再用 `analysis.read_drives` 读取驱动。用户只要求运行时，直接将任务编号传给 `analysis.run_task`。
 
 按秒给出运动副目标、电机指令或索原长增量时，使用 `analysis.create_dynamic_task` 的 `analysisType="driven"`。按步数求平衡路径时，用 `driven_simulation` 指南的 `analysis.create_driven_task`。已有任务先用 `analysis.query_tasks` 确认编号和类型。以下示例中的编号和数值仅用于说明参数，须换成当前模型和用户要求的值。
 
@@ -88,16 +88,14 @@
 - 统计覆盖该轴全部已保存帧。`peakAbsEffort` 和 `peakAbsPower` 是绝对峰值。`positiveWork`、`negativeWork` 按相邻功率线性过零分段积分，净机械功 `netWork` 为两者之和，单位 J。负功表示机械能被吸收，无法由此推断电池回收量。理想驱动没有输出上限。报告限制和峰值时说明采样间隔及实际完成区间。
 - 节点位移、索力峰值读 `post.read_dynamic_results`，线单元内力时程读 `post.read_result_steps`。目标预览和优化试算不能代替任务的已保存结果。
 
-## 独立机器人工作台的驱动
+## 索驱动跳跃优化
 
-仅在用户指定 Ctrl+Alt+R 机器人工作台或相应的 URDF / MJCF 场景时使用。本节操作与主分析任务分开。请勿用它替代索杆梁、柔性结构或运动副编号的任务。
-
-1. `analysis.read_robot_drives` 读取指定 `scenario`，省略时为工程活动场景，空工程默认 `biped`。读取模板不改工程。关节名及类型查 `jointTypes`，初始坐标与速度向量索引查 `qposIndices`、`qvelIndices`（从 0 起）。浮动基座位置先给 X Y Z 和四元数 w x y z，速度先给三维线速度和角速度，随后为关节值。全部采用 SI 单位。
-2. `analysis.update_robot_drives` 需要 `scenario`。指定的 `qpos`、`qvel`、`parameters` 向量各自整组替换。可设置 `duration`、`dt`（均为秒）、`floor`、`floating`、`friction`、`selfCollision`、`closedLoop` 等。修改后只清除该场景的结果。先检查基座和关节顺序。
-3. `analysis.run_robot_drives` 指定 `scenario` 后运行，成功后将指标、回放和时程写回工程。保存工程后可继续回放。若设置了优化试算数 `iterations`（0 至 32），结果里的参数 `resultParameters` 可通过更新工具传回 `parameters`，并将 `iterations` 设为 0。工作台的索场景 `cables` 只设 `targetTime` 和 `iterations`（0 至 12），运行后返回独立工程路径 `resultProject`。
-4. 自定义伺服适用于 `passive`（机械臂或导入模型）、`biped` 和 `humanoid`。查询结果中 `config.servos` 是按关节名索引的对象，写入时按下例提交数组，按 `joint` 合并字段。`points` 替换此轴全部时程，每行是秒、位置、速度、前馈力矩或推力。速度伺服令 kp=0，直接给力矩或推力令 kp=kd=0。力或力矩上限 `limit`、功率和速度上限均为正。`enabled=false` 单独用于移除伺服。自定义 `parameters` 依次是 Kp、Kd 和时间倍率。
-5. 预设四足 `quad`、后空翻 `quadFlip`、弹簧腿 `hopper` 先读取 `effectiveParameters` 后编辑整组 `parameters`。跳跃三项是膝前馈、伸腿时间和前后分配。后翻十项是后腿延迟、前膝前馈、后膝前馈、后腿和前腿蹬伸时间、前髋和后髋目标、蓄力髋偏角、收腿时间、展开时刻。弹簧腿三项是行程、伸展时间、弹簧刚度。四足落地阻尼用 `recoveryDamping`，翻滚反馈用 `delayGain`、`thighGain`。双摆 `pendulum` 可设初态。外部场景 `go2`、`flip` 必须已有嵌入工程的模型。
+`analysis.optimize_cable_jump` 使用内置六杆张拉整体算例（`example:true`）或当前工程的驱动任务（`taskId`），二选一。自建任务先用 `analysis.read_drives` 核对索原长增量时程和 `tensionOnly`。每根驱动索只设置一条曲线，初始增量为零。索长梯度优化暂不支持启用理想位置轴的任务。
 
 ```json
-{"tool":"analysis.update_robot_drives","parameters":{"scenario":"passive","servos":[{"joint":"hinge","kp":30,"kd":2,"limit":6,"power":20,"speed":9,"points":[[0,0,0,0],[0.4,0.3,0,0],[0.8,0,0,0]]}]}}
+{"tool":"analysis.optimize_cable_jump","parameters":{"example":true,"targetTime":0.355,"iterations":2}}
 ```
+
+- `targetTime` 是目标时刻，单位 s，默认 0.355。目标为该时刻有质量刚体参考点的质量加权平均竖向位移。报告时区分此值与最高离地间隙。
+- `iterations` 可取 0 到 12 的整数，默认 0，只复算原始时程。正值表示最多优化的轮数，每根索按独立倍率缩放原长增量曲线。
+- 检查返回状态，成功后向用户提供 `resultProject`。结果保存在新的 `.cgcs` 文件，当前工程的任务和结果保持原样。
