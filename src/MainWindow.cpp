@@ -4869,6 +4869,7 @@ QWidget* MainWindow::buildAnalysisToolbarPage() {
                                      0,
                                      Qt::AlignVCenter);
         if (spec.key == QStringLiteral("drive")) {
+            button->setObjectName(QStringLiteral("analysisDrive"));
             connect(button,
                     &QToolButton::clicked,
                     this,
@@ -4901,6 +4902,10 @@ QWidget* MainWindow::buildAnalysisToolbarPage() {
                             refreshSceneModelBindings();
                         }
                         markProjectDirty();
+                        if (newTask.typeKey == QStringLiteral("dynamic")) {
+                            if (auto* saved = findAnalysisTask(newAnalysisTaskId))
+                                startBackgroundDynamicAnalysisTask(*saved);
+                        }
                                 });
         } else if (spec.key == QStringLiteral("static")) {
             connect(button, &QToolButton::clicked, this, &MainWindow::handleAddAnalysisTask);
@@ -4964,6 +4969,7 @@ QWidget* MainWindow::buildAnalysisToolbarPage() {
                         gt::analysis::AnalysisTask newTask = gt::analysis::makeDynamicTask(
                             newTaskId,
                             QCoreApplication::translate("CGCS", "动力时程 %1").arg(analysisTaskState_.tasks.size() + 1));
+                        newTask.options.considerSelfWeight = true;
                         if (!editDynamicAnalysisTask(newTask, true)) {
                             return;
                         }

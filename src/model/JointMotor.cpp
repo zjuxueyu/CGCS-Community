@@ -29,7 +29,7 @@ bool validateJointMotors(const QString &type, const JointMotors &list, QString *
         if (!jointMotorAxes(type).contains(m.axis) || seen.contains(m.axis))
             return fail("Invalid or repeated joint motor axis.");
         seen.insert(m.axis);
-        if (m.mode != "position" && m.mode != "velocity" && m.mode != "effort")
+        if (m.mode != "position" && m.mode != "velocity" && m.mode != "effort" && m.mode != "power")
             return fail("Unknown joint control mode.");
         for (double v : {m.kp, m.kd, m.power, m.speed, m.limit})
             if (!std::isfinite(v) || v < 0)

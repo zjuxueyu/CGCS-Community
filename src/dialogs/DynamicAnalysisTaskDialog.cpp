@@ -2,6 +2,7 @@
 #include "ui/UiLanguage.h"
 #include <QCoreApplication>
 #include "dialogs/DynamicAnalysisTaskDialog.h"
+#include "dialogs/JointDrivePanel.h"
 
 #include <algorithm>
 #include <cmath>
@@ -56,6 +57,11 @@ QDoubleSpinBox* makeDoubleSpin(double minimum, double maximum, int decimals, dou
 }
 
 const char* const kDirLabels[3] = {"X 向", "Y 向", "Z 向"};
+
+// GuiModel::ensureDefaultLoadGroup normalizes the generated group's name.
+bool isSelfWeightGroup(const DynamicAnalysisTaskDialog::LoadGroupOption& group) {
+    return group.name.trimmed().compare(QStringLiteral("self-weight"), Qt::CaseInsensitive) == 0;
+}
 
 // 用共享条目模型配置一个"选索单元"下拉：所有断索/驱动行复用同一 model（千级线单元下
 // 避免每行重复插入上千项的构建卡顿），并选中 elementId。model 为空/无条目时退回单项。
@@ -147,7 +153,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     auto* basicForm = new QFormLayout(basicGroup);
     basicForm->setContentsMargins(8, 8, 8, 8);
     basicForm->setVerticalSpacing(6);
-    totalTimeSpin_ = makeDoubleSpin(1.0e-6, 1.0e6, 6, 0.5);
+    totalTimeSpin_ = makeDoubleSpin(1.0e-9, 1.0e6, 9, 0.5);
     timeStepSpin_ = makeDoubleSpin(1.0e-9, 1.0e3, 9, 1.0e-3);
     timeStepSpin_->setObjectName(QStringLiteral("dynamicTimeStepSpin"));
     connect(timeStepSpin_,
@@ -224,7 +230,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     basicForm->addRow(QCoreApplication::translate("CGCS", "接触时间步控制"), autoContactTimeStepCheck_);
     basicForm->addRow(QCoreApplication::translate("CGCS", "时间积分"), integratorCombo_);
     basicForm->addRow(QCoreApplication::translate("CGCS", "质量模型"), massModelCombo_);
-    frictionMuSpin_ = makeDoubleSpin(0.0, 10.0, 3, 0.05);
+    frictionMuSpin_ = makeDoubleSpin(0.0, 10.0, 4, 0.05);
     frictionMuSpin_->setValue(0.0);
     frictionMuSpin_->setEnabled(false);
     frictionMuSpin_->setToolTip(
@@ -334,6 +340,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     loadGroupLayout->setContentsMargins(8, 8, 8, 8);
     loadGroupLayout->setSpacing(6);
     loadGroupList_ = new QListWidget(this);
+    loadGroupList_->setObjectName("dynamicLoadGroups");
     loadGroupList_->setSelectionMode(QAbstractItemView::NoSelection);
     loadGroupList_->setMaximumHeight(76);
     loadGroupLayout->addWidget(loadGroupList_);
@@ -462,6 +469,18 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     motorControls->addWidget(motorsEnabled_);
     motorControls->addStretch(1);
     motorControls->addWidget(motorOverrideButton_);
+    motorSearchButton_ = new QPushButton(en ? "Optimize…" : "优化驱动…", drivenPage);
+    motorSearchButton_->setObjectName("optimizeDrive");
+    motorSearchButton_->setEnabled(false);
+    motorControls->addWidget(motorSearchButton_);
+    connect(motorSearchButton_, &QPushButton::clicked, this, [this] {
+        if (!motorSearchModel_) return;
+        auto candidate = resultTask();
+        if (editMotorOptimization(this, *motorSearchModel_, candidate)) {
+            task_.dynamicOptions.robotDynamics = candidate.dynamicOptions.robotDynamics;
+            refreshMotorSummary();
+        }
+    });
     drivenLayout->addLayout(motorControls);
     connect(motorOverrideButton_, &QPushButton::clicked, this, &DynamicAnalysisTaskDialog::editMotorOverrides);
     connect(motorsEnabled_, &QCheckBox::toggled, this, &DynamicAnalysisTaskDialog::refreshMotorSummary);
@@ -880,6 +899,8 @@ void DynamicAnalysisTaskDialog::openAdvancedSettings() {
 }
 
 void DynamicAnalysisTaskDialog::setJointMotorModel(const gt::model::GuiModel& model) {
+    motorSearchModel_ = model.hasActiveJointMotors()
+        ? std::make_shared<const gt::model::GuiModel>(model) : nullptr;
     motorJoints_.clear();
     inertiaBodies_.clear();
     for (const auto& joint : model.constraints()) {
@@ -918,6 +939,8 @@ void DynamicAnalysisTaskDialog::refreshMotorSummary() {
         }
     }
     motorsEnabled_->setEnabled(!names.isEmpty());
+    motorSearchButton_->setEnabled(motorSearchModel_ && motorsEnabled_->isChecked()
+                                  && names.size() > disabled);
     motorOverrideButton_->setEnabled(!names.isEmpty() || !overrides.isEmpty());
     motorList_->setToolTip(names.join("\n"));
     QStringList summary;
@@ -995,6 +1018,7 @@ void DynamicAnalysisTaskDialog::editMotorOverrides() {
                 const QString mode = !m.enabled ? (en ? "Off" : "停用")
                     : m.mode == "position" ? (en ? "Position" : "位置")
                     : m.mode == "velocity" ? (en ? "Velocity" : "速度")
+                    : m.mode == "power" ? (en ? "Power" : "功率")
                     : m.axis == "translation" ? (en ? "Force" : "推力") : (en ? "Torque" : "力矩");
                 list->addItem(QString("#%1  %2 · %3     %4 / %5     %6 s")
                     .arg(joint.id).arg(joint.name, gt::ui::motorAxisLabel(m.axis), origin, mode)
@@ -1336,20 +1360,16 @@ void DynamicAnalysisTaskDialog::rebuildLoadGroupList() {
         return;
     }
     const std::vector<int>& active = task_.options.activeLoadGroupIds;
-    // 新任务（尚无显式荷载选择）默认勾选"自重"组：动力分析几乎总需考虑重力，否则断索后
-    // 索段没有向下驱动、不会垂落。用户可手动取消。已有显式选择的任务则按其保存值。
-    const bool noExplicitSelection = active.empty();
+    // 旧版任务可直接选择自重组，新版任务可单独设置 considerSelfWeight。
+    // 空荷载列表同样是有效选择，复核或重开时不能擅自启用自重。
     for (const LoadGroupOption& group : loadGroups_) {
         auto* item = new QListWidgetItem(
             group.name.isEmpty() ? QCoreApplication::translate("CGCS", "荷载工况 %1").arg(group.id) : group.name,
             loadGroupList_);
         item->setData(Qt::UserRole, group.id);
         item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-        bool checked = std::find(active.begin(), active.end(), group.id) != active.end();
-        if (noExplicitSelection
-            && group.name.trimmed().compare(QStringLiteral("self-weight"), Qt::CaseInsensitive) == 0) {
-            checked = true;
-        }
+        const bool checked = std::find(active.begin(), active.end(), group.id) != active.end()
+                             || (task_.options.considerSelfWeight && isSelfWeightGroup(group));
         item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
     }
 }
@@ -1811,8 +1831,15 @@ gt::analysis::AnalysisTask DynamicAnalysisTaskDialog::resultTask() const {
 
     // 静力荷载工况：写入 task.options，运行期会据此填 tables.loadTable，使残差带恒载、
     // 结构绕带载平衡态振动（runBackgroundDynamicSolve 据 activeLoadGroupIds 自动开 considerLoads）。
-    task.options.activeLoadGroupIds = checkedLoadGroupIds();
-    task.options.considerLoads = !task.options.activeLoadGroupIds.empty();
+    if (!loadGroups_.empty()) {
+        auto& ids = task.options.activeLoadGroupIds;
+        ids = checkedLoadGroupIds();
+        // 建表会独立叠加自重。只保留一处开关，取消勾选也要清除原有的 true。
+        const auto weight = std::find_if(loadGroups_.begin(), loadGroups_.end(), isSelfWeightGroup);
+        if (weight != loadGroups_.end())
+            task.options.considerSelfWeight = std::erase(ids, weight->id) != 0;
+        task.options.considerLoads = !ids.empty();
+    }
 
     options.analysisType = analysisTypeCombo_->currentData().toString();
     options.totalTime = totalTimeSpin_->value();

@@ -446,6 +446,10 @@ add_executable(general_tensegrity_native
     src/analysis/ArticulatedModel.cpp
     src/analysis/ArticulatedDynamics.cpp
     src/analysis/CableJumpProject.cpp
+    src/dialogs/JointDrivePanel.cpp
+    src/dialogs/JointDrivePanel.h
+    src/templates/MotorQuadruped.cpp
+    src/templates/MotorQuadruped.h
     src/analysis/DynamicAnalysisService.cpp
     src/analysis/DynamicAnalysisService.h
     src/analysis/DynamicAnalysisTypes.h

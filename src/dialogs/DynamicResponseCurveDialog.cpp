@@ -225,6 +225,7 @@ DynamicResponseCurveDialog::DynamicResponseCurveDialog(QWidget* parent)
     motorCombo_ = new QComboBox(this);
     motorCombo_->setObjectName("responseMotor");
     motorExport_ = new QPushButton(motorText("导出电机时程 CSV", "Export motor CSV"), this);
+    motorExport_->setObjectName("exportMotorHistory");
     motorRow->addWidget(motorCombo_, 1);
     motorRow->addWidget(motorExport_);
     rootLayout->addLayout(motorRow);
@@ -282,7 +283,8 @@ void DynamicResponseCurveDialog::setResult(const gt::analysis::DynamicAnalysisRe
             motorCombo_->addItem(
                 QString("#%1  %2 · %3").arg(h.jointId).arg(h.name, gt::ui::motorAxisLabel(h.axis)));
         }
-        quantityCombo_->setCurrentIndex(firstMotor);
+        quantityCombo_->setCurrentIndex(result->motorHistory.front().mode == "power"
+                                            ? quantityCombo_->findData("motor_6") : firstMotor);
     }
     motorExport_->setVisible(hasMotors);
     motorCombo_->setVisible(hasMotors);
@@ -350,7 +352,9 @@ void DynamicResponseCurveDialog::refreshCurve() {
                     if (h.axis == motor.axis)
                         mode = motor.mode;
         }
-        const bool compare = motion && (mode == "position" || (mode == "velocity" && column == 4));
+        const bool comparePower = column == 6 && mode == "power";
+        const bool compare = comparePower ||
+                             (motion && (mode == "position" || (mode == "velocity" && column == 4)));
         const bool linear = h.axis == "translation";
         const double scale = motion && !linear ? 180. / std::acos(-1.) : 1.;
         const QString unit = column >= 7   ? "J"
@@ -371,14 +375,20 @@ void DynamicResponseCurveDialog::refreshCurve() {
                                  column == 9 ? work.positive + work.negative : scale * row[column];
             points.push_back({row[0], value});
             if (compare)
-                reference.push_back({row[0], scale * row[column - 1]});
+                reference.push_back({row[0], comparePower ? row[1] : scale * row[column - 1]});
             peak = std::max(peak, std::abs(points.back().y));
         }
         canvas_->setCurve(points, motorText("时间 (s)", "Time (s)"),
                           quantityCombo_->currentText() + " (" + unit + ")", reference);
-        infoLabel_->setText((compare ? motorText("蓝色实线为实际值，橙色虚线为指令值  |  ",
-                                                 "Actual (blue), command (dashed orange)  |  ")
-                                     : QString()) +
+        QString legend;
+        if (comparePower)
+            legend = motorText("蓝色实线为实际机械功率，负值表示制动。橙色虚线为指令功率，正负表示驱动方向。\n",
+                               "Actual shaft power (blue) is negative during braking. "
+                               "The power command (dashed orange) is signed by drive direction.\n");
+        else if (compare)
+            legend = motorText("蓝色实线为实际值，橙色虚线为指令值  |  ",
+                               "Actual (blue), command (dashed orange)  |  ");
+        infoLabel_->setText(legend +
                             motorText("绝对峰值 %1 %2  |  帧数 %3", "Peak magnitude %1 %2  |  Frames %3")
                                 .arg(peak, 0, 'g', 6)
                                 .arg(unit)
@@ -538,14 +548,20 @@ void DynamicResponseCurveDialog::exportMotorCsv() {
     out << "joint_id,axis,time_s,target_rad_or_m,position_rad_or_m,target_rate_rad_s_or_m_s,"
            "rate_rad_s_or_m_s,effort_Nm_or_N,power_W,estimated_positive_work_J,estimated_negative_work_J,"
            "estimated_net_work_J,mode,effort_limit_Nm_or_N,power_limit_W,speed_limit_rad_s_or_m_s,"
-           "at_effort_limit,at_power_limit,at_or_above_speed_limit\n";
+           "at_effort_limit,at_power_limit,at_or_above_speed_limit,signed_power_command_W\n";
     for (const auto& h : result_->motorHistory) {
         MotorWork work;
         for (const auto& row : h.samples) {
             work.add(row[0], row[6]);
             out << h.jointId << ',' << h.axis;
-            for (const auto v : row)
-                out << ',' << v;
+            // Power mode reuses the target-position slot in the seven-value history.
+            // Keep the old CSV columns aligned and export the command in watts only.
+            const bool powerMode = h.mode == "power";
+            for (std::size_t j = 0; j < row.size(); ++j) {
+                out << ',';
+                if (!powerMode || (j != 1 && j != 3))
+                    out << row[j];
+            }
             out << ',' << work.positive << ',' << work.negative << ',' << work.positive + work.negative
                 << ',' << h.mode;
             if (h.effortLimit > 0.) {
@@ -557,6 +573,9 @@ void DynamicResponseCurveDialog::exportMotorCsv() {
                 // Historical projects did not persist the active drive settings.
                 out << ",,,,,,";
             }
+            out << ',';
+            if (powerMode)
+                out << row[1];
             out << '\n';
         }
     }

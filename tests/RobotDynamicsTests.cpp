@@ -3,6 +3,8 @@
 #include "analysis/DynamicAnalysisService.h"
 #include "analysis/ModalMassMatrixBuilder.h"
 #include "analysis/FormFindingModelBuilder.h"
+#include "analysis/FormFindingResultFrame.h"
+#include "templates/MotorQuadruped.h"
 #include "io/ProjectFileService.h"
 #include "dialogs/RobotWorkbench.h"
 #include <QApplication>
@@ -10,6 +12,9 @@
 #include <QDialog>
 #include <QPlainTextEdit>
 #include <QSpinBox>
+#include <QTemporaryDir>
+#include <algorithm>
+#include <cmath>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <iostream>
@@ -100,6 +105,101 @@ static void checkRotor() {
     check(err < 1e-6, "inconsistent inertia tangent");
 }
 
+static void checkMotorQuadruped() {
+    QTemporaryDir dir;
+    check(dir.isValid(), "temporary quadruped directory");
+    const QString path = dir.filePath("quadruped.cgcs");
+    gt::io::ProjectWorkspace project;
+    QString error;
+    if (!gt::io::ProjectFileService::saveProjectWorkspace(path, gt::templates::makeMotorQuadruped(), &error) ||
+        !gt::io::ProjectFileService::loadProjectWorkspace(path, project, &error))
+        throw std::runtime_error(error.toStdString());
+
+    const auto &model = project.modellingModel;
+    check(model.generalizedNodes().size() == 9 && model.constraints().size() == 8 &&
+              model.elements().size() == 8 && model.beamElements().size() == 4,
+          "quadruped topology lost on reload");
+    for (const auto &joint : model.constraints())
+        check(joint.type.compare("Revolute", Qt::CaseInsensitive) == 0 && joint.motors.size() == 1,
+              "expected eight powered hinges and no fixed base");
+    check(project.analysisTaskState.tasks.size() == 1, "quadruped task count");
+    const auto &task = project.analysisTaskState.tasks.front();
+    const auto &opt = task.dynamicOptions;
+    check(task.typeKey == "dynamic" && opt.analysisType == "driven" && opt.useJointMotors &&
+              opt.startFromCurrentState && opt.considerGroundContact && opt.considerStaticLoads &&
+              task.options.considerSelfWeight && opt.frictionMu > 0.,
+          "missing driven contact task");
+    const auto cables = opt.robotDynamics.value("tensionOnly").toArray();
+    check(cables.size() == 4 && opt.robotDynamics.value("bodies").toArray().size() == 9,
+          "quadruped constitutive or inertia data lost");
+    int cableCount = 0, rodCount = 0;
+    for (const auto &element : model.elements()) {
+        if (gt::model::isCableRole(element.role) && cables.contains(element.id))
+            ++cableCount;
+        if (gt::model::isStrutRole(element.role) && !cables.contains(element.id))
+            ++rodCount;
+    }
+    check(cableCount == 4 && rodCount == 4, "expected four unilateral cables and four bilateral rods");
+    auto form = task.options;
+    form.includeJointMotors = opt.useJointMotors;
+    form.considerLoads = opt.considerStaticLoads;
+    form.considerGroundContact = opt.considerGroundContact;
+    const auto tables = FormFindingModelBuilder::build(model, form);
+    check(tables.bodyRecords.size() == 9 && tables.jointMotors.size() == 8 &&
+              tables.beamElementRecords.size() == 4 && tables.selfWeightAcceleration > 9.8,
+          "quadruped solver tables");
+    // Locate the four original sole nodes geometrically. Their minimum
+    // height is positive only if all four feet have cleared the plane.
+    const double plane = model.groundContactOptions().groundZ;
+    std::vector<int> soles;
+    for (const auto &link : model.generalizedNodes())
+        for (const auto &p : link.subnodes)
+            if (std::abs(p.preciseLocalCoord.z() - plane) < 1.e-10)
+                soles.push_back(tables.subnodeIdToSolverId.at(p.id) - 1);
+    check(soles.size() == 4, "quadruped sole geometry");
+    const auto sys = CasadiEquilibriumSystemBuilder::build(tables);
+    check(sys.dofNumber == 54 && sys.residualFunction(sys.initialGuess).tail(sys.constraintNumber).norm() < 1.e-9,
+          "incompatible quadruped assembly");
+    const auto result = DynamicAnalysisService::analyze(tables, Vector(), opt);
+    check(result.completed && result.completedSteps == result.totalSteps && result.steps.size() > 20 &&
+              result.motorHistory.size() == 8 && std::abs(result.steps.back().time - opt.totalTime) < 1.e-9,
+          "native quadruped time history incomplete");
+    for (const auto &motor : result.motorHistory) {
+        double peak = 0.;
+        check(motor.samples.size() == result.steps.size(), "incomplete quadruped motor history");
+        for (const auto &sample : motor.samples)
+            peak = std::max(peak, std::abs(sample[5]));
+        check(peak > .1 && peak <= motor.effortLimit + 1.e-8, "missing or excessive quadruped motor torque");
+    }
+
+    Vector x = sys.initialGuess;
+    double clearance = 0., penetration = 0., finalGap = 0., peakMoment = 0.;
+    for (const auto &step : result.steps) {
+        x.head(sys.dofNumber) = step.displacement;
+        check(sys.residualFunction(x).tail(sys.constraintNumber).norm() < 1.e-6, "quadruped hinge drift");
+        const Matrix coords = sys.coordinateFunction(step.displacement);
+        double lowest = coords(soles.front(), 2) - plane;
+        finalGap = 0.;
+        for (int row : soles) {
+            const double gap = coords(row, 2) - plane;
+            lowest = std::min(lowest, gap);
+            finalGap = std::max(finalGap, std::abs(gap));
+        }
+        clearance = std::max(clearance, lowest);
+        penetration = std::max(penetration, -lowest);
+        const auto frame = buildResultFrame(tables, sys.coordinateFunction, step.displacement, sys.dofNumber);
+        check(frame.beamEndMoments.size() == 4, "missing quadruped flexure results");
+        for (const auto &beam : frame.beamEndMoments)
+            peakMoment = std::max(peakMoment, std::hypot(beam.startMy, beam.startMz));
+    }
+    std::cout << "Quadruped clearance " << clearance << " penetration " << penetration
+              << " peak knee beam moment " << peakMoment << " final kinetic energy "
+              << result.steps.back().kineticEnergy << std::endl;
+    check(clearance > .04 && clearance < .075 && penetration < .004, "quadruped takeoff or ground contact");
+    check(peakMoment > .3, "unloaded knee flexures");
+    check(finalGap < .001 && result.steps.back().kineticEnergy < .001, "quadruped failed to settle");
+}
+
 // Optional .cgcs dynamic regression run. Pass --gradient for drive sensitivities.
 static void solveFile(const QString &file, const QString &dest) {
     gt::io::ProjectWorkspace ws;
@@ -176,6 +276,7 @@ int main(int argc, char **argv) {
             qputenv("QT_QPA_PLATFORM", "offscreen");
             QApplication app(argc, argv);
             checkRotor();
+            checkMotorQuadruped();
             QWidget parent;
             gt::ui::showRobotWorkbench(&parent);
             auto *dialog = parent.findChild<QDialog *>();

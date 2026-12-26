@@ -37,32 +37,78 @@ class MotorPage : public QWidget {
     QString unit;
     double scale;
     model::JointMotor initial;
-    void append(const std::array<double, 4> &row) {
+    QLabel *note;
+    using DraftRow = std::array<QString, 4>;
+    std::vector<DraftRow> otherDraft;
+    bool showingPower = false, hasOtherDraft = false;
+
+    void appendText(const DraftRow &row) {
         int i = points->rowCount();
         points->insertRow(i);
         for (int j = 0; j < 4; j++) {
-            auto *value =
-                new QTableWidgetItem(QString::number(row[j] * (j == 1 || j == 2 ? scale : 1.), 'g', 14));
+            auto *value = new QTableWidgetItem(row[j]);
             value->setTextAlignment(Qt::AlignCenter);
             points->setItem(i, j, value);
         }
     }
+    void append(const std::array<double, 4> &row) {
+        DraftRow text;
+        for (int j = 0; j < 4; ++j)
+            text[j] = QString::number(row[j] * (j == 1 || j == 2 ? scale : 1.), 'g', 14);
+        appendText(text);
+    }
+    // The fourth input column has incompatible units in power and effort modes.
+    // Keep both drafts while editing, even if the pasted time grids differ.
+    void showPowerDraft(bool enabled) {
+        if (enabled == showingPower)
+            return;
+        std::vector<DraftRow> current;
+        for (int i = 0; i < points->rowCount(); ++i) {
+            DraftRow row;
+            for (int j = 0; j < 4; ++j)
+                row[j] = points->item(i, j)->text();
+            current.push_back(row);
+            if (!hasOtherDraft)
+                otherDraft.push_back({row[0], "0", "0", "0"});
+        }
+        points->setRowCount(0);
+        for (const auto &row : otherDraft)
+            appendText(row);
+        otherDraft = std::move(current);
+        hasOtherDraft = true;
+        showingPower = enabled;
+    }
     void updateFields() {
         QString key = mode->currentData().toString();
         bool active = key != "none";
+        const bool powerMode = key == "power";
+        const bool direct = powerMode || key == "effort";
+        showPowerDraft(powerMode);
         findChild<QCheckBox *>("motorEnabled")->setEnabled(active);
         kp->setEnabled(key == "position");
-        kd->setEnabled(active && key != "effort");
+        kd->setEnabled(active && !direct);
         for (auto *x : {limit, power, speed})
             x->setEnabled(active);
         stops->setEnabled(active);
         stopPanel->setVisible(active && stops->isChecked());
         points->setEnabled(active);
-        points->setColumnHidden(1, key == "velocity" || key == "effort");
-        points->setColumnHidden(2, key == "effort");
+        points->setColumnHidden(1, key == "velocity" || direct);
+        points->setColumnHidden(2, direct);
         const auto label = linear ? txt("推力", "Force") : txt("力矩", "Torque");
         const auto prefix = key == "effort" ? QString() : txt("前馈", "Feed-forward ");
-        points->horizontalHeaderItem(3)->setText(prefix + label + " (" + unit + ")");
+        points->horizontalHeaderItem(3)->setText(powerMode ? txt("指令功率 (W)", "Power command (W)")
+                                                         : prefix + label + " (" + unit + ")");
+        note->setText(powerMode
+            ? txt("功率指令的正负表示驱动方向。与当前速度反向时先制动，静止时非零指令按输出上限起步。"
+                  "功率上限独立生效。按时间升序填写，线性插值，末值保持。",
+                  "The sign sets drive direction. A reverse command brakes first. A nonzero command starts "
+                  "at the effort limit from rest. The power limit applies separately. Enter increasing times. "
+                  "Values interpolate linearly and hold at the ends.")
+            : txt("以建模构形为零点。时间按升序填写，各列线性插值，末值保持。位置控制中的速度为独立目标，"
+                  "位置和速度控制的最后一列为前馈。超速时仍可制动。",
+                  "Zero at the model pose. Values interpolate linearly and hold at the ends. Speed is an "
+                  "independent target. In position and velocity modes, effort is feed-forward. "
+                  "Braking remains available above the speed limit."));
     }
 
   public:
@@ -88,7 +134,9 @@ class MotorPage : public QWidget {
         mode->addItem(txt("位置控制 · PD", "Position · PD"), "position");
         mode->addItem(txt("速度控制", "Velocity"), "velocity");
         mode->addItem(linear ? txt("推力控制", "Force") : txt("力矩控制", "Torque"), "effort");
+        mode->addItem(txt("功率控制", "Power"), "power");
         mode->setCurrentIndex(existing ? mode->findData(initial.mode) : 0);
+        showingPower = initial.mode == "power";
         auto *activeBox = new QCheckBox(txt("启用", "Enabled"));
         activeBox->setObjectName("motorEnabled");
         activeBox->setChecked(initial.enabled);
@@ -115,6 +163,9 @@ class MotorPage : public QWidget {
         limit = spin(txt("输出上限", "Effort limit") + " (" + unit + ")", initial.limit, 2);
         power = spin(txt("功率上限 (W)", "Power limit (W)"), initial.power, 3);
         speed = spin(txt("速度上限", "Speed limit") + (linear ? " (m/s)" : " (°/s)"), initial.speed * scale, 4);
+        kp->setObjectName("motorKp");
+        kd->setObjectName("motorKd");
+        power->setObjectName("motorPowerLimit");
         stops = new QCheckBox(txt("启用弹性限位（随本轴电机启停）", "Elastic stops while this motor is enabled"));
         stops->setObjectName("jointStops");
         stops->setChecked(initial.limitsEnabled);
@@ -148,6 +199,7 @@ class MotorPage : public QWidget {
         auto *add = new QPushButton(txt("添加时刻", "Add time"));
         auto *del = new QPushButton(txt("删除行", "Delete row"));
         auto *paste = new QPushButton(txt("从表格粘贴", "Paste table"));
+        paste->setObjectName("motorPaste");
         for (auto *b : {add, del, paste}) {
             b->setAutoDefault(false);
             buttons->addWidget(b);
@@ -166,11 +218,8 @@ class MotorPage : public QWidget {
         layout->addWidget(points, 1);
         for (auto &row : initial.points)
             append(row);
-        auto *note = new QLabel(txt(
-            "以建模构形为零点。时间按升序填写，各列线性插值，末值保持。位置控制中的速度为独立目标，最后一列为前"
-            "馈。速度上限只切断继续加速的输出。",
-            "Zero at the model pose. Values interpolate linearly and hold at the ends. Speed is an independent "
-            "target. Effort is feed-forward. Braking remains available above the speed limit."));
+        note = new QLabel;
+        note->setObjectName("motorHint");
         note->setWordWrap(true);
         layout->addWidget(note);
         connect(mode, &QComboBox::currentIndexChanged, this, [this] { updateFields(); });

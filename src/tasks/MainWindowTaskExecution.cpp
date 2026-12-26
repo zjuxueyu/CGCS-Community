@@ -9393,6 +9393,8 @@ bool MainWindow::editDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
             dialog.addCurrentInflationLoadId(ref.id);
         }
     }
+    if (!findAnalysisTask(task.id) && baselineModelForLoads)
+        dialog.enableMotorDrives(*baselineModelForLoads, analysisTaskState_);
 
     if (viewport_ != nullptr) {
         elementConnection = connect(viewport_,
@@ -9529,6 +9531,10 @@ bool MainWindow::editDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
         return false;
     }
 
+    if (dialog.driverMode() == "motor") {
+        task = dialog.resultTask();
+        return !dialog.reviewMotorParameters() || editDynamicAnalysisTask(task);
+    }
     workingTask = editableDrivenTaskSnapshot(dialog.resultTask());
     if (workingTask.drivenOptions.driverMode == QStringLiteral("air")) {
         if (workingTask.drivenOptions.drivenInflationRanges.empty()) {

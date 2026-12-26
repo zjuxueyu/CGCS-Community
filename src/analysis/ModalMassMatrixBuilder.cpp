@@ -1321,13 +1321,15 @@ SX actuatorWork(const SX& theta, const gt::model::JointMotor& motor, const SX& q
                 std::vector<SX>* samples) {
     using std::atan2;
     using std::cos;
+    using std::fabs;
     using std::fmax;
     using std::fmin;
     using std::sin;
     const SX grad = SX::gradient(theta, q);
     const SX speed = SX::dot(grad, v);
     const double kp = motor.mode == "position" ? motor.kp : 0.;
-    const double kd = motor.mode == "effort" ? 0. : motor.kd;
+    const bool powerControl = motor.mode == "power";
+    const double kd = motor.mode == "effort" || powerControl ? 0. : motor.kd;
     const double limit = motor.limit;
     const bool linear = motor.axis == "translation";
     if (!(limit > 0.0) || kp < 0.0 || kd < 0.0 || motor.points.empty())
@@ -1355,21 +1357,30 @@ SX actuatorWork(const SX& theta, const gt::model::JointMotor& motor, const SX& q
     // A bounded axis cannot take a shortcut across the principal-angle cut.
     const SX error = linear || motor.limitsEnabled ? SX(target - theta)
                                                   : SX(atan2(sin(target - theta), cos(target - theta)));
-    SX torque = fmax(-limit, fmin(limit, kp * error + kd * (rate - speed) + ff));
+    // The sign of a power command sets the drive direction. Dividing by
+    // absolute speed brakes a reversing shaft before it accelerates forwards.
+    // At rest the effort limit bounds startup, including a zero command.
+    const SX speedMagnitude = fmax(fabs(speed), 1.e-10);
+    const SX command = powerControl ? SX(ff / speedMagnitude) : SX(kp * error + kd * (rate - speed) + ff);
+    SX torque = fmax(-limit, fmin(limit, command));
     if (motor.power > 0.) {
-        using std::fabs;
-        const SX cap = motor.power / fmax(fabs(speed), 1.e-10);
+        const SX cap = motor.power / speedMagnitude;
         torque = fmax(-cap, fmin(cap, torque));
     }
     if (motor.speed > 0.) {
         // A hard effort cut can leave the implicit step with no root. Reduce
         // motoring effort continuously over the final 10% of speed. External
         // forces can still back-drive the shaft; braking remains available.
-        using std::fabs;
         const SX taper = fmax(0., fmin(1., (motor.speed - fabs(speed)) / (0.1 * motor.speed)));
         torque = SX::if_else(torque * speed > 0., torque * taper, torque);
     }
     if (samples) {
+        // Keep the seven-column history. Power mode uses the otherwise
+        // unused target-position column for the signed command in watts.
+        if (powerControl) {
+            target = ff;
+            rate = 0.;
+        }
         samples->push_back(SX::vertcat({time, target, theta, rate, speed, torque, torque * speed}));
     }
     if (motor.limitsEnabled) {

@@ -1,4 +1,5 @@
 #include "dialogs/RobotWorkbench.h"
+#include "templates/MotorQuadruped.h"
 #include "ui/UiLanguage.h"
 
 #include <QApplication>
@@ -667,6 +668,26 @@ class Workbench final : public QDialog {
         auto *coupled = button(t("打开运动副电机与弹性索算例", "Open joint motor and cable example"),
                                "robotCableExample");
         task->addRow(coupled);
+        auto *flexible = button(t("新建刚柔四足 · 原生动力时程", "New flexible quadruped · CGCS dynamics"),
+                                "robotNativeQuadruped");
+        task->addRow(flexible);
+        connect(flexible, &QPushButton::clicked, this, [this] {
+            attempt([&] {
+                const auto folder = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+                                    + "/CGCS/Robots";
+                const auto path = folder + "/FlexibleDog-" +
+                                  QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz") + ".cgcs";
+                require(QDir().mkpath(folder) && !QFileInfo::exists(path),
+                        t("无法新建四足工程。", "Cannot create quadruped project."));
+                QString error;
+                if (!gt::io::ProjectFileService::saveProjectWorkspace(
+                        path, gt::templates::makeMotorQuadruped(), &error))
+                    throw std::runtime_error(error.toStdString());
+                require(QProcess::startDetached(QCoreApplication::applicationFilePath(), {path}),
+                        t("无法打开算例。", "Cannot open example."));
+                message(path);
+            });
+        });
         connect(coupled, &QPushButton::clicked, this, [this] {
             attempt([&] {
                 auto folder =

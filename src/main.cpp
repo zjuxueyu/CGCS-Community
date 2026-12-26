@@ -76,6 +76,7 @@
 #include "io/MidasMgtFileService.h"
 #include "io/ProjectFileService.h"
 #include "analysis/CableJumpProject.h"
+#include "templates/MotorQuadruped.h"
 #include "analysis/ArticulatedDynamics.h"
 #include "io/TxtModelFileService.h"
 #include <cstdio>
@@ -11215,6 +11216,23 @@ int main(int argc, char* argv[]) {
         return gt::analysis::runRobotAnalysis(args);
     if (args.size() >= 2 && args.at(1) == QStringLiteral("--cable-jump")) {
         return gt::analysis::runCableJumpProject(args);
+    }
+    if (args.size() >= 2 && (args.at(1) == "--solve-drive" || args.at(1) == "--motor-optimize"))
+        return gt::analysis::runMotorProject(args);
+    if (args.size() == 3 && args.at(1) == "--native-quadruped") {
+        QString error;
+        if (QFileInfo::exists(args.at(2))) {
+            QTextStream(stderr) << "Output already exists" << Qt::endl;
+            return 2;
+        }
+        try {
+            if (gt::io::ProjectFileService::saveProjectWorkspace(
+                    args.at(2), gt::templates::makeMotorQuadruped(), &error)) return 0;
+        } catch (const std::exception& e) {
+            error = QString::fromUtf8(e.what());
+        }
+        QTextStream(stderr) << error << Qt::endl;
+        return 2;
     }
     if (args.size() == 2 && args.at(1) == QStringLiteral("--verify-examples")) {
         for (const auto &name : cgcs::community::exampleFiles()) {

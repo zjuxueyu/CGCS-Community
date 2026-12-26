@@ -175,7 +175,43 @@ void speedEnvelope() {
     }
 }
 
-void feedbackTangent() {
+void powerControl() {
+    auto model = links(.25);
+    const int id = model.addPrismaticConstraint("Slide", {1, 2, 4, 5, 3, 6, 7});
+    auto task = drive();
+    task.dynamicOptions.totalTime = .15;
+    task.dynamicOptions.outputEveryNSteps = 1;
+    for (const double sign : {1., -1.}) {
+        JointMotor motor;
+        motor.axis = "translation";
+        motor.mode = "power";
+        motor.limit = 10.;
+        motor.power = 1.;
+        motor.speed = .25;
+        motor.points = {{0., 0., 0., sign * 2.}, {.15, 0., 0., sign * 3.}};
+        const auto saved = jointMotorsToJson({motor});
+        const auto restored = jointMotorsFromJson(saved, "prismatic");
+        check(restored == JointMotors{motor}, "power command round trip");
+        check(model.setConstraintMotors(id, restored), "install power motor");
+        const auto result = run(model, task);
+        const auto &history = result.motorHistory.at(0);
+        check(history.mode == "power" && history.powerLimit == 1., "power metadata");
+        check(std::abs(history.samples.front()[5] - sign * 10.) < 1.e-9, "startup effort");
+        bool fullPower = false, tapered = false;
+        for (const auto &row : history.samples) {
+            const double speed = sign * row[4];
+            check(std::abs(row[1] - sign * (2. + row[0] / .15)) < 1.e-9, "signed power command");
+            check(speed >= -1.e-9 && sign * row[5] >= -1.e-9, "power drive direction");
+            check(std::abs(row[5]) <= 10. + 1.e-9 && std::abs(row[6]) <= 1. + 1.e-9,
+                  "effort or power exceeded");
+            fullPower |= std::abs(row[6] - 1.) < 1.e-8;
+            tapered |= speed > .225 && row[6] < .99;
+        }
+        check(fullPower && tapered, "power and speed limits not exercised");
+    }
+}
+
+void feedbackTangent(bool power = false) {
     auto model = links(.25);
     const int id = model.addPrismaticConstraint("Slide", {1, 2, 4, 5, 3, 6, 7});
     JointMotor m;
@@ -183,6 +219,10 @@ void feedbackTangent() {
     m.speed = .1;
     m.limit = 10.;
     m.points = {{0., .10, 0., 0.}};
+    if (power) {
+        m.mode = "power";
+        m.points = {{0., 1., 2., .5}, {1., 1., 2., -.5}};
+    }
     check(model.setConstraintMotors(id, {m}), "feedback motor");
     const auto tables = FormFindingModelBuilder::build(model, drive().options);
     ModalMassOptions opts;
@@ -193,7 +233,14 @@ void feedbackTangent() {
     Vector v = Vector::Zero(n);
     v[z] = -.2;
     const auto response = system.motorResponse(q, v, 0.);
-    check(std::abs(response(5, 0) - (m.kp * .1 + m.kd * .2)) < 1.e-9, "braking lost on overspeed");
+    const double expected = power ? .5 / .2 : m.kp * .1 + m.kd * .2;
+    check(std::abs(response(5, 0) - expected) < 1.e-9, "braking lost on overspeed");
+    if (power) {
+        check(std::abs(response(6, 0) + .5) < 1.e-9, "power reversal must brake");
+        v[z] = 0.;
+        const auto off = system.motorResponse(q, v, .5);
+        check(off.allFinite() && off(1, 0) == 0. && off(5, 0) == 0., "zero power at rest");
+    }
     v[z] = .095;
     const Vector a = Vector::LinSpaced(n, -.1, .2);
     const Vector dir = Vector::LinSpaced(n, .2, .8);
@@ -501,6 +548,96 @@ void project(const GuiModel &model, int id, AnalysisTask task, const QString &di
     response.grab().save(dir + "/response.png");
     response.setResult(nullptr);
 }
+
+void powerProject(const QString &exampleDir) {
+    using gt::io::ProjectFileService;
+    gt::io::ProjectWorkspace ws, copy;
+    ws.modellingModel = links();
+    const int id = ws.modellingModel.addRevoluteConstraint("Power hinge", axis);
+    JointMotor m;
+    m.mode = "power";
+    m.limit = .5;
+    m.power = .06;
+    m.points = {{0., 0., 0., -.03}};
+    check(ws.modellingModel.setConstraintMotors(id, {m}), "install power hinge");
+    ws.hasDesignedModel = true;
+    ws.designedModel = ws.modellingModel;
+    auto task = drive();
+    task.name = "反向功率驱动 · 原始指令";
+    task.dynamicOptions.totalTime = 1.;
+    ws.analysisTaskState.tasks.push_back(task);
+    QTemporaryDir dir;
+    const QString path = dir.filePath("power.cgcs");
+    const QString baseline = dir.filePath("baseline.cgcs");
+    const QString optimized = dir.filePath("optimized.cgcs");
+    QString message;
+    check(ProjectFileService::saveProjectWorkspace(path, ws, &message), "save power model");
+    check(runMotorProject({"cgcs", "--solve-drive", path, baseline, "1"}) == 0, "power CLI");
+    check(ProjectFileService::loadProjectWorkspace(baseline, copy, &message), "load power model");
+    const auto *joint = copy.modellingModel.findConstraint(id);
+    check(joint && joint->motors == JointMotors{m}, "saved power settings");
+    const auto original = copy.analysisTaskState.tasks.at(0);
+    const auto &h = original.dynamicResult.motorHistory.at(0);
+    check(h.mode == "power" && h.samples.size() == 201, "saved power history");
+    check(h.samples.back()[1] < 0. && h.samples.back()[4] < 0. && h.samples.back()[6] > 0.,
+          "reverse rotation delivers positive shaft power");
+
+    const QJsonObject request{{"jointId", id}, {"axis", "rotation"}, {"objective", "joint"},
+                              {"goal", -.4}, {"target", 1.}, {"budget", 3}, {"lower", .5}, {"upper", 1.5}};
+    double scale = 1.;
+    const auto report = optimizeMotorDrive(ws.modellingModel, task, request, scale);
+    check(!report.isEmpty() && scale > 1. && scale <= 1.5, "bounded power optimization");
+    const auto settings = task.dynamicOptions.robotDynamics;
+    const auto overrides = settings["motorOverrides"].toArray();
+    check(overrides.size() == 1 && overrides.first().toObject()["jointId"].toInt() == id, "power override");
+    auto expected = m;
+    expected.points[0][3] *= scale;
+    check(jointMotorsFromJson(overrides, "revolute") == JointMotors{expected}, "scaled command only");
+    check(ws.modellingModel.findConstraint(id)->motors == JointMotors{m}, "optimizer changed installed motor");
+    std::atomic_bool cancelled{true};
+    double untouched = -1.;
+    bool stopped = false;
+    try {
+        optimizeMotorDrive(ws.modellingModel, task, request, untouched, &cancelled);
+    } catch (const std::runtime_error &) {
+        stopped = true;
+    }
+    check(stopped && untouched == -1. && task.dynamicOptions.robotDynamics == settings,
+          "cancelled optimization changed the task");
+
+    const auto selected = QString::number(id);
+    check(runMotorProject({"cgcs", "--motor-optimize", path, optimized, "1", "3", selected,
+                           "rotation", ".5", "1.5", "joint:-0.4", "1"}) == 0, "power optimization CLI");
+    gt::io::ProjectWorkspace tuned;
+    check(ProjectFileService::loadProjectWorkspace(optimized, tuned, &message), "load optimized motor");
+    const auto &best = tuned.analysisTaskState.tasks.at(0);
+    check(best.dynamicOptions.robotDynamics == settings, "GUI and CLI override mismatch");
+    check(tuned.modellingModel.findConstraint(id)->motors == JointMotors{m} &&
+              tuned.designedModel.findConstraint(id)->motors == JointMotors{m},
+          "optimizer edited model file");
+    const auto &samples = best.dynamicResult.motorHistory.at(0).samples;
+    check(std::abs(samples.back()[2] + .4) < std::abs(h.samples.back()[2] + .4), "power target not improved");
+    check(std::abs(samples.back()[1] + .03 * scale) < 1.e-12, "power command not saved");
+
+    // Use the persisted override, sample between output frames, retain the original cadence.
+    const auto repeated = dir.filePath("repeated.cgcs");
+    check(runMotorProject({"cgcs", "--motor-optimize", optimized, repeated, ".997", "0",
+                           selected, "rotation", "1", "1", "node:6:y"}) == 0, "saved override re-solve");
+    gt::io::ProjectWorkspace replay;
+    check(ProjectFileService::loadProjectWorkspace(repeated, replay, &message), "load repeated result");
+    const auto &repeat = replay.analysisTaskState.tasks.at(0);
+    check(repeat.dynamicOptions.robotDynamics == settings && repeat.staticResult.steps.size() == 201 &&
+              std::abs(repeat.dynamicResult.motorHistory.at(0).samples.back()[2] - samples.back()[2]) < 1.e-8,
+          "zero budget changed the saved command, response or output cadence");
+
+    auto second = best;
+    second.id = 2;
+    second.name = "反向功率驱动 · 目标角度 −0.4 rad";
+    copy.analysisTaskState.tasks.push_back(second);
+    check(ProjectFileService::saveProjectWorkspace(exampleDir + "/Motor-power.cgcs", copy, &message),
+          "write power comparison project");
+}
+
 void arm(const QString &dir) {
     auto model = links();
     int id = model.addRevoluteConstraint("Arm hinge", axis);
@@ -586,11 +723,14 @@ int main(int argc, char **argv) {
     QTemporaryDir tmp;
     try {
         arm(qEnvironmentVariable("CGCS_MOTOR_EXAMPLE", tmp.path()));
+        powerProject(qEnvironmentVariable("CGCS_MOTOR_EXAMPLE", tmp.path()));
         slide(false);
         slide(true);
         multipleAxes();
         speedEnvelope();
+        powerControl();
         feedbackTangent();
+        feedbackTangent(true);
         offsetGravity();
         taskControl();
         freeMotorWork();

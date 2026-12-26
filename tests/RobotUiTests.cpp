@@ -1,12 +1,15 @@
 // Full desktop workflow, including a re-open without the source URDF.
 #include "dialogs/RobotWorkbench.h"
+#include "dialogs/DrivenSimulationTaskDialog.h"
 #include "analysis/ArticulatedDynamics.h"
 #include "io/ProjectFileService.h"
+#include "templates/MotorQuadruped.h"
 #include "ui/UiLanguage.h"
 #include "ui/UiScale.h"
 #include "MainWindow.h"
 #include <QAction>
 #include <QApplication>
+#include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -17,6 +20,7 @@
 #include <QFontDatabase>
 #include <QJsonArray>
 #include <QLabel>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSlider>
@@ -26,6 +30,9 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
+#include <QToolButton>
+#include <cmath>
+#include <exception>
 #include <iostream>
 #include <stdexcept>
 
@@ -51,6 +58,188 @@ void snap(QWidget *d, const QString &name) {
         d->grab().save(dir + "/" + name + ".png");
     }
 }
+
+// Read only the published state, as in DrivenTaskEditViewportTests. The
+// analysis is created, started and saved through the regular UI handlers.
+template<class Tag, typename Tag::type Member> struct Access {
+    friend typename Tag::type member(Tag) { return Member; }
+};
+struct WindowTasks {
+    using type = gt::analysis::AnalysisTaskState MainWindow::*;
+    friend type member(WindowTasks);
+};
+template struct Access<WindowTasks, &MainWindow::analysisTaskState_>;
+
+void driveFromToolbar(MainWindow &window, bool powered, const QJsonObject &properties) {
+    QPushButton *analysis = nullptr;
+    for (auto *button : window.findChildren<QPushButton *>("workspaceTabButton")) {
+        if (button->group() && button->group()->id(button) == 2) // MainWindow::AnalysisTab
+            analysis = button;
+    }
+    check(analysis && analysis->isEnabled(), "missing Analysis / Post-processing tab");
+    analysis->click();
+    QApplication::processEvents();
+    check(analysis->isChecked(), "analysis tab did not activate");
+    auto *drive = find<QToolButton>(&window, "analysisDrive");
+    check(drive->isEnabled(), "analysis drive command disabled");
+
+    // The viewport picker uses a nested event loop and a nonmodal dialog.
+    // Keep Qt callbacks exception-free and cancel any failed interaction.
+    bool visited = false;
+    std::exception_ptr failure;
+    QTimer poll;
+    QObject::connect(&poll, &QTimer::timeout, [&] {
+        DrivenSimulationTaskDialog *page = nullptr;
+        for (auto *w : QApplication::topLevelWidgets())
+            if (w->isVisible() && qobject_cast<DrivenSimulationTaskDialog *>(w))
+                page = static_cast<DrivenSimulationTaskDialog *>(w);
+        if (!page)
+            return;
+        poll.stop();
+        visited = true;
+        try {
+            auto *mode = find<QComboBox>(page, "driveMode");
+            auto *ok = find<QPushButton>(page, "driveAccept");
+            auto *axes = find<QTableWidget>(page, "driveMotorAxes");
+            auto *time = find<QDoubleSpinBox>(page, "driveDuration");
+            const int motor = mode->findData("motor");
+            check(motor >= 0 && (mode->currentIndex() == motor) == powered,
+                  "incorrect initial drive mode");
+            for (const auto key : {"joint", "support", "air", "line"}) {
+                mode->setCurrentIndex(mode->findData(key));
+                check(mode->currentIndex() >= 0 && page->driverMode() == key
+                          && !time->isVisible() && ok->isEnabled(),
+                      "legacy mode selection failed");
+            }
+            mode->setCurrentIndex(motor);
+            check(page->driverMode() == "motor" && time->isVisible(), "missing motor panel");
+            if (!powered) {
+                check(!ok->isEnabled() && axes->rowCount() == 0, "allowed a drive without motors");
+                snap(page, "native-drive-empty");
+                page->reject();
+                return;
+            }
+            check(ok->isEnabled() && axes->rowCount() == 8, "expected eight installed motors");
+            check(find<QCheckBox>(page, "driveGround")->isChecked()
+                      && find<QCheckBox>(page, "driveWeight")->isChecked()
+                      && !find<QCheckBox>(page, "driveReview")->isChecked(),
+                  "unexpected environment or review defaults");
+            auto *source = find<QComboBox>(page, "driveProperties");
+            check(source->count() == 2 && source->currentIndex() == 1, "missing template properties");
+            source->setCurrentIndex(0);
+            const auto defaults = page->resultTask().dynamicOptions;
+            check(defaults.robotDynamics.isEmpty() && defaults.frictionMu == 0.,
+                  "model defaults retained task-specific settings");
+            source->setCurrentIndex(1);
+            const auto inherited = page->resultTask().dynamicOptions;
+            check(inherited.robotDynamics == properties && inherited.frictionMu == .6
+                      && inherited.frictionRegularizationVelocity == .01,
+                  "inherited the wrong mass, cable, friction or motor settings");
+            time->setValue(.003);
+            find<QDoubleSpinBox>(page, "driveStepMs")->setValue(.5);
+            snap(page, "native-drive");
+            ok->click();
+            check(page->result() == QDialog::Accepted, "motor drive was not accepted");
+        } catch (...) {
+            failure = std::current_exception();
+            page->reject();
+        }
+    });
+    poll.start(40);
+    drive->click();
+    poll.stop();
+    if (failure)
+        std::rethrow_exception(failure);
+    check(visited, "drive dialog did not open");
+}
+
+void nativeDrive(const QTemporaryDir &tmp) {
+    using gt::io::ProjectFileService;
+    auto project = gt::templates::makeMotorQuadruped();
+    auto passive = project;
+    passive.analysisTaskState.tasks.clear();
+    for (const auto &joint : project.modellingModel.constraints())
+        check(passive.modellingModel.setConstraintMotors(joint.id, {}), "clear test motors");
+    auto &source = project.analysisTaskState.tasks.front().dynamicOptions.robotDynamics;
+    const QJsonObject properties = source;
+    const auto &first = project.modellingModel.constraints().front();
+    auto overrideAxis = gt::model::jointMotorsToJson(first.motors).first().toObject();
+    overrideAxis["jointId"] = first.id;
+    overrideAxis["enabled"] = false;
+    source["motorOverrides"] = QJsonArray{overrideAxis}; // Must not leak to the new drive.
+    const auto passivePath = tmp.filePath("passive.cgcs");
+    const auto path = tmp.filePath("native-drive.cgcs");
+    QString error;
+    check(ProjectFileService::saveProjectWorkspace(passivePath, passive, &error)
+              && ProjectFileService::saveProjectWorkspace(path, project, &error),
+          "cannot save native test models");
+
+    MainWindow window;
+    const auto &state = window.*member(WindowTasks{});
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QString unexpected;
+    QTimer guard;
+    QObject::connect(&guard, &QTimer::timeout, [&] {
+        for (auto *w : QApplication::topLevelWidgets()) {
+            auto *dialog = qobject_cast<QDialog *>(w);
+            if (!dialog || !dialog->isVisible())
+                continue;
+            if (auto *message = qobject_cast<QMessageBox *>(dialog)) {
+                unexpected = message->text();
+                std::cerr << "Unexpected message: " << unexpected.toStdString() << std::endl;
+                message->done(QMessageBox::Cancel);
+            } else if (elapsed.elapsed() > 90000) {
+                unexpected = "native drive dialog timeout";
+                dialog->reject();
+            }
+        }
+    });
+    guard.start(100);
+    check(window.loadProjectFromPath(passivePath, &error), "load unpowered model");
+    driveFromToolbar(window, false, {});
+    check(state.tasks.empty(), "created an empty motor task");
+    check(window.loadProjectFromPath(path, &error), "load native quadruped");
+    check(state.tasks.size() == 1, "missing original quadruped task");
+    driveFromToolbar(window, true, properties);
+    check(state.tasks.size() == 2, "drive did not create exactly one new task");
+    while (state.tasks.back().runtimeStatus == "running" && elapsed.elapsed() < 90000) {
+        QApplication::processEvents();
+        QThread::msleep(15);
+    }
+    const auto &task = state.tasks.back();
+    const auto &o = task.dynamicOptions;
+    const auto &result = task.dynamicResult;
+    std::cerr << "Native drive: " << task.runtimeStatus.toStdString() << " "
+              << task.runtimeMessage.toStdString() << std::endl;
+    check(task.typeKey == "dynamic" && o.analysisType == "driven" && o.useJointMotors
+              && o.startFromCurrentState && o.considerGroundContact && task.options.considerSelfWeight
+              && task.options.activeLoadGroupIds.empty() && o.totalTime == .003 && o.timeStep == .0005
+              && o.robotDynamics == properties, "wrong options after creating a motor task");
+    check(task.runtimeStatus == "completed" && task.hasResult && result.completed
+              && result.completedSteps == result.totalSteps && result.completedSteps >= 6
+              && task.staticResult.steps.size() >= 2 && result.motorHistory.size() == 8,
+          "background motor solve incomplete");
+    for (const auto &axis : result.motorHistory)
+        check(axis.samples.size() >= 2 && std::abs(axis.samples.back()[0] - .003) < 1.e-10
+                  && std::isfinite(axis.samples.back()[5]), "incomplete motor result");
+
+    check(QMetaObject::invokeMethod(&window, "handleSaveProject", Qt::DirectConnection),
+          "save action unavailable");
+    gt::io::ProjectWorkspace reopened;
+    check(ProjectFileService::loadProjectWorkspace(path, reopened, &error)
+              && reopened.analysisTaskState.tasks.size() == 2, "reload native drive");
+    const auto &saved = reopened.analysisTaskState.tasks.back();
+    check(saved.hasResult && saved.dynamicResult.completed && saved.dynamicResult.motorHistory.size() == 8
+              && saved.dynamicResult.motorHistory.front().samples == result.motorHistory.front().samples
+              && saved.staticResult.steps.size() == task.staticResult.steps.size()
+              && saved.dynamicOptions.robotDynamics == properties
+              && reopened.analysisTaskState.tasks.front().dynamicOptions.robotDynamics == source,
+          "saved native results or original overrides changed");
+    check(unexpected.isEmpty(), "unexpected warning or timeout during native drive");
+    std::cout << "Native drive desktop workflow passed" << std::endl;
+}
+
 void run(QWidget *d) {
     click(d, "robotSolve");
     QElapsedTimer clock;
@@ -121,6 +310,9 @@ int main(int argc, char **argv) {
             app.setFont(QFont(names.front(), 10));
         QTemporaryDir tmp;
         check(tmp.isValid(), "test folder");
+        nativeDrive(tmp);
+        if (app.arguments().contains("--native-drive-ui"))
+            return 0;
         gt::io::ProjectWorkspace workspace;
         auto save = [&](const QJsonObject &s) { workspace.robotDynamicsState = s; };
         QWidget parent;

@@ -2,12 +2,18 @@
 #include "dialogs/DynamicResponseCurveDialog.h"
 #include "io/ProjectFileService.h"
 #include "ui/UiLanguage.h"
+#include "templates/MotorQuadruped.h"
+#include <QMessageBox>
+#include <QSpinBox>
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDoubleSpinBox>
+#include <QFile>
+#include <QFileDialog>
 #include <QFontDatabase>
 #include <QLabel>
 #include <QListWidget>
@@ -118,6 +124,48 @@ void runUiChecks(const QString& images) {
         if (!images.isEmpty())
             check(window.grab().save(QDir(images).filePath(prefix + file)), "could not save screenshot");
     };
+    if (!gt::ui::isEnglish()) {
+        const auto workspace = gt::templates::makeMotorQuadruped();
+        auto drive = workspace.analysisTaskState.tasks.front();
+        drive.dynamicOptions.totalTime = .01;
+        DynamicAnalysisTaskDialog optimization;
+        optimization.setJointMotorModel(workspace.modellingModel);
+        optimization.setTask(drive);
+        bool shown = false, applied = false;
+        QTimer driver;
+        QObject::connect(&driver, &QTimer::timeout, [&] {
+            auto* page = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!page) return;
+            if (page->objectName() == "driveSearch" && !shown) {
+                shown = true;
+                auto* budget = page->findChild<QSpinBox*>("searchBudget");
+                auto* group = page->findChild<QListWidget*>("searchLinkedAxes");
+                auto* controls = page->findChild<QDialogButtonBox*>();
+                if (!budget || !controls || !group || group->count() != 7) { page->reject(); return; }
+                for (int i : {1, 3, 5}) group->item(i)->setCheckState(Qt::Checked);
+                budget->setValue(3);
+                if (!images.isEmpty()) page->grab().save(QDir(images).filePath("zh-drive-search.png"));
+                controls->button(QDialogButtonBox::Ok)->click();
+            } else if (auto* box = qobject_cast<QMessageBox*>(page)) {
+                if (auto* button = box->button(QMessageBox::Apply)) {
+                    applied = box->detailedText().contains("Selected scale=0.5");
+                    button->click();
+                } else {
+                    std::cerr << box->text().toStdString() << std::endl;
+                    box->reject();
+                }
+            }
+        });
+        driver.start(25);
+        widget<QPushButton>(optimization, "optimizeDrive")->click();
+        driver.stop();
+        check(shown && applied, "motor optimization did not apply the closer target");
+        const auto result = optimization.resultTask().dynamicOptions.robotDynamics;
+        check(result["motorOverrides"].toArray().size() == 4
+              && result["bodies"] == drive.dynamicOptions.robotDynamics["bodies"]
+              && !drive.dynamicOptions.robotDynamics.contains("motorOverrides"),
+              "motor search did not isolate the optimized axis");
+    }
     auto task = makeDynamicTask(1, "Hinge cycle");
     auto& options = task.dynamicOptions;
     options.analysisType = "driven";
@@ -134,6 +182,42 @@ void runUiChecks(const QString& images) {
     DynamicAnalysisTaskDialog dialog;
     dialog.setJointMotorModel(model);
     dialog.setAvailableCableElements({{4,"Cable 4"},{5,"Cable 5"}});
+    dialog.setLoadGroupOptions({{8, "Payload"}, {3, "Self-weight"}});
+    {
+        auto* groups = widget<QListWidget>(dialog, "dynamicLoadGroups");
+        auto review = task;
+        review.options.considerSelfWeight = false;
+        dialog.setTask(review);
+        check(groups->item(1)->checkState() == Qt::Unchecked
+                  && !dialog.resultTask().options.considerSelfWeight,
+              "review enabled gravity for an unloaded drive");
+        groups->item(1)->setCheckState(Qt::Checked);
+        review = dialog.resultTask();
+        check(review.options.considerSelfWeight && review.options.activeLoadGroupIds.empty()
+                  && !review.options.considerLoads, "gravity was stored twice");
+        dialog.setTask(review);
+        check(groups->item(1)->checkState() == Qt::Checked, "drive lost gravity on reopen");
+        groups->item(1)->setCheckState(Qt::Unchecked);
+        review = dialog.resultTask();
+        dialog.setTask(review);
+        check(!review.options.considerSelfWeight && review.options.activeLoadGroupIds.empty()
+                  && groups->item(1)->checkState() == Qt::Unchecked,
+              "clearing the last load silently restored gravity");
+        review.options.considerLoads = true;
+        review.options.activeLoadGroupIds = {3, 8};
+        dialog.setTask(review);
+        check(groups->item(1)->checkState() == Qt::Checked, "legacy self-weight group lost");
+        review = dialog.resultTask();
+        check(review.options.considerSelfWeight && review.options.activeLoadGroupIds == std::vector<int>{8},
+              "legacy gravity and payload were mixed");
+        dialog.setTask(review);
+        check(groups->item(1)->checkState() == Qt::Checked, "payload masked the gravity flag");
+        groups->item(1)->setCheckState(Qt::Unchecked);
+        review = dialog.resultTask();
+        check(!review.options.considerSelfWeight && review.options.considerLoads
+                  && review.options.activeLoadGroupIds == std::vector<int>{8},
+              "clearing gravity changed the payload");
+    }
     dialog.setTask(task);
     auto* cables = widget<QTableWidget>(dialog, "cableScheduleList");
     check(cables->rowCount() == 2, "missing drive rows");
@@ -208,6 +292,54 @@ void runUiChecks(const QString& images) {
     check(!reset.contains("motorOverrides") && reset["bodies"] == cfg["bodies"]
           && reset["tensionOnly"] == cfg["tensionOnly"], "reset removed unrelated settings");
 
+    interact(widget<QPushButton>(dialog, "editMotorOverrides"), [&](QDialog& page) {
+        interact(widget<QPushButton>(page, "editTaskAxis"), [&](QDialog& axis) {
+            auto* mode = widget<QComboBox>(axis, "motorMode");
+            auto* points = widget<QTableWidget>(axis, "motorPoints");
+            auto* cap = widget<QDoubleSpinBox>(axis, "motorPowerLimit");
+            mode->setCurrentIndex(mode->findData("effort"));
+            points->item(1, 3)->setText("4.5");
+            mode->setCurrentIndex(mode->findData("power"));
+            check(mode->currentIndex() >= 0 && points->isColumnHidden(1) && points->isColumnHidden(2)
+                  && !points->isColumnHidden(3) && points->horizontalHeaderItem(3)->text().endsWith("(W)")
+                  && points->item(1, 3)->text() == "0", "effort was reinterpreted as power");
+            check(!widget<QDoubleSpinBox>(axis, "motorKp")->isEnabled()
+                  && !widget<QDoubleSpinBox>(axis, "motorKd")->isEnabled() && cap->isEnabled(),
+                  "incorrect power controls");
+            cap->setValue(2.);
+            QApplication::clipboard()->setText("0\t7.5\n0.25,-6\n0.5 -6\n0.8 0");
+            widget<QPushButton>(axis, "motorPaste")->click();
+            check(points->rowCount() == 4 && points->item(1,3)->text().toDouble() == -6.,
+                  "power paste lost the reverse command");
+            mode->setCurrentIndex(mode->findData("effort"));
+            check(points->rowCount() == 3 && points->item(1,3)->text() == "4.5", "lost effort draft");
+            mode->setCurrentIndex(mode->findData("power"));
+            check(points->rowCount() == 4 && points->item(0,3)->text().toDouble() == 7.5,
+                  "lost independent power draft");
+            screenshot(axis, "power.png");
+        });
+        check(widget<QListWidget>(page, "taskMotorList")->item(0)->text().contains(
+                  gt::ui::isEnglish() ? "Power" : "功率"), "power mode missing from task list");
+    });
+    auto powerTask = dialog.resultTask();
+    powerTask.id = 2;
+    powerTask.name = "Power cycle";
+    const auto powerSettings = powerTask.dynamicOptions.robotDynamics;
+    const auto drive = jointMotorsFromJson(powerSettings["motorOverrides"].toArray(), "Revolute").at(0);
+    check(drive.mode == "power" && drive.power == 2. && drive.points.size() == 4
+          && drive.points[0][3] == 7.5 && drive.points[1][3] == -6. && drive.points[3][3] == 0.,
+          "power command, cap or direction lost");
+    check(model.findConstraint(id)->motors.front().mode == "position", "power override changed model");
+    // Negative command brakes while speed is positive, then drives in reverse.
+    MotorHistory powerSeries{id, "Pitch", "rotation",
+        {{0.,7.5,0.,0.,1.,2.,2.},{.25,-6.,.1,0.,1.,-2.,-2.},
+         {.5,-6.,.05,0.,-1.,-2.,2.},{.8,0.,0.,0.,0.,0.,0.}},
+        "power", drive.limit, drive.power, drive.speed};
+    powerTask.hasResult = true;
+    powerTask.dynamicResult.motorHistory.push_back(powerSeries);
+    powerTask.resultModel = model;
+    powerTask.staticResult.referenceModel = model;
+
     // Linear interpolated power +2 W to -2 W over one second gives +0.5 and -0.5 J.
     MotorHistory series{id, "Pitch", "rotation", {{0.,0.,0.,0.,1.,2.,2.},{1.,0.,0.,0.,1.,-2.,-2.}},
                         "effort", 2., 2., 1.};
@@ -220,6 +352,7 @@ void runUiChecks(const QString& images) {
     ws.hasDesignedModel = true;
     ws.designedModel = model;
     ws.analysisTaskState.tasks.push_back(edited);
+    ws.analysisTaskState.tasks.push_back(powerTask);
     gt::io::ProjectWorkspace loaded;
     QString msg;
     QTemporaryDir dir;
@@ -242,6 +375,45 @@ void runUiChecks(const QString& images) {
     check(quantity->currentIndex() >= 0 && summary.contains("-0.5") && summary.count("0.5") == 2,
           "incorrect signed work at zero crossing");
     screenshot(response, "work.png");
+    const auto& savedPower = loaded.analysisTaskState.tasks.at(1);
+    const auto& savedSeries = savedPower.dynamicResult.motorHistory.at(0);
+    check(savedPower.dynamicOptions.robotDynamics == powerSettings && savedSeries.mode == "power"
+          && savedSeries.samples == powerSeries.samples, "power task did not round-trip");
+    dialog.setTask(savedPower);
+    interact(widget<QPushButton>(dialog, "editMotorOverrides"), [&](QDialog& page) {
+        interact(widget<QPushButton>(page, "editTaskAxis"), [&](QDialog& axis) {
+            check(widget<QComboBox>(axis, "motorMode")->currentData() == "power"
+                  && widget<QTableWidget>(axis, "motorPoints")->item(1,3)->text().toDouble() == -6.,
+                  "reopened editor lost signed power");
+        });
+    });
+    response.setResult(&savedPower.dynamicResult);
+    auto* legend = widget<QLabel>(response, "dynamicSummary");
+    check(quantity->currentData() == "motor_6"
+          && legend->text().contains(gt::ui::isEnglish() ? "drive direction" : "驱动方向"),
+          "power command not identified on mechanical power plot");
+    screenshot(response, "power-curve.png");
+    const QString csvPath = dir.filePath("signed-power.csv");
+    QTimer::singleShot(0, &response, [&] {
+        auto* file = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        if (!file)
+            return;
+        file->setDirectory(dir.path());
+        file->selectFile("signed-power.csv");
+        if (file->selectedFiles() == QStringList{csvPath})
+            static_cast<QDialog*>(file)->accept();
+        else
+            file->reject();
+    });
+    widget<QPushButton>(response, "exportMotorHistory")->click();
+    QFile csv(csvPath);
+    check(csv.open(QIODevice::ReadOnly | QIODevice::Text), "power CSV missing");
+    const auto lines = csv.readAll().split('\n');
+    check(lines.size() >= 5 && lines.at(0).endsWith("signed_power_command_W"), "power CSV header");
+    const auto reverse = lines.at(3).split(',');
+    check(reverse.size() == 20 && reverse.at(3).isEmpty() && reverse.at(5).isEmpty()
+          && reverse.at(8).toDouble() == 2. && reverse.at(12) == "power" && reverse.last().toDouble() == -6.,
+          "CSV confused signed power command with angle or braking");
     auto legacy = jointMotorsToJson({JointMotor{}}).first().toObject();
     for (const auto field : {"enabled","power","speed","limitsEnabled","lowerLimit","upperLimit",
                              "limitStiffness","limitDamping"})
@@ -253,6 +425,7 @@ void runUiChecks(const QString& images) {
 } // namespace
 
 int main(int argc, char** argv) {
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
     try {
         const auto images = argc > 1 ? QString::fromLocal8Bit(argv[1])
