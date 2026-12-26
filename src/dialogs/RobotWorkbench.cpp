@@ -681,7 +681,7 @@ class Workbench final : public QDialog {
                         t("无法新建四足工程。", "Cannot create quadruped project."));
                 QString error;
                 if (!gt::io::ProjectFileService::saveProjectWorkspace(
-                        path, gt::templates::makeMotorQuadruped(), &error))
+                        path, gt::templates::makeIdealQuadruped(), &error))
                     throw std::runtime_error(error.toStdString());
                 require(QProcess::startDetached(QCoreApplication::applicationFilePath(), {path}),
                         t("无法打开算例。", "Cannot open example."));

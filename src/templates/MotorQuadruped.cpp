@@ -1,4 +1,5 @@
 #include "templates/MotorQuadruped.h"
+#include "analysis/JointDriveTasks.h"
 
 #include <QJsonArray>
 #include <cmath>
@@ -187,6 +188,22 @@ gt::io::ProjectWorkspace makeMotorQuadruped() {
     o.robotDynamics["bodies"] = bodies;
     o.robotDynamics["tensionOnly"] = tensionOnly;
     project.analysisTaskState.tasks.push_back(std::move(task));
+    return project;
+}
+
+gt::io::ProjectWorkspace makeIdealQuadruped() {
+    auto project = makeMotorQuadruped();
+    auto& model = project.modellingModel;
+    auto& state = project.analysisTaskState;
+    auto task = gt::analysis::makeJointDriveTask(1, QStringLiteral("四足 · 理想位置驱动"), model, state);
+    // Without torque saturation the same pose sequence gives a longer flight.
+    // Keep the impact and settling phase in the default analysis.
+    task.dynamicOptions.totalTime = .9;
+    // The peak reaction on landing lasts less than three milliseconds.
+    task.dynamicOptions.outputEveryNSteps = 1;
+    for (const auto& joint : model.constraints())
+        require(model.setConstraintMotors(joint.id, {}), "Cannot detach legacy joint motor");
+    state.tasks[0] = std::move(task);
     return project;
 }
 } // namespace gt::templates

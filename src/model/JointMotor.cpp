@@ -29,12 +29,15 @@ bool validateJointMotors(const QString &type, const JointMotors &list, QString *
         if (!jointMotorAxes(type).contains(m.axis) || seen.contains(m.axis))
             return fail("Invalid or repeated joint motor axis.");
         seen.insert(m.axis);
-        if (m.mode != "position" && m.mode != "velocity" && m.mode != "effort" && m.mode != "power")
+        const bool ideal = m.mode == "ideal";
+        if (!ideal && m.mode != "position" && m.mode != "velocity" && m.mode != "effort" && m.mode != "power")
             return fail("Unknown joint control mode.");
         for (double v : {m.kp, m.kd, m.power, m.speed, m.limit})
             if (!std::isfinite(v) || v < 0)
                 return fail("Motor limits and feedback gains must be finite and nonnegative.");
-        if (m.limit <= 0 || m.points.empty())
+        if (ideal && (m.points.empty() || m.points.front()[0] != 0. || m.points.front()[1] != 0.))
+            return fail("Ideal drive must start at zero time and zero relative position.");
+        if ((!ideal && m.limit <= 0) || m.points.empty())
             return fail("Set a positive effort limit and a trajectory.");
         if ((m.mode == "position" && m.kp <= 0) || (m.mode == "velocity" && m.kd <= 0))
             return fail("Position control needs Kp > 0. Velocity control needs Kd > 0.");
@@ -55,6 +58,8 @@ bool validateJointMotors(const QString &type, const JointMotors &list, QString *
                     return fail("Invalid trajectory value.");
             if (row[0] < 0 || row[0] <= previous)
                 return fail("Motor times must be nonnegative and strictly increasing.");
+            if (ideal && m.limitsEnabled && (row[1] < m.lowerLimit || row[1] > m.upperLimit))
+                return fail("Ideal position conflicts with joint travel limits.");
             previous = row[0];
         }
     }
@@ -91,9 +96,10 @@ JointMotors jointMotorsFromJson(const QJsonArray &a, const QString &type) {
         m.axis = o["axis"].toString();
         m.mode = o["mode"].toString();
         m.enabled = o["enabled"].toBool(true);
-        m.kp = o["kp"].toDouble(-1);
-        m.kd = o["kd"].toDouble(-1);
-        m.limit = o["limit"].toDouble(-1);
+        const double fallback = m.mode == "ideal" ? 0. : -1.;
+        m.kp = o["kp"].toDouble(fallback);
+        m.kd = o["kd"].toDouble(fallback);
+        m.limit = o["limit"].toDouble(fallback);
         m.power = o["power"].toDouble(0);
         m.speed = o["speed"].toDouble(0);
         for (const auto key : {"enabled", "limitsEnabled"})

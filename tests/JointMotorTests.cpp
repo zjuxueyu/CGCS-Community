@@ -1,3 +1,4 @@
+#include "analysis/JointDriveTasks.h"
 #include "analysis/CableTrajectoryDerivative.h"
 #include "analysis/CableJumpProject.h"
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
@@ -114,6 +115,123 @@ DynamicAnalysisResult run(const GuiModel &model, const AnalysisTask &task) {
         }
     }
     return result;
+}
+
+void idealAxisTest(const QString& directory) {
+    using gt::io::ProjectFileService;
+    auto model = links(.25);
+    const int joint = model.addPrismaticConstraint("Ideal slider", {1, 2, 4, 5, 3, 6, 7}, {200., 0.});
+    JointMotor ideal;
+    ideal.axis = "translation";
+    ideal.mode = "ideal";
+    ideal.limit = ideal.speed = ideal.power = .0001;
+    ideal.points = {{0., 0., 0., 0.}, {.25, .08, 0., 0.}, {.5, 0., 0., 0.}};
+    auto config = jointMotorsToJson({ideal}).at(0).toObject();
+    config["jointId"] = joint;
+    auto task = makeJointDriveTask(1, "滑块 · 理想位置", model, {});
+    auto& opt = task.dynamicOptions;
+    opt.robotDynamics["jointDrives"] = QJsonArray{config};
+    opt.totalTime = .55;
+    opt.timeStep = .001;
+    opt.linearSolver = "lu";
+    opt.outputEveryNSteps = 1;
+    task.options.considerSelfWeight = false;
+    check(!model.hasActiveJointMotors() && hasActiveDrives(model, opt), "drive must be task-local");
+    const auto tables = buildDynamicTables(model, task.options, opt);
+    check(tables.jointMotors.size() == 1 && !model.hasActiveJointMotors(), "drive leakage to model");
+    for (auto integrator : {DynamicIntegrator::Newmark, DynamicIntegrator::HHTAlpha}) {
+        opt.integrator = integrator;
+        opt.hhtAlpha = -.05;
+        const auto r = DynamicAnalysisService::analyze(tables, Vector(), opt);
+        check(r.completed && r.motorHistory.size() == 1, "ideal slider failed");
+        const auto& h = r.motorHistory.front();
+        check(h.mode == "ideal" && h.samples.size() == 551 && h.effortLimit == 0., "ideal history");
+        double forceError = 0., maxError = 0., work = 0.;
+        for (const auto& a : h.samples) {
+            const double u = std::clamp(a[0] <= .25 ? a[0]*4. : (a[0]-.25)*4., 0., 1.);
+            double delta = a[0] <= .25 ? .08 : -.08;
+            const double pos = (delta < 0 ? .08 : 0.) + delta * std::pow(u,3) * (10. - 15.*u + 6.*u*u);
+            const double vel = delta * 120.*u*u*(1.-u)*(1.-u);
+            const double acc = delta * 960.*u*(1.-u)*(1.-2.*u);
+            maxError = std::max(maxError, std::abs(a[2]-pos));
+            forceError = std::max(forceError, std::abs(a[5]-(2.*acc + 200.*pos)));
+            check(std::abs(vel-a[4]) < 1.e-7 && std::abs(a[5]*vel-a[6]) < 1.e-6, "ideal speed or power");
+            work += .001 * a[6];
+        }
+        std::cerr << "Ideal slider max position error " << maxError << " force error " << forceError
+                  << " net work " << work << std::endl;
+        check(maxError < 1.e-8 && forceError < 1.e-5 && std::abs(work) < 1.e-6, "ideal reaction error");
+    }
+    opt.integrator = DynamicIntegrator::Newmark;
+    gt::io::ProjectWorkspace workspace, reopened;
+    workspace.modellingModel = model;
+    workspace.analysisTaskState.tasks.push_back(task);
+    QTemporaryDir temp;
+    QString input = temp.filePath("input.cgcs"), output = temp.filePath("out.cgcs"), error;
+    check(ProjectFileService::saveProjectWorkspace(input, workspace, &error), "save ideal drive");
+    check(runMotorProject({"cgcs", "--solve-drive", input, output}) == 0 &&
+          ProjectFileService::loadProjectWorkspace(output, reopened, &error), "reopen ideal drive");
+    const auto& copy = reopened.analysisTaskState.tasks.front();
+    check(copy.dynamicOptions.robotDynamics == opt.robotDynamics &&
+          copy.dynamicResult.motorHistory.front().mode == "ideal" &&
+          copy.staticResult.steps.size() == 551 && !reopened.modellingModel.hasActiveJointMotors(),
+          "ideal drive persistence");
+    check(ProjectFileService::saveProjectWorkspace(directory + "/Ideal-slider.cgcs", reopened, &error),
+          "save slider example");
+    const auto scaled = temp.filePath("scaled.cgcs");
+    gt::io::ProjectWorkspace optimized;
+    check(runMotorProject({"cgcs", "--motor-optimize", input, scaled, ".25", "3",
+                           QString::number(joint), "translation", ".5", "1.5", "joint:.04", "1"}) == 0 &&
+          ProjectFileService::loadProjectWorkspace(scaled, optimized, &error), "optimize ideal drive");
+    const auto& best = optimized.analysisTaskState.tasks.front();
+    check(!best.dynamicOptions.robotDynamics.contains("motorOverrides") &&
+          std::abs(best.dynamicOptions.robotDynamics["jointDrives"].toArray()[0].toObject()
+                      ["points"].toArray()[1].toArray()[1].toDouble() - .04) < 1.e-10 &&
+          std::abs(best.dynamicResult.motorHistory.front().samples.at(250)[2] - .04) < 1.e-10,
+          "optimized target must reach the solver and survive save/reopen");
+    // Blocking the sliding body makes the newly prescribed direction dependent.
+    auto fixed = model;
+    fixed.addSupportConstraint("Lock", 4, {true, true, true}, QVector3D(), {true, true, true});
+    bool rejected = false;
+    try {
+        const auto locked = buildDynamicTables(fixed, task.options, opt);
+        DynamicAnalysisService::analyze(locked, Vector(), opt);
+    } catch (const std::exception& e) {
+        rejected = QString::fromUtf8(e.what()).contains("overconstrained", Qt::CaseInsensitive);
+    }
+    check(rejected, "accepted a locked ideal drive");
+}
+
+void idealAndFiniteAxes() {
+    for (bool spherical : {false, true}) {
+        auto model = links();
+        const int id = spherical ? model.addSphericalConstraint("Ball", 1, 4)
+                                 : model.addCylindricalConstraint("Cylinder", axis);
+        auto task = drive();
+        auto& opt = task.dynamicOptions;
+        opt.totalTime = .2;
+        JointMotor rotation, other;
+        rotation.mode = "ideal";
+        rotation.axis = spherical ? "z" : "rotation";
+        rotation.points = {{0.,0.,0.,0.},{.15,.3,0.,0.}};
+        other.axis = spherical ? "x" : "translation";
+        other.mode = "effort";
+        other.points = {{0.,0.,0.,.1}};
+        auto axes = jointMotorsToJson({other, rotation});
+        for (int i=0; i<axes.size(); ++i) {
+            auto spec = axes.at(i).toObject();
+            spec["jointId"] = id;
+            axes[i] = spec;
+        }
+        opt.robotDynamics["jointDrives"] = axes;
+        const auto tables = buildDynamicTables(model, task.options, opt);
+        auto r = DynamicAnalysisService::analyze(tables, Vector(), opt);
+        check(r.completed && r.motorHistory.size() == 2, "ideal + finite joint");
+        const auto& h = r.motorHistory;
+        check(h[0].mode == "effort" && std::abs(h[0].samples.back()[5]-.1)<1.e-8 &&
+              h[1].mode == "ideal" && std::abs(h[1].samples.back()[2]-.3)<1.e-8,
+              "mixed channel order or target lost");
+    }
 }
 
 void slide(bool horizontal) {
@@ -412,30 +530,8 @@ void inspect(GuiModel &model, int id, AnalysisTask &task, const QString &dir) {
     edit.typeKey = "revolute";
     edit.subnodeIds = axis;
     ConstraintCreationDialog dialog(model, edit);
-    auto *button = dialog.findChild<QPushButton *>("jointMotorButton");
-    check(button && !button->isHidden(), "joint motor button missing");
-    bool visited = false;
-    QTimer::singleShot(0, [&] {
-        auto *page = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-        if (!page)
-            return;
-        auto *mode = page->findChild<QComboBox *>("motorMode");
-        auto *points = page->findChild<QTableWidget *>("motorPoints");
-        if (!mode || !points) {
-            page->reject();
-            return;
-        }
-        mode->setCurrentIndex(mode->findData("position"));
-        points->item(1, 1)->setText("45");
-        visited = true;
-        page->grab().save(dir + "/motor.png");
-        page->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
-    });
-    button->click();
-    const auto edited = dialog.result().motors;
+    check(!dialog.findChild<QPushButton *>("jointMotorButton"), "model editor still exposes motor parameters");
     dialog.grab().save(dir + "/joint.png");
-    check(visited && edited.size() == 1 && std::abs(edited[0].points[1][1] - std::acos(-1.) / 4.) < 1.e-10,
-          "motor editor units");
     edit.motors = model.findConstraint(id)->motors;
     ConstraintCreationDialog restored(model, edit);
     check(restored.result().motors == edit.motors, "edit erased motor");
@@ -722,6 +818,8 @@ int main(int argc, char **argv) {
     }
     QTemporaryDir tmp;
     try {
+        idealAxisTest(qEnvironmentVariable("CGCS_MOTOR_EXAMPLE", tmp.path()));
+        idealAndFiniteAxes();
         arm(qEnvironmentVariable("CGCS_MOTOR_EXAMPLE", tmp.path()));
         powerProject(qEnvironmentVariable("CGCS_MOTOR_EXAMPLE", tmp.path()));
         slide(false);

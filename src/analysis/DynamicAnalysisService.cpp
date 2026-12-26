@@ -26,6 +26,8 @@
 #include "analysis/FormFindingService.h"
 #include "analysis/ModalAnalysisService.h"
 #include "analysis/ModalMassMatrixBuilder.h"
+#include "analysis/IdealJointDrive.h"
+#include "analysis/IdealJointSystem.h"
 
 namespace gt::analysis {
 
@@ -464,11 +466,58 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
             !options.resolvedVelocityImpulses.empty())) {
         throw std::invalid_argument("Drive derivatives require smooth schedules without rupture or slip events.");
     }
+    // Resolve task overrides before counting position constraints. A mode
+    // change alters the multiplier block, never the mechanical DOF layout.
+    ModalMassOptions massOptions;
+    massOptions.enableJointMotors = options.useJointMotors && options.analysisType.trimmed().toLower() == "driven";
+    massOptions.robotDynamics = options.robotDynamics;
+    const auto jointSettings = massOptions.robotDynamics.take("jointDrives");
+    const auto overrides = massOptions.robotDynamics.take("motorOverrides");
+    std::optional<SolverTables> taskTables;
+    // The model builder resolves attachment geometry once. During a trajectory
+    // search the same tables are reused with different axis commands.
+    if (massOptions.enableJointMotors && !jointSettings.isUndefined()) {
+        if (!jointSettings.isArray())
+            throw std::invalid_argument("jointDrives must be an array of joint settings.");
+        QJsonArray enabled;
+        for (const auto& drive : jointSettings.toArray())
+            if (drive.toObject().value("enabled").toBool(true)) enabled.append(drive);
+        if (static_cast<size_t>(enabled.size()) != tables.jointMotors.size())
+            throw std::invalid_argument("Joint drive axes changed. Rebuild the dynamic model.");
+        if (!enabled.isEmpty()) {
+            taskTables.emplace(tables);
+            applyMotorOverrides(*taskTables, enabled);
+        }
+    }
+    if (massOptions.enableJointMotors && !overrides.isUndefined()) {
+        if (!overrides.isArray())
+            throw std::invalid_argument("motorOverrides must be an array of joint motor settings.");
+        if (!overrides.toArray().isEmpty()) {
+            if (!taskTables) taskTables.emplace(tables);
+            applyMotorOverrides(*taskTables, overrides.toArray());
+        }
+    }
+    const auto& activeTables = taskTables ? *taskTables : tables;
+    std::vector<gt::model::JointMotor> ideal;
+    if (massOptions.enableJointMotors)
+        for (const auto &channel : activeTables.jointMotors)
+            if (channel.motor.mode == "ideal")
+                ideal.push_back(channel.motor);
+    const int idealCount = static_cast<int>(ideal.size());
+    if (idealCount && requested)
+        throw std::invalid_argument("Cable trajectory derivatives are unavailable with ideal position drives.");
+    const int slipNumber = useCableFriction
+                               ? FrictionalCasadiEquilibriumSystemBuilder::slipUnknownCount(
+                                     cableFrictionOptions)
+                               : 0;
     const auto buildEquilibriumSystem = [&](const SolverTables& sourceTables) {
-        return useCableFriction
+        auto base = useCableFriction
                    ? FrictionalCasadiEquilibriumSystemBuilder::build(sourceTables,
                                                                      cableFrictionOptions)
                    : detail::buildParametric(sourceTables,tensionOnly,requested ? &partials : nullptr);
+        if (idealCount)
+            detail::addIdealJointConstraints(base, activeTables, slipNumber);
+        return base;
     };
     CasadiEquilibriumSystem system = buildEquilibriumSystem(tables);
     const int dofNumber = system.dofNumber;
@@ -487,11 +536,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
 
     // 连续索摩擦：slip 未知量段与对角正则 D_i = β·EA/L̄（滑移增量的粘性惩罚，
     // 与结构刚度同量级，行缩放友好；锥内 φ≈0 时该项提供 slip 行的非奇异对角）。
-    const int slipNumber = useCableFriction
-                               ? FrictionalCasadiEquilibriumSystemBuilder::slipUnknownCount(
-                                     cableFrictionOptions)
-                               : 0;
     const int slipRowOffset = unknownNumber - slipNumber;
+    const int idealOffset = slipRowOffset - idealCount;
     if (useCableFriction) {
         std::unordered_set<int> seenSegmentIds;
         std::unordered_set<int> frictionCableTargetIds;
@@ -583,7 +629,11 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
     if (x0.size() != unknownNumber) {
         const Vector provided = x0;
         x0 = system.initialGuess;
-        if (x0.size() == unknownNumber && provided.size() > 0 && slipNumber > 0
+        if (idealCount && (provided.size() == idealOffset || provided.size() == idealOffset + slipNumber)) {
+            x0.head(idealOffset) = provided.head(idealOffset);
+            if (provided.size() > idealOffset)
+                x0.tail(slipNumber) = provided.tail(slipNumber);
+        } else if (x0.size() == unknownNumber && provided.size() > 0 && slipNumber > 0
             && provided.size() == unknownNumber - slipNumber) {
             x0.head(provided.size()) = provided;
         }
@@ -595,20 +645,6 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
 
     // 2) Initial mass for contact projection and damping. Moving bodies use
     // the trial configuration during Newton iterations.
-    ModalMassOptions massOptions;
-    massOptions.enableJointMotors = options.useJointMotors && options.analysisType.trimmed().toLower() == "driven";
-    massOptions.robotDynamics = options.robotDynamics;
-    const auto overrides = massOptions.robotDynamics.take("motorOverrides");
-    std::optional<SolverTables> taskTables;
-    if (massOptions.enableJointMotors && !overrides.isUndefined()) {
-        if (!overrides.isArray())
-            throw std::invalid_argument("motorOverrides must be an array of joint motor settings.");
-        if (!overrides.toArray().isEmpty()) {
-            taskTables.emplace(tables);
-            applyMotorOverrides(*taskTables, overrides.toArray());
-        }
-    }
-    const auto& activeTables = taskTables ? *taskTables : tables;
     // Legacy structural histories froze M at q0. Do not silently change them
     // when loading a model with inactive motor definitions. Native motors,
     // explicit robot settings and driven cable histories opt into M(q), h(q,v).
@@ -620,8 +656,10 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
     if (massOptions.enableJointMotors && !activeTables.jointMotors.empty()) {
         for (const auto& channel : activeTables.jointMotors) {
             const auto& m = channel.motor;
-            result.motorHistory.push_back({channel.jointId, channel.name, m.axis, {},
-                                           m.mode, m.limit, m.power, m.speed});
+            const bool prescribed = m.mode == "ideal";
+            result.motorHistory.push_back({channel.jointId, channel.name, m.axis, {}, m.mode,
+                                           prescribed ? 0. : m.limit, prescribed ? 0. : m.power,
+                                           prescribed ? 0. : m.speed});
         }
         if (options.startFromCurrentState && constraintNumber > slipNumber) {
             const Vector g = system.residualFunction(x0).segment(dofNumber, constraintNumber - slipNumber);
@@ -635,7 +673,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                                 : QStringLiteral("consistent");
     result.massModelUsed = massOptions.massModel;
     const ModalMassSystem massSystem = ModalMassMatrixBuilder::build(activeTables, massOptions);
-    taskTables.reset();
+    if (!idealCount)
+        taskTables.reset();
     if (massSystem.dofNumber != dofNumber) {
         throw std::runtime_error("DynamicAnalysisService: mass matrix DOF mismatch with equilibrium system.");
     }
@@ -1572,6 +1611,65 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
     Vector initialVelocityJump = Vector::Zero(dofNumber);
     addImpulsesThrough(0.0, initialVelocityJump);
     velocity += initialVelocityJump;
+    const int kinematicRows = constraintNumber - slipNumber;
+    const auto idealError = [&](int i, double actual, double target) {
+        const double error = actual - target;
+        return ideal[i].axis == "translation" ? error : std::remainder(error, 2. * std::acos(-1.));
+    };
+    if (idealCount) {
+        const auto &jac = currentJacobian(x);
+        const auto rank = [&](int count) {
+            if (count == 0)
+                return 0;
+            SparseMatrix g = jac.block(dofNumber, 0, count, dofNumber).transpose();
+            g.makeCompressed();
+            Eigen::SparseQR<SparseMatrix, Eigen::COLAMDOrdering<int>> qr;
+            qr.setPivotThreshold(1.e-10);
+            qr.compute(g);
+            if (qr.info() != Eigen::Success)
+                throw std::invalid_argument("Cannot determine the rank of the ideal joint constraints.");
+            return static_cast<int>(qr.rank());
+        };
+        if (rank(kinematicRows) != rank(kinematicRows - idealCount) + idealCount)
+            throw std::invalid_argument("Ideal joint drive is overconstrained. Check locked joints, "
+                                        "duplicate axes, supports and closed loops.");
+        const Vector initial = system.residualFunction(x).segment(dofNumber, kinematicRows);
+        if (!initial.allFinite() || initial.lpNorm<Eigen::Infinity>() > 1.e-8)
+            throw std::invalid_argument("Ideal drive requires compatible initial geometry and zero initial position.");
+    }
+    // Constrain velocity on the tangent space of *all* supports and joints.
+    // The mass metric leaves the free momentum components unchanged.
+    const auto projectVelocity = [&](double time) {
+        if (!idealCount)
+            return;
+        const auto &jac = currentJacobian(x);
+        Vector correction = -(jac.block(dofNumber, 0, kinematicRows, dofNumber) * velocity);
+        for (int i = 0; i < idealCount; ++i)
+            correction[kinematicRows - idealCount + i] += idealJointStateAt(ideal[i], time).velocity;
+        if (correction.lpNorm<Eigen::Infinity>() < 1.e-12)
+            return;
+        const SparseMatrix kkt = constrainedMassMatrix(jac, kinematicRows,
+            massSystem.sparseMassMatrixFunction(x.head(dofNumber)));
+        Vector load = Vector::Zero(kkt.rows());
+        load.tail(kinematicRows) = correction;
+        SparseMatrix gauged = kkt;
+        fixJointGauge(gauged);
+        gt::math::SparseLUSolver solver;
+        solver.compute(gauged);
+        const auto accept = [&](const Vector &delta) {
+            if (!delta.allFinite() || (kkt * delta - load).lpNorm<Eigen::Infinity>() > 1.e-8)
+                return false;
+            velocity += delta.head(dofNumber);
+            return true;
+        };
+        if (solver.info() == Eigen::Success && accept(solver.solve(load)))
+            return;
+        Eigen::SparseQR<SparseMatrix, Eigen::COLAMDOrdering<int>> qr;
+        qr.compute(kkt);
+        if (qr.info() != Eigen::Success || !accept(qr.solve(load)))
+            throw std::runtime_error("Ideal joint velocity is incompatible with the constrained mechanism.");
+    };
+    projectVelocity(0.);
     const bool hasNonzeroInitialVelocity = velocity.norm() > 1.0e-12;
 
     // 初始加速度：a₀ = M⁻¹(F_ext(0) − r(x₀) − C·v₀)。从平衡态、零外载出发时 ≈0（跳过求解，
@@ -1590,9 +1688,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
         if (!options.groundMotions.empty()) h+=eventMass*groundInput(t);
         return h;
     };
-    // At nonzero velocity the acceleration constraint is G a = -Gdot v.
-    const auto projectAcceleration = [&](const Vector& rhs) {
-        const int kinematicRows = constraintNumber - slipNumber;
+    // Differentiating the moving constraints twice gives G a = target'' - Gdot v.
+    const auto projectAcceleration = [&](const Vector& rhs, double time) {
         if (kinematicRows <= 0 || (!massOptions.buildDynamics && !velocity.isZero(1.e-12)))
             return false;
         const SparseMatrix kkt = constrainedMassMatrix(currentJacobian(x), kinematicRows, currentMass);
@@ -1607,6 +1704,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
             speed -= currentJacobian(shifted).block(dofNumber, 0, kinematicRows, dofNumber) * velocity;
             load.tail(kinematicRows) = -speed / (2 * dtProbe);
         }
+        for (int i = 0; i < idealCount; ++i)
+            load[idealOffset + i] += idealJointStateAt(ideal[i], time).acceleration;
         const auto accept = [&](const Vector& solution) {
             if (!solution.allFinite())
                 return false;
@@ -1670,7 +1769,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
         const double scale = std::max(1.0, f0.norm());
         const bool solveInitial = movingMass ? imbalance > 1.e-12 * scale : imbalance > 1.e-3 * scale;
         if ((solveInitial || (massOptions.buildDynamics && hasNonzeroInitialVelocity)) &&
-            projectAcceleration(-imbalanceVector)) {
+            projectAcceleration(-imbalanceVector, 0.)) {
             result.warnings.push_back(
                 QStringLiteral("起步不平衡力范数 %1，已计入运动学约束求解初始加速度与反力。").arg(imbalance));
         } else if (solveInitial) {
@@ -2013,7 +2112,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
             rhs -= damping * velocity;
         }
         rhs -= eventBias(tCut);
-        if (projectAcceleration(rhs)) return;
+        if (projectAcceleration(rhs, tCut)) return;
         if (!massFactorized) {
             massSolver.analyzePattern(currentMass);
             massSolver.factorize(currentMass);
@@ -2052,7 +2151,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
             rhs -= damping * velocity;
         }
         rhs -= eventBias(eventFrameTime);
-        if (projectAcceleration(rhs)) return;
+        if (projectAcceleration(rhs, eventFrameTime)) return;
         if (!massFactorized) {
             massSolver.analyzePattern(currentMass);
             massSolver.factorize(currentMass);
@@ -2236,11 +2335,24 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
         if (massSystem.motorResponse) {
             const auto values = massSystem.motorResponse(state.displacement, velocity, time);
             if (!values.allFinite()) throw std::runtime_error("Non-finite motor response. Check joint motion.");
+            int driven = 0;
             for (int i = 0; i < values.cols(); ++i) {
                 std::array<double, 7> sample{};
                 for (int j = 0; j < 7; ++j)
                     sample[j] = values(j, i);
-                result.motorHistory.at(i).samples.push_back(sample);
+                auto &history = result.motorHistory.at(i);
+                if (history.mode == "ideal") {
+                    const auto target = idealJointStateAt(ideal.at(driven), time);
+                    sample[1] = target.position;
+                    sample[2] = target.position + idealError(driven, sample[2], target.position);
+                    sample[3] = target.velocity;
+                    // The structural residual contains +G'λ, so the physical
+                    // effort delivered by the driver is -λ.
+                    sample[5] = -x[idealOffset + driven];
+                    sample[6] = sample[4] * sample[5];
+                    ++driven;
+                }
+                history.samples.push_back(sample);
             }
         }
         if (useCableFriction) {
@@ -2364,6 +2476,30 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
         return QStringLiteral("请减小时间步长 dt 后重算。");
     };
 
+    // Rotation coordinates use atan2. A complete turn inside one integration
+    // step would otherwise be indistinguishable from no movement. Sum the
+    // variation across intervening knots as well, including reversals.
+    const auto needsAngularSubstep = [&](double t0, double t1) {
+        for (const auto &motor : ideal) {
+            if (motor.axis == "translation" || motor.points.size() < 2)
+                continue;
+            const auto start = idealJointStateAt(motor, t0);
+            const double h = t1 - t0;
+            const double prediction = h * (start.velocity + h * (0.5 - beta) * start.acceleration);
+            double previous = start.position, travel = 0.;
+            auto knot = std::upper_bound(motor.points.begin(), motor.points.end(), t0,
+                                         [](double t, const auto &p) { return t < p[0]; });
+            for (; knot != motor.points.end() && (*knot)[0] < t1; ++knot) {
+                travel += std::abs((*knot)[1] - previous);
+                previous = (*knot)[1];
+            }
+            travel += std::abs(idealPositionAt(motor, t1) - previous);
+            if (std::max(travel, std::abs(prediction)) > std::acos(-1.) / 3.)
+                return true;
+        }
+        return false;
+    };
+    bool angularSubstepWarned = false;
     for (int step = 1; step <= totalSteps; ++step) {
         const double tNext = static_cast<double>(step) * dt;
         const bool predictAfterVelocityImpulse = velocityImpulseAppliedOnPreviousFrame;
@@ -2432,6 +2568,21 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
         while (!pendingPieces.empty()) {
             const StepPiece piece = pendingPieces.back();
             pendingPieces.pop_back();
+            if (idealCount && needsAngularSubstep(piece.tEnd - piece.h, piece.tEnd)) {
+                if (piece.h <= std::ldexp(dt, -kMaxDynamicStepBisections))
+                    throw std::runtime_error("Ideal joint rotation is too fast to resolve. Reduce the time step "
+                                             "or lengthen the prescribed rotation interval.");
+                if (!angularSubstepWarned) {
+                    result.warnings.push_back(QStringLiteral(
+                        "理想转动驱动在单步内的转角过大，已自动细分积分步以跟踪连续转角。"
+                        "输出时刻保持不变，如需观察中间转动，请减小时间步长。"));
+                    angularSubstepWarned = true;
+                }
+                const double half = .5 * piece.h;
+                pendingPieces.push_back({piece.tEnd, half, piece.depth});
+                pendingPieces.push_back({piece.tEnd - half, half, piece.depth});
+                continue;
+            }
             setNewmarkStepSize(piece.h);
             const double pieceConvTol = convergenceToleranceFor(piece.h);
 
@@ -2488,6 +2639,12 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
             // 进不了能量框架），残差取 −F；力与 dF/dq 同一次求值拿到。
             SparseMatrix inertiaTangent;
             const Vector baseAccel = movingMass ? groundInput(piece.tEnd) : Vector();
+            Vector prescribed(idealCount);
+            for (int i = 0; i < idealCount; ++i)
+                prescribed[i] = idealPositionAt(ideal[i], piece.tEnd);
+            const auto compatible = [&](const Vector &residual) {
+                return !idealCount || residual.segment(dofNumber, kinematicRows).lpNorm<Eigen::Infinity>() <= 1.e-9;
+            };
             SparseMatrix frictionJacobianBlock;
             SparseMatrix normalContactJacobianBlock;
             const auto assembleStepResidual = [&](const Vector& xTrial,
@@ -2499,6 +2656,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                 const Vector aTrial = a0 * (qTrial - qPrev) - a2 * vPrev - a3 * aPrev;
                 const Vector vTrial = vPrev + a6 * aPrev + a7 * aTrial;
                 Vector residual = system.residualFunction(xTrial);
+                for (int i = 0; i < idealCount; ++i)
+                    residual[idealOffset + i] = idealError(i, residual[idealOffset + i], prescribed[i]);
                 Vector dofResidual;
                 if (movingMass) {
                     const SparseMatrix M = massSystem.sparseMassMatrixFunction(qTrial);
@@ -2559,7 +2718,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                     backtrackingArmed = true;
                 }
                 previousResidualNorm = residualNorm;
-                if (residualNorm <= pieceConvTol) {
+                if (residualNorm <= pieceConvTol && compatible(residual)) {
                     converged = true;
                     newtonIters = iter;
                     break;
@@ -2686,6 +2845,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                             triplets.reserve(static_cast<std::size_t>(
                                 std::max(0, unknownNumber - dofNumber)));
                             for (int i = dofNumber; i < unknownNumber; ++i) {
+                                if (i >= idealOffset && i < idealOffset + idealCount)
+                                    continue;
                                 triplets.emplace_back(i, i, 1.0);
                             }
                             constraintDiag = SparseMatrix(jeff.rows(), jeff.cols());
@@ -2792,7 +2953,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                     if (!updated.allFinite()) {
                         break;
                     }
-                    if (residualNorm <= pieceConvTol) {
+                    if (residualNorm <= pieceConvTol && compatible(updated)) {
                         converged = true;
                         break;
                     }
@@ -2822,6 +2983,13 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
             const Vector qFinal = x.head(dofNumber);
             accel = a0 * (qFinal - qPrev) - a2 * vPrev - a3 * aPrev;
             velocity = vPrev + a6 * aPrev + a7 * accel;
+            if (idealCount) {
+                // A position-only Newmark solve can oscillate in the normal
+                // velocity and acceleration. Recover the instantaneous
+                // constrained rates and reactions before advancing or saving.
+                projectVelocity(piece.tEnd);
+                recomputeAccelerationAtEvent(piece.tEnd);
+            }
             if (requested) {
                 // Differentiate the converged Newmark residual, not the Newton iterates.
                 // a'=a0*q'+aHist, v'=a1*q'+vHist. Contact Jacobians with velocity
@@ -2920,6 +3088,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
             }
         }
         if (velocityImpulseAppliedThisFrame) {
+            projectVelocity(tNext);
             if (useDamping && dampingUsesTangent) {
                 rebuildDampingMatrices(x);
             }

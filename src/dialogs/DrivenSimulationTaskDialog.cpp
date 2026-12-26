@@ -34,8 +34,6 @@
 #include "ui/UiHelpers.h"
 #include "ui/UiScale.h"
 #include "ui/UiLanguage.h"
-#include "model/GuiModel.h"
-#include "dialogs/JointDrivePanel.h"
 
 namespace {
 
@@ -203,10 +201,9 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     modeForm->addRow(QCoreApplication::translate("CGCS", "\u4efb\u52a1\u540d\u79f0"), nameEdit_);
 
     driverModeCombo_ = new QComboBox(this);
-    driverModeCombo_->setObjectName(QStringLiteral("driveMode"));
     driverModeCombo_->addItem(QCoreApplication::translate("CGCS", "线驱动"), QStringLiteral("line"));
     driverModeCombo_->addItem(QCoreApplication::translate("CGCS", "空气驱动"), QStringLiteral("air"));
-    driverModeCombo_->addItem(QCoreApplication::translate("CGCS", "关节驱动"), QStringLiteral("joint"));
+    driverModeCombo_->addItem(gt::ui::isEnglish() ? "Joint · Quasi-static" : "关节位移 · 准静态", "joint");
     driverModeCombo_->addItem(QCoreApplication::translate("CGCS", "位移加载"), QStringLiteral("support"));
     driverModeCombo_->setMinimumWidth(gt::ui::dp(120));
 
@@ -351,23 +348,6 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     rootLayout->addWidget(driveGroup, 1);
 
     auto* buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
-    motorPanel_ = new JointDrivePanel(this);
-    motorPanel_->hide();
-    rootLayout->addWidget(motorPanel_, 1);
-    auto* okButton = buttonBox->button(QDialogButtonBox::Ok);
-    okButton->setObjectName("driveAccept");
-    const QString okLabel = okButton->text();
-    connect(driverModeCombo_, &QComboBox::currentIndexChanged, this, [=, this] {
-        const bool motor = driverModeCombo_->currentData() == "motor";
-        modeForm->setRowVisible(frictionRow, !motor);
-        modeForm->setRowVisible(loadGroupList_, !motor);
-        modeForm->setRowVisible(maxIterationsSpin_, !motor);
-        driveGroup->setVisible(!motor);
-        motorPanel_->setVisible(motor);
-        okButton->setText(motor ? (gt::ui::isEnglish() ? "Create and run" : "创建并求解") : okLabel);
-        okButton->setEnabled(!motor || motorPanel_->hasCommands());
-        if (motor) emit drivenElementSelectionPreviewRequested({});
-    });
     connect(buttonBox, &QDialogButtonBox::accepted, this, &DrivenSimulationTaskDialog::tryAccept);
     connect(buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
     rootLayout->addWidget(buttonBox);
@@ -487,6 +467,14 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     resize(sizeHint().expandedTo(initialSize));
     setMinimumSize(minimumSize);
     gt::ui::placeDialogTopRight(this, parentWidget());
+}
+
+void DrivenSimulationTaskDialog::offerJointDriveWindow() {
+    auto* buttons = findChild<QDialogButtonBox*>();
+    auto* launch = buttons->addButton(gt::ui::isEnglish() ? "Joint drives…" : "关节驱动…",
+                                      QDialogButtonBox::ActionRole);
+    launch->setObjectName("openJointDrives");
+    connect(launch, &QPushButton::clicked, this, [this] { done(OpenJointDrives); });
 }
 
 void DrivenSimulationTaskDialog::setTask(const gt::analysis::AnalysisTask& task) {
@@ -710,20 +698,7 @@ QString DrivenSimulationTaskDialog::lineDriveSelectionError() const {
                      .arg(wholeCables.join(QStringLiteral("、")));
 }
 
-void DrivenSimulationTaskDialog::enableMotorDrives(const gt::model::GuiModel& model,
-                                                    const gt::analysis::AnalysisTaskState& tasks) {
-    motorPanel_->populate(model, tasks);
-    driverModeCombo_->addItem(gt::ui::isEnglish() ? "Joint motors · Dynamic" : "运动副电机 · 动力时程", "motor");
-    if (motorPanel_->hasCommands())
-        driverModeCombo_->setCurrentIndex(driverModeCombo_->findData("motor"));
-}
-
-bool DrivenSimulationTaskDialog::reviewMotorParameters() const {
-    return driverMode() == "motor" && motorPanel_->reviewRequested();
-}
-
 void DrivenSimulationTaskDialog::tryAccept() {
-    if (driverMode() == "motor" && !motorPanel_->validateTime()) return;
     const QString error = lineDriveSelectionError();
     if (!error.isEmpty()) {
         QMessageBox::warning(this, QCoreApplication::translate("CGCS", "驱动模拟"), error);
@@ -879,8 +854,6 @@ void DrivenSimulationTaskDialog::addCurrentJointId(int constraintId) {
 }
 
 gt::analysis::AnalysisTask DrivenSimulationTaskDialog::resultTask() const {
-    if (driverMode() == "motor")
-        return motorPanel_->makeTask(taskId_, nameEdit_->text().trimmed());
     gt::analysis::AnalysisTask task = gt::analysis::makeDrivenSimulationTask(taskId_, taskName_);
     task.id = taskId_;
     task.typeKey = QStringLiteral("drivensimulation");
@@ -1854,7 +1827,6 @@ void DrivenSimulationTaskDialog::rebuildLoadGroupList() {
 }
 
 void DrivenSimulationTaskDialog::captureCurrentTableState(const QString& airDriveMode) {
-    if (driverMode() == "motor") return;
     if (elementTable_ == nullptr || elementTable_->rowCount() <= 0) {
         return;
     }
@@ -1948,10 +1920,6 @@ std::vector<int> DrivenSimulationTaskDialog::checkedLoadGroupIds() const {
 void DrivenSimulationTaskDialog::syncDriverModeUi() {
     if (driverModeCombo_ != nullptr) {
         drivenOptions_.driverMode = driverModeCombo_->currentData().toString();
-    }
-    if (driverMode() == "motor") {
-        airDriveModeWidget_->hide();
-        return;
     }
     if (drivenOptions_.driverMode == QStringLiteral("joint")
         || drivenOptions_.driverMode == QStringLiteral("support")) {

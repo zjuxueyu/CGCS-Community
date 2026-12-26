@@ -21,7 +21,6 @@ class QPushButton;
 class QSpinBox;
 class QTableWidget;
 class QWidget;
-class JointDrivePanel;
 
 class DrivenSimulationTaskDialog : public QDialog {
     Q_OBJECT
@@ -94,8 +93,8 @@ public:
     explicit DrivenSimulationTaskDialog(QWidget* parent = nullptr);
 
     void setTask(const gt::analysis::AnalysisTask& task);
-    void enableMotorDrives(const gt::model::GuiModel& model, const gt::analysis::AnalysisTaskState& tasks);
-    bool reviewMotorParameters() const;
+    void offerJointDriveWindow();
+    static constexpr int OpenJointDrives = 10;
     void setBaseTaskOptions(const QVector<BaseTaskOption>& options);
     void setElementOptions(const QVector<ElementOption>& options);
     void setInflationLoadOptions(const QVector<InflationLoadOption>& options);
@@ -192,7 +191,6 @@ private:
 
     QLineEdit* nameEdit_ = nullptr;
     QComboBox* driverModeCombo_ = nullptr;
-    JointDrivePanel* motorPanel_ = nullptr;
     QWidget* airDriveModeWidget_ = nullptr;
     QCheckBox* volumeDriveCheck_ = nullptr;
     QCheckBox* pressureDriveCheck_ = nullptr;

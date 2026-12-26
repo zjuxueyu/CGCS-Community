@@ -11219,15 +11219,16 @@ int main(int argc, char* argv[]) {
     }
     if (args.size() >= 2 && (args.at(1) == "--solve-drive" || args.at(1) == "--motor-optimize"))
         return gt::analysis::runMotorProject(args);
-    if (args.size() == 3 && args.at(1) == "--native-quadruped") {
+    if (args.size() == 3 && (args.at(1) == "--native-quadruped" || args.at(1) == "--native-motor-quadruped")) {
         QString error;
         if (QFileInfo::exists(args.at(2))) {
             QTextStream(stderr) << "Output already exists" << Qt::endl;
             return 2;
         }
         try {
-            if (gt::io::ProjectFileService::saveProjectWorkspace(
-                    args.at(2), gt::templates::makeMotorQuadruped(), &error)) return 0;
+            const auto project = args.at(1) == "--native-quadruped"
+                ? gt::templates::makeIdealQuadruped() : gt::templates::makeMotorQuadruped();
+            if (gt::io::ProjectFileService::saveProjectWorkspace(args.at(2), project, &error)) return 0;
         } catch (const std::exception& e) {
             error = QString::fromUtf8(e.what());
         }

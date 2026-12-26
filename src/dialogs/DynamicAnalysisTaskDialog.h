@@ -147,6 +147,7 @@ private:
     QLabel* motorList_ = nullptr;
     QPushButton* motorOverrideButton_ = nullptr;
     QPushButton* motorSearchButton_ = nullptr;
+    QPushButton* driveEditorButton_ = nullptr;
     std::shared_ptr<const gt::model::GuiModel> motorSearchModel_;
     std::vector<gt::model::Constraint> motorJoints_;
     std::vector<std::pair<int, QString>> inertiaBodies_;

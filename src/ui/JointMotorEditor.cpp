@@ -308,10 +308,10 @@ class MotorPage : public QWidget {
 } // namespace
 QString motorAxisLabel(const QString &axis) {
     if (axis == "translation")
-        return txt("直线电机", "Linear motor");
+        return txt("平移轴", "Translation axis");
     if (axis == "rotation")
-        return txt("旋转电机", "Rotary motor");
-    return axis.toUpper() + txt(" 轴电机", " axis motor");
+        return txt("旋转轴", "Rotation axis");
+    return axis.toUpper() + txt(" 轴", " axis");
 }
 bool editJointMotors(QWidget *parent, const QString &type, model::JointMotors &motors, bool taskOverride) {
     QDialog dialog(parent);

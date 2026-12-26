@@ -3,6 +3,8 @@
 #include <QCoreApplication>
 #include "dialogs/DynamicAnalysisTaskDialog.h"
 #include "dialogs/JointDrivePanel.h"
+#include "dialogs/JointDriveDialog.h"
+#include "analysis/JointDriveTasks.h"
 
 #include <algorithm>
 #include <cmath>
@@ -287,6 +289,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
         auto *text = new QPlainTextEdit;
         auto advanced = task_.dynamicOptions.robotDynamics;
         const auto overrides = advanced.take("motorOverrides");
+        const auto jointDrives = advanced.take("jointDrives");
         if (!advanced.isEmpty())
             text->setPlainText(QString::fromUtf8(QJsonDocument(advanced).toJson()));
         const auto sample = QStringLiteral(R"JSON({
@@ -322,6 +325,8 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
             auto updated = doc.object();
             if (!overrides.isUndefined())
                 updated.insert("motorOverrides", overrides);
+            if (!jointDrives.isUndefined())
+                updated.insert("jointDrives", jointDrives);
             task_.dynamicOptions.robotDynamics = updated;
             refreshMotorSummary();
             dlg.accept();
@@ -457,17 +462,33 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     auto* drivenLayout = new QVBoxLayout(drivenPage);
     drivenLayout->setContentsMargins(0, 0, 0, 0);
     drivenLayout->setSpacing(6);
-    motorsEnabled_ = new QCheckBox(en ? "Use joint motors" : "启用运动副电机", drivenPage);
+    motorsEnabled_ = new QCheckBox(en ? "Joint drives" : "启用关节驱动", drivenPage);
     motorsEnabled_->setObjectName("useJointMotors");
     motorList_ = new QLabel(drivenPage);
     motorList_->setWordWrap(true);
     motorList_->setTextFormat(Qt::PlainText);
-    motorList_->setText(en ? "Edit the joint to add a motor." : "在建模中编辑运动副，点击“添加电机”。");
+    motorList_->setText(en ? "Set joint targets in Joint drives." : "在关节驱动窗口设置各轴目标。");
     auto* motorControls = new QHBoxLayout;
     motorOverrideButton_ = new QPushButton(en ? "Task motor settings…" : "本任务电机设置…");
     motorOverrideButton_->setObjectName("editMotorOverrides");
     motorControls->addWidget(motorsEnabled_);
     motorControls->addStretch(1);
+    driveEditorButton_ = new QPushButton(en ? "Trajectories…" : "关节驱动…", drivenPage);
+    driveEditorButton_->setObjectName("editJointDrives");
+    motorControls->addWidget(driveEditorButton_);
+    connect(driveEditorButton_, &QPushButton::clicked, this, [this] {
+        if (!motorSearchModel_) return;
+        auto candidate = resultTask();
+        if (!candidate.dynamicOptions.robotDynamics.value("motors").toArray().isEmpty()) {
+            QMessageBox::information(this, "CGCS", gt::ui::isEnglish()
+                ? "Remove legacy motors in Advanced JSON before using joint drives."
+                : "该任务已有旧版 motors，请先在高级 JSON 中移除旧驱动，避免同轴重复驱动。");
+            return;
+        }
+        gt::analysis::importLegacyJointDrives(*motorSearchModel_, candidate.dynamicOptions);
+        if (gt::ui::editJointDrives(this, *motorSearchModel_, candidate))
+            setTask(candidate);
+    });
     motorControls->addWidget(motorOverrideButton_);
     motorSearchButton_ = new QPushButton(en ? "Optimize…" : "优化驱动…", drivenPage);
     motorSearchButton_->setObjectName("optimizeDrive");
@@ -476,9 +497,13 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     connect(motorSearchButton_, &QPushButton::clicked, this, [this] {
         if (!motorSearchModel_) return;
         auto candidate = resultTask();
-        if (editMotorOptimization(this, *motorSearchModel_, candidate)) {
-            task_.dynamicOptions.robotDynamics = candidate.dynamicOptions.robotDynamics;
-            refreshMotorSummary();
+        try {
+            if (editMotorOptimization(this, *motorSearchModel_, candidate)) {
+                task_.dynamicOptions.robotDynamics = candidate.dynamicOptions.robotDynamics;
+                refreshMotorSummary();
+            }
+        } catch (const std::exception& e) {
+            QMessageBox::warning(this, "CGCS", QString::fromUtf8(e.what()));
         }
     });
     drivenLayout->addLayout(motorControls);
@@ -899,7 +924,7 @@ void DynamicAnalysisTaskDialog::openAdvancedSettings() {
 }
 
 void DynamicAnalysisTaskDialog::setJointMotorModel(const gt::model::GuiModel& model) {
-    motorSearchModel_ = model.hasActiveJointMotors()
+    motorSearchModel_ = gt::analysis::hasDriveAxes(model)
         ? std::make_shared<const gt::model::GuiModel>(model) : nullptr;
     motorJoints_.clear();
     inertiaBodies_.clear();
@@ -926,6 +951,27 @@ void DynamicAnalysisTaskDialog::refreshMotorSummary() {
     const bool en = gt::ui::isEnglish();
     const auto& config = task_.dynamicOptions.robotDynamics;
     const auto overrides = config.value("motorOverrides").toArray();
+    const bool standalone = config.contains("jointDrives");
+    driveEditorButton_->setEnabled(bool(motorSearchModel_));
+    motorOverrideButton_->setVisible(!standalone && (!motorJoints_.empty() || !overrides.isEmpty()));
+    if (standalone) {
+        int ideal = 0, motors = 0;
+        QStringList labels;
+        for (const auto& raw : config.value("jointDrives").toArray()) {
+            const auto a = raw.toObject();
+            if (!a.value("enabled").toBool(true)) continue;
+            if (a.value("mode").toString() == "ideal") ++ideal;
+            else ++motors;
+            labels << QString("#%1 · %2").arg(a.value("jointId").toInt())
+                           .arg(gt::ui::motorAxisLabel(a.value("axis").toString()));
+        }
+        motorsEnabled_->setEnabled(!labels.isEmpty());
+        motorSearchButton_->setEnabled(motorSearchModel_ && motorsEnabled_->isChecked() && !labels.isEmpty());
+        motorList_->setToolTip(labels.join("\n"));
+        motorList_->setText((en ? QString("Ideal position · %1 axes     Motor · %2 axes")
+                                : QString("理想位置 %1 轴    电机 %2 轴")).arg(ideal).arg(motors));
+        return;
+    }
     QStringList names;
     int disabled = 0;
     for (const auto& joint : motorJoints_) {
@@ -945,7 +991,7 @@ void DynamicAnalysisTaskDialog::refreshMotorSummary() {
     motorList_->setToolTip(names.join("\n"));
     QStringList summary;
     if (names.isEmpty())
-        summary << (en ? "Add or enable a motor when editing a joint." : "在建模中编辑运动副，添加或启用电机。");
+        summary << (en ? "Open Joint drives to set a trajectory." : "打开关节驱动设置各轴目标，默认使用理想位置。");
     else {
         const int active = motorsEnabled_->isChecked() ? std::max(0, int(names.size()) - disabled) : 0;
         summary << (en ? QString("%1/%2 motors active · %3 task overrides")
@@ -1666,6 +1712,12 @@ void DynamicAnalysisTaskDialog::setTask(const gt::analysis::AnalysisTask& task,
                                         bool useAutomaticOutputStrideDefault) {
     automaticOutputStrideDefault_ = useAutomaticOutputStrideDefault;
     task_ = task;
+    if (useAutomaticOutputStrideDefault && motorSearchModel_ &&
+        !task_.dynamicOptions.robotDynamics.contains("jointDrives")) {
+        const auto fresh = gt::analysis::makeJointDriveTask(task.id, task.name, *motorSearchModel_, {});
+        task_.dynamicOptions.robotDynamics.insert("jointDrives", fresh.dynamicOptions.robotDynamics.value("jointDrives"));
+        task_.dynamicOptions.useJointMotors = false;
+    }
     rebuildFromTask();
 }
 

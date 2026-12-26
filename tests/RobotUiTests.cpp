@@ -72,74 +72,89 @@ template struct Access<WindowTasks, &MainWindow::analysisTaskState_>;
 
 void driveFromToolbar(MainWindow &window, bool powered, const QJsonObject &properties) {
     QPushButton *analysis = nullptr;
-    for (auto *button : window.findChildren<QPushButton *>("workspaceTabButton")) {
-        if (button->group() && button->group()->id(button) == 2) // MainWindow::AnalysisTab
+    for (auto *button : window.findChildren<QPushButton *>("workspaceTabButton"))
+        if (button->group() && button->group()->id(button) == 2)
             analysis = button;
-    }
     check(analysis && analysis->isEnabled(), "missing Analysis / Post-processing tab");
     analysis->click();
     QApplication::processEvents();
     check(analysis->isChecked(), "analysis tab did not activate");
-    auto *drive = find<QToolButton>(&window, "analysisDrive");
+    auto *drive = find<QToolButton>(&window, powered ? "analysisJointDrive" : "analysisDrive");
     check(drive->isEnabled(), "analysis drive command disabled");
 
-    // The viewport picker uses a nested event loop and a nonmodal dialog.
-    // Keep Qt callbacks exception-free and cancel any failed interaction.
     bool visited = false;
     std::exception_ptr failure;
     QTimer poll;
     QObject::connect(&poll, &QTimer::timeout, [&] {
-        DrivenSimulationTaskDialog *page = nullptr;
-        for (auto *w : QApplication::topLevelWidgets())
-            if (w->isVisible() && qobject_cast<DrivenSimulationTaskDialog *>(w))
-                page = static_cast<DrivenSimulationTaskDialog *>(w);
-        if (!page)
-            return;
+        for (auto *w : QApplication::topLevelWidgets()) {
+            if (!w->isVisible()) continue;
+            if (auto *legacy = qobject_cast<DrivenSimulationTaskDialog *>(w)) {
+                auto *launch = legacy->findChild<QPushButton*>("openJointDrives");
+                if (launch) { launch->click(); return; }
+            }
+        }
+        auto* page = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!page || page->objectName() != "jointDriveDialog") return;
         poll.stop();
         visited = true;
         try {
-            auto *mode = find<QComboBox>(page, "driveMode");
             auto *ok = find<QPushButton>(page, "driveAccept");
-            auto *axes = find<QTableWidget>(page, "driveMotorAxes");
+            auto *axes = find<QTableWidget>(page, "jointAxes");
+            auto *targets = find<QTableWidget>(page, "jointPoints");
             auto *time = find<QDoubleSpinBox>(page, "driveDuration");
-            const int motor = mode->findData("motor");
-            check(motor >= 0 && (mode->currentIndex() == motor) == powered,
-                  "incorrect initial drive mode");
-            for (const auto key : {"joint", "support", "air", "line"}) {
-                mode->setCurrentIndex(mode->findData(key));
-                check(mode->currentIndex() >= 0 && page->driverMode() == key
-                          && !time->isVisible() && ok->isEnabled(),
-                      "legacy mode selection failed");
-            }
-            mode->setCurrentIndex(motor);
-            check(page->driverMode() == "motor" && time->isVisible(), "missing motor panel");
+            auto *timeline = find<QSlider>(page, "jointTime");
+            auto *motor = find<QPushButton>(page, "jointMotor");
+            auto *ideal = find<QPushButton>(page, "jointIdeal");
+            check(axes->rowCount()==8 && targets->columnCount()==2, "wrong axis or target columns");
+            check(!page->findChild<QDoubleSpinBox*>("motorKp") && !ideal->isEnabled(), "motor enabled by default");
+            check(find<QWidget>(page,"jointPreview")->isVisible() && find<QWidget>(page,"jointPlot")->isVisible(),
+                  "missing linked preview or plot");
             if (!powered) {
-                check(!ok->isEnabled() && axes->rowCount() == 0, "allowed a drive without motors");
-                snap(page, "native-drive-empty");
+                check(!ok->isEnabled() && axes->item(0,0)->checkState() == Qt::Unchecked,
+                      "unconfigured model should retain passive axes");
+                targets->item(1,1)->setText("8");
+                check(ok->isEnabled() && axes->item(0,0)->checkState()==Qt::Checked,
+                      "entering a position should enable ideal drive");
+                snap(page,"joint-passive");
                 page->reject();
                 return;
             }
-            check(ok->isEnabled() && axes->rowCount() == 8, "expected eight installed motors");
+            check(ok->isEnabled() && targets->rowCount()==4 && axes->item(0,0)->checkState()==Qt::Checked,
+                  "model trajectory not transferred to ideal input");
             check(find<QCheckBox>(page, "driveGround")->isChecked()
                       && find<QCheckBox>(page, "driveWeight")->isChecked()
-                      && !find<QCheckBox>(page, "driveReview")->isChecked(),
-                  "unexpected environment or review defaults");
-            auto *source = find<QComboBox>(page, "driveProperties");
-            check(source->count() == 2 && source->currentIndex() == 1, "missing template properties");
-            source->setCurrentIndex(0);
-            const auto defaults = page->resultTask().dynamicOptions;
-            check(defaults.robotDynamics.isEmpty() && defaults.frictionMu == 0.,
-                  "model defaults retained task-specific settings");
-            source->setCurrentIndex(1);
-            const auto inherited = page->resultTask().dynamicOptions;
-            check(inherited.robotDynamics == properties && inherited.frictionMu == .6
-                      && inherited.frictionRegularizationVelocity == .01,
-                  "inherited the wrong mass, cable, friction or motor settings");
-            time->setValue(.003);
-            find<QDoubleSpinBox>(page, "driveStepMs")->setValue(.5);
-            snap(page, "native-drive");
+                      && !find<QCheckBox>(page, "driveAutoSteps")->isChecked()
+                      && find<QDoubleSpinBox>(page, "driveStepMs")->value()==.5
+                      && find<QDoubleSpinBox>(page, "driveFriction")->value()==.6,
+                  "missing inherited conditions");
+            axes->setCurrentCell(1,0);
+            timeline->setValue(356);
+            snap(page, "joint-drive");
+            const auto settings = [&](bool confirm) {
+                bool second = false;
+                QTimer::singleShot(0, page, [&] {
+                    auto* editor = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                    if (!editor || editor==page) return;
+                    auto* gain = editor->findChild<QDoubleSpinBox*>("motorKp");
+                    auto* buttons = editor->findChild<QDialogButtonBox*>();
+                    second = gain && buttons;
+                    if (!second || !confirm) editor->reject();
+                    else {
+                        gain->setValue(72.);
+                        snap(editor, "joint-drive-motor");
+                        buttons->button(QDialogButtonBox::Ok)->click();
+                    }
+                });
+                motor->click();
+                check(second && ideal->isEnabled()==confirm, "motor change did not respect accept/cancel");
+            };
+            settings(false);
+            settings(true);
+            ideal->click();
+            check(!ideal->isEnabled() && targets->rowCount()==4, "failed to restore ideal trajectory");
+            time->setValue(.02);
             ok->click();
-            check(page->result() == QDialog::Accepted, "motor drive was not accepted");
+            check(page->result()==QDialog::Accepted, "joint settings rejected");
         } catch (...) {
             failure = std::current_exception();
             page->reject();
@@ -148,8 +163,7 @@ void driveFromToolbar(MainWindow &window, bool powered, const QJsonObject &prope
     poll.start(40);
     drive->click();
     poll.stop();
-    if (failure)
-        std::rethrow_exception(failure);
+    if (failure) std::rethrow_exception(failure);
     check(visited, "drive dialog did not open");
 }
 
@@ -214,14 +228,16 @@ void nativeDrive(const QTemporaryDir &tmp) {
               << task.runtimeMessage.toStdString() << std::endl;
     check(task.typeKey == "dynamic" && o.analysisType == "driven" && o.useJointMotors
               && o.startFromCurrentState && o.considerGroundContact && task.options.considerSelfWeight
-              && task.options.activeLoadGroupIds.empty() && o.totalTime == .003 && o.timeStep == .0005
-              && o.robotDynamics == properties, "wrong options after creating a motor task");
+              && task.options.activeLoadGroupIds.empty() && o.totalTime == .02 && o.timeStep == .0005
+              && o.robotDynamics["bodies"] == properties["bodies"] && o.robotDynamics["tensionOnly"] == properties["tensionOnly"]
+              && o.robotDynamics["jointDrives"].toArray().size() == 8 && !o.robotDynamics.contains("motorOverrides"), "wrong options after creating a motor task");
     check(task.runtimeStatus == "completed" && task.hasResult && result.completed
-              && result.completedSteps == result.totalSteps && result.completedSteps >= 6
+              && result.completedSteps == result.totalSteps && result.completedSteps == 40
               && task.staticResult.steps.size() >= 2 && result.motorHistory.size() == 8,
           "background motor solve incomplete");
     for (const auto &axis : result.motorHistory)
-        check(axis.samples.size() >= 2 && std::abs(axis.samples.back()[0] - .003) < 1.e-10
+        check(axis.mode == "ideal" && axis.samples.size() >= 2 && std::abs(axis.samples.back()[0] - .02) < 1.e-10
+                  && std::abs(axis.samples.back()[1]-axis.samples.back()[2]) < 1.e-8
                   && std::isfinite(axis.samples.back()[5]), "incomplete motor result");
 
     check(QMetaObject::invokeMethod(&window, "handleSaveProject", Qt::DirectConnection),
@@ -233,7 +249,7 @@ void nativeDrive(const QTemporaryDir &tmp) {
     check(saved.hasResult && saved.dynamicResult.completed && saved.dynamicResult.motorHistory.size() == 8
               && saved.dynamicResult.motorHistory.front().samples == result.motorHistory.front().samples
               && saved.staticResult.steps.size() == task.staticResult.steps.size()
-              && saved.dynamicOptions.robotDynamics == properties
+              && saved.dynamicOptions.robotDynamics == o.robotDynamics
               && reopened.analysisTaskState.tasks.front().dynamicOptions.robotDynamics == source,
           "saved native results or original overrides changed");
     check(unexpected.isEmpty(), "unexpected warning or timeout during native drive");

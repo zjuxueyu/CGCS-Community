@@ -32,6 +32,8 @@
 #include "dialogs/ParameterDesignTaskDialog.h"
 #include "dialogs/TopologyFindingTaskDialog.h"
 #include "dialogs/DrivenSimulationTaskDialog.h"
+#include "dialogs/JointDriveDialog.h"
+#include "analysis/JointDriveTasks.h"
 #include "dialogs/DynamicAnalysisTaskDialog.h"
 #include "dialogs/DynamicResponseCurveDialog.h"
 #include "dialogs/DrivenResponseCurveDialog.h"
@@ -1685,7 +1687,7 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
         dynTableOptions.initialGuess = gt::math::Vector();
         dynTableOptions.iterationCallback = {};
         const gt::analysis::SolverTables tables =
-            gt::analysis::FormFindingModelBuilder::build(dynModel, dynTableOptions);
+            gt::analysis::buildDynamicTables(dynModel, dynTableOptions, dynOptions);
         const auto ensureVelocitySubnodeMapped = [&](int subnodeId) {
             const bool mapped = std::any_of(
                 tables.bodyRecords.begin(),
@@ -5857,12 +5859,11 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
     }
     if (task.dynamicOptions.analysisType == QStringLiteral("driven")
         && task.dynamicOptions.cableDrives.empty()
-        && !(task.dynamicOptions.useJointMotors && analysisBaselineModel()
-             && analysisBaselineModel()->hasActiveJointMotors())
+        && !(analysisBaselineModel() && gt::analysis::hasActiveDrives(*analysisBaselineModel(), task.dynamicOptions))
         && task.dynamicOptions.robotDynamics.value(QStringLiteral("motors")).toArray().isEmpty()) {
         warn(QCoreApplication::translate("CGCS", "驱动动力分析"),
             QCoreApplication::translate("CGCS", "该驱动分析任务没有任何驱动计划，结构会保持平衡（变形为 0）。\n"
-                           "请在运动副中设置电机并在驱动页启用，或添加索原长变化计划。"));
+                           "请在分析页的关节驱动中启用至少一个轴，或添加索原长变化计划。"));
         return false;
     }
     if (task.dynamicOptions.analysisType == QStringLiteral("impact")) {
@@ -8796,14 +8797,13 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
     }
     if (task.dynamicOptions.analysisType == QStringLiteral("driven")
         && task.dynamicOptions.cableDrives.empty()
-        && !(task.dynamicOptions.useJointMotors && analysisBaselineModel()
-             && analysisBaselineModel()->hasActiveJointMotors())
+        && !(analysisBaselineModel() && gt::analysis::hasActiveDrives(*analysisBaselineModel(), task.dynamicOptions))
         && task.dynamicOptions.robotDynamics.value(QStringLiteral("motors")).toArray().isEmpty()) {
         QMessageBox::warning(
             this,
             QCoreApplication::translate("CGCS", "驱动动力分析"),
             QCoreApplication::translate("CGCS", "该驱动分析任务没有任何驱动计划，结构会保持平衡（变形为 0）。\n"
-                           "请在运动副中设置电机并在驱动页启用，或添加索原长变化计划。"));
+                           "请在分析页的关节驱动中启用至少一个轴，或添加索原长变化计划。"));
         return false;
     }
     clearAnalysisPreviewCache();
@@ -8876,7 +8876,7 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         dynTableOptions.includeJointMotors =
             task.dynamicOptions.useJointMotors && task.dynamicOptions.analysisType == "driven";
         dynTableOptions.initialGuess = gt::math::Vector();
-        tables = gt::analysis::FormFindingModelBuilder::build(dynModel, dynTableOptions);
+        tables = gt::analysis::buildDynamicTables(dynModel, dynTableOptions, task.dynamicOptions);
         const gt::math::Vector rebasedState =
             rebaseFormFindingStateToCurrentTables(equilibriumResult, tables);
         system = gt::analysis::CasadiEquilibriumSystemBuilder::build(tables);
@@ -9393,8 +9393,8 @@ bool MainWindow::editDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
             dialog.addCurrentInflationLoadId(ref.id);
         }
     }
-    if (!findAnalysisTask(task.id) && baselineModelForLoads)
-        dialog.enableMotorDrives(*baselineModelForLoads, analysisTaskState_);
+    if (!findAnalysisTask(task.id) && baselineModelForLoads && gt::analysis::hasDriveAxes(*baselineModelForLoads))
+        dialog.offerJointDriveWindow();
 
     if (viewport_ != nullptr) {
         elementConnection = connect(viewport_,
@@ -9527,13 +9527,14 @@ bool MainWindow::editDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
     }
     refreshSceneModelBindings();
 
+    if (dialogCode == DrivenSimulationTaskDialog::OpenJointDrives) {
+        const auto* model = analysisBaselineModel();
+        if (!model) return false;
+        task = gt::analysis::makeJointDriveTask(task.id, dialog.resultTask().name, *model, analysisTaskState_);
+        return gt::ui::editJointDrives(this, *model, task, true);
+    }
     if (dialogCode != QDialog::Accepted) {
         return false;
-    }
-
-    if (dialog.driverMode() == "motor") {
-        task = dialog.resultTask();
-        return !dialog.reviewMotorParameters() || editDynamicAnalysisTask(task);
     }
     workingTask = editableDrivenTaskSnapshot(dialog.resultTask());
     if (workingTask.drivenOptions.driverMode == QStringLiteral("air")) {

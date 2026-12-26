@@ -1,4 +1,5 @@
 #include "analysis/LagrangianAD.h"
+#include "analysis/IdealJointSystem.h"
 #include "analysis/ModalMassMatrixBuilder.h"
 
 #include <casadi/casadi.hpp>
@@ -1584,6 +1585,81 @@ namespace gt::analysis {
 casadi::SX jointMotorCoordinate(const SolverTables&, const gt::model::MotorChannel&, const casadi::SX&,
                                 const casadi::SX&);
 
+void detail::addIdealJointConstraints(CasadiEquilibriumSystem &system, const SolverTables &tables,
+                                      int slipCount) {
+    // Differentiate λᵀθ(q) once for [Gᵀλ, θ] and twice for the symmetric
+    // constraint Jacobian, including the geometric stiffness Σ λᵢ θᵢ''.
+    const int n = system.dofNumber, split = system.unknownNumber - slipCount;
+    const SX q = SX::sym("q", n);
+    const auto coordinates = buildNodeCoordinates(tables, q).first;
+    std::vector<SX> axes;
+    for (const auto &channel : tables.jointMotors)
+        if (channel.motor.mode == "ideal")
+            axes.push_back(jointMotorCoordinate(tables, channel, q, coordinates));
+    const int k = static_cast<int>(axes.size());
+    if (!k)
+        return;
+    const SX lambda = SX::sym("lambda", k), z = SX::vertcat({q, lambda});
+    const SX residual = SX::gradient(SX::dot(lambda, SX::vertcat(axes)), z);
+    const casadi::Function reaction("ideal_joint_reaction", std::vector<SX>{z},
+                                    std::vector<SX>{SX::densify(residual)});
+    const casadi::Function tangent("ideal_joint_tangent", std::vector<SX>{z},
+                                   std::vector<SX>{SX::jacobian(residual, z)});
+    const auto originalState = [=](const Vector &x) {
+        Vector original(split + slipCount);
+        original.head(split) = x.head(split);
+        original.tail(slipCount) = x.tail(slipCount);
+        return original;
+    };
+    const auto jointState = [=](const Vector &x) {
+        Vector local(n + k);
+        local.head(n) = x.head(n);
+        local.tail(k) = x.segment(split, k);
+        return std::vector<casadi::DM>{vectorToDm(local)};
+    };
+    const auto baseResidual = system.residualFunction;
+    system.residualFunction = [=](const Vector &x) {
+        const Vector base = baseResidual(originalState(x));
+        const auto values = reaction(jointState(x));
+        const Eigen::Map<const Vector> local(values[0].ptr(), n + k);
+        Vector result(x.size());
+        result.head(split) = base.head(split);
+        result.head(n) += local.head(n);
+        result.segment(split, k) = local.tail(k);
+        result.tail(slipCount) = base.tail(slipCount);
+        return result;
+    };
+    const auto sparse = system.sparseJacobianFunction;
+    const auto dense = system.jacobianFunction;
+    system.sparseJacobianFunction = [=](const Vector &x) {
+        const Vector original = originalState(x);
+        const SparseMatrix base = sparse ? sparse(original) : SparseMatrix(dense(original).sparseView());
+        const SparseMatrix local = dmToSparseMatrix(tangent(jointState(x)).at(0));
+        std::vector<Triplet> terms;
+        terms.reserve(base.nonZeros() + local.nonZeros());
+        const auto insert = [&](const SparseMatrix &matrix, int offset, int gap) {
+            for (int col = 0; col < matrix.outerSize(); ++col)
+                for (SparseMatrix::InnerIterator it(matrix, col); it; ++it)
+                    terms.emplace_back(it.row() < offset ? it.row() : it.row() + gap,
+                                       col < offset ? col : col + gap, it.value());
+        };
+        insert(base, split, k);
+        insert(local, n, split - n);
+        SparseMatrix combined(x.size(), x.size());
+        combined.setFromTriplets(terms.begin(), terms.end());
+        return combined;
+    };
+    system.jacobianFunction = [jac = system.sparseJacobianFunction](const Vector &x) {
+        return Matrix(jac(x));
+    };
+    system.unknownNumber += k;
+    system.constraintNumber += k;
+    Vector initial = Vector::Zero(system.unknownNumber);
+    initial.head(split) = system.initialGuess.head(split);
+    initial.tail(slipCount) = system.initialGuess.tail(slipCount);
+    system.initialGuess = std::move(initial);
+}
+
 ModalMassSystem ModalMassMatrixBuilder::build(const SolverTables& tables,
                                               const ModalMassOptions& options) {
     ModalMassSystem system;
@@ -1651,7 +1727,14 @@ ModalMassSystem ModalMassMatrixBuilder::build(const SolverTables& tables,
             std::vector<SX> channels;
             for (const auto& channel : tables.jointMotors) {
                 const SX theta = jointMotorCoordinate(tables, channel, q, nodeCoords);
-                bias -= actuatorWork(theta, channel.motor, q, qdot, time, &channels);
+                if (channel.motor.mode == "ideal") {
+                    // Slots for the prescribed motion and reaction are filled
+                    // by the integrator after the constrained solve.
+                    const SX speed = SX::jtimes(theta, q, qdot);
+                    channels.push_back(SX::vertcat({time, 0., theta, 0., speed, 0., 0.}));
+                } else {
+                    bias -= actuatorWork(theta, channel.motor, q, qdot, time, &channels);
+                }
             }
             auto response =
                 std::make_shared<casadi::Function>("cgcs_joint_response", std::vector<SX>{q, qdot, time},

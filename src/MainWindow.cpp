@@ -29,6 +29,8 @@
 #include "dialogs/ParameterDesignTaskDialog.h"
 #include "dialogs/TopologyFindingTaskDialog.h"
 #include "dialogs/DrivenSimulationTaskDialog.h"
+#include "dialogs/JointDriveDialog.h"
+#include "analysis/JointDriveTasks.h"
 #include "dialogs/DynamicAnalysisTaskDialog.h"
 #include "dialogs/RobotWorkbench.h"
 #include "dialogs/DynamicResponseCurveDialog.h"
@@ -4852,6 +4854,11 @@ QWidget* MainWindow::buildAnalysisToolbarPage() {
         QSize iconSize;
     } largeButtons[] = {
         {QStringLiteral("drivensimulation"), QStringLiteral("drive"), QStringLiteral("驱动"), QStringLiteral("创建驱动模拟任务"), QSize(52, 50), QSize(50, 36), QSize(25, 25)},
+        {QStringLiteral("realjoint"), QStringLiteral("jointDrive"),
+         gt::ui::isEnglish() ? QStringLiteral("Joint drives") : QStringLiteral("关节驱动"),
+         gt::ui::isEnglish() ? QStringLiteral("Edit joint trajectories and preview the mechanism")
+                             : QStringLiteral("设置理想位置或电机驱动，预览机构与目标曲线"),
+         QSize(gt::ui::isEnglish() ? 94 : 72, 50), QSize(56, 36), QSize(25, 25)},
         {QStringLiteral("static"), QStringLiteral("static"), QStringLiteral("静力"), QStringLiteral("创建静力分析任务"), QSize(52, 50), QSize(50, 36), QSize(25, 25)},
         {QStringLiteral("modal"), QStringLiteral("modal"), QStringLiteral("模态"), QStringLiteral("创建模态分析任务"), QSize(52, 50), QSize(50, 36), QSize(25, 25)},
         {QStringLiteral("dynamic"), QStringLiteral("dynamic"), QStringLiteral("动力"), QStringLiteral("动力分析入口"), QSize(58, 50), QSize(56, 36), QSize(25, 25)}
@@ -4868,32 +4875,36 @@ QWidget* MainWindow::buildAnalysisToolbarPage() {
                                                              &button),
                                      0,
                                      Qt::AlignVCenter);
-        if (spec.key == QStringLiteral("drive")) {
-            button->setObjectName(QStringLiteral("analysisDrive"));
+        if (spec.key == "drive" || spec.key == "jointDrive") {
+            const bool jointDrive = spec.key == "jointDrive";
+            button->setObjectName(jointDrive ? "analysisJointDrive" : "analysisDrive");
             connect(button,
                     &QToolButton::clicked,
                     this,
-                    [this]() {
-                                    if (currentWorkspaceTab_ != AnalysisTab) {
-                                          return;
+                    [this, jointDrive]() {
+                        if (currentWorkspaceTab_ != AnalysisTab ||
+                            !ensureAnalysisPrerequisite(QStringLiteral("Driven Simulation"))) return;
+                        const auto* model = analysisBaselineModel();
+                        if (!model) return;
+                        const int id = gt::analysis::nextTaskId(analysisTaskState_);
+                        gt::analysis::AnalysisTask newTask;
+                        if (jointDrive) {
+                            if (!gt::analysis::hasDriveAxes(*model)) {
+                                QMessageBox::information(this, "CGCS", gt::ui::isEnglish()
+                                    ? "Create a revolute, prismatic, cylindrical or spherical joint first."
+                                    : "请先创建转动副、移动副、圆柱副或球副。");
+                                return;
+                            }
+                            const auto name = (gt::ui::isEnglish() ? QString("Joint drives %1")
+                                                                   : QString("关节驱动 %1")).arg(id);
+                            newTask = gt::analysis::makeJointDriveTask(id, name, *model, analysisTaskState_);
+                            if (!gt::ui::editJointDrives(this, *model, newTask, true)) return;
+                        } else {
+                            newTask = gt::analysis::makeDrivenSimulationTask(id, QString("Driving %1").arg(id));
+                            newTask.drivenOptions.considerGroundContact = model->groundContactOptions().enabled;
+                            if (!editDrivenSimulationTask(newTask)) return;
                         }
-                        if (!ensureAnalysisPrerequisite(QStringLiteral("Driven Simulation"))) {
-                                          return;
-                        }
-                                    const int newTaskId = gt::analysis::nextTaskId(analysisTaskState_);
-                                    const QString newTaskName =
-                            QStringLiteral("Driving %1")
-                                .arg(analysisTaskState_.tasks.size() + 1);
-                                    gt::analysis::AnalysisTask newTask =
-                            gt::analysis::makeDrivenSimulationTask(newTaskId, newTaskName);
-                        if (const gt::model::GuiModel* baselineModel = analysisBaselineModel()) {
-                            newTask.drivenOptions.considerGroundContact =
-                                baselineModel->groundContactOptions().enabled;
-                        }
-                                                if (!editDrivenSimulationTask(newTask)) {
-                                          return;
-                        }
-                                    const int newAnalysisTaskId = newTask.id;
+                        const int newAnalysisTaskId = newTask.id;
                         analysisTaskState_.tasks.push_back(newTask);
                         refreshTaskTreeView();
                         if (QTreeWidgetItem* taskItem = findAnalysisTaskTreeItem(taskTree_, newAnalysisTaskId)) {
@@ -4906,7 +4917,7 @@ QWidget* MainWindow::buildAnalysisToolbarPage() {
                             if (auto* saved = findAnalysisTask(newAnalysisTaskId))
                                 startBackgroundDynamicAnalysisTask(*saved);
                         }
-                                });
+                    });
         } else if (spec.key == QStringLiteral("static")) {
             connect(button, &QToolButton::clicked, this, &MainWindow::handleAddAnalysisTask);
         } else if (spec.key == QStringLiteral("modal")) {
@@ -6684,7 +6695,7 @@ void MainWindow::populateTaskTree() {
                 auto* kinematicCurveItem =
                     new QTreeWidgetItem(resultItem, {task.dynamicResult.motorHistory.empty()
                         ? QStringLiteral("速度/加速度时程曲线")
-                        : (gt::ui::isEnglish()?QStringLiteral("Motors and dynamics"):QStringLiteral("电机 / 速度 / 加速度时程曲线"))});
+                        : (gt::ui::isEnglish()?QStringLiteral("Joint drives and dynamics"):QStringLiteral("关节驱动 / 速度 / 加速度时程曲线"))});
                 kinematicCurveItem->setData(0, kTaskItemKindRole, QStringLiteral("analysis_preview"));
                 kinematicCurveItem->setData(0, kTaskIdRole, task.id);
                 kinematicCurveItem->setData(0, kTaskPreviewKindRole, QStringLiteral("dynamic_response_curve"));

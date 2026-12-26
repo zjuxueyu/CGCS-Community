@@ -448,6 +448,14 @@ add_executable(general_tensegrity_native
     src/analysis/CableJumpProject.cpp
     src/dialogs/JointDrivePanel.cpp
     src/dialogs/JointDrivePanel.h
+    src/dialogs/JointDriveDialog.cpp
+    src/dialogs/JointDriveDialog.h
+    src/analysis/JointDriveTasks.cpp
+    src/analysis/JointDriveTasks.h
+    src/analysis/IdealJointDrive.h
+    src/analysis/IdealJointSystem.h
+    src/ui/JointDrivePreview.cpp
+    src/ui/JointDrivePreview.h
     src/templates/MotorQuadruped.cpp
     src/templates/MotorQuadruped.h
     src/analysis/DynamicAnalysisService.cpp

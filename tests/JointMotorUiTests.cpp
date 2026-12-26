@@ -5,6 +5,7 @@
 #include "templates/MotorQuadruped.h"
 #include <QMessageBox>
 #include <QSpinBox>
+#include <QSlider>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -124,6 +125,43 @@ void runUiChecks(const QString& images) {
         if (!images.isEmpty())
             check(window.grab().save(QDir(images).filePath(prefix + file)), "could not save screenshot");
     };
+    {
+        const auto workspace = gt::templates::makeIdealQuadruped();
+        const auto& source = workspace.analysisTaskState.tasks.front();
+        check(!workspace.modellingModel.hasActiveJointMotors(), "template carries model-level motors");
+        DynamicAnalysisTaskDialog taskEditor;
+        taskEditor.setJointMotorModel(workspace.modellingModel);
+        taskEditor.setTask(source);
+        auto *launch = widget<QPushButton>(taskEditor, "editJointDrives");
+        check(launch->isEnabled() && widget<QPushButton>(taskEditor,"editMotorOverrides")->isHidden(),
+              "task should have a single joint editor");
+        interact(launch, [&](QDialog& page) {
+            page.resize(1190,690);
+            auto* axes = widget<QTableWidget>(page, "jointAxes");
+            axes->setCurrentCell(1,0);
+            widget<QSlider>(page, "jointTime")->setValue(178);
+            QApplication::processEvents();
+            screenshot(page, "joint-drives.png");
+            auto* pts = widget<QTableWidget>(page, "jointPoints");
+            check(pts->rowCount() == 4 && !(pts->item(0,1)->flags() & Qt::ItemIsEditable),
+                  "ideal origin should be fixed");
+            QApplication::clipboard()->setText("0 0\n0.1 12\n0.2 -25\n0.3 0");
+            widget<QPushButton>(page, "jointPaste")->click();
+        });
+        auto edited = taskEditor.resultTask();
+        const auto& cfg = edited.dynamicOptions.robotDynamics;
+        const auto cmds = cfg["jointDrives"].toArray();
+        check(cmds.size()==8 && cmds.at(1).toObject()["mode"]=="ideal" &&
+              cfg["bodies"]==source.dynamicOptions.robotDynamics["bodies"] &&
+              cfg["tensionOnly"]==source.dynamicOptions.robotDynamics["tensionOnly"] &&
+              cfg!=source.dynamicOptions.robotDynamics, "task-level drive edit did not persist");
+        taskEditor.setTask(edited);
+        interact(launch, [&](QDialog& page) {
+            widget<QTableWidget>(page, "jointAxes")->setCurrentCell(1,0);
+            auto* pts = widget<QTableWidget>(page, "jointPoints");
+            check(std::abs(pts->item(2,1)->text().toDouble()+25.) < 1.e-9, "paste/reopen changed units");
+        });
+    }
     if (!gt::ui::isEnglish()) {
         const auto workspace = gt::templates::makeMotorQuadruped();
         auto drive = workspace.analysisTaskState.tasks.front();

@@ -1,4 +1,5 @@
 #include "analysis/CableJumpProject.h"
+#include "analysis/JointDriveTasks.h"
 #include "analysis/CableTrajectoryDerivative.h"
 #include "analysis/DynamicAnalysisService.h"
 #include "analysis/FormFindingModelBuilder.h"
@@ -145,7 +146,8 @@ double optimizeMotor(const DriveRequest &request, const SolverTables &tables,
                      const CasadiEquilibriumSystem &system, DynamicAnalysisOptions &opt,
                      int targetStep, int budget, QTextStream &out, std::atomic_bool *cancel = nullptr) {
     checkCancelled(cancel);
-    const auto settings = opt.robotDynamics.value("motorOverrides");
+    const QString key = opt.robotDynamics.contains("jointDrives") ? "jointDrives" : "motorOverrides";
+    const auto settings = opt.robotDynamics.value(key);
     check(settings.isUndefined() || settings.isArray(), "Expected an array of motorOverrides.");
     const auto overrides = settings.toArray();
     struct AxisCommand { int slot; QJsonObject base; };
@@ -200,16 +202,16 @@ double optimizeMotor(const DriveRequest &request, const SolverTables &tables,
             for (const auto &entry : base["points"].toArray()) {
                 auto row = entry.toArray();
                 check(row.size() == 4, "Invalid motor point.");
-                if (mode == "position") row[1] = row.at(1).toDouble() * scale;
+                if (mode == "position" || mode == "ideal") row[1] = row.at(1).toDouble() * scale;
                 const int col = (mode == "position" || mode == "velocity") ? 2 : 3;
-                row[col] = row.at(col).toDouble() * scale;
+                if (mode != "ideal") row[col] = row.at(col).toDouble() * scale;
                 points.append(row);
             }
             spec["points"] = points;
             if (slot < 0) revised.append(spec);
             else revised[slot] = spec;
         }
-        options.robotDynamics["motorOverrides"] = revised;
+        options.robotDynamics[key] = revised;
         return options;
     };
 
@@ -285,7 +287,7 @@ SolverTables driveTables(const gt::model::GuiModel &model, const AnalysisTask &t
     form.includeJointMotors = opt.useJointMotors;
     form.considerLoads = cableOnly ? opt.considerStaticLoads : !form.activeLoadGroupIds.empty();
     form.considerGroundContact = opt.considerGroundContact;
-    return FormFindingModelBuilder::build(model, form);
+    return buildDynamicTables(model, form, opt);
 }
 
 int targetIndex(const DynamicAnalysisOptions &opt, double target) {

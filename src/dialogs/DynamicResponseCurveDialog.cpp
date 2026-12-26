@@ -224,7 +224,7 @@ DynamicResponseCurveDialog::DynamicResponseCurveDialog(QWidget* parent)
     auto* motorRow = new QHBoxLayout();
     motorCombo_ = new QComboBox(this);
     motorCombo_->setObjectName("responseMotor");
-    motorExport_ = new QPushButton(motorText("导出电机时程 CSV", "Export motor CSV"), this);
+    motorExport_ = new QPushButton(motorText("导出关节时程 CSV", "Export drive CSV"), this);
     motorExport_->setObjectName("exportMotorHistory");
     motorRow->addWidget(motorCombo_, 1);
     motorRow->addWidget(motorExport_);
@@ -272,16 +272,17 @@ void DynamicResponseCurveDialog::setResult(const gt::analysis::DynamicAnalysisRe
     }
     if (hasMotors) {
         const int firstMotor = quantityCombo_->count();
-        quantityCombo_->addItem(motorText("电机 · 位置", "Motor position"), "motor_2");
-        quantityCombo_->addItem(motorText("电机 · 速度", "Motor velocity"), "motor_4");
-        quantityCombo_->addItem(motorText("电机 · 力矩 / 推力", "Motor torque / force"), "motor_5");
-        quantityCombo_->addItem(motorText("电机 · 机械功率", "Mechanical power"), "motor_6");
-        quantityCombo_->addItem(motorText("电机 · 累计正功", "Positive work"), "motor_7");
-        quantityCombo_->addItem(motorText("电机 · 累计负功", "Negative work"), "motor_8");
-        quantityCombo_->addItem(motorText("电机 · 累计净功", "Net work"), "motor_9");
+        quantityCombo_->addItem(motorText("关节 · 位置", "Joint position"), "motor_2");
+        quantityCombo_->addItem(motorText("关节 · 速度", "Joint velocity"), "motor_4");
+        quantityCombo_->addItem(motorText("关节 · 驱动力矩 / 推力", "Drive torque / force"), "motor_5");
+        quantityCombo_->addItem(motorText("关节 · 机械功率", "Mechanical power"), "motor_6");
+        quantityCombo_->addItem(motorText("关节 · 累计正功", "Positive work"), "motor_7");
+        quantityCombo_->addItem(motorText("关节 · 累计负功", "Negative work"), "motor_8");
+        quantityCombo_->addItem(motorText("关节 · 累计净功", "Net work"), "motor_9");
         for (const auto& h : result->motorHistory) {
             motorCombo_->addItem(
-                QString("#%1  %2 · %3").arg(h.jointId).arg(h.name, gt::ui::motorAxisLabel(h.axis)));
+                QString("#%1  %2 · %3").arg(h.jointId).arg(h.name, gt::ui::motorAxisLabel(h.axis))
+                + (h.mode == "ideal" ? motorText(" · 理想位置", " · Ideal position") : QString()));
         }
         quantityCombo_->setCurrentIndex(result->motorHistory.front().mode == "power"
                                             ? quantityCombo_->findData("motor_6") : firstMotor);
@@ -354,7 +355,7 @@ void DynamicResponseCurveDialog::refreshCurve() {
         }
         const bool comparePower = column == 6 && mode == "power";
         const bool compare = comparePower ||
-                             (motion && (mode == "position" || (mode == "velocity" && column == 4)));
+                             (motion && (mode == "ideal" || mode == "position" || (mode == "velocity" && column == 4)));
         const bool linear = h.axis == "translation";
         const double scale = motion && !linear ? 180. / std::acos(-1.) : 1.;
         const QString unit = column >= 7   ? "J"
@@ -381,7 +382,10 @@ void DynamicResponseCurveDialog::refreshCurve() {
         canvas_->setCurve(points, motorText("时间 (s)", "Time (s)"),
                           quantityCombo_->currentText() + " (" + unit + ")", reference);
         QString legend;
-        if (comparePower)
+        if (mode == "ideal" && (column == 5 || column == 6))
+            legend = motorText("理想位置驱动所需的输出，未施加电机限幅。\n",
+                               "Required drive output for prescribed motion, without motor limits.\n");
+        else if (comparePower)
             legend = motorText("蓝色实线为实际机械功率，负值表示制动。橙色虚线为指令功率，正负表示驱动方向。\n",
                                "Actual shaft power (blue) is negative during braking. "
                                "The power command (dashed orange) is signed by drive direction.\n");
@@ -389,7 +393,7 @@ void DynamicResponseCurveDialog::refreshCurve() {
             legend = motorText("蓝色实线为实际值，橙色虚线为指令值  |  ",
                                "Actual (blue), command (dashed orange)  |  ");
         infoLabel_->setText(legend +
-                            motorText("绝对峰值 %1 %2  |  帧数 %3", "Peak magnitude %1 %2  |  Frames %3")
+                            motorText("保存帧绝对峰值 %1 %2  |  帧数 %3", "Stored peak magnitude %1 %2  |  Frames %3")
                                 .arg(peak, 0, 'g', 6)
                                 .arg(unit)
                                 .arg(points.size()));
@@ -535,7 +539,7 @@ void DynamicResponseCurveDialog::exportMotorCsv() {
     if (!result_ || result_->motorHistory.empty())
         return;
     const auto path = QFileDialog::getSaveFileName(
-        this, motorText("导出全部电机时程", "Export all motor histories"), "motors.csv", "CSV (*.csv)");
+        this, motorText("导出全部关节时程", "Export all drive histories"), "motors.csv", "CSV (*.csv)");
     if (path.isEmpty())
         return;
     QSaveFile file(path);
