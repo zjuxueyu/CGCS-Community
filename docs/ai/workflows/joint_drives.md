@@ -2,7 +2,7 @@
 
 机器人和其他结构共用当前工程的运动副、索单元和动力时程任务。对已打开的四足和后空翻算例，先用 `analysis.query_tasks` 查预置任务，再用 `analysis.read_drives` 读取驱动。用户只要求运行时，直接将任务编号传给 `analysis.run_task`。
 
-按秒给出运动副目标、电机指令或索原长增量时，使用 `analysis.create_dynamic_task` 的 `analysisType="driven"`。按步数求平衡路径时，用 `driven_simulation` 指南的 `analysis.create_driven_task`。已有任务先用 `analysis.query_tasks` 确认编号和类型。以下示例中的编号和数值仅用于说明参数，须换成当前模型和用户要求的值。
+按秒给出运动副目标、电机指令或索原长增量时，使用 `analysis.create_dynamic_task` 的 `analysisType="driven"`。普通驱动路径可用 `driven_simulation` 指南的 `analysis.create_driven_task`，按需启用 `dynamicDrive` 考虑动力效应。已有任务先用 `analysis.query_tasks` 确认编号和类型。以下示例中的编号和数值仅用于说明参数，须换成当前模型和用户要求的值。
 
 ## 查清轴与任务
 

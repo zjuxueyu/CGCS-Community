@@ -135,6 +135,7 @@ private:
     };
 
     void tryAccept();
+    void updateDriveTimeline();
     void editContactOptions();
     void syncContactOptions();
     void rebuildElementTable();
@@ -203,6 +204,14 @@ private:
     QListWidget* loadGroupList_ = nullptr;
     const gt::model::GuiModel* contactModel_ = nullptr;
     QCheckBox* returnToStartCheck_ = nullptr;
+    QCheckBox* dynamicCheck_ = nullptr;
+    QWidget* timeline_ = nullptr;
+    QDoubleSpinBox* durationSpin_ = nullptr;
+    QDoubleSpinBox* timeStepMsSpin_ = nullptr;
+    QSpinBox* outputEverySpin_ = nullptr;
+    QDoubleSpinBox* massDampingSpin_ = nullptr;
+    QCheckBox* smoothCheck_ = nullptr;
+    QLabel* timeSummary_ = nullptr;
     QPushButton* contactButton_ = nullptr;
     QCheckBox* groundContactCheck_ = nullptr;
     QCheckBox* frictionEnabledCheck_ = nullptr;

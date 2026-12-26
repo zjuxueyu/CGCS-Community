@@ -8,6 +8,7 @@
 #include <QLabel>
 #include <QPainter>
 #include <QPen>
+#include <QPushButton>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
@@ -15,6 +16,7 @@
 #include "analysis/AnalysisTaskTypes.h"
 #include "ui/PlotAxisHelpers.h"
 #include "ui/UiHelpers.h"
+#include "ui/UiLanguage.h"
 #include "ui/UiScale.h"
 
 namespace {
@@ -277,6 +279,12 @@ DrivenResponseCurveDialog::DrivenResponseCurveDialog(QWidget* parent)
     rootLayout->addWidget(curveWidget_, 1);
 
     auto* buttonBox = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    auto* forceCurve = buttonBox->addButton(
+        gt::ui::isEnglish() ? QStringLiteral("Force–displacement curve…") : QStringLiteral("荷载–位移曲线…"),
+        QDialogButtonBox::ActionRole);
+    forceCurve->setObjectName(QStringLiteral("openForceDisplacement"));
+    forceCurve->setAutoDefault(false);
+    connect(forceCurve, &QPushButton::clicked, this, &DrivenResponseCurveDialog::forceDisplacementRequested);
     connect(buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttonBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
     rootLayout->addWidget(buttonBox);
@@ -437,14 +445,22 @@ void DrivenResponseCurveDialog::rebuildUi() {
         const int targetCount = !result_->targetElementIds.empty()
                                     ? static_cast<int>(result_->targetElementIds.size())
                                     : (result_->targetElementId > 0 ? 1 : 0);
-        summaryLabel_->setText(
-            QStringLiteral("%1\nDriven %2 | completed steps %3/%4")
+        const bool support = result_->driverMode == QStringLiteral("support");
+        if (support) {
+            summaryLabel_->setText((gt::ui::isEnglish()
+                ? QStringLiteral("%1\nSupport displacement | completed steps %2/%3")
+                : QStringLiteral("%1\n支座位移加载 | 完成步数 %2/%3"))
+                .arg(taskName_).arg(result_->completedStepCount).arg(result_->stepCount));
+        } else {
+            summaryLabel_->setText(
+                QStringLiteral("%1\nDriven %2 | completed steps %3/%4")
                 .arg(taskName_.isEmpty() ? QStringLiteral("Driven simulation task") : taskName_)
                 .arg(targetCount <= 1
                          ? QStringLiteral("element %1").arg(result_->targetElementId)
                          : QStringLiteral("%1 elements").arg(targetCount))
                 .arg(result_->completedStepCount)
                 .arg(result_->stepCount));
+        }
         setWindowTitle(QStringLiteral("Driven Response Curve"));
     } else if (responseKind_ == ResponseKind::Static && staticResult_ != nullptr) {
         summaryLabel_->setText(
@@ -529,13 +545,15 @@ void DrivenResponseCurveDialog::refreshCurve() {
     QString xLabel = QStringLiteral("Response");
     QString yLabel = QStringLiteral("Response");
     if (responseKind_ == ResponseKind::Driven && result_ != nullptr) {
-        xLabel = QCoreApplication::translate("CGCS", "驱动步骤");
+        const bool timed = !result_->steps.empty() && result_->steps.front().time >= 0.;
+        xLabel = timed ? (gt::ui::isEnglish() ? QStringLiteral("Time (s)") : QStringLiteral("时间 (s)"))
+                       : QCoreApplication::translate("CGCS", "驱动步骤");
         const int stepCount = static_cast<int>(result_->steps.size());
         points.reserve(stepCount);
         for (int stepIndex = 0; stepIndex < stepCount; ++stepIndex) {
             CurvePoint point;
             const auto& step = result_->steps[static_cast<std::size_t>(stepIndex)];
-            point.x = step.index > 0 ? static_cast<double>(step.index) : static_cast<double>(stepIndex + 1);
+            point.x = timed ? step.time : static_cast<double>(step.index > 0 ? step.index : stepIndex + 1);
             if (config_.responseType == QStringLiteral("node_displacement")) {
                 point.y = resolveNodeDisplacementY(config_.targetId, stepIndex, config_.component);
             } else {

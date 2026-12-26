@@ -2021,7 +2021,7 @@ void readFrameForces(const QJsonObject& object, gt::analysis::FormFindingResult&
         if (row.size()!=8 || !std::all_of(row.begin(),row.end(),[](auto v){return v.isDouble();}))
             continue;
         const int type=row[0].toInt(-1);
-        if (type<0 || type>int(Force::Kind::SupportMoment)) continue;
+        if (type<0 || type>int(Force::Kind::Pressure)) continue;
         result.frameForces.push_back({Force::Kind(type),row[1].toInt(),row[2].toInt(),row[3].toInt(),
             gt::math::Vector3(row[4].toDouble(),row[5].toDouble(),row[6].toDouble()),row[7].toDouble()});
     }
@@ -2864,6 +2864,8 @@ QJsonObject serializeAnalysisTask(const gt::analysis::AnalysisTask& task) {
         drivenOptions.insert(QStringLiteral("drivenSupportRanges"),
                              drivenSupportRangesToJson(task.drivenOptions.drivenSupportRanges));
         drivenOptions.insert(QStringLiteral("returnToStart"), task.drivenOptions.returnToStart);
+        if (!task.drivenOptions.dynamicDrive.isEmpty())
+            drivenOptions.insert(QStringLiteral("dynamicDrive"), task.drivenOptions.dynamicDrive);
         if (!task.drivenOptions.contactOptions.isEmpty())
             drivenOptions.insert(QStringLiteral("contactOptions"), task.drivenOptions.contactOptions);
         drivenOptions.insert(QStringLiteral("activeLoadGroupIds"),
@@ -3171,6 +3173,10 @@ QJsonObject serializeAnalysisTask(const gt::analysis::AnalysisTask& task) {
                 }
                 QJsonObject stepObject;
                 stepObject.insert(QStringLiteral("index"), step.index);
+                if (std::isfinite(step.time) && step.time >= 0.) {
+                    stepObject.insert(QStringLiteral("time"), step.time);
+                    stepObject.insert(QStringLiteral("kineticEnergy"), step.kineticEnergy);
+                }
                 stepObject.insert(QStringLiteral("targetLength"), step.targetLength);
                 stepObject.insert(QStringLiteral("targetDelta"), step.targetDelta);
                 stepObject.insert(QStringLiteral("targetLengths"), doubleVectorToJson(step.targetLengths));
@@ -3353,6 +3359,7 @@ gt::analysis::AnalysisTask deserializeAnalysisTask(const QJsonObject& object,
         task.drivenOptions.drivenSupportRanges =
             drivenSupportRangesFromJson(drivenOptions.value(QStringLiteral("drivenSupportRanges")));
         task.drivenOptions.returnToStart = drivenOptions.value(QStringLiteral("returnToStart")).toBool();
+        task.drivenOptions.dynamicDrive = drivenOptions.value(QStringLiteral("dynamicDrive")).toObject();
         task.drivenOptions.contactOptions = drivenOptions.value(QStringLiteral("contactOptions")).toObject();
         task.drivenOptions.activeLoadGroupIds =
             intVectorFromJson(drivenOptions.value(QStringLiteral("activeLoadGroupIds")));
@@ -3745,6 +3752,7 @@ gt::analysis::AnalysisTask deserializeAnalysisTask(const QJsonObject& object,
             }
             task.drivenResult.responseCurveConfig = gt::analysis::defaultDrivenResponseCurveConfig();
             const QJsonObject drivenResult = object.value(QStringLiteral("drivenResult")).toObject();
+            task.drivenResult.options = task.drivenOptions;
             task.drivenResult.driverMode =
                 drivenResult.value(QStringLiteral("driverMode")).toString(task.drivenResult.driverMode);
             task.drivenResult.airDriveMode =
@@ -3826,6 +3834,8 @@ gt::analysis::AnalysisTask deserializeAnalysisTask(const QJsonObject& object,
                 const QJsonObject stepObject = stepValue.toObject();
                 gt::analysis::DrivenSimulationStepResult step;
                 step.index = stepObject.value(QStringLiteral("index")).toInt();
+                step.time = stepObject.value(QStringLiteral("time")).toDouble(-1.);
+                step.kineticEnergy = stepObject.value(QStringLiteral("kineticEnergy")).toDouble();
                 step.targetLength = stepObject.value(QStringLiteral("targetLength")).toDouble();
                 step.targetDelta = stepObject.value(QStringLiteral("targetDelta")).toDouble();
                 step.targetLengths = doubleVectorFromJson(stepObject.value(QStringLiteral("targetLengths")));

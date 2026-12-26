@@ -34,6 +34,8 @@ template<class Tag, typename Tag::type Member> struct Access {
 };
 struct Registry { using type = gt::ai::ToolRegistry MainWindow::*; friend type member(Registry); };
 template struct Access<Registry, &MainWindow::aiToolRegistry_>;
+struct Save { using type = bool (MainWindow::*)(const QString&); friend type member(Save); };
+template struct Access<Save, &MainWindow::saveProjectToPath>;
 struct Route {
     using type = QStringList (MainWindow::*)(const QString&, const QStringList&) const;
     friend type member(Route);
@@ -222,6 +224,93 @@ void verifySupportProfiles(const QString& path) {
     auto updated=get();
     check(updated.ok && updated.data["returnToStart"]==false && updated.data["contactOptions"]==contact,
           "unrelated options preserve complete contact settings");
+    const Obj defaults{{"enabled",false},{"duration",1.},{"timeStep",.001},
+                       {"outputEveryNSteps",1},{"massDamping",0.},{"smooth",true}};
+    check(first.data["dynamicDrive"]==defaults,"legacy driven project defaults to quasi-static");
+    const auto change=[&](const Obj& patch) {
+        return tools.execute({"analysis.update_driven_task",{{"taskId",task.id},{"dynamicDrive",patch}}});
+    };
+    check(change({{"enabled",true},{"duration",.5},{"massDamping",.15}}).ok,
+          "enable inertia with four profiles and a pulley");
+    check(change({{"timeStep",.002},{"smooth",false},{"outputEveryNSteps",3}}).ok,
+          "patch time step without replacing other dynamics settings");
+    Obj expected{{"enabled",true},{"duration",.5},{"timeStep",.002},
+                 {"outputEveryNSteps",3},{"massDamping",.15},{"smooth",false}};
+    check(get().data["dynamicDrive"]==expected && get().data["contactOptions"]==contact,
+          "partial edits preserve profiles and other time fields");
+    for (const Obj& bad : std::vector<Obj>{
+            {{"enabled",1}}, {{"smooth","bad"}}, {{"duration",0}}, {{"timeStep",-.1}},
+            {{"timeStep",1.}}, {{"outputEveryNSteps",0}}, {{"outputEveryNSteps",1.4}},
+            {{"massDamping",-.01}}, {{"massDamping","invalid"}}, {{"unknown",1.}},
+            {{"timeStep",.0000001}}, {{"timeStep",.000001},{"outputEveryNSteps",1}}}) {
+        check(!change(bad).ok && get().data["dynamicDrive"]==expected,
+              "invalid time parameters rejected atomically");
+    }
+    check(change({{"enabled",false}}).ok,"disable inertia");
+    expected["enabled"]=false;
+    check(get().data["dynamicDrive"]==expected,"turning off dynamics keeps duration and damping");
+}
+
+void verifyTimedDrive(const QString& path) {
+    gt::io::ProjectWorkspace project;
+    auto& model=project.modellingModel;
+    model.addSingleNode("anchor",{},1.);
+    model.addSingleNode("tip",{1,0,0},1.);
+    const int drive=model.addSupportConstraint("X support",1,{true,true,true},{});
+    model.addSupportConstraint("slider",2,{false,true,true},{1,0,0});
+    check(model.addElement("Cable",1,2,1,"Cable",1000.,1.)>0,"dynamic cable");
+    QString error;
+    check(gt::io::ProjectFileService::saveProjectWorkspace(path,project,&error),"save dynamic drive model");
+    MainWindow window;
+    check(window.loadProjectFromPath(path,&error),"load dynamic drive model");
+    auto& tools=window.*member(Registry{});
+    const Obj timing{{"enabled",true},{"duration",.01},{"timeStep",.002},
+                     {"outputEveryNSteps",2},{"massDamping",.1},{"smooth",true}};
+    const Obj range{{"constraintId",drive},{"displacement",Arr{-.01,0.,0.}}};
+    const Obj args{{"driverMode","support"},{"returnToStart",true},{"drivenSupportRanges",Arr{range}},
+                   {"dynamicDrive",timing},{"stepCount",5}};
+    auto invalid=args;
+    invalid["frictionMode"]="enabled";
+    check(!tools.execute({"analysis.create_driven_task",invalid}).ok,"reject dynamic cable slip");
+    const auto created=tools.execute({"analysis.create_driven_task",args});
+    check(created.ok && created.data["dynamicDrive"]==timing,"create timed support task");
+    const Obj query{{"taskId",created.data["taskId"]}};
+    const auto solved=tools.execute({"analysis.run_task",query});
+    if(!solved.ok) std::cerr<<solved.message.toStdString()<<std::endl;
+    check(solved.ok,"run timed support task");
+    const auto steps=tools.execute({"post.read_result_steps",query});
+    const auto history=steps.data["steps"].toArray();
+    check(steps.ok && !history.empty() && history.first().toObject()["time"]==0. &&
+          history.last().toObject()["kineticEnergy"].isDouble(),"AI reports seconds and joules");
+    auto bad=query;
+    bad["dynamicDrive"]=Obj{{"duration",-1.}};
+    check(!tools.execute({"analysis.update_driven_task",bad}).ok &&
+          tools.execute({"analysis.get_driven_task",query}).data["hasResult"]==true,
+          "invalid edit preserves solved frames");
+    check((window.*member(Save{}))(path),"save dynamic drive results");
+    gt::io::ProjectWorkspace loaded;
+    check(gt::io::ProjectFileService::loadProjectWorkspace(path,loaded,&error) &&
+          loaded.analysisTaskState.tasks.size()==1,"reload dynamic drive results");
+    const auto& saved=loaded.analysisTaskState.tasks.front();
+    check(saved.drivenOptions.dynamicDrive==timing && saved.drivenOptions.returnToStart,
+          "preserve time settings and return path");
+    const auto& frames=saved.drivenResult.steps;
+    check(frames.size()==size_t(history.size()) && frames.front().time==0. && std::abs(frames.back().time-.02)<1.e-12,
+          "time stamps include both endpoints");
+    bool hasTurnaround=false, hasEnergy=false;
+    double last=-1.;
+    for(const auto& frame:frames) {
+        const auto stored=history.at(frame.index-1).toObject();
+        check(std::abs(stored["time"].toDouble()-frame.time)<1.e-12 &&
+              std::abs(stored["kineticEnergy"].toDouble()-frame.kineticEnergy)<1.e-12,
+              "saved and reported time step agree");
+        check(frame.time>last && std::isfinite(frame.kineticEnergy) && frame.kineticEnergy>=0.,
+              "valid time and kinetic energy");
+        last=frame.time;
+        hasTurnaround|=std::abs(frame.time-.01)<1.e-12;
+        hasEnergy|=frame.kineticEnergy>0.;
+    }
+    check(hasTurnaround && hasEnergy,"saved turning instant and nonzero energy");
 }
 
 void verifyTools(MainWindow& window, const QString& path) {
@@ -375,6 +464,7 @@ int main(int argc, char** argv) {
     verifyEditors(project, shots);
     verifyMechanism();
     verifySupportProfiles(temp.filePath("support.cgcs"));
+    verifyTimedDrive(temp.filePath("timed.cgcs"));
     const auto path = temp.filePath("contacts.cgcs");
     QString error;
     check(gt::io::ProjectFileService::saveProjectWorkspace(path, project, &error), "save contact project");

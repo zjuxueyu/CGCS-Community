@@ -87,7 +87,7 @@ struct Patch {
     V3 arm,ref;
     V2 motion=V2::Zero(),previous=V2::Zero();
     bool hasPrevious=false;
-    double k,radius,mu;
+    double k,radius,mu,slipWidth;
     std::shared_ptr<const ProfileContactGeometry> curve;
     std::vector<ProfileContactHit> accepted;
 };
@@ -116,6 +116,7 @@ std::vector<Patch> patches(const SolverTables& tables) {
         p.arm=a.initialActiveCoords.at(site-a.activeSubnodeIds.begin())-origin(a);
         p.ref=origin(b);
         p.k=s["stiffness"].toDouble();p.mu=s["mu"].toDouble();p.radius=s["radius"].toDouble();
+        p.slipWidth=s.value("_slipWidth").toDouble(std::max(1.e-10,1.e-5*p.radius));
         const auto move=s["_motion"].toArray(),last=s["_previous"].toArray();
         if(move.size()==3) p.motion=V2(move[p.axes[0]].toDouble(),move[p.axes[1]].toDouble());
         if(last.size()==2) {
@@ -179,7 +180,7 @@ Response evaluate(const Patch& p,const V& x,bool tangent) {
         const double N=p.k*std::max(0.,-hit.gap);
         const bool prescribed=p.motion.squaredNorm()>1.e-30;
         const V2 slip=prescribed ? p.motion : p.hasPrevious ? V2(point-p.previous) : V2::Zero();
-        const double eps=std::max(1.e-10,1.e-5*p.radius);
+        const double eps=p.slipWidth;
         const double sign=std::tanh(t.dot(slip)/eps);
         const V2 direction=n-p.mu*sign*t;
         normal+=N;
@@ -261,6 +262,7 @@ void setDrivenContactReference(Obj& options,const SolverTables& tables,const V& 
         const Eigen::Matrix3d back=railRotation(x,b.baseIndex).transpose();
         const V3 local=origin(b)+back*(world-x.segment<3>(b.baseIndex));
         s["_previous"]=Array{local[axes[0]],local[axes[1]]};
+        if(options.contains("_slipWidth")) s["_slipWidth"]=options.value("_slipWidth");
         const auto inc=s.value("_increment").toArray();
         if(inc.size()==3) {
             const V3 v=back*V3(inc[0].toDouble(),inc[1].toDouble(),inc[2].toDouble());

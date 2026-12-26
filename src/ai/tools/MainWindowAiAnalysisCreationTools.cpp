@@ -77,6 +77,18 @@ gt::math::Matrix diagonalMatrix(int size, double diagonalValue) {
     return matrix;
 }
 
+QJsonObject driveTimeDefaults() {
+    return {{"enabled", false}, {"duration", 1.}, {"timeStep", .001},
+            {"outputEveryNSteps", 1}, {"massDamping", 0.}, {"smooth", true}};
+}
+
+QJsonObject driveTimeSettings(const QJsonObject &stored) {
+    auto settings = driveTimeDefaults();
+    for (auto it = stored.begin(); it != stored.end(); ++it)
+        settings[it.key()] = it.value();
+    return settings;
+}
+
 // Settings are in solver units so a read, edit and re-solve never applies
 // degree or kPa conversion a second time.
 QJsonObject drivenSettings(const gt::analysis::AnalysisTask &task) {
@@ -85,6 +97,7 @@ QJsonObject drivenSettings(const gt::analysis::AnalysisTask &task) {
     data["name"] = task.name;
     data["driverMode"] = o.driverMode;
     data["stepCount"] = o.stepCount;
+    data["dynamicDrive"] = driveTimeSettings(o.dynamicDrive);
     if (o.driverMode == "support" || o.returnToStart || !o.contactOptions.isEmpty()) {
         data["returnToStart"] = o.returnToStart;
         data["contactOptions"] = o.contactOptions;
@@ -183,8 +196,11 @@ QJsonValue drivenNumbers(const QJsonValue &value, const QJsonObject &schema) {
         return converted;
     }
     const auto type = schema["type"].toString();
-    if (value.isString() && (type == "integer" || type == "number"))
-        return value.toString().toDouble();
+    if (value.isString() && (type == "integer" || type == "number")) {
+        bool ok = false;
+        const double number = value.toString().toDouble(&ok);
+        if (ok && std::isfinite(number)) return number;
+    }
     return value;
 }
 
@@ -290,7 +306,15 @@ void MainWindow::registerAiAnalysisCreationTools() {
             "driverMode":{"type":"string","enum":["line","air","joint","support"]},
             "airDriveMode":{"type":"string","enum":["volume_delta","pressure"]},
             "stepCount":{"type":"integer","description":"2..1000 or 2..10001 for support. Defaults to 5. Joint and support infer maximum specified endStep."},
-            "returnToStart":{"type":"boolean","description":"Support mode. Reverse the outward schedule after reaching the target and save both turning-point states. Total frames = 2 * stepCount."},
+            "returnToStart":{"type":"boolean","description":"Support mode. Reverse after reaching the target. Quasi-static: 2 * stepCount frames. Dynamic: elapsed time = 2 * duration."},
+            "dynamicDrive":{"type":"object","description":"Enable inertia for line, air, joint or support drives. Nested updates preserve other settings. Incompatible with cable slip friction.","properties":{
+                "enabled":{"type":"boolean","description":"Default false for quasi-static equilibrium."},
+                "duration":{"type":"number","description":"One-way duration in seconds, positive. Default 1."},
+                "timeStep":{"type":"number","description":"Requested maximum integration step in seconds, > 0 and <= duration. Default 0.001."},
+                "outputEveryNSteps":{"type":"integer","description":"Save one result every N integration steps. Positive, default 1."},
+                "massDamping":{"type":"number","description":"Nonnegative mass-proportional damping in 1/s. Default 0."},
+                "smooth":{"type":"boolean","description":"Use a quintic transition. Default true."}
+            }},
             "contactOptions":{"type":"object","description":"Support mode. Replace the full profiles and pulleys. Use {} to clear. SI units. Incompatible with cable slip friction.","properties":{
                 "profileContacts":{"type":"array","items":{"type":"object","required":["rail","roller","rollerSite","radius","points","stiffness"],"properties":{
                     "rail":{"type":"integer","description":"Track body id"},"roller":{"type":"integer","description":"Roller body id"},"rollerSite":{"type":"integer","description":"Roller centre subnode id"},
@@ -313,7 +337,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
             "residualTolerance":{"type":"number"},
             "stepTolerance":{"type":"number"},
             "maxIterations":{"type":"integer"},
-            "drivenJointRanges":{"type":"array","description":"Quasi-static relative revolute angle (rad unless unit is deg), or prismatic translation (m). Read joint type from constraintId.","items":{"type":"object","required":["constraintId","endValue"],"properties":{"constraintId":{"type":"integer"},"jointType":{"type":"string","enum":["revolute","prismatic"]},"coordinate":{"type":"string","enum":["angle","translation"]},"unit":{"type":"string","enum":["rad","deg","m"]},"startValue":{"type":"number"},"endValue":{"type":"number"},"startStep":{"type":"integer"},"endStep":{"type":"integer"}}}},
+            "drivenJointRanges":{"type":"array","description":"Relative revolute angle (rad unless unit is deg), or prismatic translation (m). Read joint type from constraintId.","items":{"type":"object","required":["constraintId","endValue"],"properties":{"constraintId":{"type":"integer"},"jointType":{"type":"string","enum":["revolute","prismatic"]},"coordinate":{"type":"string","enum":["angle","translation"]},"unit":{"type":"string","enum":["rad","deg","m"]},"startValue":{"type":"number"},"endValue":{"type":"number"},"startStep":{"type":"integer"},"endStep":{"type":"integer"}}}},
             "drivenSupportRanges":{"type":"array","description":"Support displacement in fixed world axes [x,y,z] in m.","items":{"type":"object","required":["constraintId","displacement"],"properties":{"constraintId":{"type":"integer"},"displacement":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"startStep":{"type":"integer"},"endStep":{"type":"integer"}}}},
             "initialLambda":{"type":"number"},
             "lambdaFactor":{"type":"number"},
@@ -334,7 +358,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
             const int taskId = changes.take("taskId").toVariant().toInt();
             existing = findAnalysisTask(taskId);
             if (!existing || existing->typeKey != "drivensimulation")
-                return invalid("Select a quasi-static driven task by taskId.");
+                return invalid("Select a driven simulation by taskId.");
             if (existing->runtimeStatus == "running")
                 return invalid("Cannot edit a running driven task.");
             if (changes.isEmpty())
@@ -365,11 +389,38 @@ void MainWindow::registerAiAnalysisCreationTools() {
             parameters.remove("airDriveMode");
             parameters.remove("frictionMode");
             parameters.remove("globalFrictionMu");
+            parameters.remove("contactOptions");
+            parameters.remove("returnToStart");
         }
         if (existing && driverMode == "air" && changes.contains("airDriveMode") &&
             changes["airDriveMode"].toString().trimmed().toLower() != existing->drivenOptions.airDriveMode &&
             !changes.contains("drivenInflationRanges"))
             return invalid("Supply new drivenInflationRanges when changing airDriveMode.");
+        // Time settings support a partial patch. Keep explicit false/zero values,
+        // and reject malformed fields before replacing an existing solved task.
+        auto timing = driveTimeSettings(parameters.value("dynamicDrive").toObject());
+        if (changes.contains("dynamicDrive")) {
+            if (!changes.value("dynamicDrive").isObject())
+                return invalid("dynamicDrive must be an object.");
+            const auto patch = changes.value("dynamicDrive").toObject();
+            const auto allowed = driveTimeDefaults();
+            for (auto it = patch.begin(); it != patch.end(); ++it) {
+                if (!allowed.contains(it.key()))
+                    return invalid("Unknown dynamicDrive field: " + it.key());
+                timing[it.key()] = it.value();
+            }
+        }
+        if (!timing["enabled"].isBool() || !timing["smooth"].isBool())
+            return invalid("dynamicDrive.enabled and smooth must be booleans.");
+        const auto duration = timing.value("duration").toDouble();
+        const auto dt = timing.value("timeStep").toDouble();
+        const auto damping = timing.value("massDamping").toDouble(-1.);
+        if (!(std::isfinite(duration) && duration > 0. && dt > 0. && dt <= duration))
+            return invalid("Set 0 < dynamicDrive.timeStep <= dynamicDrive.duration in seconds.");
+        if (!(std::isfinite(damping) && damping >= 0.))
+            return invalid("dynamicDrive.massDamping must be a nonnegative number in 1/s.");
+        if (timing.value("outputEveryNSteps").toInt() < 1)
+            return invalid("dynamicDrive.outputEveryNSteps must be a positive integer.");
         for (auto it = changes.constBegin(); it != changes.constEnd(); ++it)
             parameters[it.key()] = it.value();
         const auto rows = parameters.value(rangeKeys[driverMode]).toArray();
@@ -386,6 +437,23 @@ void MainWindow::registerAiAnalysisCreationTools() {
         if ((changes.contains("contactOptions") && !changes.value("contactOptions").isObject()) ||
             (changes.contains("returnToStart") && !changes.value("returnToStart").isBool()))
             return invalid("contactOptions must be an object and returnToStart must be a boolean.");
+        if (timing.value("enabled").toBool()) {
+            const int legs = parameters.value("returnToStart").toBool() ? 2 : 1;
+            const int stride = timing.value("outputEveryNSteps").toInt();
+            if (!std::isfinite(duration * legs) || duration / dt > 1000000.)
+                return invalid("Keep total time finite and each leg within 1000000 integration steps.");
+            // The output grid continues across the reversal. Retain the turning
+            // point separately if it falls between two output times.
+            const int count = std::max(1, int(std::ceil(duration / dt - 1.e-10)));
+            const int frames = 2 + (count * legs - 1) / stride + (legs == 2 && count % stride != 0);
+            if (frames > 100000)
+                return invalid("Increase dynamicDrive.outputEveryNSteps to keep at most 100000 saved frames.");
+            for (const auto &entry : rows) {
+                const auto range = entry.toObject();
+                if (range.value("startStep").toInt(1) >= range.value("endStep").toInt(stepCount))
+                    return invalid("Dynamic drive ranges require startStep < endStep.");
+            }
+        }
         const auto contact = parameters.value("contactOptions").toObject();
         if (driverMode == "support") {
             for (const auto& value : contact["profileContacts"].toArray()) {
@@ -399,6 +467,8 @@ void MainWindow::registerAiAnalysisCreationTools() {
         const QString airDriveMode = parameters.value("airDriveMode").toString("volume_delta").trimmed().toLower();
         const QString frictionMode = gt::analysis::normalizedStaticFrictionMode(parameters.value("frictionMode").toString("disabled"));
         const bool frictionEnabled = frictionMode == "enabled";
+        if (timing.value("enabled").toBool() && frictionEnabled)
+            return invalid("Set frictionMode=disabled when dynamicDrive.enabled is true.");
         if (driverMode == "support" && frictionEnabled &&
             (!contact["profileContacts"].toArray().isEmpty() || !contact["pulleys"].toArray().isEmpty()))
             return invalid("Set frictionMode=disabled for profiles and pulleys. Set mu per roller contact.");
@@ -432,6 +502,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
             options.membraneHomotopyFactors = existing->drivenOptions.membraneHomotopyFactors;
         }
         options.driverMode = driverMode;
+        options.dynamicDrive = timing;
         options.contactOptions = contact;
         options.returnToStart = parameters.value("returnToStart").toBool();
         options.stepCount = stepCount;
@@ -816,8 +887,9 @@ void MainWindow::registerAiAnalysisCreationTools() {
 
     aiToolRegistry_.registerTool(
         {QStringLiteral("analysis.create_driven_task"),
-         QStringLiteral("Create a quasi-static driven simulation. Choose line/drivenElementRanges, air/drivenInflationRanges, "
+         QStringLiteral("Create a driven simulation. Choose line/drivenElementRanges, air/drivenInflationRanges, "
                         "joint/drivenJointRanges (revolute or prismatic), or support/drivenSupportRanges. "
+                        "Set dynamicDrive.enabled=true for inertia and time integration. Default is quasi-static. "
                         "Support mode accepts returnToStart and contactOptions (profiles, pulleys). "
                         "Each range uses one-based startStep and endStep. Run with analysis.run_task."),
          drivenSchema},
@@ -825,13 +897,13 @@ void MainWindow::registerAiAnalysisCreationTools() {
 
     aiToolRegistry_.registerTool(
         {QStringLiteral("analysis.get_driven_task"),
-         QStringLiteral("Read a quasi-static driven task in SI units. Profile points are paged per contact. "
+         QStringLiteral("Read a driven task in SI units including dynamicDrive timing and damping. Profile points are paged per contact. "
                         "Pass nextPointOffset as pointOffset until exhausted."),
          gt::ai::toolSchema(R"JSON({"type":"object","required":["taskId"],"properties":{"taskId":{"type":"integer"},"pointOffset":{"type":"integer"},"pointLimit":{"type":"integer","description":"1..500 points per contact"}}})JSON")},
         [this](const QJsonObject &input) {
             const auto *task = findAnalysisTask(input["taskId"].toVariant().toInt());
             if (!task || task->typeKey != "drivensimulation")
-                return gt::ai::toolError("Select a quasi-static driven task by taskId.", "invalid_parameters", true);
+                return gt::ai::toolError("Select a driven simulation by taskId.", "invalid_parameters", true);
             const int offset = input.value("pointOffset").toVariant().toInt();
             const int limit = input.contains("pointLimit") ? input.value("pointLimit").toVariant().toInt() : 16;
             if (offset < 0 || limit < 1 || limit > 500)
@@ -845,7 +917,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
     drivenSchema["required"] = QJsonArray{"taskId"};
     aiToolRegistry_.registerTool(
         {QStringLiteral("analysis.update_driven_task"),
-         QStringLiteral("Edit a quasi-static driven task by taskId. Unspecified fields are preserved. "
+         QStringLiteral("Edit a driven task by taskId. Unspecified fields, including those inside dynamicDrive, are preserved. "
                         "Supplied ranges replace the entire array. Changing mode requires matching new ranges. "
                         "Changed settings clear old results. Run again with analysis.run_task."),
          drivenSchema},

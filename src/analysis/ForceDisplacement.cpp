@@ -112,7 +112,7 @@ struct StaticLoad {
 struct History {
     const AnalysisTask& task;
     const Model& model;
-    bool driven, dynamic, quasi;
+    bool driven, dynamic, quasi, timed=false;
     std::vector<Sample> samples;
     std::vector<Pattern> patterns;
     std::vector<StaticLoad> loads;
@@ -138,7 +138,11 @@ struct History {
         if(driven) {
             int i=0;
             for(const auto& s:t.drivenResult.steps) {
-                if(s.success) samples.push_back({&s.formFindingResult,s.index,double(s.index),i});
+                if(s.success) {
+                    if(samples.empty()) timed=s.time>=0.;
+                    if(timed!=(s.time>=0.)) fail("驱动结果的时间戳不完整，请重新求解。");
+                    samples.push_back({&s.formFindingResult,s.index,timed?s.time:double(s.index),i});
+                }
                 ++i;
             }
         } else {
@@ -218,7 +222,10 @@ struct History {
 
     void add(const QString& key,const QString& kind,const QString& title,const QString& titleEn,
              const QString& label,const QString& en,Evaluate function,bool single=false,const QString& unit="N") {
+        const bool summable=!key.endsWith(":all") && !key.endsWith(":carriage") &&
+                            kind!="case" && kind!="bodyContact";
         sources.push_back({{{"key",key},{"kind",kind},{"kindLabel",title},{"kindLabelEn",titleEn},
+                           {"summable",summable},
                            {"label",label},{"labelEn",en},{"unit",unit},
                            {"components",single?scalarComponents:vectorComponents}},std::move(function)});
     }
@@ -388,7 +395,21 @@ struct History {
                 }
             }
         }
-        if(!model.inflationLoads().empty() || (dynamic && !task.dynamicOptions.groundMotions.empty()))
+        if(driven) {
+            bool pressure=false;
+            for(const auto& s:samples) {
+                const auto& rows=s.frame->frameForces;
+                if(std::any_of(rows.begin(),rows.end(),[](const auto& f){return f.kind==Kind::Pressure;})) {
+                    pressure=true;
+                    break;
+                }
+            }
+            if(!pressure && (task.drivenOptions.driverMode=="air" ||
+                std::any_of(model.inflationLoads().begin(),model.inflationLoads().end(),[&](const auto& l){
+                    return contains(task.drivenOptions.activeLoadGroupIds,l.groupId);
+                })))
+                note("当前结果缺少气压节点力，请重新求解驱动任务。","Re-run this drive to record pressure forces.");
+        } else if(!model.inflationLoads().empty() || (dynamic && !task.dynamicOptions.groundMotions.empty()))
             note("外力只汇总等效节点荷载及动力集中荷载，不含随动气压和地震惯性项。",
                  "Applied forces include nodal loads and time histories, excluding pressure and seismic inertia.");
     }
@@ -418,7 +439,13 @@ struct History {
                 fail(QString("帧 %1 没有选定的反力记录。").arg(s.index));
             };
             auto vector=[value](const Sample& s){return value(s).value;};
-            if(kind==Kind::Surface) {
+            if(kind==Kind::Pressure) {
+                const QString key=QString("pressure:%1:%2").arg(b).arg(a);
+                const int number=b>=1000000 ? b-1000000+1 : b;
+                add(key,"pressure","气压等效节点力","Pressure force at site",
+                    QString("气室 #%1 · 子节点 #%2").arg(number).arg(a),
+                    QString("Chamber #%1 · site #%2").arg(number).arg(a),vector);
+            } else if(kind==Kind::Surface) {
                 const auto key=QString("contact:%1:%2:%3").arg(a).arg(b).arg(profile);
                 QString label=QString("#%1 ← %2").arg(a).arg(b>0?"#"+QString::number(b):QString("地面"));
                 QString en=label;
@@ -445,8 +472,18 @@ struct History {
                 const bool moment=kind==Kind::SupportMoment;
                 supports|=!moment;
                 auto k=moment?"supportMoment":"support";
+                QStringList labels;
+                for (const auto& c:model.constraints()) {
+                    if(c.type.compare("Support",Qt::CaseInsensitive)!=0 || c.subnodeIds.empty() ||
+                       c.subnodeIds.front()!=a) continue;
+                    const auto& mask=moment?c.fixedRotations:c.fixedTranslations;
+                    if(std::any_of(mask.begin(),mask.end(),[](bool locked){return locked;})) {
+                        labels.append(QString("S%1").arg(c.id)+(c.name.isEmpty()?"":" "+c.name));
+                    }
+                }
+                const auto prefix=labels.empty()?QString():labels.join(" + ")+" · ";
                 add(keyFor(k,a),k,moment?"支座广义反力矩":"支座反力",moment?"Generalized support moment":"Support reaction",
-                    QString("子节点 #%1").arg(a),QString("Subnode #%1").arg(a),vector,false,moment?torque:"N");
+                    prefix+QString("子节点 #%1").arg(a),prefix+QString("Subnode #%1").arg(a),vector,false,moment?torque:"N");
             } else {
                 const bool rotation=kind==Kind::JointTorque;
                 add(keyFor("joint",b),"joint","关节驱动","Prescribed joint",
@@ -596,6 +633,12 @@ QJsonObject curve(const AnalysisTask& task,const model::GuiModel& baseline,const
     if(h.samples.empty() || h.sources.empty() || h.nodes.empty())
         fail(h.warnings.empty()?QString("没有可用的结果。"):h.warnings.last().toString());
     Obj params=h.defaults;
+    if(selection.contains("forceKeys")) {
+        if(selection.contains("forceKey") || selection.value("forceKeys").toArray().empty())
+            fail("请给出单一力源或非空的求和列表。");
+        params.remove("forceKey");
+        params["forceKeys"]=Arr{};
+    }
     for(auto it=selection.begin();it!=selection.end();++it) {
         if(!params.contains(it.key())) fail("未知曲线参数 "+it.key());
         params[it.key()]=it.value();
@@ -604,10 +647,27 @@ QJsonObject curve(const AnalysisTask& task,const model::GuiModel& baseline,const
     if(!h.nodeIds.contains(node) || (ref && !h.nodeIds.contains(ref))) fail("位移节点不存在。");
     const auto comp=params["component"].toString();
     if(!vectorComponents.contains(comp)) fail("位移分量应为 x、y、z 或 norm。");
-    const auto key=params["forceKey"].toString();
-    auto source=std::find_if(h.sources.begin(),h.sources.end(),
-                             [&](const auto& src){return src.info.value("key")==key;});
-    if(source==h.sources.end()) fail("没有对应力记录 "+key);
+    const Arr keys=params.contains("forceKeys")?params.value("forceKeys").toArray():Arr{params.value("forceKey")};
+    std::map<QString,const Source*> byKey;
+    for(const auto& s:h.sources) byKey.emplace(s.info.value("key").toString(),&s);
+    std::vector<const Source*> selected;
+    std::set<QString> seen;
+    for(const auto& raw:keys) {
+        const auto key=raw.toString();
+        const auto it=byKey.find(key);
+        if(it==byKey.end()) fail("没有对应力记录 "+key);
+        if(!seen.insert(key).second) fail("求和列表含有重复的力源。");
+        const auto& item=it->second->info;
+        if(keys.size()>1 && !item.value("summable").toBool())
+            fail("合力或已汇总的数据不能参与二次求和。");
+        if(!selected.empty()) {
+            const auto& first=selected.front()->info;
+            if(first["kind"]!=item["kind"] || first["unit"]!=item["unit"] ||
+               first["components"]!=item["components"]) fail("求和需要相同类别、单位和分量的力源。");
+        }
+        selected.push_back(it->second);
+    }
+    const auto* source=selected.front();
     const auto allowed=source->info.value("components").toArray();
     if(!selection.contains("forceComponent")) params["forceComponent"]=allowed.contains(comp)?comp:allowed.first().toString();
     const auto forceComp=params["forceComponent"].toString();
@@ -620,15 +680,17 @@ QJsonObject curve(const AnalysisTask& task,const model::GuiModel& baseline,const
     for(const auto& sample:h.samples) {
         V u=sample.position(node)-start;
         if(other) u-=sample.position(ref)-other->preciseLocalCoord;
-        const double x=xs*component(u,comp),y=ys*component(source->evaluate(sample),forceComp);
+        V resultant=V::Zero();
+        for(const auto* entry:selected) resultant+=entry->evaluate(sample);
+        const double x=xs*component(u,comp),y=ys*component(resultant,forceComp);
         if(!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(sample.parameter))
             fail(QString("帧 %1 数据无效。").arg(sample.index));
         rows.append(Arr{x,y,sample.parameter,sample.index});
     }
     const auto unit=source->info.value("unit").toString();
     const bool rotation=unit==torque;
-    const QString step=h.driven?"驱动步":h.quasi?"伪时间 (s)":h.dynamic?"时间 (s)":"荷载系数";
-    const QString stepEn=h.driven?"Drive step":h.quasi?"Pseudo-time (s)":h.dynamic?"Time (s)":"Load factor";
+    const QString step=h.timed?"时间 (s)":h.driven?"驱动步":h.quasi?"伪时间 (s)":h.dynamic?"时间 (s)":"荷载系数";
+    const QString stepEn=h.timed?"Time (s)":h.driven?"Drive step":h.quasi?"Pseudo-time (s)":h.dynamic?"Time (s)":"Load factor";
     return {{"columns",Arr{"位移 (m)",rotation?"力矩 (N·m)":"力 (N)",step,"帧"}},
             {"columnsEn",Arr{"Displacement (m)",rotation?"Moment (N·m)":"Force (N)",stepEn,"Frame"}},
             {"rows",rows},{"xUnit","m"},{"yUnit",unit},{"selection",params},

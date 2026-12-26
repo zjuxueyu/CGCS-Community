@@ -15,6 +15,7 @@
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QFrame>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -210,7 +211,7 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     driverModeCombo_ = new QComboBox(this);
     driverModeCombo_->addItem(QCoreApplication::translate("CGCS", "线驱动"), QStringLiteral("line"));
     driverModeCombo_->addItem(QCoreApplication::translate("CGCS", "空气驱动"), QStringLiteral("air"));
-    driverModeCombo_->addItem(gt::ui::isEnglish() ? "Joint · Quasi-static" : "关节位移 · 准静态", "joint");
+    driverModeCombo_->addItem(gt::ui::isEnglish() ? "Joint displacement" : "关节位移", "joint");
     driverModeCombo_->addItem(QCoreApplication::translate("CGCS", "位移加载"), QStringLiteral("support"));
     driverModeCombo_->setMinimumWidth(gt::ui::dp(120));
 
@@ -248,6 +249,69 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     modeForm->addRow(QString(), frictionRow);
 
     modeLayout->addLayout(modeForm);
+    const bool en = gt::ui::isEnglish();
+    auto* timingHeader = new QHBoxLayout;
+    dynamicCheck_ = new QCheckBox(en ? "Include inertia" : "考虑动力效应", modeGroup);
+    dynamicCheck_->setObjectName("drivenDynamic");
+    dynamicCheck_->setToolTip(en ? "Use the dynamic solver. Leave clear for quasi-static equilibrium."
+                                 : "勾选后按时间积分求解，关闭时按原驱动步求准静态平衡。");
+    timingHeader->addWidget(dynamicCheck_);
+    smoothCheck_ = new QCheckBox(en ? "Smooth ends" : "起止平滑", modeGroup);
+    smoothCheck_->setObjectName("drivenSmooth");
+    smoothCheck_->setToolTip(en ? "Quintic ramp with zero end velocity and acceleration."
+                                : "每个驱动区间采用五次曲线，起止速度和加速度为零。关闭后线性过渡。");
+    smoothCheck_->setChecked(true);
+    timingHeader->addWidget(smoothCheck_);
+    timingHeader->addStretch(1);
+    timeSummary_ = new QLabel(modeGroup);
+    timeSummary_->setObjectName("drivenTimeSummary");
+    timingHeader->addWidget(timeSummary_);
+    modeLayout->addLayout(timingHeader);
+
+    timeline_ = new QWidget(modeGroup);
+    timeline_->setObjectName("drivenTimeline");
+    auto* timing = new QGridLayout(timeline_);
+    timing->setContentsMargins(0, 0, 0, 0);
+    timing->setHorizontalSpacing(gt::ui::dp(6));
+    timing->setVerticalSpacing(gt::ui::dp(2));
+    auto timeField = [this](const char* name, double low, double high, double value) {
+        auto* spin = new gt::ui::SmartDoubleSpinBox(timeline_);
+        spin->setObjectName(name);
+        spin->setDecimals(9);
+        spin->setRange(low, high);
+        spin->setValue(value);
+        return spin;
+    };
+    durationSpin_ = timeField("drivenDuration", 1.e-9, 1.e6, 1.);
+    durationSpin_->setToolTip(en ? "The first step is at 0 s. The last step is at the end of this leg."
+                                 : "表中第 1 步对应 0 秒，最大结束步对应单程时长，中间各步等间距。");
+    timeStepMsSpin_ = timeField("drivenTimeStepMs", 1.e-6, 1.e6, 1.);
+    timeStepMsSpin_->setToolTip(en ? "Maximum step in milliseconds, adjusted to hit each leg end."
+                                   : "积分步长上限，单位毫秒。必要时略微减小，使积分步落在换向点和终点。");
+    outputEverySpin_ = new QSpinBox(timeline_);
+    outputEverySpin_->setObjectName("drivenOutputEvery");
+    outputEverySpin_->setRange(1, 1000000000);
+    outputEverySpin_->setToolTip(en ? "Save a result every N integration steps." : "每 N 个积分步保存一帧。");
+    massDampingSpin_ = timeField("drivenMassDamping", 0., 1.e9, 0.);
+    massDampingSpin_->setToolTip(en ? "Mass-proportional damping, C = αM." : "质量比例阻尼，C = αM。");
+    auto timingCell = [&](int row, int col, const QString& label, QAbstractSpinBox* spin) {
+        spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+        spin->setMinimumWidth(gt::ui::dp(64));
+        spin->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+        timing->addWidget(new QLabel(label, timeline_), row, col);
+        timing->addWidget(spin, row, col+1);
+        timing->setColumnStretch(col+1,1);
+    };
+    timingCell(0,0,en ? "Leg (s)" : "单程时长 (s)", durationSpin_);
+    timingCell(0,2,en ? "Step (ms)" : "步长 (ms)", timeStepMsSpin_);
+    timingCell(1,0,en ? "Save every (steps)" : "输出间隔 (步)", outputEverySpin_);
+    timingCell(1,2,en ? "Mass damping (1/s)" : "质量阻尼 (1/s)", massDampingSpin_);
+    modeLayout->addWidget(timeline_);
+    connect(dynamicCheck_, &QCheckBox::toggled, this, &DrivenSimulationTaskDialog::updateDriveTimeline);
+    connect(returnToStartCheck_, &QCheckBox::toggled, this, &DrivenSimulationTaskDialog::updateDriveTimeline);
+    connect(durationSpin_, &QDoubleSpinBox::valueChanged, this, &DrivenSimulationTaskDialog::updateDriveTimeline);
+    connect(timeStepMsSpin_, &QDoubleSpinBox::valueChanged, this, &DrivenSimulationTaskDialog::updateDriveTimeline);
+    updateDriveTimeline();
     rootLayout->addWidget(modeGroup);
 
     rootLayout->addWidget(createSectionSeparator(this));
@@ -526,6 +590,14 @@ void DrivenSimulationTaskDialog::setTask(const gt::analysis::AnalysisTask& task)
     drivenOptions_.drivenSupportRanges = task.drivenOptions.drivenSupportRanges;
     drivenOptions_.returnToStart = task.drivenOptions.returnToStart;
     drivenOptions_.contactOptions = task.drivenOptions.contactOptions;
+    drivenOptions_.dynamicDrive = task.drivenOptions.dynamicDrive;
+    const auto& timing = drivenOptions_.dynamicDrive;
+    durationSpin_->setValue(timing.value("duration").toDouble(1.));
+    timeStepMsSpin_->setValue(1000. * timing.value("timeStep").toDouble(.001));
+    outputEverySpin_->setValue(timing.value("outputEveryNSteps").toInt(1));
+    massDampingSpin_->setValue(timing.value("massDamping").toDouble(0.));
+    smoothCheck_->setChecked(timing.value("smooth").toBool(true));
+    dynamicCheck_->setChecked(timing.value("enabled").toBool());
     returnToStartCheck_->setChecked(drivenOptions_.returnToStart);
     if (drivenOptions_.driverMode == QStringLiteral("line")
         && drivenOptions_.targetElementIds.empty()
@@ -751,6 +823,7 @@ QString DrivenSimulationTaskDialog::contactError(const QJsonObject& options, con
 
 void DrivenSimulationTaskDialog::syncContactOptions() {
     const bool support = driverMode() == "support";
+    updateDriveTimeline();
     returnToStartCheck_->setVisible(support);
     contactButton_->setVisible(support);
     const auto& data = drivenOptions_.contactOptions;
@@ -952,8 +1025,59 @@ void DrivenSimulationTaskDialog::editContactOptions() {
     dialog.exec();
 }
 
+void DrivenSimulationTaskDialog::updateDriveTimeline() {
+    const bool enabled = dynamicCheck_->isChecked();
+    timeline_->setVisible(enabled);
+    timeSummary_->setVisible(enabled);
+    smoothCheck_->setVisible(enabled);
+    const bool en = gt::ui::isEnglish();
+    returnToStartCheck_->setToolTip(enabled
+        ? (en ? "Reverse the drive over a second leg of equal duration." : "以相同单程时长反向返回起点。")
+        : (en ? "Reverse the drive, retaining both states at the turning point."
+              : "按原步序反向卸载。表内步数为单程，换向处分别保留加载和卸载两帧。"));
+    if (!enabled) return;
+    const int legs = driverMode() == "support" && returnToStartCheck_->isChecked() ? 2 : 1;
+    const double seconds = durationSpin_->value();
+    const double dt = timeStepMsSpin_->value() / 1000.;
+    const double steps = std::max(1., std::ceil(seconds / dt - 1.e-10));
+    timeSummary_->setText((en ? QString("Total %1 s") : QString("总时长 %1 s")).arg(legs * seconds, 0, 'g', 8));
+    timeSummary_->setToolTip((en ? QString("Integration steps %1 · Δt %2 ms") :
+                                  QString("积分步数 %1 · 实际步长 %2 ms"))
+        .arg(legs * steps, 0, 'f', 0).arg(1000. * seconds / steps, 0, 'g', 8));
+}
+
 void DrivenSimulationTaskDialog::tryAccept() {
     QString error = lineDriveSelectionError();
+    if (dynamicCheck_->isChecked()) {
+        const double dt = timeStepMsSpin_->value() / 1000.;
+        const double duration = durationSpin_->value();
+        const bool en = gt::ui::isEnglish();
+        if (dt > duration)
+            error = gt::ui::isEnglish() ? "The integration step cannot exceed the leg duration."
+                                        : "积分步长不能大于单程时长。请注意毫秒与秒的换算。";
+        else if (frictionEnabled())
+            error = gt::ui::isEnglish() ? "Disable segmented cable slip before enabling inertia."
+                                        : "动力驱动暂不支持索段摩擦，请关闭索段摩擦后再运行。";
+        else if (duration / dt > 1000000.)
+            error = en ? "Use at most one million integration steps per leg." : "单程最多支持一百万个积分步，请增大步长。";
+        else {
+            const int count = std::max(1, int(std::ceil(duration / dt - 1.e-10)));
+            const bool reverse = driverMode() == "support" && returnToStartCheck_->isChecked();
+            const int stride = outputEverySpin_->value();
+            const int frames = 2 + (count * (reverse ? 2 : 1) - 1) / stride +
+                               (reverse && count % stride != 0 ? 1 : 0);
+            if (frames > 100000)
+                error = en ? "Increase the output interval to keep at most 100,000 frames."
+                           : "动力驱动输出超过十万帧，请增大输出间隔。";
+            for (int row = 0; row < elementTable_->rowCount() && error.isEmpty(); ++row) {
+                // Every drive table ends with the same pair of step columns.
+                const int endColumn = elementTable_->columnCount() - 1;
+                if (stepValueFromCell(row, endColumn - 1) >= stepValueFromCell(row, endColumn))
+                    error = (en ? QString("Row %1 must start before its end step.")
+                                : QString("第 %1 行的起始步必须小于结束步。")).arg(row + 1);
+            }
+        }
+    }
     if (error.isEmpty() && driverMode() == "support") {
         error = contactError(drivenOptions_.contactOptions, contactModel_);
         if (error.isEmpty() && frictionEnabled() &&
@@ -1129,8 +1253,18 @@ gt::analysis::AnalysisTask DrivenSimulationTaskDialog::resultTask() const {
     }
 
     task.drivenOptions = drivenOptions_;
+    if (dynamicCheck_->isChecked() || !drivenOptions_.dynamicDrive.isEmpty()) {
+        task.drivenOptions.dynamicDrive = QJsonObject{
+            {"enabled", dynamicCheck_->isChecked()}, {"duration", durationSpin_->value()},
+            {"timeStep", timeStepMsSpin_->value() / 1000.}, {"outputEveryNSteps", outputEverySpin_->value()},
+            {"massDamping", massDampingSpin_->value()}, {"smooth", smoothCheck_->isChecked()}};
+    }
     task.drivenOptions.driverMode =
         driverModeCombo_ != nullptr ? driverModeCombo_->currentData().toString() : drivenOptions_.driverMode;
+    if (task.drivenOptions.driverMode != "support") {
+        task.drivenOptions.returnToStart = false;
+        task.drivenOptions.contactOptions = {};
+    }
     const bool pressureAirMode =
         pressureDriveCheck_ != nullptr
             ? pressureDriveCheck_->isChecked()

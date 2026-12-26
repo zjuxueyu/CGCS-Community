@@ -96,7 +96,7 @@ AI 单次最多 100 万个外部时间步，常规输出最多 2 万步，输出
 ```json
 {"tool":"analysis.create_dynamic_task","parameters":{"analysisType":"impact","startFromCurrentState":true,"considerGroundContact":false,"timeStep":0.001,"totalTime":0.5,"velocityImpacts":[{"nodeId":3,"direction":[1,0,0],"speed":1.0,"applicationTime":0}],"rigidBodyContact":true,"contactStiffness":100000,"contactDampingRatio":0.45,"frictionMu":0.3,"contactStickSlip":true,"staticFrictionMu":0.4,"autoContactTimeStep":true}}
 ```
-- 按步求平衡路径用 `analysis.create_driven_task`，支持 `line / air / joint / support`。查询和更新分别用 `analysis.get_driven_task`、`analysis.update_driven_task`，详见 `driven_simulation`。
+- `analysis.create_driven_task` 支持 `line / air / joint / support`。默认按步求平衡，`dynamicDrive.enabled=true` 时考虑惯性和阻尼。查询和更新分别用 `analysis.get_driven_task`、`analysis.update_driven_task`，详见 `driven_simulation`。
 
 `post.read_dynamic_results` 传 taskId 得到保存帧位移峰值和线单元绝对轴力峰值 peakAbsLineForce（signedForceN 保留正负号）。指定 subnodeId 可读该子节点峰值及 XYZ 时程，offset 从 0 开始，limit 最大 200。位移相对起步参考几何，单位 m。速度和加速度为广义节点平动量，地震工况相对地面，工程重开后不可读。solverMetadataAvailable=false 时无求解警告与实际断索记录，不能推断未断索。内力用 post.read_result_steps，stepIndices 为保存帧号，从 1 开始，timeS 为秒。动画、包络和末态取 post.query_results 的 previews。
 

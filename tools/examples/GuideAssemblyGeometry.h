@@ -8,11 +8,19 @@
 
 namespace gt::analysis::sliding {
 
+// Dimensions from 1010加工_上部, in metres. IGES XY measured from
+// the lower corner of the raw part. Each shaft is supported on both sides.
+namespace upper1010 {
+inline constexpr double shaftX=.053, shaftY=.075, halfThickness=.014;
+inline constexpr double dx=(.144-.006)/2., dy=shaftX-.006;
+inline constexpr double pocketHalfWidth=.012;
+}
+
 // SI units. The cable pulley is at center in the XY plane. Each roller axis
 // is displaced by (±dx,-dy) from the pulley. points is the lower envelope
 // BEFORE applying the two translations to the fixed contact tracks.
 struct SlidingAssemblySpec {
-    double halfSpan=.135, dx=.070, dy=.045, pulley=.012, roller=.0065, springLength=.055;
+    double halfSpan=.135, dx=upper1010::dx, dy=upper1010::dy, pulley=.012, roller=.0065, springLength=.055;
     QVector3D center;
     QJsonArray points;
     QString cadDirectory; // top.json and bottom.json. Raw source coordinates in mm.

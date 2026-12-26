@@ -461,6 +461,10 @@ add_executable(general_tensegrity_native
     src/analysis/DesignCodeCheck.cpp
     src/analysis/DesignCodeCheck.h
     src/analysis/DrivenSimulationService.cpp
+    src/analysis/DrivenTimeHistory.cpp
+    src/analysis/DrivenTimeHistory.h
+    src/analysis/DriveTimePath.h
+    src/analysis/PressureFrameForces.h
     src/analysis/DrivenSimulationService.h
     src/analysis/DrivenSimulationTypes.h
     src/model/JointMotor.cpp

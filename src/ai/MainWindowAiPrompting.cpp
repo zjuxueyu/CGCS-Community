@@ -564,6 +564,8 @@ QStringList MainWindow::aiGuidePacksForRequest(const QString& userMessage,
                         {QStringLiteral("驱动"),
                          QStringLiteral("气室"),
                          QStringLiteral("准静态"),
+                         QStringLiteral("动力效应"),
+                         QStringLiteral("dynamicdrive"),
                          QStringLiteral("支座位移"),
                          QStringLiteral("driven"),
                          QStringLiteral("quasi-static")});
@@ -921,7 +923,7 @@ QString MainWindow::currentWorkspaceContextText() const {
         workspaceKey = QStringLiteral("analysis");
         workspaceLabel = QStringLiteral("分析/后处理");
         preferredTools = QStringLiteral("analysis.*, post.query_results, post.read_result_steps, post.read_drive_results, post.show_result/export");
-        workflowHint = QStringLiteral("优先处理分析任务和结果。查看已有结果时直接读取。按秒的驱动查 analysis.read_drives，按步的准静态驱动查 analysis.get_driven_task。");
+        workflowHint = QStringLiteral("优先处理分析任务和结果。查看已有结果时直接读取。关节电机时程查 analysis.read_drives，驱动模拟及其动力效应设置查 analysis.get_driven_task。");
     }
 
     QStringList lines;
@@ -1114,7 +1116,7 @@ QJsonObject MainWindow::buildAiRequestPayload(const QString& userMessage,
             "始终把当前激活的工作区作为主要上下文，优先使用匹配当前工作区的工具；除非用户明确要求，或任务无法用当前概念流程完成，否则不要切换概念工作流。"
             "建模请求需要先规划几何，按需创建节点/单元/荷载/约束，适配视图，然后给出简洁完成报告。"
             "通过模板建立结构时，必须根据结构类型、跨度、曲率、层高/矢高、荷载复杂度和常用工程经验确定合理网格尺寸与划分数，并说明假设；不要机械套用固定默认网格。\n"
-            "按秒的关节、索长驱动用 analysis__read_drives 核对设置，已有轴结果用 post__read_drive_results。按步的准静态驱动用 analysis__get_driven_task 查设置。"
+            "按秒的关节、索长驱动用 analysis__read_drives 核对设置，已有轴结果用 post__read_drive_results。驱动模拟及其动力效应 dynamicDrive 用 analysis__get_driven_task 查设置。"
             "工具调用方式：只能通过函数调用（tools）操作 CGCS，不要在正文里输出 JSON 工具指令。函数名把指南中工具名的点号写成双下划线，例如指南里的 model.create_line_elements 对应函数 model__create_line_elements。"
             "每次回复可以同时发起多个参数互不依赖的函数调用（例如互不相关的查询、基于已知 id 的多组荷载/支座创建、收尾的视图适配）；需要用到前序调用返回的 id 或数值的调用，必须等结果返回后在下一轮发起。"
             "调用按顺序执行，某个调用失败后同批其后的调用不会执行，其结果会注明“未执行”，修正后需要重新发起。发起函数调用时正文可用一句中文说明当前步骤。\n"
@@ -1151,7 +1153,7 @@ QJsonObject MainWindow::buildAiRequestPayload(const QString& userMessage,
                       "只有必需参数无法推断、操作具有破坏性/高风险，或正确的 CGCS 任务/模块/工具路径确实不确定时，才询问用户。"
                       "始终把当前激活的工作区作为主要上下文，优先使用匹配当前工作区的工具。"
                       "除非用户明确要求，或任务无法用当前概念流程完成，否则不要切换概念工作流。"
-                      "按秒的关节、索长驱动用 analysis.read_drives 核对设置，已有轴结果用 post.read_drive_results。按步的准静态驱动用 analysis.get_driven_task 查设置。"
+                      "按秒的关节、索长驱动用 analysis.read_drives 核对设置，已有轴结果用 post.read_drive_results。驱动模拟及其动力效应 dynamicDrive 用 analysis.get_driven_task 查设置。"
                       "建模请求需要先规划几何，按需创建节点/单元/荷载/约束，适配视图，然后给出简洁完成报告。"
                       "通过模板建立结构时，必须根据结构类型、跨度、曲率、层高/矢高、荷载复杂度和常用工程经验确定合理网格尺寸与划分数，并在 thinking 中说明假设；不要机械套用固定默认网格。"
                       "只能通过工具操作 CGCS。需要软件操作时，只返回一个 JSON 对象: "

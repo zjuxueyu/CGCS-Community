@@ -6,6 +6,7 @@
 #include "analysis/FormFindingTypes.h"
 
 namespace gt::analysis {
+struct DriveTimePath;
 
 // 非线性动力时程分析。
 //
@@ -24,6 +25,11 @@ public:
                                          const gt::math::Vector& equilibriumState,
                                          const DynamicAnalysisOptions& options = DynamicAnalysisOptions(),
                                          const std::unordered_set<int>* stressRuptureCableIds = nullptr);
+
+    static DynamicAnalysisResult analyze(const SolverTables& tables,
+                                         const gt::math::Vector& equilibriumState,
+                                         const DynamicAnalysisOptions& options,
+                                         const DriveTimePath& path);
 
     // Build the invariant mapping from friction-segment ids to element-table rows once per
     // post-processing run. The returned rows align with result.frictionSegmentElementIds.

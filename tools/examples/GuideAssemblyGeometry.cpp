@@ -63,7 +63,6 @@ void cylinder(SlidingPart& p,V o,V axis,double radius,double h0,double h1,int co
     turn(p,o,axis,{{0,h0},{radius,h0},{radius,h1},{0,h1}},count);
 }
 
-// The two IGES files have identical geometry and different headers. Their
 // CAD origins are far from the structure. Normalize while coordinates are
 // double precision, then rotate and translate each mesh in metres.
 // Both linear maps have determinant +1, preserving outward winding.
@@ -83,18 +82,20 @@ void cad(SlidingPart& part,const SlidingAssemblySpec& s,bool moving) {
             hi[j]=std::max(hi[j],pt.at(j).toDouble());
         }
     }
+    const double thickness=moving?2000.*upper1010::halfThickness:30.;
     if(std::abs(hi[0]-lo[0]-75.)>1.e-3 || std::abs(hi[1]-lo[1]-300.)>1.e-3 ||
-       std::abs(hi[2]-lo[2]-30.)>1.e-3)
-        throw std::invalid_argument("Expected 75 x 300 x 30 mm IGES housing.");
+       std::abs(hi[2]-lo[2]-thickness)>1.e-3)
+        throw std::invalid_argument("Expected the 1010 upper and 1215 lower IGES housings.");
     part.vertices.reserve(vertices.size());
     for(auto row:vertices) {
         const auto pt=row.toArray();
         const double x=(pt[0].toDouble()-lo[0])*.001;
         const double y=(pt[1].toDouble()-lo[1])*.001;
         const double z=(pt[2].toDouble()-lo[2])*.001;
-        // In the opposed installation the moving nose is 53.5 mm
-        // in front of the pulley centre (inferred from SI clearance).
-        part.vertices.push_back(moving ? s.center+v(y-.150,.0215-x,z-.015) :
+        // Register on the pulley rather than the bounding-box centre.
+        // The open side faces the guide, the end bore faces +Z after assembly.
+        part.vertices.push_back(moving ? s.center+v(y-upper1010::shaftY,x-upper1010::shaftX,
+                                                   upper1010::halfThickness-z) :
                                         v(y-.150,x-.015,.015-z));
     }
     part.triangles.reserve(faces.size());
@@ -197,7 +198,7 @@ std::vector<Sample> reduce(const std::vector<Sample>& points) {
 }
 
 // Sweep both rollers over their translated tracks. Two 140 mm strokes
-// and a 140 mm pitch share the central end relief in a 300 mm plate.
+// and a 138 mm pitch share the central end relief in a 300 mm plate.
 // A single cut at the crossover avoids a thin web crossing the roller.
 // The solver uses the input profiles, not this tessellated clearance.
 std::vector<Sample> slot(const SlidingAssemblySpec& s) {
@@ -323,6 +324,8 @@ std::vector<SlidingPart> slidingAssemblyGeometry(const SlidingAssemblySpec& s) {
     if(!(s.halfSpan>0. && s.dx>0. && s.dy>0. && s.pulley>.004 && s.roller>.0033 &&
          s.springLength>.018 && s.springLength<=.055001))
         throw std::invalid_argument("请检查装配尺寸及弹簧压缩量。");
+    if(std::abs(s.dx-upper1010::dx)>1.e-9 || std::abs(s.dy-upper1010::dy)>1.e-9)
+        throw std::invalid_argument("Roller axes must match the 1010 carriage bores.");
     const auto cut=slot(s);
     const double cx=s.center.x(),cy=s.center.y(),h=s.halfSpan;
     const double rollerY=cy-s.dy;
@@ -338,7 +341,7 @@ std::vector<SlidingPart> slidingAssemblyGeometry(const SlidingAssemblySpec& s) {
     };
 
     cad(add("刚体 I · 1215下半部分结构","#4B515A",false,"base"),s,false);
-    cad(add("刚体 II · 1215上半部分结构","#595E66",true,"carriage"),s,true);
+    cad(add("刚体 II · 1010加工_上部","#595E66",true,"carriage"),s,true);
     for(int side:{-1,1}) {
         auto& part=add(side>0?"上滑动模块 · 双工作面":"下滑动模块 · 双工作面",
                        "#2868BA",false,side>0?"plateTop":"plateBottom");
@@ -363,7 +366,9 @@ std::vector<SlidingPart> slidingAssemblyGeometry(const SlidingAssemblySpec& s) {
                       "#323B44",true,side<0?"axleL":"axleR");
         for(int z:{-1,1}) {
             const V axis=v(0,0,z);
-            turn(pin,position,axis,{{0,.015},{.0055,.015},{.0055,.0153},{.00295,.0153},
+            // Ø5.9 shank in each Ø6 bore, spanning the 4 mm skin.
+            turn(pin,position,axis,{{0,.010},{.00295,.010},{.00295,.014},{.0055,.014},
+                                    {.0055,.0153},{.00295,.0153},
                                     {.00295,.0217},{0,.0217}},24);
             turn(wheel,position,axis,{{.0031,.0154},{s.roller-.00025,.0154},{s.roller,.01565},
                                      {s.roller,.02035},{s.roller-.00025,.0206},{.0031,.0206}},40);
@@ -373,15 +378,19 @@ std::vector<SlidingPart> slidingAssemblyGeometry(const SlidingAssemblySpec& s) {
     auto& pulley=add("U 型过索滑轮","#B4BDC8",true,"pulley");
     V center=v(cx,cy,0);
     const double r=s.pulley;
-    turn(pulley,center,zAxis,{{.0032,-.0035},{r+.0015,-.0035},{r+.002,-.0030},
-         {r+.002,-.0019},{r-.0005,-.001},{r-.001,0},{r-.0005,.001},
-         {r+.002,.0019},{r+.002,.0030},{r+.0015,.0035},{.0032,.0035}},48);
+    // r is the centreline radius of a Ø2 cable. Keep the flange inside
+    // the 24 mm opening and the 7 mm wheel inside its 8 mm axial pocket.
+    constexpr double flange=upper1010::pocketHalfWidth-.0001;
+    if(r-.0005>=flange) throw std::invalid_argument("Pulley exceeds the 1010 carriage opening.");
+    turn(pulley,center,zAxis,{{.0032,-.0035},{flange-.0003,-.0035},{flange,-.0030},
+         {flange,-.0019},{r-.0005,-.001},{r-.001,0},{r-.0005,.001},
+         {flange,.0019},{flange,.0030},{flange-.0003,.0035},{.0032,.0035}},48);
     auto& axle=add("滑轮轴与端盖","#2D3541",true,"sheaveAxle");
-    cylinder(axle,center,zAxis,.003,-.010,.010);
+    cylinder(axle,center,zAxis,.00295,-upper1010::halfThickness,upper1010::halfThickness);
     for(int z:{-1,1}) {
         const V axis=v(0,0,z);
-        turn(axle,center,axis,{{.0031,.0037},{.005,.0037},{.005,.010},{.0031,.010}},24);
-        socketHead(axle,center+axis*.015f,axis,.0055,.0038);
+        turn(axle,center,axis,{{.0031,.0037},{.005,.0037},{.005,.004},{.0031,.004}},24);
+        socketHead(axle,center+axis*float(upper1010::halfThickness),axis,.0055,.0038);
     }
     auto& seats=add("锚板 · 弹簧支座","#303844",false,"seats");
     for(int sign:{-1,1}) {

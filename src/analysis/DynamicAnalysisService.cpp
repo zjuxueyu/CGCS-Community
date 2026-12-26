@@ -5,6 +5,8 @@
 #include "analysis/PulleyCableTables.h"
 #include <QJsonArray>
 #include "analysis/DynamicAnalysisService.h"
+#include "analysis/DriveTimePath.h"
+#include "analysis/DrivenContact.h"
 
 #include <algorithm>
 #include <array>
@@ -362,7 +364,7 @@ void fixJointReactionGauge(SparseMatrix& kkt, const Matrix& constraints, int dof
 static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTables,
         const Vector& equilibriumState, const DynamicAnalysisOptions& options,
         const std::unordered_set<int>* stressRuptureCableIds,
-        const CableTrajectoryDerivative* requested) {
+        const CableTrajectoryDerivative* requested, const DriveTimePath* path=nullptr) {
     DynamicAnalysisResult result;
     if (!std::isfinite(options.timeStep) || !(options.timeStep > 0.0)
         || !std::isfinite(options.totalTime) || options.totalTime < options.timeStep
@@ -497,6 +499,15 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         return base;
     };
     CasadiEquilibriumSystem system = buildEquilibriumSystem(tables);
+    const bool timedConstraints=path && bool(path->constraintOffset);
+    const bool timedProfiles=path && !tables.profileContacts.isEmpty();
+    std::optional<SolverTables> scheduled;
+    std::optional<CasadiEquilibriumSystem> plain;
+    if(path && (path->updatePotential || timedProfiles)) scheduled.emplace(tables);
+    if(timedProfiles) {
+        plain=system;
+        addDrivenContact(system,*scheduled);
+    }
     const int dofNumber = system.dofNumber;
     const int constraintNumber = system.constraintNumber;
     const int unknownNumber = system.unknownNumber;
@@ -633,7 +644,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     // when loading a model with inactive motor definitions. Native motors,
     // explicit robot settings and driven cable histories opt into M(q), h(q,v).
     // The nominal trajectory and sensitivity runs must make the same choice.
-    massOptions.buildDynamics = options.rigidBodyContact || (massOptions.enableJointMotors && !activeTables.jointMotors.empty()) ||
+    massOptions.buildDynamics = path || options.rigidBodyContact || (massOptions.enableJointMotors && !activeTables.jointMotors.empty()) ||
         !massOptions.robotDynamics.value("motors").toArray().isEmpty() ||
         !massOptions.robotDynamics.value("bodies").toArray().isEmpty() || !tensionOnly.empty() || !pulleys.empty() ||
         (options.analysisType.trimmed().toLower() == "driven" && !options.cableDrives.empty());
@@ -675,7 +686,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     mass.makeCompressed();
 
     const bool movingMass = static_cast<bool>(massSystem.velocityBias);
-    const bool motorKinematics = bool(massSystem.motorResponse) ||
+    const bool motorKinematics = timedConstraints || bool(massSystem.motorResponse) ||
                                  !massOptions.robotDynamics.value("motors").toArray().isEmpty();
     const auto fixJointGauge = [&](SparseMatrix& matrix) {
         if (motorKinematics || surfaces)
@@ -1628,12 +1639,13 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     // Constrain velocity on the tangent space of *all* supports and joints.
     // The mass metric leaves the free momentum components unchanged.
     const auto projectVelocity = [&](double time) {
-        if (!idealCount)
+        if (!idealCount && !timedConstraints)
             return;
         const auto &jac = currentJacobian(x);
         Vector correction = -(jac.block(dofNumber, 0, kinematicRows, dofNumber) * velocity);
         for (int i = 0; i < idealCount; ++i)
             correction[kinematicRows - idealCount + i] += idealJointStateAt(ideal[i], time).velocity;
+        if(timedConstraints) correction+=path->constraintOffset(time,1);
         if (correction.lpNorm<Eigen::Infinity>() < 1.e-12)
             return;
         const SparseMatrix kkt = constrainedMassMatrix(jac, kinematicRows,
@@ -1694,6 +1706,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         }
         for (int i = 0; i < idealCount; ++i)
             load[idealOffset + i] += idealJointStateAt(ideal[i], time).acceleration;
+        if(timedConstraints) load.tail(kinematicRows)+=path->constraintOffset(time,2);
         const auto accept = [&](const Vector& solution) {
             if (!solution.allFinite())
                 return false;
@@ -2323,6 +2336,10 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             : kineticEnergy(mass, velocity);
         state.displacement = x.head(dofNumber);
         state.frameForces = frameReactions(tables, x, dofNumber);
+        if(timedProfiles) {
+            const auto contact=profileReactions(*scheduled,x);
+            state.frameForces.insert(state.frameForces.end(),contact.begin(),contact.end());
+        }
         if (surfaces) {
             // At t=0 no accepted contact patch has been recorded yet.
             if (!index) surfaces->force(x, velocity, 0., 0.);
@@ -2611,6 +2628,29 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 applyDrivesAtTime(piece.tEnd);
             }
 
+            if(scheduled) {
+                if(path->updatePotential) {
+                    path->updatePotential(*scheduled,piece.tEnd);
+                    bool rebuild=path->restLengthRows.empty() || !system.setLineRestLength;
+                    for(int row:path->restLengthRows)
+                        if(!rebuild && !system.setLineRestLength(row,scheduled->elementTable(row,4))) rebuild=true;
+                    if(rebuild) system=buildEquilibriumSystem(*scheduled);
+                }
+                if(timedProfiles) {
+                    // Reference the last accepted configuration on each trial
+                    // (also after bisection). Keep the underlying AD graph.
+                    // Use a fixed velocity scale, even when a failed trial is
+                    // bisected. A fixed slip distance changes the friction law
+                    // when the integration step is refined.
+                    QJsonObject contact{{"profileContacts",tables.profileContacts},
+                                        {"_slipWidth",options.frictionRegularizationVelocity*piece.h}};
+                    setDrivenContactReference(contact,tables,x);
+                    scheduled->profileContacts=contact.value("profileContacts").toArray();
+                    system=*plain;
+                    addDrivenContact(system,*scheduled);
+                }
+                invalidateJacobianCache();
+            }
             const Vector xStart = x; // 本段起点（上一收敛段），本段不收敛时回退
 
             // 切线刚度阻尼：每段用当前状态的 K_T 重算阻尼矩阵/有效雅可比常量项，使断索后松弛
@@ -2658,11 +2698,12 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             // 进不了能量框架），残差取 −F；力与 dF/dq 同一次求值拿到。
             SparseMatrix inertiaTangent;
             const Vector baseAccel = movingMass ? groundInput(piece.tEnd) : Vector();
+            const Vector offset=timedConstraints ? path->constraintOffset(piece.tEnd,0) : Vector{};
             Vector prescribed(idealCount);
             for (int i = 0; i < idealCount; ++i)
                 prescribed[i] = idealPositionAt(ideal[i], piece.tEnd);
             const auto compatible = [&](const Vector &residual) {
-                return !idealCount || residual.segment(dofNumber, kinematicRows).lpNorm<Eigen::Infinity>() <= 1.e-9;
+                return (!idealCount && !timedConstraints) || residual.segment(dofNumber, kinematicRows).lpNorm<Eigen::Infinity>() <= 1.e-9;
             };
             SparseMatrix surfaceJacobian;
             SparseMatrix frictionJacobianBlock;
@@ -2676,6 +2717,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 const Vector aTrial = a0 * (qTrial - qPrev) - a2 * vPrev - a3 * aPrev;
                 const Vector vTrial = vPrev + a6 * aPrev + a7 * aTrial;
                 Vector residual = system.residualFunction(xTrial);
+                if(timedConstraints) residual.segment(dofNumber,kinematicRows)-=offset;
                 for (int i = 0; i < idealCount; ++i)
                     residual[idealOffset + i] = idealError(i, residual[idealOffset + i], prescribed[i]);
                 Vector dofResidual;
@@ -3012,7 +3054,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             velocity = vPrev + a6 * aPrev + a7 * accel;
             if (groundFriction.commit) groundFriction.commit(x,qPrev,vPrev,aPrev,frictionStepParams);
             if (surfaces) surfaces->force(x,velocity,piece.h,0.,nullptr,true);
-            if (idealCount) {
+            if (idealCount || timedConstraints) {
                 // A position-only Newmark solve can oscillate in the normal
                 // velocity and acceleration. Recover the instantaneous
                 // constrained rates and reactions before advancing or saving.
@@ -3127,6 +3169,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
 
         result.completedSteps = step;
         if (step % outputEvery == 0 || step == totalSteps
+            || (path && path->turnaround>0. && step==totalSteps/2)
             || velocityImpulseAppliedThisFrame) {
             recordStep(step, tNext, stepNewtonIters, residualNorm, true);
         }
@@ -3209,6 +3252,11 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
     if (options.robotDynamics["slidingInterface"].toObject()["mode"] == "cycle")
         throw std::invalid_argument("旧版专用循环已停用。请用驱动模拟中的支座位移重新定义工况。");
     return integrateTimeHistory(tables, equilibriumState, options, stressRuptureCableIds, nullptr);
+}
+
+DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables,
+        const Vector& initial, const DynamicAnalysisOptions& options,const DriveTimePath& path) {
+    return integrateTimeHistory(tables,initial,options,nullptr,nullptr,&path);
 }
 
 DynamicAnalysisResult differentiateCableTrajectory(const SolverTables& tables,

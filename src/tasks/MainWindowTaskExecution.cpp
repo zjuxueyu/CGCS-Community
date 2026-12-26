@@ -505,6 +505,7 @@ gt::analysis::AnalysisTask editableDrivenTaskSnapshot(const gt::analysis::Analys
     editable.drivenOptions.drivenSupportRanges = source.drivenOptions.drivenSupportRanges;
     editable.drivenOptions.returnToStart = source.drivenOptions.returnToStart;
     editable.drivenOptions.contactOptions = source.drivenOptions.contactOptions;
+    editable.drivenOptions.dynamicDrive = source.drivenOptions.dynamicDrive;
     editable.drivenOptions.startLength = source.drivenOptions.startLength;
     editable.drivenOptions.endLength = source.drivenOptions.endLength;
     editable.drivenOptions.stepCount = source.drivenOptions.stepCount;

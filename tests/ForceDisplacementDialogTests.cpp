@@ -10,9 +10,11 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QFile>
 #include <QFileDialog>
 #include <QLabel>
+#include <QListWidget>
 #include <QMessageBox>
 #include <QPalette>
 #include <QPushButton>
@@ -23,6 +25,7 @@
 #include <QTimer>
 #include <QTreeWidget>
 
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 
@@ -72,6 +75,59 @@ template<typename T> T* widget(QDialog* dialog, const char* name) {
     return child;
 }
 
+void inspectSupportSum(QDialog* dialog) {
+    auto* sum=widget<QPushButton>(dialog,"fdSum");
+    auto* source=widget<QComboBox>(dialog,"fdForce");
+    auto* value=widget<QLabel>(dialog,"fdReadout");
+    auto* sample=widget<QSpinBox>(dialog,"fdSample");
+    auto* exportButton=widget<QPushButton>(dialog,"fdExport");
+    const int selected=sample->value();
+    auto newtons=[&] {
+        bool ok=false;
+        const auto text=value->text().simplified();
+        const auto force=text.section(' ',-2,-2).toDouble(&ok);
+        expect(ok && text.endsWith(" N"),"Expected a force readout in newtons");
+        return force;
+    };
+    const double before=newtons();
+    expect(sum->isVisible() && sum->isEnabled() && std::abs(before)>1.,"Support sum should be available");
+    bool selectedBoth=false;
+    QTimer::singleShot(80,dialog,[&] {
+        auto* picker=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        expect(picker && picker->objectName()=="fdSumDialog","Open support sum dialog");
+        auto* list=widget<QListWidget>(picker,"fdSumList");
+        expect(list->count()==2,"The aggregate 'all supports' must be excluded");
+        for(int i=0;i<list->count();++i) {
+            auto* item=list->item(i);
+            const auto key=item->data(Qt::UserRole).toString();
+            expect(key=="support:1" || key=="support:5","Unexpected summation source");
+            expect(item->checkState()==(key=="support:5"?Qt::Checked:Qt::Unchecked),
+                   "The current support is preselected");
+            item->setCheckState(Qt::Checked);
+        }
+        auto* buttons=picker->findChild<QDialogButtonBox*>();
+        expect(buttons && buttons->button(QDialogButtonBox::Ok) &&
+               buttons->button(QDialogButtonBox::Ok)->isEnabled(),"Confirm selected supports");
+        selectedBoth=true;
+        buttons->button(QDialogButtonBox::Ok)->click();
+    });
+    sum->click();
+    expect(selectedBoth && source->currentData()=="@sum" && sample->value()==selected &&
+           exportButton->isEnabled(),"Selecting a sum retains the frame and export");
+    // This unloaded assembly has equal and opposite reactions, including
+    // the two different sliding directions at the turning point.
+    for(int frame:{1,selected,selected+1,sample->maximum()}) {
+        sample->setValue(frame);
+        expect(std::abs(newtons())<1.e-5,"Both Z support reactions should cancel");
+    }
+    sample->setValue(selected);
+    source->setCurrentIndex(source->findData("support:1"));
+    expect(std::abs(newtons()+before)<1.e-4,"Switch back to the single fixed-end reaction");
+    source->setCurrentIndex(source->findData("support:5"));
+    expect(std::abs(newtons()-before)<1.e-6 && exportButton->isEnabled(),
+           "Restore the original driven reaction");
+}
+
 void inspectDialog(QDialog* dialog, const QTemporaryDir& directory) {
     auto* node=widget<QComboBox>(dialog,"fdNode");
     auto* reference=widget<QComboBox>(dialog,"fdReference");
@@ -95,6 +151,8 @@ void inspectDialog(QDialog* dialog, const QTemporaryDir& directory) {
     expect(slider->value()==spin->value() && readout->text().contains(" mm"),"Slider and displayed values");
     if(qEnvironmentVariableIsSet("CGCS_XY_CAPTURE"))
         expect(dialog->grab().save(qEnvironmentVariable("CGCS_XY_CAPTURE")),"Capture");
+    if(!qEnvironmentVariableIsSet("CGCS_TEST_PROJECT"))
+        inspectSupportSum(dialog);
     widget<QCheckBox>(dialog,"fdFlipX")->click();
     widget<QCheckBox>(dialog,"fdFlipY")->click();
     widget<QComboBox>(dialog,"fdXUnit")->setCurrentIndex(1);

@@ -136,6 +136,8 @@ inline bool isValidDrivenResponseCurveConfig(const DrivenResponseCurveConfig& co
 struct DrivenSimulationOptions {
     // Optional planar contacts and finite sheaves on ordinary support drives.
     QJsonObject contactOptions;
+    // Optional single-pass time mapping for the native dynamics integrator.
+    QJsonObject dynamicDrive;
     bool returnToStart = false;
     QString driverMode = QStringLiteral("line");
     QString airDriveMode = QStringLiteral("volume_delta");
@@ -175,6 +177,8 @@ struct DrivenSimulationOptions {
 
 struct DrivenSimulationStepResult {
     int index = 0;
+    double time = -1.; // seconds, negative on a quasi-static path
+    double kineticEnergy = 0.; // J
     double targetLength = 0.0;
     double targetDelta = 0.0;
     std::vector<double> targetLengths;

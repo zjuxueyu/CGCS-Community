@@ -186,7 +186,8 @@ inline gt::analysis::AnalysisTask buildGuide(gt::model::GuiModel& model, const Q
     target["points"]=bistable ? Arr{Arr{0,4*5./6},Arr{35,2.5},Arr{70,6.25},Arr{105,7*5./6},Arr{140,6.25}}
                               : Arr{Arr{0,0},Arr{50,66.67},Arr{90,66.67},Arr{140,133.33}};
     const Track a(target);
-    constexpr double dx=.070,dy=.045,seat=.011071067811865476;
+    constexpr double dx=gt::analysis::sliding::upper1010::dx,dy=gt::analysis::sliding::upper1010::dy;
+    constexpr double seat=.011071067811865476;
     const double x0=-a.span*.5,y0=a.height(x0);
     V init(float(x0),float(y0),0);
     GuiModel m;
@@ -223,7 +224,7 @@ inline gt::analysis::AnalysisTask buildGuide(gt::model::GuiModel& model, const Q
         }
         // Nominal mass of bare aluminium CAD part. Weight and inertia are
         // inactive for the quasi-static support task.
-        int body=m.addMeshSolidNode(label,"Solid body",xyz,triangles,sites,.690958);
+        int body=m.addMeshSolidNode(label,"Solid body",xyz,triangles,sites,moving?.639728:.690958);
         require(body>0,"实体生成失败。");
         auto* n=m.findGeneralizedNodeMutable(body);
         n->appearance.color=QColor(bodyColor);

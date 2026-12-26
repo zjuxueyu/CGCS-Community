@@ -113,7 +113,7 @@
     },
     {
       "name": "driven_simulation",
-      "keywords": ["驱动", "气室", "准静态", "支座位移", "轮廓接触", "滑动界面", "往返加载", "driven", "quasi-static"],
+      "keywords": ["驱动", "气室", "准静态", "动力效应", "dynamicdrive", "支座位移", "轮廓接触", "滑动界面", "往返加载", "driven", "quasi-static"],
       "packs": ["driven_simulation"]
     },
     {

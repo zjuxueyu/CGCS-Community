@@ -5208,17 +5208,35 @@ QWidget* MainWindow::buildLeftInfoPanel() {
     connect(taskTree_, &QTreeWidget::itemSelectionChanged, this, &MainWindow::refreshContextInspector);
     // Explicit activation also works on re-click. Restoring the tree when a
     // project reopens must never launch a modal chart by itself.
-    auto showForceCurve = [this](QTreeWidgetItem* item) {
-        if (currentWorkspaceTab_ != AnalysisTab || !item ||
-            item->data(0, kTaskPreviewKindRole).toString() != QStringLiteral("force_displacement"))
-            return;
-        const auto* task = findAnalysisTask(item->data(0, kTaskIdRole).toInt());
-        if (!task || !task->hasResult) return;
+    const auto showForceCurve = [this](int taskId) {
+        const auto* task = findAnalysisTask(taskId);
+        if (currentWorkspaceTab_ != AnalysisTab || !task || !task->hasResult) return;
         const auto* baseline = analysisBaselineModel();
         gt::ui::showForceDisplacementDialog(this, *task, baseline ? *baseline : guiModel_);
     };
-    connect(taskTree_, &QTreeWidget::itemClicked, this, showForceCurve);
-    connect(taskTree_, &QTreeWidget::itemActivated, this, showForceCurve);
+    const auto activateCurveItem = [showForceCurve](QTreeWidgetItem* item) {
+        if (item && item->data(0, kTaskPreviewKindRole).toString() == QStringLiteral("force_displacement"))
+            showForceCurve(item->data(0, kTaskIdRole).toInt());
+    };
+    connect(taskTree_, &QTreeWidget::itemClicked, this, activateCurveItem);
+    connect(taskTree_, &QTreeWidget::itemActivated, this, activateCurveItem);
+    taskTree_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(taskTree_, &QWidget::customContextMenuRequested, this, [this, showForceCurve](const QPoint& position) {
+        if (currentWorkspaceTab_ != AnalysisTab) return;
+        const auto* item = taskTree_->itemAt(position);
+        if (!item) return;
+        const QString kind = item->data(0, kTaskItemKindRole).toString();
+        if (kind != QStringLiteral("analysis_task") && kind != QStringLiteral("analysis_result_group")) return;
+        const int taskId = item->data(0, kTaskIdRole).toInt();
+        const auto* task = findAnalysisTask(taskId);
+        if (!task || !task->hasResult || (task->typeKey != QStringLiteral("drivensimulation")
+            && task->typeKey != QStringLiteral("static") && task->typeKey != QStringLiteral("dynamic"))) return;
+        QMenu menu(taskTree_);
+        auto* curve = menu.addAction(gt::ui::isEnglish() ? QStringLiteral("Force–displacement curve")
+                                                        : QStringLiteral("荷载–位移曲线"));
+        curve->setObjectName(QStringLiteral("taskForceDisplacement"));
+        if (menu.exec(taskTree_->viewport()->mapToGlobal(position)) == curve) showForceCurve(taskId);
+    });
 
     connect(projectSearchEdit_, &QLineEdit::textChanged, this, [this](const QString& text) {
         const QString query = text.trimmed();
@@ -6522,11 +6540,16 @@ void MainWindow::populateTaskTree() {
             handleTaskTreeSelectionChanged();
             return;
         }
+        QList<QTreeWidgetItem*> drivenResultGroups;
         const auto addForceDisplacement = [](QTreeWidgetItem* parent, int taskId) {
-            addAnalysisPreviewItem(parent, taskId,
-                                   gt::ui::isEnglish() ? QStringLiteral("Force–displacement curve")
-                                                       : QStringLiteral("荷载–位移曲线"),
-                                   QStringLiteral("force_displacement"));
+            auto* item = addAnalysisPreviewItem(parent, taskId,
+                                               gt::ui::isEnglish() ? QStringLiteral("Force–displacement curve")
+                                                                   : QStringLiteral("荷载–位移曲线"),
+                                               QStringLiteral("force_displacement"));
+            applyTaskSectionAppearance(item);
+            item->setToolTip(0, gt::ui::isEnglish()
+                ? QStringLiteral("Plot a support reaction, applied load or internal force against a displacement component.")
+                : QStringLiteral("选择支座反力、施加的荷载或内力，与任意位移分量绘制曲线。"));
         };
         for (const gt::analysis::AnalysisTask& task : analysisTaskState_.tasks) {
             auto* taskItem = new QTreeWidgetItem(
@@ -6584,6 +6607,7 @@ void MainWindow::populateTaskTree() {
                 applyTaskSectionAppearance(curveItem);
 
                 addForceDisplacement(resultItem, task.id);
+                drivenResultGroups.append(resultItem);
                 auto* stepsRootItem = new QTreeWidgetItem(resultItem, {QStringLiteral("Steps")});
                 stepsRootItem->setData(0, kTaskItemKindRole, QStringLiteral("analysis_result_group"));
                 stepsRootItem->setData(0, kTaskIdRole, task.id);
@@ -6594,11 +6618,12 @@ void MainWindow::populateTaskTree() {
                     if (!step.success && step.exitFlag <= 0) {
                         continue;
                     }
-                    auto* groupItem = new QTreeWidgetItem(
-                        stepsRootItem,
-                        {QStringLiteral("Step %1 | dL = %2")
-                             .arg(step.index)
-                             .arg(step.targetDelta, 0, 'g', 6)});
+                    const QString stepLabel = step.time >= 0.
+                        ? QStringLiteral("Step %1 | t = %2 s").arg(step.index).arg(step.time, 0, 'g', 8)
+                        : QStringLiteral("Step %1 | %2 = %3").arg(step.index)
+                            .arg(task.drivenResult.driverMode == "support" ? "Δu" : "dL")
+                            .arg(step.targetDelta, 0, 'g', 6);
+                    auto* groupItem = new QTreeWidgetItem(stepsRootItem, QStringList{stepLabel});
                     groupItem->setData(0, kTaskItemKindRole, QStringLiteral("analysis_preview"));
                     groupItem->setData(0, kTaskIdRole, task.id);
                     groupItem->setData(0,
@@ -6856,7 +6881,9 @@ void MainWindow::populateTaskTree() {
             }
         }
         taskTree_->expandToDepth(1);
-            taskTreeSignalBlocker.unblock();
+        // Keep the drive charts visible without expanding thousands of step rows.
+        for (auto* group : drivenResultGroups) group->setExpanded(true);
+        taskTreeSignalBlocker.unblock();
         handleTaskTreeSelectionChanged();
         return;
     }

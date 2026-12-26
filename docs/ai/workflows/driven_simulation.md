@@ -1,11 +1,27 @@
-# 准静态分步驱动
+# 驱动模拟与动力效应
 
-每一步对当前驱动量求平衡，适合研究索杆原长、气室、关节或支座变化引起的平衡路径。研究速度、力矩、功率、跳跃等惯性响应时，用 `joint_drives` 指南中的 `analysis.create_dynamic_task`，时间单位为秒。
+普通驱动默认逐步求静力平衡。需要考虑惯性和阻尼时，可在同一个驱动任务启用 `dynamicDrive.enabled`。对现有运动副使用电机反馈、力矩或功率时程控制，请参考 `joint_drives` 指南。
 
 - `analysis.create_driven_task` 创建任务。`driverMode` 每次选一种，分别为 `line`、`air`、`joint`、`support`。
 - `analysis.get_driven_task` 传 `taskId` 查询已有任务的驱动范围、求解设置与结果状态。读出值使用 SI 单位。
 - `analysis.update_driven_task` 传 `taskId` 和要修改的创建字段。未给字段保留，范围数组整组替换。切换模式时提供相应的新数组。更新成功会清除旧结果。
 - 新建或改完后，按用户要求用 `analysis.run_task` 求解，`post.read_result_steps` 读取分步数值。`stepCount` 支座模式取 2 到 10001 的整数，其他模式取 2 到 1000 的整数，默认 5。新建 `joint`、`support` 时若只给出 `endStep`，程序按最大的结束步推断步数，至少 2 步。`startStep` 默认 1，`endStep` 默认 `stepCount`，满足 `1 ≤ startStep ≤ endStep ≤ stepCount`。
+
+## 考虑动力效应
+
+`line`、`air`、`joint` 和 `support` 均可启用。用户要求为现有驱动加入动力效应时，先用 `analysis.get_driven_task` 查任务，保留原驱动对象和行程，更新 `dynamicDrive` 即可。例如让已有支座任务在 0.5 s 内完成单程，再花 0.5 s 返回。
+
+```json
+{"tool":"analysis.update_driven_task","parameters":{"taskId":1,"returnToStart":true,"dynamicDrive":{"enabled":true,"duration":0.5,"timeStep":0.001,"outputEveryNSteps":5,"massDamping":0.2,"smooth":true}}}
+```
+
+- `enabled` 默认 false。仅更新 `{"dynamicDrive":{"enabled":false}}` 可关闭动力效应，其余子字段会保留。
+- `duration` 为单程时长，单位 s，默认 1。`returnToStart` 仅用于支座驱动，往返总时长为单程的两倍。
+- `stepCount`、`startStep` 及 `endStep` 定义驱动路径的区间。启用动力效应时须满足起始步小于结束步。时间积分步长由 `timeStep` 指定，单位 s，默认 0.001，须为正且不超过单程时长。求解器向上取整积分步数并调小实际步长以准确到达单程末端。每程最多 1,000,000 个积分步。
+- `outputEveryNSteps` 为正整数，默认 1。按该间隔保存积分结果，保留起点、换向点和终点，合计最多 100,000 帧。分析和导出按保存帧的实际秒数取值。
+- `massDamping` 为质量比例阻尼系数，单位 1/s，非负，默认 0。`smooth` 默认为 true，采用五次平滑过渡。
+- 启用动力效应时，分段滑索摩擦 `frictionMode` 须为 `disabled`。支座驱动可继续设置轮廓接触、轮廓摩擦系数和有限半径滑轮。
+- 调用 `analysis.run_task` 运行，`post.read_result_steps` 读取保存帧。动力驱动每帧的 `time` 为秒，`kineticEnergy` 为 J。重开工程后仍可读取。
 
 ## 关节与支座
 
@@ -177,7 +193,7 @@
 
 ## 支座往返、滚轮接触和连续索
 
-在驱动模拟选择支座位移，通过 analysis.create_driven_task 或 analysis.update_driven_task 传 driverMode=support。drivenSupportRanges 中的 constraintId 为已有支座编号，displacement 为世界坐标 X、Y、Z 三个分量，单位 m。只有支座约束的方向参与加载，其他方向保持自由。stepCount 是单程点数，returnToStart=true 时返回原路，含两个换向极限共 2×stepCount 帧。驱动步是路径顺序，不代表物理时间。
+在驱动模拟选择支座位移，通过 analysis.create_driven_task 或 analysis.update_driven_task 传 driverMode=support。drivenSupportRanges 中的 constraintId 为已有支座编号，displacement 为世界坐标 X、Y、Z 三个分量，单位 m。只有支座约束的方向参与加载，其他方向保持自由。准静态时 stepCount 是单程点数，returnToStart=true 时返回原路，含两个换向极限共 2×stepCount 帧。启用 dynamicDrive 时按实际积分时间保存结果。
 
 contactOptions 是同一任务的可选字段。profileContacts 和 pulleys 可单独或共同设置，含轮廓或滑轮时将分段索摩擦 frictionMode 设为 disabled。plane 是有序平面 XY、YZ、ZX、YX、ZY 或 XZ，默认 XY。轮廓 points 每行为基准构形下该平面的两个世界坐标，单位 m，随 rail 刚体运动。side=1 为沿点序的左侧，-1 为右侧。roller、rail 是刚体编号，rollerSite 是 roller 上已有的轮心子节点编号。radius 为半径 m，stiffness 为该处的法向罚刚度 N/m，mu 为该接触处的滑动摩擦系数。并联接触各自给定刚度。pulleys 关联 A–C–B 三子节点连续索，radius 为有效半径，side 相对 A→B 定向，三节点必须在同一指定平面。沿 Z 运动、向 Y 偏移的轮廓可用 ZY。
 

@@ -8,6 +8,8 @@
 #include <QComboBox>
 #include <QCompleter>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QListWidget>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QJsonArray>
@@ -289,6 +291,8 @@ class ForceDisplacementDialog final : public QDialog {
               *ux = selector("fdDisplacementComponent"), *xUnit = selector("fdXUnit"),
               *kind = selector("fdForceKind"), *source = selector("fdForce",true),
               *fy = selector("fdForceComponent"), *yUnit = selector("fdYUnit");
+    QPushButton* sumButton = new QPushButton(trText("求和…","Sum…"));
+    QStringList sumKeys;
     QCheckBox *flipX = new QCheckBox, *flipY = new QCheckBox;
     Plot* plot = new Plot;
     QSlider* slider = new QSlider(Qt::Horizontal);
@@ -344,7 +348,14 @@ public:
         auto* y = form();
         y->addRow(trText("来源","Source"),kind);
         y->labelForField(kind)->setMinimumWidth(x->labelForField(reference)->sizeHint().width());
-        y->addRow(trText("对象","Object"),source);
+        auto* objectRow = new QHBoxLayout;
+        sumButton->setObjectName("fdSum");
+        sumButton->setAutoDefault(false);
+        sumButton->setToolTip(trText("逐帧求和，再取所选分量或模长","Add the vectors before taking a component or magnitude"));
+        objectRow->addWidget(source,1);
+        objectRow->addWidget(sumButton);
+        y->addRow(trText("对象","Object"),objectRow);
+        connect(sumButton,&QPushButton::clicked,this,[this]{ selectSum(); });
         y->addRow(trText("分量","Component"),components(fy,yUnit));
         flipY->setObjectName("fdFlipY");
         flipY->setText(trText("力值反号","Negate force / moment"));
@@ -422,6 +433,7 @@ public:
         fillSources(key);
         fillComponents(defaults["forceComponent"].toString());
         connect(kind,&QComboBox::currentIndexChanged,this,[this] {
+            sumKeys.clear();
             fillSources({});
             fillComponents(fy->currentData().toString());
             refresh();
@@ -445,18 +457,95 @@ private:
         const QSignalBlocker block(source);
         source->clear();
         const auto options = forceGroups.value(kind->currentData().toString());
-        for (const auto& id : options) source->addItem(translated(forces.value(id),"label"),id);
+        QHash<QString,int> counts;
+        bool canSum=false;
+        for (const auto& id : options) {
+            const auto f=forces.value(id);
+            source->addItem(translated(f,"label"),id);
+            if(f["summable"].toBool() && ++counts[f["unit"].toString()]>=2) canSum=true;
+        }
+        sumButton->setVisible(canSum);
+        if(sumKeys.size()>1) source->addItem(trText("合计 · %1 项","Sum · %1 items").arg(sumKeys.size()),"@sum");
         choose(source,key);
+        if(key=="@sum") source->setToolTip(sourceTitle());
         kind->setToolTip(kind->currentText());
+    }
+    QString sourceTitle() const {
+        if(source->currentData()!="@sum") return source->itemText(source->currentIndex());
+        QStringList names;
+        for(const auto& key:sumKeys) names.append(translated(forces.value(key),"label"));
+        return names.join(" + ");
+    }
+    void selectSum() {
+        QDialog dialog(this);
+        dialog.setObjectName("fdSumDialog");
+        dialog.setWindowTitle(trText("选择求和对象","Select sources to sum")+" · "+kind->currentText());
+        auto* layout=new QVBoxLayout(&dialog);
+        auto* filter=new QLineEdit;
+        filter->setPlaceholderText(trText("搜索名称或编号","Search name or ID"));
+        filter->setClearButtonEnabled(true);
+        layout->addWidget(filter);
+        auto* list=new QListWidget;
+        list->setObjectName("fdSumList");
+        layout->addWidget(list);
+        auto* actions=new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        auto* clear=actions->addButton(trText("清空","Clear"),QDialogButtonBox::ResetRole);
+        layout->addWidget(actions);
+        auto* ok=actions->button(QDialogButtonBox::Ok);
+        const auto current=source->currentData().toString();
+        const auto selected=current=="@sum"?sumKeys:QStringList{current};
+        const auto base=forces.value(selected.first());
+        for(const auto& key:forceGroups.value(kind->currentData().toString())) {
+            const auto item=forces.value(key);
+            if(!item["summable"].toBool() || item["unit"]!=base["unit"] ||
+               item["components"]!=base["components"]) continue;
+            auto* row=new QListWidgetItem(translated(item,"label"),list);
+            row->setData(Qt::UserRole,key);
+            row->setCheckState(selected.contains(key)?Qt::Checked:Qt::Unchecked);
+        }
+        auto checked=[list]{
+            QStringList result;
+            for(int i=0;i<list->count();++i) if(list->item(i)->checkState()==Qt::Checked)
+                result.append(list->item(i)->data(Qt::UserRole).toString());
+            return result;
+        };
+        auto update=[&]{
+            const auto n=checked().size();
+            ok->setEnabled(n>0);
+            ok->setText(trText("确定 (%1)","OK (%1)").arg(n));
+        };
+        connect(list,&QListWidget::itemChanged,&dialog,update);
+        connect(filter,&QLineEdit::textChanged,&dialog,[list](const QString& text){
+            for(int i=0;i<list->count();++i)
+                list->item(i)->setHidden(!list->item(i)->text().contains(text,Qt::CaseInsensitive));
+        });
+        connect(clear,&QPushButton::clicked,&dialog,[&]{
+            const QSignalBlocker guard(list);
+            for(int i=0;i<list->count();++i) list->item(i)->setCheckState(Qt::Unchecked);
+            update();
+        });
+        connect(actions,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);
+        connect(actions,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        update();
+        dialog.resize(dps(420,370).boundedTo(screen()->availableGeometry().size()*.9));
+        if(!dialog.exec()) return;
+        sumKeys=checked();
+        if(sumKeys.empty()) return;
+        fillSources(sumKeys.size()>1?QString("@sum"):sumKeys.first());
+        fillComponents(fy->currentData().toString());
+        refresh();
     }
     void fillComponents(const QString& selected) {
         const QSignalBlocker block(fy), blockUnit(yUnit);
-        auto item = forces.value(source->currentData().toString());
+        auto key=source->currentData().toString();
+        if(key=="@sum") key=sumKeys.value(0);
+        auto item = forces.value(key);
+        source->setToolTip(sourceTitle());
         const auto unit = item["unit"].toString("N");
         fy->clear();
         for (const auto& c : item["components"].toArray())
             fy->addItem(component(c.toString(),unit == "N·m" ? "M" : "F"),c.toString());
-        choose(fy,selected);
+        choose(fy,fy->findData(selected)<0?ux->currentData().toString():selected);
         fy->setEnabled(fy->count()>1);
         int unitIndex = std::max(0,yUnit->currentIndex());
         yUnit->clear();
@@ -468,11 +557,14 @@ private:
         rows = {};
         if (node->currentIndex() >= 0 && source->currentIndex() >= 0) {
             try {
-                const auto result = analysis::fd::curve(task,baseline,{
+                QJsonObject selection{
                     {"nodeId",node->currentData().toInt()}, {"referenceId",reference->currentData().toInt()},
-                    {"component",ux->currentData().toString()}, {"forceKey",source->currentData().toString()},
+                    {"component",ux->currentData().toString()},
                     {"forceComponent",fy->currentData().toString()},
-                    {"xSign",flipX->isChecked()?-1:1}, {"ySign",flipY->isChecked()?-1:1}});
+                    {"xSign",flipX->isChecked()?-1:1}, {"ySign",flipY->isChecked()?-1:1}};
+                if(source->currentData()=="@sum") selection["forceKeys"]=QJsonArray::fromStringList(sumKeys);
+                else selection["forceKey"]=source->currentData().toString();
+                const auto result = analysis::fd::curve(task,baseline,selection);
                 rows = result["rows"].toArray();
                 auto columns = result[isEnglish() ? "columnsEn" : "columns"].toArray();
                 if (columns.isEmpty()) columns = result["columns"].toArray();
@@ -512,7 +604,7 @@ private:
         QString xTitle = xLabel+" · "+node->itemText(node->currentIndex());
         if (reference->currentData().toInt()>0)
             xTitle += " − " + reference->itemText(reference->currentIndex());
-        QString yTitle = yLabel+" · "+kind->currentText()+" · "+source->itemText(source->currentIndex());
+        QString yTitle = yLabel+" · "+kind->currentText()+" · "+sourceTitle();
         headers = {xTitle,yTitle,third,fourth};
         plot->replace(std::move(points),xLabel,yLabel);
 

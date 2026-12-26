@@ -312,10 +312,10 @@ struct LevenbergMarquardtResult {
 // Compact, accepted physical reactions. Components are world frame forces
 // acting on body A (node id for contacts, subnode id for a support).
 struct FrameForce {
-    enum class Kind { Support=0, Surface=1, JointForce=2, JointTorque=3, SupportMoment=4 };
+    enum class Kind { Support=0, Surface=1, JointForce=2, JointTorque=3, SupportMoment=4, Pressure=5 };
     Kind kind = Kind::Support;
     int a = 0;
-    int b = 0;        // Opposite body id, 0 for ground.
+    int b = 0;        // Opposite body id (0 for ground), joint row or inflation load id.
     int profile = -1; // Zero-based index within profileContacts, or -1.
     gt::math::Vector3 value = gt::math::Vector3::Zero();
     double normal = 0.; // Sum of compressive normal loads at surface patches.

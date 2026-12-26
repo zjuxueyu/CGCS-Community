@@ -658,6 +658,10 @@ void MainWindow::registerAiPostTools() {
                 selectedStepIndex = selectedStep->index;
                 stepInfo.insert(QStringLiteral("targetLength"), selectedStep->targetLength);
                 stepInfo.insert(QStringLiteral("targetDelta"), selectedStep->targetDelta);
+                if(selectedStep->time>=0.) {
+                    stepInfo.insert("time",selectedStep->time);
+                    stepInfo.insert("kineticEnergy",selectedStep->kineticEnergy);
+                }
                 stepInfo.insert(QStringLiteral("success"), selectedStep->success);
                 stepInfo.insert(QStringLiteral("residualNorm"), selectedStep->residualNorm);
                 stepInfo.insert(QStringLiteral("message"), selectedStep->message);
@@ -1148,7 +1152,7 @@ void MainWindow::registerAiPostTools() {
         });
 
     aiToolRegistry_.registerTool(
-        {QStringLiteral("post.read_result_steps"), QStringLiteral("Read steps. For load vs displacement use forceDisplacement=catalog then forceDisplacement=curve with selection, offset, maxItems. Otherwise: {taskId, optional stepIndices, subnodeIds, lineElementIds, beamElementIds, includeNodes, includeLineForces, includeBeamForces, includeBeamMoments, includeElementStress, maxItems}. Use after post.query_results."), gt::ai::toolSchema(R"JSON({"required":["taskId"],"properties":{"forceDisplacement":{"type":"string","enum":["catalog","curve"]},"offset":{"type":"integer"},"selection":{"type":"object","properties":{"nodeId":{"type":"integer"},"referenceId":{"type":"integer"},"component":{"type":"string","enum":["x","y","z","norm"]},"forceKey":{"type":"string"},"forceComponent":{"type":"string"},"xSign":{"type":"integer"},"ySign":{"type":"integer"}}},"taskId":{"type":"integer"},"stepIndices":{"type":"array","items":{"type":"integer"}},"subnodeIds":{"type":"array","items":{"type":"integer"}},"lineElementIds":{"type":"array","items":{"type":"integer"}},"beamElementIds":{"type":"array","items":{"type":"integer"}},"includeNodes":{"type":"boolean"},"includeLineForces":{"type":"boolean"},"includeBeamForces":{"type":"boolean"},"includeBeamMoments":{"type":"boolean"},"includeElementStress":{"type":"boolean"},"maxItems":{"type":"integer","description":"最大 5000"}},"type":"object"})JSON")},
+        {QStringLiteral("post.read_result_steps"), QStringLiteral("Read steps. For load vs displacement use forceDisplacement=catalog then forceDisplacement=curve with selection, offset, maxItems. Otherwise: {taskId, optional stepIndices, subnodeIds, lineElementIds, beamElementIds, includeNodes, includeLineForces, includeBeamForces, includeBeamMoments, includeElementStress, maxItems}. Use after post.query_results."), gt::ai::toolSchema(R"JSON({"required":["taskId"],"properties":{"forceDisplacement":{"type":"string","enum":["catalog","curve"]},"offset":{"type":"integer"},"selection":{"type":"object","properties":{"nodeId":{"type":"integer"},"referenceId":{"type":"integer"},"component":{"type":"string","enum":["x","y","z","norm"]},"forceKey":{"type":"string"},"forceKeys":{"type":"array","items":{"type":"string"},"description":"Instead of forceKey, sum distinct individual sources of one kind with the same units and components before taking a component or norm."},"forceComponent":{"type":"string"},"xSign":{"type":"integer"},"ySign":{"type":"integer"}}},"taskId":{"type":"integer"},"stepIndices":{"type":"array","items":{"type":"integer"}},"subnodeIds":{"type":"array","items":{"type":"integer"}},"lineElementIds":{"type":"array","items":{"type":"integer"}},"beamElementIds":{"type":"array","items":{"type":"integer"}},"includeNodes":{"type":"boolean"},"includeLineForces":{"type":"boolean"},"includeBeamForces":{"type":"boolean"},"includeBeamMoments":{"type":"boolean"},"includeElementStress":{"type":"boolean"},"maxItems":{"type":"integer","description":"最大 5000"}},"type":"object"})JSON")},
         [this](const QJsonObject& parameters) {
             const int taskId = parameters.value(QStringLiteral("taskId")).toInt();
             const gt::analysis::AnalysisTask* task = findAnalysisTask(taskId);
@@ -1601,6 +1605,7 @@ void MainWindow::registerAiPostTools() {
                                                                 ? &task->resultModel
                                                                 : &task->drivenResult.baseModel;
                 for (const auto& step : task->drivenResult.steps) {
+                    const auto before=steps.size();
                     appendStepResult(steps,
                                      step.index,
                                      step.targetLength,
@@ -1612,6 +1617,12 @@ void MainWindow::registerAiPostTools() {
                                      step.formFindingResult,
                                      referenceModel,
                                      stepPreviewModel(step.previewModel, *task));
+                    if(steps.size()>before && step.time>=0.) {
+                        auto frame=steps.last().toObject();
+                        frame["time"]=step.time;
+                        frame["kineticEnergy"]=step.kineticEnergy;
+                        steps[before]=frame;
+                    }
                 }
             } else {
                 return gt::ai::ToolResult{false, QStringLiteral("Unsupported analysis task type."), {}};

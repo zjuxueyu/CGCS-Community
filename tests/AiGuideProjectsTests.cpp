@@ -86,6 +86,15 @@ void test() {
     gt::io::ProjectWorkspace workspace;
     auto task=cad.isEmpty()?makeGuideTask(workspace.modellingModel,n):
                             gt::examples::buildGuide(workspace.modellingModel,cad,bi,n);
+    const double dt=qEnvironmentVariable("CGCS_DYNAMIC_DT").toDouble();
+    const bool timed=dt>0.;
+    const double duration=qEnvironmentVariable("CGCS_DURATION","0.25").toDouble();
+    if(timed) {
+        task.drivenOptions.dynamicDrive=Obj{{"enabled",true},{"duration",duration},{"timeStep",dt},
+            {"smooth",true},{"massDamping",qEnvironmentVariable("CGCS_MASS_DAMPING","0").toDouble()},
+            {"outputEveryNSteps",qEnvironmentVariable("CGCS_STRIDE","1").toInt()}};
+    }
+    const int expected=timed?2*n-1:2*n;
     if(qEnvironmentVariableIsSet("CGCS_METHOD")) task.drivenOptions.solverAlgorithm=qEnvironmentVariable("CGCS_METHOD");
     std::cout<<"START "<<n<<" "<<task.drivenOptions.solverAlgorithm.toStdString()<<std::endl;
     if(qEnvironmentVariableIsSet("CGCS_DIRECT")) {
@@ -98,7 +107,11 @@ void test() {
             }
         };
         auto result=gt::analysis::DrivenSimulationService::run(workspace.modellingModel,{},o);
-        check(int(result.steps.size())==2*n,"all frames");
+        check(int(result.steps.size())==expected,"all frames");
+        if(timed) {
+            std::cout<<"peak kinetic energy "<<std::max_element(result.steps.begin(),result.steps.end(),
+                [](const auto& a,const auto& b){return a.kineticEnergy<b.kineticEnergy;})->kineticEnergy<<std::endl;
+        }
         std::cout<<"OK"<<std::endl;
         return;
     }
@@ -120,7 +133,7 @@ void test() {
     auto cat=call(w,fd,{{"taskId",1},{"forceDisplacement","catalog"}});
     auto defaults=cat["defaults"].toObject();
     std::cout<<cat["frameCount"].toInt()<<" frames "<<QJsonDocument(defaults).toJson().toStdString()<<std::endl;
-    check(cat["frameCount"]==2*n,"completed support cycle");
+    check(cat["frameCount"]==expected,"completed support cycle");
     check(defaults["nodeId"]==5 && defaults["forceKey"]=="support:5" && defaults["component"]=="z" &&
           defaults["forceComponent"]=="z","default support Z reaction vs Z displacement");
     QJsonArray rows;
@@ -130,14 +143,20 @@ void test() {
         for(auto row:page["rows"].toArray()) rows.append(row);
         offset=page.value("nextOffset").toInt();
     } while(offset>0);
-    check(rows.size()==2*n,"all reaction points");
-    for(int i=0;i<2*n;++i) {
+    check(rows.size()==expected,"all reaction points");
+    for(int i=0;i<expected;++i) {
         auto row=rows[i].toArray();
-        if(std::abs(row[0].toDouble()-.14*std::min(i,2*n-1-i)/(n-1))>1.e-6 ||
+        double u=double(std::min(i,expected-1-i))/(n-1);
+        if(timed) {
+            if(std::abs(row[2].toDouble()-duration*i/(n-1))>1.e-8)
+                throw std::runtime_error("wrong dynamic time after reloading");
+            u=u*u*u*(10.-15.*u+6.*u*u);
+        }
+        if(std::abs(row[0].toDouble()-.14*u)>1.e-6 ||
             !std::isfinite(row[1].toDouble())) throw std::runtime_error("wrong curve data");
     }
-    std::cout<<"midpoint N "<<rows[n/2].toArray()[1].toDouble()<<" / "<<rows[2*n-1-n/2].toArray()[1].toDouble()<<std::endl;
-    check(rows[n/2].toArray()[1].toDouble()-rows[2*n-1-n/2].toArray()[1].toDouble()>1.,"hysteresis");
+    std::cout<<"midpoint N "<<rows[n/2].toArray()[1].toDouble()<<" / "<<rows[expected-1-n/2].toArray()[1].toDouble()<<std::endl;
+    check(rows[n/2].toArray()[1].toDouble()-rows[expected-1-n/2].toArray()[1].toDouble()>1.,"hysteresis");
     QFile csv(root+"/Curve.json");
     check(csv.open(QIODevice::WriteOnly),"curve output");
     csv.write(QJsonDocument(Obj{{"rows",rows},{"catalog",cat}}).toJson(QJsonDocument::Compact));csv.close();
@@ -152,7 +171,7 @@ void test() {
             auto* view=w.*member(Viewport{});
             view->setElementScalarStyle({});
             view->setNodalScalarStyle({});
-            call(w,"view.focus_items",{{"viewDir",QJsonArray{-.92,.46,-.65}},{"animate",false},{"fillRatio",.83}});
+            call(w,"view.focus_items",{{"viewDir",QJsonArray{-.92,.46,-.65}},{"animate",false},{"fillRatio",.56}});
             const QString path=root+"/"+QString::number(index)+".png";
             call(w,"view.export",{{"path",path},{"width",1200},{"height",1260},{"highQuality",true},{"overwrite",true}});
         }

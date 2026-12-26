@@ -125,7 +125,7 @@
 
 分步驱动模拟
 
-- 按步数求平衡路径时用 `analysis.create_driven_task`。索杆原长选 `driverMode="line"`，转动副转角或移动副行程选 `"joint"`，支座位移选 `"support"`。查询已有任务用 `analysis.get_driven_task`，修改用 `analysis.update_driven_task`。
+- 普通驱动模拟用 `analysis.create_driven_task`。考虑动力效应时启用 `dynamicDrive.enabled`，并用 `duration` 和 `timeStep` 指定单程时长与积分步长（s）。索杆原长选 `driverMode="line"`，转动副转角或移动副行程选 `"joint"`，支座位移选 `"support"`。查询已有任务用 `analysis.get_driven_task`，修改用 `analysis.update_driven_task`。
 - 用户说“充气驱动 / 空气驱动 / 气量驱动 / 压强驱动 / 气室压力变化 / 气室体积变化”时，也使用驱动模拟工具，并在 `analysis.create_driven_task` 中设置 `driverMode:"air"`。
 - 仅说“改变索长”或“转过某角度”时，结合任务类型、秒或步数判断流程。仍无法确定时先确认要研究惯性响应还是平衡路径。
 

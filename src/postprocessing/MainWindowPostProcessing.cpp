@@ -8,6 +8,7 @@
 #include "analysis/FormFindingResultFrame.h"
 #include "analysis/StaticFrictionAnalysisService.h"
 #include "dialogs/DrivenResponseCurveDialog.h"
+#include "dialogs/ForceDisplacementDialog.h"
 #include "dialogs/DynamicResponseCurveDialog.h"
 #include "dialogs/ViewportExportDialog.h"
 #include "postprocessing/ViewportMovie.h"
@@ -199,9 +200,19 @@ bool MainWindow::openDrivenResponseCurveDialog(gt::analysis::AnalysisTask& task)
         return false;
     }
 
-    if (drivenResponseCurveDialog_ == nullptr) {
-        drivenResponseCurveDialog_ = std::make_unique<DrivenResponseCurveDialog>(this);
-    }
+    // The chart borrows result pointers. Keep them scoped to this task even
+    // when a subsequent solve or an edit replaces the task in the project.
+    if (drivenResponseCurveDialog_) return false;
+    drivenResponseCurveDialog_ = std::make_unique<DrivenResponseCurveDialog>(this);
+    const auto clearChart = qScopeGuard([this] { drivenResponseCurveDialog_.reset(); });
+    connect(drivenResponseCurveDialog_.get(), &DrivenResponseCurveDialog::forceDisplacementRequested,
+            this, [this, id = task.id] {
+        const auto* current = findAnalysisTask(id);
+        if (!current || !current->hasResult) return;
+        const auto* baseline = analysisBaselineModel();
+        gt::ui::showForceDisplacementDialog(drivenResponseCurveDialog_.get(), *current,
+                                            baseline ? *baseline : guiModel_);
+    });
 
     if (task.typeKey == QStringLiteral("drivensimulation")) {
         gt::analysis::DrivenResponseCurveConfig config = task.drivenResult.responseCurveConfig;
@@ -2554,13 +2565,20 @@ void MainWindow::updateDrivenAnimationUi() {
             const bool airMode = task->drivenResult.driverMode == QStringLiteral("air");
             const bool pressureAirMode =
                 airMode && task->drivenResult.airDriveMode.trimmed().toLower() == QStringLiteral("pressure");
-            labelText = QStringLiteral("Step %1/%2 | %3 %4")
+            if (step.time >= 0.) {
+                labelText = QStringLiteral("t = %1 s / %2 s")
+                                .arg(step.time, 0, 'g', 8)
+                                .arg(task->drivenResult.steps.back().time, 0, 'g', 8);
+            } else {
+                labelText = QStringLiteral("Step %1/%2 | %3 %4")
                             .arg(step.index)
                             .arg(task->drivenResult.stepCount > 0 ? task->drivenResult.stepCount : stepCount)
                             .arg(airMode
                                      ? (pressureAirMode ? QStringLiteral("Δp(kPa)") : QStringLiteral("ΔV"))
-                                     : QStringLiteral("dL"))
+                                     : (task->drivenResult.driverMode == "support" ? QStringLiteral("Δu")
+                                                                                 : QStringLiteral("dL")))
                             .arg(step.targetDelta, 0, 'g', 6);
+            }
         }
     } else if (isStaticTask) {
         if (previewKind == QStringLiteral("static_animation")) {

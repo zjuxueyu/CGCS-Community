@@ -251,6 +251,93 @@ void transientContact() {
     near(at(saved,6,1),6.);near(at(saved,12,1),12.);
 }
 
+void drivenLoadSums() {
+    // Two spans (2 m, 1 m) give three distinct supports. Selecting the
+    // first and last must not silently fall back to the all-support sum.
+    Model m;
+    m.addSingleNode("left",{});
+    m.addSingleNode("middle",{2,0,0});
+    m.addSingleNode("right",{3,0,0});
+    m.addSupportConstraint("A",1,{true,true,true},{});
+    m.addSupportConstraint("B",2,{true,true,true},{2,0,0});
+    const int drive=m.addSupportConstraint("C",3,{true,true,true},{3,0,0});
+    const int ab=m.addElement("AB",1,2,1,"Cable",1000.,2.);
+    const int bc=m.addElement("BC",2,3,1,"Cable",1000.,1.);
+    const int g1=m.addLoadGroup("point"),g2=m.addLoadGroup("distributed");
+    const int p=m.addPointLoad("Px",1,g1,{3,0,0}),q=m.addPointLoad("Py",3,g1,{0,4,0});
+    using Line=gt::model::LineLoadTargetKind;
+    const int w=m.addLineLoad("wz",Line::LineElement,ab,g2,{0,0,-6});
+    const int v=m.addLineLoad("wy",Line::LineElement,bc,g2,{0,-4,0});
+    const int off=m.addPointLoad("inactive",2,m.addLoadGroup("unused"),{100,0,0});
+    check(drive>0 && ab>0 && bc>0 && p>0 && q>0 && w>0 && v>0 && off>0,"Drive input fixture");
+    auto task=makeDrivenSimulationTask(1,"Oblique support drive");
+    auto& opt=task.drivenOptions;
+    opt.driverMode="support";opt.stepCount=5;opt.activeLoadGroupIds={g1,g2};
+    opt.drivenSupportRanges.push_back({drive,V(.06,.08,0),1,5});
+    opt.solverAlgorithm="damped_newton";opt.autoResidualTolerance=false;
+    opt.residualTolerance=1.e-8;opt.stepTolerance=1.e-13;
+    task.drivenResult=DrivenSimulationService::run(m,{},opt);
+    check(task.drivenResult.completedStepCount==5,"Driven loads did not converge");
+    task.hasResult=true;task.runtimeStatus="completed";
+    task.result=task.drivenResult.steps.back().formFindingResult;
+    const auto saved=reloaded(task);
+    auto key=[](QString kind,int id){return kind+":"+QString::number(id);};
+    auto sum=[&](const Arr& keys,QString component="norm"){
+        return rows(saved,{{"forceKeys",keys},{"forceComponent",component},
+                           {"nodeId",3},{"referenceId",2},{"component","y"}});
+    };
+    auto one=[&](QString source,QString component){
+        return rows(saved,{{"forceKey",source},{"forceComponent",component},
+                           {"nodeId",1},{"referenceId",3},{"component","x"}});
+    };
+    const auto point=sum({key("point",p),key("point",q)});
+    const auto line=sum({key("line",w),key("line",v)});
+    const auto group=sum({key("group",g1),key("group",g2)});
+    const auto pair=sum({"support:1","support:3"});
+    const auto reaction=one("support:2","y");
+    const auto px=one(key("point",p),"x"),wz=one(key("line",w),"z");
+    const auto nodal=sum({"external:1","external:3"});
+    check(point.size()==5 && line.size()==5 && pair.size()==5,"Lost driven steps on reload");
+    for(int i=0;i<5;++i) {
+        const double f=i/4.;
+        const V dir(1.+.06*f,.08*f,0.);
+        const V axial=1000.*(dir.norm()-1.)*dir.normalized();
+        // Applied nodal loads after integration are (3,0,-6),
+        // (0,-2,-6) and (0,2,0). Take norms only after vector addition.
+        near(at(reaction,i,0),-.06*f,1.e-7);
+        near(at(pair,i,0),.08*f,1.e-7);
+        near(at(reaction,i,1),2.-axial.y(),1.e-5);
+        near(at(pair,i,1),(V(-3,-2,6)+axial).norm(),1.e-5);
+        near(at(px,i,1),3.);near(at(wz,i,1),-12.);
+        near(at(point,i,1),5.);near(at(line,i,1),std::hypot(4.,12.));
+        near(at(group,i,1),std::hypot(3.,12.));near(at(nodal,i,1),7.);
+    }
+    const V total(3,0,-12);
+    for(int j=0;j<3;++j) {
+        const auto dim=QString("xyz").mid(j,1);
+        const auto applied=one("external:all",dim),all=one("support:all",dim);
+        const auto selected=sum({"support:1","support:2","support:3"},dim);
+        for(int i=0;i<5;++i) {
+            near(at(applied,i,1),total[j]);
+            near(at(all,i,1)+at(applied,i,1),0.,1.e-5);
+            near(at(selected,i,1),at(all,i,1),1.e-7);
+        }
+    }
+    for(const auto& bad:std::vector<Obj>{
+            {{"forceKeys",Arr{}}},{{"forceKeys","support:1"}},
+            {{"forceKeys",Arr{"support:1","support:1"}}},
+            {{"forceKeys",Arr{"support:1","support:all"}}},
+            {{"forceKeys",Arr{"support:1","support:999"}}},
+            {{"forceKeys",Arr{"support:1","external:1"}}},
+            {{"forceKeys",Arr{key("point",p),key("line",v)}}},
+            {{"forceKeys",Arr{key("point",q),key("point",off)}}},
+            {{"forceKeys",Arr{"support:1","support:2"}},{"forceKey","support:3"}}}) {
+        bool rejected=false;
+        try { rows(saved,bad); } catch(const std::invalid_argument&) {rejected=true;}
+        check(rejected,"Invalid or ambiguous force sum accepted");
+    }
+}
+
 void supportCycle() {
     Model m;
     auto task=makeGuideTask(m,101);
@@ -327,7 +414,7 @@ void supportCycle() {
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
     try {
-        staticHistory();dynamicHistory();supportCycle();transientContact();
+        staticHistory();dynamicHistory();drivenLoadSums();supportCycle();transientContact();
         std::cout<<"Force-displacement tests passed\n";
     } catch(const std::exception& e) {
         std::cerr<<e.what()<<'\n';return 1;

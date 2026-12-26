@@ -33,6 +33,9 @@ public:
     void setConfig(const gt::analysis::DrivenResponseCurveConfig& config);
     gt::analysis::DrivenResponseCurveConfig config() const;
 
+signals:
+    void forceDisplacementRequested();
+
 private:
     struct TargetOption {
         int id = 0;

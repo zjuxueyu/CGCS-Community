@@ -1,5 +1,7 @@
 #include "analysis/DrivenSimulationService.h"
+#include "analysis/DrivenTimeHistory.h"
 #include "analysis/DrivenContact.h"
+#include "analysis/PressureFrameForces.h"
 
 #include <QStringList>
 
@@ -2184,6 +2186,9 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
             : (jointDriven ? QStringLiteral("关节目标")
                            : (supportDriven ? QStringLiteral("支座位移") : QStringLiteral("dL")));
 
+    const bool timed=options.dynamicDrive.value("enabled").toBool(false);
+    if(timed && gt::analysis::normalizedStaticFrictionMode(options.frictionMode)=="enabled")
+        throw std::invalid_argument("动力驱动暂不支持分段滑索摩擦，请关闭索段摩擦。");
     Vector currentGuess = rebaseStateToTables(baseResult, baseTables);
     const bool frictionEnabled = (lineDriven || supportDriven) &&
         gt::analysis::normalizedStaticFrictionMode(options.frictionMode) == QStringLiteral("enabled");
@@ -2407,6 +2412,17 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
             }
         } else {
             FormFindingOptions tableOptions;
+            if (timed) {
+                // A revolute link can have only its two axial sites in the
+                // constraint table. Keep its other active sites in the mass
+                // distribution, or its axial moment of inertia would vanish.
+                for (const auto& body:baseTables.bodyRecords) {
+                    if (body.solverType==0 || body.ownedSubnodeIds.size()<2) continue;
+                    const auto* node=baseModel.findGeneralizedNode(body.nodeId);
+                    if (node) for (const auto& point:node->subnodes)
+                        if(point.active) tableOptions.additionalReferencedSubnodeIds.push_back(point.id);
+                }
+            }
             tableOptions.considerGroundContact = options.considerGroundContact;
             tableOptions.considerLoads = !options.activeLoadGroupIds.empty();
             tableOptions.activeLoadGroupIds = options.activeLoadGroupIds;
@@ -2452,7 +2468,7 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
                         if(count>1024) throw std::invalid_argument("支座位移步长过大，请增加单程步数。");
                         substeps=std::max(substeps,int(count));
                     }
-                    p["_increment"]=QJsonArray{motion.x(),motion.y(),motion.z()};
+                    if(!timed) p["_increment"]=QJsonArray{motion.x(),motion.y(),motion.z()};
                     tracks.append(p);
                 }
                 tableOptions.contactOptions["profileContacts"]=tracks;
@@ -2460,7 +2476,7 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
             Vector stepGuess = currentGuess;
             // Prescribed support values change only the constraint RHS. All
             // bodies, DOFs and multipliers are already present in baseTables.
-            if (!supportDriven) {
+            if (!supportDriven || timed) {
                 const SolverTables stepTables = FormFindingModelBuilder::build(workingModel, tableOptions);
                 if (stepTables.elementTable.rows() != baseTables.elementTable.rows()
                     || stepTables.nodeTable.rows() != baseTables.nodeTable.rows()
@@ -2478,6 +2494,7 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
             stepOptions.transientJointDriveConstraints = tableOptions.transientJointDriveConstraints;
             stepOptions.transientSupportDriveConstraints = tableOptions.transientSupportDriveConstraints;
             stepOptions.contactOptions=tableOptions.contactOptions;
+            stepOptions.additionalReferencedSubnodeIds=tableOptions.additionalReferencedSubnodeIds;
             stepOptions.iterationCallback =
                 [&options, stepIndex, &result, targetLength, targetDelta, airPressureDriven, jointDriven, supportDriven](const FormFindingIteration& iteration) {
                     if (!options.iterationCallback) {
@@ -2529,6 +2546,12 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
                 stepOptions.initialGuess=stepResult.solution;
             }
         }
+        if(timed) {
+            // The initial equilibrium supplies both preload and compatible
+            // multipliers. Subsequent states are advanced only by Newmark.
+            return runDrivenTimeHistory(std::move(result),options,stepResult,targetLengthSequences,
+                                        deltaSequences,supportUnitDirections);
+        }
         const double residualNorm = convergenceResidualRmsNorm(stepResult);
 
         DrivenSimulationStepResult step;
@@ -2549,6 +2572,10 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
         step.residualNorm = residualNorm;
         step.exitFlag = stepResult.exitFlag;
         step.formFindingResult = gt::analysis::makeRuntimeResultFrame(stepResult);
+        // Transient chambers and the complete triangulation are not retained
+        // in compact frames. Keep their applied nodal forces with the step.
+        if (step.success && !stepResult.tables.inflationLoadRecords.empty())
+            appendPressureFrameForces(stepResult,step.formFindingResult.frameForces);
         step.previewModel = std::move(stepPreviewModel);
         if (frictionEnabled) {
             step.frictionContacts = std::move(frictionSolve.contactResults);

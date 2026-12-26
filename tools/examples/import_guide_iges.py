@@ -1,4 +1,4 @@
-"""Tessellate the two 1215 IGES housings for GuideAssemblyGeometry.
+"""Tessellate the 1010 upper and 1215 lower housings for GuideAssemblyGeometry.
 
 python tools/examples/import_guide_iges.py path/to/drawings --out path/to/meshes
 
@@ -26,7 +26,7 @@ Mesh.MshFileVersion=2.2;
 """
 
 
-def mesh(path):
+def mesh(path, moving):
     records = path.read_text(encoding="ascii").splitlines()
     start = records.index("$Nodes") + 2
     vertices = []
@@ -42,8 +42,9 @@ def mesh(path):
         if data[1] == 2:
             faces.append([indices[node] for node in data[-3:]])
     sizes = [max(axis) - min(axis) for axis in zip(*vertices)]
-    if not faces or len(sizes) != 3 or max(abs(a-b) for a, b in zip(sizes, (75, 300, 30))) > 1.e-3:
-        raise ValueError("Expected a 75 × 300 × 30 mm housing")
+    thickness = 28 if moving else 30
+    if not faces or len(sizes) != 3 or max(abs(a-b) for a, b in zip(sizes, (75, 300, thickness))) > 1.e-3:
+        raise ValueError(f"Expected a 75 × 300 × {thickness} mm housing")
     edges = Counter((a,b) for f in faces for a,b in zip(f, f[1:] + f[:1]))
     if any(a == b or n != 1 or edges[b,a] != 1 for (a,b),n in edges.items()):
         raise ValueError("Non-manifold mesh or inconsistent normals")
@@ -52,8 +53,8 @@ def mesh(path):
     for f in faces:
         (a,b,c),(d,e,g),(h,i,j) = [[u-v for u,v in zip(vertices[k], origin)] for k in f]
         volume += (a*(e*j-g*i) - b*(d*j-g*h) + c*(d*i-e*h))/6.
-    if abs(volume) < 1.e-8:
-        raise ValueError("Degenerate solid")
+    if abs(abs(volume) - (236936. if moving else 255910.)) > 100.:
+        raise ValueError("Unexpected volume for this housing")
     if volume < 0:
         faces = [list(reversed(t)) for t in faces]
     print(f"{len(vertices)} vertices, {len(faces)} triangles, {abs(volume):.5f} mm³")
@@ -77,7 +78,7 @@ def convert(gmsh, path, target):
         subprocess.run([str(gmsh), "part.geo", "-2", "-format", "msh2", "-o", "part.msh", "-v", "2"],
                        cwd=root, check=True, timeout=180,
                        creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-        data = mesh(root/"part.msh")
+        data = mesh(root/"part.msh", target.name == "top.json")
         # Exclusive creation protects pre-existing files, including any link
         # that happens to name one of the two source drawings.
         text = json.dumps(data, separators=(",", ":"), allow_nan=False)
@@ -92,15 +93,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     root = Path(__file__).resolve().parents[2]
     parser.add_argument("drawings", nargs="?", type=Path, default=Path.cwd(),
-                        help="Folder containing the two 1215 IGES files (default current folder)")
+                        help="Folder containing the 1010 upper and 1215 lower IGES files")
     parser.add_argument("--out", required=True, type=Path, help="Destination for top.json and bottom.json")
     parser.add_argument("--gmsh", type=Path, default=root / "build/Release/tools/gmsh/gmsh.exe")
     args = parser.parse_args()
     gmsh = args.gmsh.resolve()
     if not gmsh.is_file():
         parser.error(f"No Gmsh at {gmsh}. Use --gmsh path/to/gmsh.exe")
-    parts = [(args.drawings / f"1215{half}半部分结构.igs", args.out / f"{name}.json")
-             for half, name in [("上", "top"), ("下", "bottom")]]
+    parts = [(args.drawings / "1010加工_上部.igs", args.out / "top.json"),
+             (args.drawings / "1215下半部分结构.igs", args.out / "bottom.json")]
     for source, _ in parts:
         if not source.is_file():
             parser.error(f"Missing IGES file: {source}")
