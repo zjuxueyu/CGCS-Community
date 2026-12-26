@@ -281,7 +281,7 @@ private:
     void refreshGeometryDisplayState();
     // 在几何工作区中编辑刚体对应的实体。
     void editBodyInGeometry(int nodeId);
-    QList<int> linkRigidBodiesToGeometry(const QList<int>& nodeIds);
+    void ensureRigidBodyGeometry();
     void createTurnedPart();
     std::vector<std::pair<QVector3D, QString>> geometrySnapCandidates() const;
     // 导入的模型里的关联指向别的工程的几何对象：去掉。
@@ -1235,6 +1235,7 @@ private:
     bool geometryReconcileQueued_ = false;
     // 生成刚体失败的实体（版本 + 设置）：同一版本不反复重试、不反复报错。
     QHash<int, QString> geometryBodyFailureKeys_;
+    QHash<int, size_t> geometryMeshFailures_;
     // 线对象的折线（按对象与版本缓存）。
     QHash<QPair<int, qint64>, std::vector<std::vector<QVector3D>>> geometryWireCache_;
     SubnodeEditManager* subnodeEditManager_ = nullptr;
@@ -1303,8 +1304,7 @@ private:
     struct ModellingUndoEntry {
         gt::model::GuiModel model;
         gt::geometry::GeometryWorkbench::Snapshot geometry;
-        enum class Scope { Structure, Appearance, GeometryLinks };
-        Scope scope = Scope::Structure;
+        bool appearanceOnly = false;
     };
     ModellingUndoEntry currentModellingUndoEntry() const;
     void restoreModellingUndoEntry(ModellingUndoEntry&& entry);

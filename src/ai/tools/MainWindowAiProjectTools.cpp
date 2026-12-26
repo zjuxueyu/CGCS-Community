@@ -361,8 +361,8 @@ void MainWindow::registerAiProjectTools() {
             constructionSimulationState_ = {};
             structuralOptimizationState_ = {};
             stripGeometryLinks(loadedModel);
-            guiModel_ = std::move(loadedModel);
             detachGeometryBodies();
+            guiModel_ = std::move(loadedModel);
             resetTopologyDesignState();
             resetParameterDesignState();
             resetShapeDesignState();

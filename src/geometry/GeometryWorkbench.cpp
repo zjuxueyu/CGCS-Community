@@ -1533,7 +1533,7 @@ void GeometryWorkbench::clearWorkspace() {
     if (objects_.empty()) {
         return;
     }
-    if (QMessageBox::question(dialogParent_, QCoreApplication::translate("CGCS", "几何"), QCoreApplication::translate("CGCS", "清空几何工作区中的全部对象？（可撤销）"))
+    if (QMessageBox::question(dialogParent_, QCoreApplication::translate("CGCS", "几何"), QCoreApplication::translate("CGCS", "清空全部几何对象及对应的结构刚体和连接？（可撤销）"))
         != QMessageBox::Yes) {
         return;
     }

@@ -10,6 +10,7 @@
 #include "geometry/GeometryBodyLink.h"
 #include "geometry/GeometryViewLayer.h"
 #include "geometry/GeometryWorkbench.h"
+#include "io/ProjectFileService.h"
 #include "managers/NodePlacementManager.h"
 #include "managers/SubnodeEditManager.h"
 #include "ui/UiScale.h"
@@ -72,6 +73,8 @@ ACCESS(MainAiTools, gt::ai::ToolRegistry MainWindow::*, MainWindow::aiToolRegist
 ACCESS(LargeElementSelection, QVector<int> MainWindow::*, MainWindow::largeSelectedElementIds_)
 ACCESS(BuildAiDock, void (MainWindow::*)(), MainWindow::buildAiDockWindow)
 ACCESS(SaveProject, bool (MainWindow::*)(const QString&), MainWindow::saveProjectToPath)
+ACCESS(ProjectDirty, bool MainWindow::*, MainWindow::projectDirty_)
+ACCESS(PushUndo, void (MainWindow::*)(), MainWindow::pushModellingUndoSnapshot)
 ACCESS(EditInGeometry, void (MainWindow::*)(int), MainWindow::editBodyInGeometry)
 ACCESS(Reconcile, void (MainWindow::*)(), MainWindow::reconcileGeometry)
 ACCESS(UndoStep, bool (MainWindow::*)(), MainWindow::undoModellingStep)
@@ -676,25 +679,41 @@ void run(MainWindow& window) {
             if (button->property("geometryTool").toString() == QLatin1String(key)) return button;
         return nullptr;
     };
-    check(tool("material") && tool("turnedPart") && tool("linkBodies"), "geometry bridge toolbar is available");
-    const int blockId = model.addCuboidNode("legacy block", {10,0,0}, 1., 1., 1., 3.f, 2.);
+    check(tool("material") && tool("turnedPart") && !tool("linkBodies"), "geometry tools need no manual linking button");
+    const auto objectForBody = [&](int bodyId) {
+        const auto* node = model.findGeneralizedNode(bodyId);
+        gt::geometry::BodyLink link;
+        if (!node || !gt::geometry::BodyLink::fromJson(node->geometryLink, &link) || link.objectIds.size() != 1) return 0;
+        const auto* object = bench->findObject(link.objectIds.front());
+        return object && object->bodyNodeId == bodyId ? object->id : 0;
+    };
+    modellingTab->click();
+    drainEvents();
+    const auto existingSolids = bench->objects().size();
+    (window.*member(PushUndo()))();
+    const int blockId = model.addCuboidNode("structural block", {10,0,0}, 1., 1., 1., 3.f, 2.);
     const auto original = *model.findGeneralizedNode(blockId);
     const auto oldCount = model.generalizedNodes().size();
-    (window.*member(EditInGeometry()))(blockId);
+    (window.*member(RefreshScene()))(true);
+    geometryTab->click();
     drainEvents();
-    const auto blockObjectId = bench->selectedObjectIds().value(0);
+    const int firstBlockObject = objectForBody(blockId);
     const auto* block = model.findGeneralizedNode(blockId);
     check(block && block->meshVertices == original.meshVertices && block->meshFaces == original.meshFaces
           && block->mass == 3.f && block->density == 2. && block->kind == original.kind
-          && bench->findObject(blockObjectId) && bench->findObject(blockObjectId)->bodyNodeId == blockId,
-          "attaching a primitive must not change its mesh, properties or identity");
-    (window.*member(EditInGeometry()))(blockId);
-    check(model.generalizedNodes().size() == oldCount && bench->selectedObjectIds() == QList<int>{blockObjectId},
-          "link is idempotent");
-    check((window.*member(UndoStep()))() && !bench->findObject(blockObjectId)
-          && model.findGeneralizedNode(blockId)->geometryLink.isEmpty(), "undo only unlinks the original");
-    check((window.*member(RedoStep()))() && bench->findObject(blockObjectId)
-          && !model.findGeneralizedNode(blockId)->geometryLink.isEmpty(), "redo restores both ends of the link");
+          && firstBlockObject > 0 && (window.*member(HiddenOwners())).contains(blockId),
+          "switching to geometry exposes the new structural solid without changing its mesh or properties");
+    modellingTab->click();
+    geometryTab->click();
+    drainEvents();
+    check(model.generalizedNodes().size() == oldCount && objectForBody(blockId) == firstBlockObject
+          && bench->objects().size() == existingSolids + 1, "repeated tab switches do not duplicate the body or its solid");
+    check((window.*member(UndoStep()))() && !bench->findObject(firstBlockObject) && !model.findGeneralizedNode(blockId),
+          "one undo reverses the actual structural creation, not a tab switch");
+    check((window.*member(RedoStep()))(), "redo the structural creation");
+    drainEvents();
+    const int blockObjectId = objectForBody(blockId);
+    check(blockObjectId > 0 && bench->objects().size() == existingSolids + 1, "redo restores a single editable solid");
     bench->setSelectedObjectIds({blockObjectId});
     QTimer::singleShot(40, &window, [&]() {
         auto* dialog = QApplication::activeModalWidget();
@@ -748,6 +767,40 @@ void run(MainWindow& window) {
           "re-editing the stored section updates the original rigid body");
     check(model.findGeneralizedNode(blockId)->appearance.material == "rubber"
           && bench->findObject(blockObjectId)->appearance.material == "rubber", "surface reloaded in both workspaces");
+
+    // 旧工程只存结构网格。在几何页打开时直接可编辑，不能弹窗或记为用户改动。
+    gt::io::ProjectWorkspace legacy;
+    const int oldBlock = legacy.modellingModel.addCuboidNode("legacy block", {0,0,0}, 1., 1., 1.);
+    const int openPlate = legacy.modellingModel.addTriangleNode("open plate", {2,0,0}, {3,0,0}, {2,1,0});
+    const QString legacyPath = QDir(projectDir.path()).filePath(QStringLiteral("legacy.cgcs"));
+    check(gt::io::ProjectFileService::saveProjectWorkspace(legacyPath, legacy, &loadError), "save structure-only fixture");
+    const auto messagesBefore = messageBoxTexts.size();
+    check(window.loadProjectFromPath(legacyPath, &loadError), "open structure-only fixture");
+    drainEvents();
+    const int oldObject = objectForBody(oldBlock);
+    check(oldObject > 0 && bench->objects().size() == 1 && (window.*member(HiddenOwners())).contains(oldBlock),
+          "a legacy closed body is immediately editable when loading in the geometry tab");
+    const auto* plateNode = model.findGeneralizedNode(openPlate);
+    check(plateNode && plateNode->geometryLink.isEmpty() && !(window.*member(HiddenOwners())).contains(openPlate),
+          "an open plate remains visible as a structural mesh");
+    modellingTab->click();
+    geometryTab->click();
+    drainEvents();
+    check(messageBoxTexts.size() == messagesBefore && !(window.*member(ProjectDirty())) && !(window.*member(UndoStep()))()
+          && objectForBody(oldBlock) == oldObject, "opening and revisiting geometry is silent, clean and adds no undo record");
+
+    // 只残留结构端关联的旧文件应恢复实体；正常删除几何实体仍需删除对应的结构刚体。
+    legacy.modellingModel = model;
+    check(gt::io::ProjectFileService::saveProjectWorkspace(legacyPath, legacy, &loadError)
+          && window.loadProjectFromPath(legacyPath, &loadError), "open a model with missing geometry state");
+    drainEvents();
+    const int recovered = objectForBody(oldBlock);
+    check(recovered > 0 && model.findGeneralizedNode(oldBlock) && !(window.*member(ProjectDirty())),
+          "a missing saved solid is rebuilt without deleting its structural owner");
+    check(bench->executeCommand("erase", {{"objects", ids({recovered})}}), "erase a derived solid");
+    drainEvents();
+    check(!model.findGeneralizedNode(oldBlock) && bench->objects().empty() && model.findGeneralizedNode(openPlate),
+          "explicit deletion stays deleted and preserves unrelated open meshes");
 }
 
 } // namespace

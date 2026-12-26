@@ -4703,9 +4703,6 @@ QWidget* MainWindow::buildGeometryToolbarPage() {
         return button;
     };
     const bool english = gt::ui::isEnglish();
-    connect(bodyTool(QStringLiteral("model_import"), english ? QStringLiteral("Link") : QStringLiteral("接入刚体"),
-                     english ? QStringLiteral("Link closed structural bodies for geometry editing") : QStringLiteral("将结构区所有封闭刚体接入几何区，保留原节点与连接"),
-                     "linkBodies"), &QToolButton::clicked, this, [this] { editBodyInGeometry(0); });
     connect(bodyTool(QStringLiteral("turned_part"), english ? QStringLiteral("Turned") : QStringLiteral("轴与套筒"),
                      english ? QStringLiteral("Create a stepped shaft or sleeve") : QStringLiteral("用旋转截面创建台阶轴、盲孔套筒或通孔套筒"),
                      "turnedPart"), &QToolButton::clicked, this, &MainWindow::createTurnedPart);
@@ -9127,6 +9124,7 @@ void MainWindow::handleNewProject() {
     }
     if (geometryWorkbench_ != nullptr) {
         geometryStateLoading_ = true;
+        geometryMeshFailures_.clear();
         geometryWorkbench_->resetWorkspace();
         geometryStateLoading_ = false;
     }
@@ -9462,9 +9460,19 @@ bool MainWindow::installProjectWorkspace(gt::io::ProjectWorkspace& workspace,
     }
     if (geometryWorkbench_ != nullptr) {
         geometryStateLoading_ = true;
+        geometryMeshFailures_.clear();
         QString geometryError;
         if (!geometryWorkbench_->loadState(workspace.geometryState, &geometryError)) {
             setStatusOverrideText(geometryError);
+        }
+        // 仅在载入时修复缺失的实体。不能把文件中缺失的几何数据视为用户删除结构刚体。
+        for (const auto& node : guiModel_.generalizedNodes()) {
+            if (node.geometryLink.isEmpty() || node.meshVertices.empty() || node.meshFaces.empty()) continue;
+            gt::geometry::BodyLink link;
+            if (!gt::geometry::BodyLink::fromJson(node.geometryLink, &link) || link.objectIds.size() != 1) continue;
+            const auto* object = geometryWorkbench_->findObject(link.objectIds.front());
+            if (!object || object->shape.kind() != gt::modelling::solid::ShapeKind::Solid)
+                guiModel_.setGeometryLink(node.id, {});
         }
         geometryStateLoading_ = false;
     }
@@ -13127,7 +13135,7 @@ void MainWindow::editAssetAppearance() {
     dialog.applyTo(guiModel_);
     if (geometryWorkbench_) geometryWorkbench_->refreshBodyProperties(guiModel_);
     if (impact == ModellingMutationImpact::DisplayOnly) {
-        modellingUndoStack_.back().scope = ModellingUndoEntry::Scope::Appearance;
+        modellingUndoStack_.back().appearanceOnly = true;
         synchronizeAssetAppearances(modellingUndoStack_.back().model, guiModel_);
     } else {
         markProjectDirty();
