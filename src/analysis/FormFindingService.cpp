@@ -1,4 +1,5 @@
 #include "analysis/FormFindingService.h"
+#include "analysis/PulleyCableTables.h"
 
 #include "analysis/MembraneMaterial.h"
 #include "model/MembraneRemeshingService.h"
@@ -377,6 +378,7 @@ std::unordered_map<int, Vector3> reconstructSolvedSubnodeCoords(const SolverTabl
 
 std::vector<double> computeElementForces(const SolverTables& tables,
                                          const std::unordered_map<int, Vector3>& solvedSubnodeCoords) {
+    const auto pulleys=gt::analysis::pulleyCableRows(tables);
     std::vector<double> forces;
     forces.assign(tables.modelElementIds.size(), 0.0);
     std::unordered_map<int, int> elementIndexById;
@@ -404,7 +406,9 @@ std::vector<double> computeElementForces(const SolverTables& tables,
         const double axialRigidity = tables.elementTable(row, 2);
         const double forceValue = tables.elementTable(row, 3);
         const double restLength = tables.elementTable(row, 4);
-        const double currentLength = sequenceLength(solvedSubnodeCoords, subnodeSequence);
+        const auto pulley=pulleys.find(row);
+        const double currentLength = pulley==pulleys.end() ? sequenceLength(solvedSubnodeCoords, subnodeSequence)
+                                                            : pulley->second.lengthAt(tables,solvedSubnodeCoords);
         const int lineIndex = row - (tables.elementTable.rows() - static_cast<int>(tables.lineElementIds.size()));
         if (lineIndex < 0 || lineIndex >= static_cast<int>(tables.lineElementIds.size())) {
             continue;
@@ -418,8 +422,9 @@ std::vector<double> computeElementForces(const SolverTables& tables,
         if (elemType == 0) {
             forces[static_cast<std::size_t>(indexIt->second)] = forceValue;
         } else if (elemType == 1 && restLength > 0.0) {
+            const double force=axialRigidity/restLength*(currentLength-restLength);
             forces[static_cast<std::size_t>(indexIt->second)] =
-                axialRigidity / restLength * (currentLength - restLength);
+                pulley==pulleys.end() ? force : std::max(0.,force);
         } else {
             forces[static_cast<std::size_t>(indexIt->second)] = 0.0;
         }

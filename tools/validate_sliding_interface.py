@@ -1,9 +1,8 @@
-"""Extract the measured response curves and drop statistics from the submission."""
+"""Extract measured curves and drops, and compare optional CGCS support-drive exports."""
 
 import argparse
-import os
-import subprocess
-from concurrent.futures import ThreadPoolExecutor
+import csv
+import re
 from collections import defaultdict
 from contextlib import closing
 import json
@@ -123,92 +122,94 @@ def extract(root):
     return dict(drops=drops, curves=curves)
 
 
+def driven_branches(path, grid):
+    """Read a complete Z support cycle and sample its two sides in mm and N."""
+    with path.open(encoding="utf-8-sig", newline="") as stream:
+        if path.suffix.lower() == ".csv":
+            reader = csv.reader(stream)
+            headers = next(reader, [])
+            # The dialog appends node and source labels after the quantities.
+            units = [re.search(r"\(([^()]*)\)", h) for h in headers[:2]]
+            if len(units) != 2 or not all(units):
+                raise ValueError(f"Expected CGCS displacement and force headers with units in {path}")
+            x_unit, y_unit = (u.group(1) for u in units)
+            rows = list(reader)
+        else:
+            data = json.load(stream)
+            if ("nextOffset" in data or data.get("offset", 0) > 0 or
+                    data.get("rowsCount", len(data["rows"])) != len(data["rows"])):
+                raise ValueError(f"Combine all pages of post.read_result_steps before comparing {path}")
+            x_unit, y_unit = data.get("xUnit", "m"), data.get("yUnit", "N")
+            rows = data["rows"]
+    if x_unit not in ("m", "mm") or y_unit not in ("N", "kN"):
+        raise ValueError(f"Expected m/mm and N/kN in {path}, got {x_unit} and {y_unit}")
+    samples = np.asarray([r[:2] for r in rows], float)
+    if len(samples) < 3 or samples.shape[1] != 2 or not np.isfinite(samples).all():
+        raise ValueError(f"Missing or invalid displacement and force samples in {path}")
+    x, f = samples.T
+    x *= 1000. if x_unit == "m" else 1.
+    f *= 1000. if y_unit == "kN" else 1.
+    # Distinct incoming/outgoing reactions can occur at the same travel.
+    # Preserve them in frame order instead of sorting all rows by displacement.
+    peak = np.flatnonzero(np.isclose(x, x.max(), rtol=0., atol=1e-7))
+    first, last = peak[0], peak[-1]
+    if last - first > 1 or first == 0 or last == len(x)-1 or not np.isclose(x[0], x[-1], rtol=0., atol=1e-6):
+        raise ValueError(f"Expected one complete forward/return displacement cycle in {path}")
+    result = []
+    for u, y in ((x[:first+1], f[:first+1]), (x[last:][::-1], f[last:][::-1])):
+        if np.any(np.diff(u) <= 0) or u[0] > grid[0]+1e-7 or u[-1] < grid[-1]-1e-7:
+            raise ValueError(f"Each branch must monotonically span the measured range in {path}")
+        result.append(np.interp(grid, u, y))
+    return result
 
-def compare(lab, outputs):
-    # One simulation per condition. The means of repeats, not individual
-    # trials, are the reference. Also retain the unregistered Fig. 4 error.
-    force_errors, drop_errors = [], []
-    for ref, result in zip(lab["curves"], outputs):
-        x = np.asarray(ref["xMm"])
-        f = np.asarray(ref["meanN"])
-        up, down = np.split(np.asarray(result["rows"]), 2)
-        down = down[::-1]
-        shift = 0.
-        if ref["preset"] == "drop_bistable":
-            shift = 35. - x[np.cumsum(f)[:len(f)//2].argmin()]
-        if ref["preset"] == "multistable":
-            shift = 16.61 - 18.294
 
-        def error(delta):
-            grid = x + delta
-            valid = (grid >= 0.) & (grid <= 140.)
-            a = np.interp(grid[valid], up[:, 0], up[:, 1])
-            b = np.interp(grid[valid], down[:, 0], down[:, 1])
-            return 100 * np.linalg.norm((a+b)*.5 - f[valid]) / np.linalg.norm(f[valid])
-        force_errors.append(dict(preset=ref["preset"], tension=ref["tension"], shiftMm=shift,
-                                 rawPercent=error(0.), registeredPercent=error(shift)))
-    for ref, result in zip(lab["drops"], outputs[len(lab["curves"]):]):
-        drop_errors.append(dict(preset=ref["preset"], tension=ref["tension"], heightMm=ref["heightMm"],
-                                compressionErrorMm=result["compressionMm"]-ref["compressionMm"],
-                                reboundErrorMm=result["reboundMm"]-ref["reboundMm"],
-                                statesCrossed=result["statesCrossed"], settled=result["settled"],
-                                apexObserved=result["apexObserved"]))
-    checks = []
-    if len(outputs) == 33:
-        # Compare apex location in the coordinate system at impact. The short
-        # refined histories do not yet have a reliable final resting level.
-        def apex_position(data):
-            if not data["apexObserved"]:
-                raise ValueError("Extend the refined history to capture the first apex")
-            return min(data["rows"], key=lambda point: abs(point[0]-data["apexTime"]))[1]
-        for i, (base, fine) in enumerate(zip(outputs[6:18], outputs[21:33])):
-            checks.append(dict(case=i+6,
-                               deltaCompressionMm=fine["compressionMm"]-base["compressionMm"],
-                               deltaApexPositionMm=apex_position(fine)-apex_position(base)))
-    return dict(curves=force_errors, drops=drop_errors, firstImpactRefinement=checks)
+def compare(ref, path):
+    """Compute relative L2 errors and signed loop work on the observed interval."""
+    x = np.asarray(ref["xMm"])
+    up, down = driven_branches(path, x)
+    load, unload = np.asarray(ref["loadN"]), np.asarray(ref["unloadN"])
+    mean = np.asarray(ref["meanN"])
+
+    def error(actual, measured):
+        return 100. * np.linalg.norm(actual - measured) / np.linalg.norm(measured)
+
+    def work(gap):
+        return np.sum((gap[1:] + gap[:-1]) * np.diff(x)) / 2000.
+
+    return dict(preset=ref["preset"], tension=ref["tension"], count=ref["count"],
+                rangeMm=[x[0], x[-1]], loadErrorPercent=error(up, load),
+                unloadErrorPercent=error(down, unload), meanErrorPercent=error((up+down)/2., mean),
+                meanRMSE_N=np.sqrt(np.mean(((up+down)/2. - mean)**2)),
+                measuredLoopJ=work(load-unload), simulatedLoopJ=work(up-down))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("root", type=Path, help="Path to the submission's data and code directory")
-    parser.add_argument("runner", type=Path, help="Executable linked from tests/SlidingInterfaceTests.cpp")
-    parser.add_argument("output", type=Path)
-    parser.add_argument("--jobs", type=int, default=2)
-    parser.add_argument("--check-impact", action="store_true",
-                        help="Repeat all first impacts below the contact time step recommendation")
+    parser.add_argument("root", type=Path, help="Submission's 'data and code' folder or cached measurements.json")
+    parser.add_argument("output", type=Path, help="Directory for measurements.json and comparison.json")
+    for preset in ("trilinear", "bistable"):
+        parser.add_argument("--" + preset, type=Path, metavar="CURVE",
+                            help="Complete Z displacement vs support reaction from the CGCS CSV dialog "
+                                 "or merged post.read_result_steps rows (JSON, m and N)")
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    lab = extract(args.root)
+    lab = (json.loads(args.root.read_text(encoding="utf-8-sig")) if args.root.is_file()
+           else extract(args.root))
 
     def save(path, data):
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
-    save(out / "measurements.json", lab)
-    cases = [dict(preset=c["preset"], tension=c["tension"], mode="cycle",
-                  samples=1401 if c["preset"] == "multistable" else 501) for c in lab["curves"]]
-    cases.extend({k: d[k] for k in ("preset", "tension", "speed", "heightMm")} for d in lab["drops"])
-    cases += [dict(preset="trilinear", mode="drive"),
-              dict(cases[10], timeStep=.00005, samples=501), dict(cases[16], timeStep=.000025)]
-    if args.check_impact:
-        cases += [dict(c, duration=.38 if i < 9 else .20, timeStep=.00001 if i < 9 else .000004)
-                  for i, c in enumerate(cases[6:18])]
-    save(out / "cases.json", cases)
 
-    def solve(index):
-        folder = out / f"case-{index:02d}"
-        folder.mkdir(exist_ok=True)
-        path = folder / "settings.json"
-        save(path, [cases[index]])
-        subprocess.run([str(args.runner.resolve())], check=True, env=dict(
-            os.environ, CGCS_LAB_CASE=str(path), CGCS_LAB_DIR=str(folder)))
-        data = json.loads((folder / "0.json").read_text(encoding="utf8"))
-        if not data.get("completed"):
-            raise RuntimeError(f"Incomplete solver history for case {index}")
-        print(index, data["summary"], flush=True)
-        return data
-    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        outputs = list(pool.map(solve, range(len(cases))))
-    save(out / "comparison.json", compare(lab, outputs))
+    if args.root.resolve() != out / "measurements.json":
+        save(out / "measurements.json", lab)
+    curves = {c["preset"]: c for c in lab["curves"]}
+    results = [compare(curves[preset], path)
+               for preset, path in (("trilinear", args.trilinear), ("bistable", args.bistable)) if path]
+    if results:
+        save(out / "comparison.json", dict(curves=results))
+        for row in results:
+            print(f"{row['preset']}: mean L2 error {row['meanErrorPercent']:.3f}% "
+                  f"(loading {row['loadErrorPercent']:.3f}%, unloading {row['unloadErrorPercent']:.3f}%)")
 
 
 if __name__ == "__main__":

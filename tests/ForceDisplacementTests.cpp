@@ -3,11 +3,13 @@
 #include "analysis/FormFindingResultFrame.h"
 #include "analysis/FormFindingService.h"
 #include "analysis/JointDriveTasks.h"
-#include "analysis/SlidingInterface.h"
+#include "analysis/DrivenSimulationService.h"
+#include "SupportGuideExample.h"
 #include "io/ProjectFileService.h"
 
 #include <QCoreApplication>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <source_location>
@@ -43,7 +45,7 @@ AnalysisTask reloaded(const AnalysisTask& task) {
     check(temp.isValid(),"No temporary directory");
     auto file=temp.filePath("curves.cgcs");
     gt::io::ProjectWorkspace out,in;
-    out.modellingModel=task.staticResult.referenceModel;
+    out.modellingModel=task.typeKey=="drivensimulation"?task.drivenResult.baseModel:task.staticResult.referenceModel;
     out.analysisTaskState.tasks.append(task);
     QString error;
     using Files=gt::io::ProjectFileService;
@@ -146,41 +148,65 @@ void dynamicHistory() {
         try { rows(task,invalid); } catch(const std::invalid_argument&) {caught=true;}
         check(caught,"Invalid selection was accepted");
     }
-    // A drop rig stores hammer-side reactions. Default to the opposite force
-    // on the carriage when present, without changing signs on other channels.
-    const int hammer=m.ownerNodeIdForSubnode(1),carriage=m.ownerNodeIdForSubnode(2);
-    task.dynamicOptions.robotDynamics["slidingInterface"]=Obj{
-        {"mode","drop"},{"hammerSite",1},{"rollerSite",2},{"rollerBody",carriage}};
-    check(fd::catalog(task,m)["defaults"].toObject()["forceKey"]=="external:all","Legacy drop fallback");
+    // Transient compressive contacts have equal and opposite forces. The
+    // absent first and last contacts are zero, not missing response frames.
+    const int striker=m.ownerNodeIdForSubnode(1),target=m.ownerNodeIdForSubnode(2);
+    check(fd::catalog(task,m)["defaults"].toObject()["forceKey"]=="external:all","Applied load default");
     auto& contact=task.staticResult.steps[1].formFindingResult.frameForces;
-    contact.push_back({FrameForce::Kind::Surface,hammer,carriage,4,V(-123.,0.,0.),123.});
-    const auto defaults=fd::catalog(task,m)["defaults"].toObject();
-    check(defaults["nodeId"]==2 && defaults["ySign"]==1,"Carriage sign or displacement node");
-    const auto impact=rows(task);
+    contact.push_back({FrameForce::Kind::Surface,striker,target,4,V(-123.,0.,0.),123.});
+    const auto impact=rows(task,{{"forceKey","bodyContact:"+QString::number(target)},
+                                 {"nodeId",2},{"component","x"},{"forceComponent","x"}});
     near(at(impact,0,1),0.);near(at(impact,1,1),123.);near(at(impact,2,1),0.);
-    near(at(rows(task,{{"forceKey","external:all"}}),1,1),3.);
+    near(at(rows(task,{{"forceKey","bodyContact:"+QString::number(striker)},{"forceComponent","x"}}),1,1),-123.);
+    near(at(rows(task,{{"forceKey","external:all"},{"forceComponent","x"}}),1,1),3.);
     contact.clear();
     task.dynamicOptions.loadCases.clear();
     check(fd::catalog(task,m)["forces"].toArray().isEmpty(),"No synthetic load channels");
 }
 
-AnalysisTask slidingSolution(bool dynamic) {
-    auto config=sliding::defaults("trilinear");
-    config["assembly"]="paper";
-    config["samples"]=101;
-    if(dynamic) {config["mode"]="drive";config["duration"]=.2;}
+// Actual dynamic time integration remains a separate regression from the
+// displacement-driven quasi-static test below. All dimensions are in metres.
+AnalysisTask transientFixture() {
     Model m;
-    auto task=sliding::build(config,m);
-    if(dynamic) {
-        auto& o=task.dynamicOptions;
-        o.totalTime=60*o.timeStep;
-        o.outputEveryNSteps=5;
-        const auto site=o.robotDynamics["slidingInterface"].toObject()["rollerSite"].toDouble();
-        auto& ramp=o.loadCases.emplace_back();
-        ramp.timeFunction=DynamicLoadTimeFunction::Ramp;
-        ramp.duration=o.totalTime;
-        ramp.nodalForces={{site,12.,0.,0.}};
-    }
+    std::vector<gt::model::GeneralizedNode> bodies;
+    int site=0;
+    auto body=[&](QString name,std::initializer_list<V> xyz) {
+        auto& b=bodies.emplace_back();
+        b.id=int(bodies.size()); b.name=name; b.kind="Rigid body"; b.mass=1.;
+        b.collision.shape=gt::model::CollisionProxy::Shape::Disabled;
+        for(const auto& p:xyz) {
+            auto& n=b.subnodes.emplace_back();
+            n.id=++site;n.name=QString::number(n.id);n.preciseLocalCoord=p;
+            n.localCoord=QVector3D(p.x(),p.y(),p.z());
+        }
+    };
+    body("Guide",{{-.03,.125,0},{-.015,.125,0},{-.03,.125,.01}});
+    body("Rollers",{{0,.125,0},{.012,.125,0},{0,.125,.01},{.012,.125,.01}});
+    body("Rail",{{0,.035,0},{-.135,0,0},{.135,0,0},{0,.035,.012}});
+    m.replaceData(bodies,{},{},{},{},{},{});
+    m.addSupportConstraint("Guide",1,{true,false,true},{},{true,true,true});
+    m.addSupportConstraint("Base",8,{true,true,true},{},{true,true,true});
+    const auto id=m.addPrismaticConstraint("Travel",{1,2,4,5,3,6,7});
+    const auto cable=m.addElement("Cable",{9,4,10},1,"Cable",6900.,.35);
+    check(id>0 && cable>0,"Transient joint and pulley fixture");
+    auto task=makeJointDriveTask(1,"Load ramp",m,{});
+    task.options.considerSelfWeight=false;
+    auto& o=task.dynamicOptions;
+    o.timeStep=5.e-5;o.totalTime=60*o.timeStep;o.linearSolver="lu";
+    o.outputEveryNSteps=5;
+    o.rigidBodyContact=true;o.autoContactTimeStep=false;
+    Arr patches;
+    for(int x:{-1,1}) for(int z:{-1,1})
+        patches.append(Obj{{"rail",3},{"roller",2},{"center",Arr{x*.07,.08,z*.0175}},
+                           {"radius",.0065},{"points",Arr{Arr{-.16,.0735},Arr{.16,.0735}}},
+                           {"mu",.018},{"stiffness",1.e7},{"dampingRatio",.25}});
+    o.robotDynamics={{"profileContacts",patches},{"pulleys",Arr{Obj{{"elementId",cable},{"radius",.012}}}},
+                     {"jointDrives",Arr{Obj{{"jointId",id},{"mode","ideal"},{"axis","translation"},
+                              {"enabled",true},{"points",Arr{Arr{0,0,0,0},Arr{.1,.14,0,0}}}}}}};
+    auto& ramp=o.loadCases.emplace_back();
+    ramp.timeFunction=DynamicLoadTimeFunction::Ramp;
+    ramp.duration=o.totalTime;
+    ramp.nodalForces={{4.,12.,0.,0.}};
     const auto tables=buildDynamicTables(m,task.options,task.dynamicOptions);
     const auto sys=CasadiEquilibriumSystemBuilder::build(tables);
     task.id=1;task.hasResult=true;task.runtimeStatus="completed";
@@ -200,8 +226,8 @@ AnalysisTask slidingSolution(bool dynamic) {
     return task;
 }
 
-void slidingTransient() {
-    auto task=slidingSolution(true);
+void transientContact() {
+    auto task=transientFixture();
     const auto applied=rows(task,{{"forceKey","external:all"},{"forceComponent","x"}});
     const auto drive=rows(task);
     check(applied.size()==13 && drive.size()==13,"Expected 13 accepted output frames");
@@ -225,22 +251,41 @@ void slidingTransient() {
     near(at(saved,6,1),6.);near(at(saved,12,1),12.);
 }
 
-void slidingCycle() {
-    auto task=slidingSolution(false);
-    const auto& m=task.staticResult.referenceModel;
-    const auto expected=sliding::results(task)["rows"].toArray();
+void supportCycle() {
+    Model m;
+    auto task=makeGuideTask(m,101);
+    task.drivenResult=DrivenSimulationService::run(m,{},task.drivenOptions);
+    check(task.drivenResult.completedStepCount==202,"Outward and return runs must converge");
+    task.hasResult=true;task.runtimeStatus="completed";
+    task.result=task.drivenResult.steps.back().formFindingResult;
+    const auto defaults=fd::catalog(task,m)["defaults"].toObject();
+    check(defaults["nodeId"]==5 && defaults["component"]=="z" && defaults["forceKey"]=="support:5"
+          && defaults["forceComponent"]=="z","Automatic support site, force and axis");
     const auto data=rows(task);
-    check(data.size()==202 && data.size()==expected.size(),"Cycle frame count");
+    check(data.size()==202,"Cycle frame count");
     check(at(data,50,1)>at(data,151,1),"Lost friction hysteresis");
-    check(at(data,100,0)>.139 && at(data,201,0)<.001,"Lost reversal");
+    check(at(data,100,0)>.139 && std::abs(at(data,201,0))<.001,"Lost reversal");
     for(int i=0;i<int(data.size());++i) {
-        // The chart starts at the stored mesh anchor (float). The dedicated
-        // path report starts at exact -span/2. Allow 1 nm of anchor rounding.
-        near(at(data,i,0)*1000.,expected.at(i).toArray().at(0).toDouble(),1.e-6);
-        near(at(data,i,1),expected.at(i).toArray().at(1).toDouble());
+        near(at(data,i,0),.14*std::min(i,201-i)/100.,1.e-6);
+        const auto& frame=task.drivenResult.steps.at(i).formFindingResult;
+        const auto it=std::find_if(frame.frameForces.begin(),frame.frameForces.end(),[](const FrameForce& f) {
+            return f.kind==FrameForce::Kind::Support && f.a==5;
+        });
+        check(it!=frame.frameForces.end(),"Missing site reaction in original frame");
+        near(at(data,i,1),it->value.z());
+        // Recover both tangents and the arc independently of the AD graph.
+        // A polyline-only postprocessor would report compression for this cable.
+        const auto& xyz=frame.solvedSubnodeCoords;
+        const V ca=xyz.at(5)-xyz.at(2), cb=xyz.at(5)-xyz.at(3);
+        constexpr double R=.012;
+        const double wrap=std::atan2(ca.y(),ca.z())+std::atan2(cb.y(),-cb.z())+
+                          std::asin(R/ca.norm())+std::asin(R/cb.norm());
+        const double length=std::sqrt(ca.squaredNorm()-R*R)+std::sqrt(cb.squaredNorm()-R*R)+R*wrap;
+        near(frame.elementForces.at(0),6900.*std::max(0.,length/.35-1.),1.e-6);
     }
     auto opened=reloaded(task);
     const auto reread=rows(opened);
+    check(reread.size()==202 && opened.drivenOptions.returnToStart,"Reopen support cycle");
     near(at(reread,50,1),at(data,50,1),1.e-6);
     double total=0.;int n=0;
     for(const auto& f:fd::catalog(opened,m)["forces"].toArray()) {
@@ -250,15 +295,39 @@ void slidingCycle() {
             ++n;
         }
     }
-    check(n==4,"Missing saved profiles");
-    near(total,expected.at(50).toArray().at(4).toDouble(),1.e-5);
+    check(n==4 && total>0.,"Missing saved profiles");
+    // The guide is straight along Z. Normal channels must sum to the Y
+    // resultant, including their independently serialized contributions.
+    const auto normal=rows(opened,{{"forceKey","bodyContact:2"},{"forceComponent","y"}});
+    near(total,at(normal,50,1),1.e-5);
+
+    // A 35 mm output increment spans several roller radii. Restart at a
+    // subnanometre clearance to exercise the closing tangent and substeps.
+    auto coarse=makeGuideTask(m,5);
+    auto& opt=coarse.drivenOptions;
+    auto tracks=opt.contactOptions["profileContacts"].toArray();
+    for(int i=0;i<tracks.size();++i) {
+        auto p=tracks[i].toObject();
+        const double y=m.findSubnode(9+i)->preciseLocalCoord.y()-.0065-5.e-10;
+        p["points"]=Arr{Arr{-.16,y},Arr{.16,y}};
+        tracks[i]=p;
+    }
+    opt.contactOptions["profileContacts"]=tracks;
+    const auto coarseResult=DrivenSimulationService::run(m,{},opt);
+    check(coarseResult.completedStepCount==10,"Coarse step continuation failed");
+    for(int i=0;i<10;++i) {
+        const auto& frame=coarseResult.steps.at(i).formFindingResult;
+        check(frame.elementForces.at(0)>1.,"Lost contact on tangent initial configuration");
+        near(frame.elementForces.at(0),task.drivenResult.steps.at(i<5?i*25:101+(i-5)*25)
+             .formFindingResult.elementForces.at(0),.001);
+    }
 }
 }
 
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
     try {
-        staticHistory();dynamicHistory();slidingCycle();slidingTransient();
+        staticHistory();dynamicHistory();supportCycle();transientContact();
         std::cout<<"Force-displacement tests passed\n";
     } catch(const std::exception& e) {
         std::cerr<<e.what()<<'\n';return 1;

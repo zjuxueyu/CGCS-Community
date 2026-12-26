@@ -12,9 +12,10 @@ namespace gt::analysis::sliding {
 // is displaced by (±dx,-dy) from the pulley. points is the lower envelope
 // BEFORE applying the two translations to the fixed contact tracks.
 struct SlidingAssemblySpec {
-    double halfSpan=.135, dx=.082, dy=.045, pulley=.012, roller=.0065, springLength=.055;
+    double halfSpan=.135, dx=.070, dy=.045, pulley=.012, roller=.0065, springLength=.055;
     QVector3D center;
     QJsonArray points;
+    QString cadDirectory; // top.json and bottom.json. Raw source coordinates in mm.
 };
 
 struct SlidingPart {

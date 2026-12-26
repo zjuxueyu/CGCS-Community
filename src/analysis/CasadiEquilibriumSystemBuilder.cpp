@@ -10,6 +10,7 @@
 #include "analysis/MembraneMaterial.h"
 
 #include <casadi/casadi.hpp>
+#include "analysis/DrivenContact.h"
 
 #include <algorithm>
 #include <array>
@@ -2487,7 +2488,9 @@ casadi::SX jointSpringEnergy(const SolverTables& tables, const casadi::SX& q,
 
 CasadiEquilibriumSystem CasadiEquilibriumSystemBuilder::build(
         const SolverTables& tables, const std::unordered_set<int>& tensionOnlyIds) {
-    return detail::buildParametric(tables,tensionOnlyIds,nullptr);
+    auto system=detail::buildParametric(tables,tensionOnlyIds,nullptr);
+    if (!tables.profileContacts.empty()) addDrivenContact(system,tables);
+    return system;
 }
 
 CasadiEquilibriumSystem detail::buildParametric(const SolverTables& tables,

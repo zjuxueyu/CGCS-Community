@@ -5,7 +5,7 @@
 - `analysis.create_driven_task` 创建任务。`driverMode` 每次选一种，分别为 `line`、`air`、`joint`、`support`。
 - `analysis.get_driven_task` 传 `taskId` 查询已有任务的驱动范围、求解设置与结果状态。读出值使用 SI 单位。
 - `analysis.update_driven_task` 传 `taskId` 和要修改的创建字段。未给字段保留，范围数组整组替换。切换模式时提供相应的新数组。更新成功会清除旧结果。
-- 新建或改完后，按用户要求用 `analysis.run_task` 求解，`post.read_result_steps` 读取分步数值。`stepCount` 取 2 到 1000 的整数，默认 5。新建 `joint`、`support` 时若只给出 `endStep`，程序按最大的结束步推断步数，至少 2 步。`startStep` 默认 1，`endStep` 默认 `stepCount`，满足 `1 ≤ startStep ≤ endStep ≤ stepCount`。
+- 新建或改完后，按用户要求用 `analysis.run_task` 求解，`post.read_result_steps` 读取分步数值。`stepCount` 支座模式取 2 到 10001 的整数，其他模式取 2 到 1000 的整数，默认 5。新建 `joint`、`support` 时若只给出 `endStep`，程序按最大的结束步推断步数，至少 2 步。`startStep` 默认 1，`endStep` 默认 `stepCount`，满足 `1 ≤ startStep ≤ endStep ≤ stepCount`。
 
 ## 关节与支座
 
@@ -174,3 +174,16 @@
 ```json
 {"tool":"diagnose.solve_failure","parameters":{"taskId":1,"includeResidualRanking":true}}
 ```
+
+## 支座往返、滚轮接触和连续索
+
+在驱动模拟选择支座位移，通过 analysis.create_driven_task 或 analysis.update_driven_task 传 driverMode=support。drivenSupportRanges 中的 constraintId 为已有支座编号，displacement 为世界坐标 X、Y、Z 三个分量，单位 m。只有支座约束的方向参与加载，其他方向保持自由。stepCount 是单程点数，returnToStart=true 时返回原路，含两个换向极限共 2×stepCount 帧。驱动步是路径顺序，不代表物理时间。
+
+contactOptions 是同一任务的可选字段。profileContacts 和 pulleys 可单独或共同设置，含轮廓或滑轮时将分段索摩擦 frictionMode 设为 disabled。plane 是有序平面 XY、YZ、ZX、YX、ZY 或 XZ，默认 XY。轮廓 points 每行为基准构形下该平面的两个世界坐标，单位 m，随 rail 刚体运动。side=1 为沿点序的左侧，-1 为右侧。roller、rail 是刚体编号，rollerSite 是 roller 上已有的轮心子节点编号。radius 为半径 m，stiffness 为该处的法向罚刚度 N/m，mu 为该接触处的滑动摩擦系数。并联接触各自给定刚度。pulleys 关联 A–C–B 三子节点连续索，radius 为有效半径，side 相对 A→B 定向，三节点必须在同一指定平面。沿 Z 运动、向 Y 偏移的轮廓可用 ZY。
+
+例如在已经具备相应节点、支座和索的模型中可调用以下工具。对象编号需先通过查询确定。
+```json
+{"tool":"analysis.create_driven_task","parameters":{"driverMode":"support","stepCount":101,"returnToStart":true,"drivenSupportRanges":[{"constraintId":2,"displacement":[0,0,0.14]}],"contactOptions":{"profileContacts":[{"rail":1,"roller":2,"rollerSite":9,"plane":"ZY","radius":0.0065,"stiffness":10000000,"mu":0.01806,"side":1,"points":[[-0.16,0.0735],[0,0.0735],[0.16,0.0735]]}],"pulleys":[{"elementId":1,"radius":0.012,"side":1,"plane":"ZY"}]}}}
+```
+
+使用 analysis.get_driven_task 的 pointOffset、pointLimit 和 nextPointOffset 读取完整轮廓，修改其他设置时省略 contactOptions 可保留原轮廓。使用 analysis.run_task 求解，再用 post.read_result_steps 读取 forceDisplacement=catalog 和 curve。支座位移默认选被驱动子节点的主位移分量和同轴支座对结构的反力。

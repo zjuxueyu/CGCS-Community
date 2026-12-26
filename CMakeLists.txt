@@ -472,10 +472,8 @@ add_executable(general_tensegrity_native
     src/dialogs/JointDriveDialog.h
     src/analysis/JointDriveTasks.cpp
     src/analysis/JointDriveTasks.h
-    src/analysis/SlidingInterface.cpp
-    src/analysis/SlidingInterface.h
-    src/analysis/SlidingAssemblyGeometry.h
-    src/analysis/SlidingAssemblyGeometry.cpp
+    src/analysis/DrivenContact.cpp
+    src/analysis/DrivenContact.h
     src/analysis/ForceDisplacement.h
     src/analysis/ForceDisplacement.cpp
     src/dialogs/ForceDisplacementDialog.h
@@ -484,9 +482,6 @@ add_executable(general_tensegrity_native
     src/analysis/MechanismSettings.h
     src/analysis/PulleyCable.h
     src/analysis/PulleyCableTables.h
-    src/dialogs/SlidingInterfaceDialog.cpp
-    src/dialogs/SlidingInterfaceDialog.h
-    src/tasks/MainWindowSliding.cpp
     src/analysis/IdealJointDrive.h
     src/analysis/IdealJointSystem.h
     src/ui/JointDrivePreview.cpp

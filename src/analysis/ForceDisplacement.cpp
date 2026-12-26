@@ -165,7 +165,22 @@ struct History {
                 nodeIds.insert(n.id);
             }
         }
-        defaultNode=t.dynamicOptions.robotDynamics["slidingInterface"].toObject()["rollerSite"].toInt();
+        if (driven && t.drivenOptions.driverMode=="support" && !t.drivenOptions.drivenSupportRanges.empty()) {
+            const auto& drive=t.drivenOptions.drivenSupportRanges.front();
+            const auto* support=model.findConstraint(drive.constraintId);
+            if(support && !support->subnodeIds.empty()) {
+                defaultNode=support->subnodeIds.front();
+                impactKey=keyFor("support",defaultNode);
+                int axis=0;
+                for(int i=1;i<3;++i)
+                    if(support->fixedTranslations[i] && (!support->fixedTranslations[axis] ||
+                       std::abs(drive.displacement[i])>std::abs(drive.displacement[axis]))) axis=i;
+                defaultComponent=QString("xyz").mid(axis,1);
+            }
+        } else if (dynamic) {
+            // Historical dynamic archives can still be inspected without the old editor.
+            defaultNode=t.dynamicOptions.robotDynamics["slidingInterface"].toObject()["rollerSite"].toInt();
+        }
         if(dynamic) {
             for(const auto& motor:t.dynamicResult.motorHistory) {
                 if(motor.samples.size()!=t.staticResult.steps.size()) {

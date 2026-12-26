@@ -5,6 +5,7 @@
 #include "analysis/FormFindingModelBuilder.h"
 #include "analysis/MembraneMaterial.h"
 #include "analysis/PulleyCableTables.h"
+#include "analysis/DrivenContact.h"
 #include "model/FormFindingResultApplier.h"
 
 #include <algorithm>
@@ -350,6 +351,11 @@ FormFindingResult makeRuntimeResultFrame(const FormFindingResult& result) {
     frame.solution = result.solution;
     frame.frameForces = result.frameForces.empty()
         ? frameReactions(result.tables, result.solution, result.dofNumber) : result.frameForces;
+    if (!result.tables.profileContacts.empty() && result.frameForces.empty() &&
+        result.dofNumber>0 && result.solution.size()>=result.dofNumber) {
+        const auto contact=profileReactions(result.tables,result.solution);
+        frame.frameForces.insert(frame.frameForces.end(),contact.begin(),contact.end());
+    }
     frame.residual = result.residual;
     frame.convergenceResidualNorm = result.convergenceResidualNorm;
     frame.solvedNodeTable = result.solvedNodeTable;

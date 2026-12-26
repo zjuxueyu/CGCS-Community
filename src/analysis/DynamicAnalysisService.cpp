@@ -5,7 +5,6 @@
 #include "analysis/PulleyCableTables.h"
 #include <QJsonArray>
 #include "analysis/DynamicAnalysisService.h"
-#include "analysis/SlidingInterface.h"
 
 #include <algorithm>
 #include <array>
@@ -448,7 +447,6 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     massOptions.enableJointMotors = options.useJointMotors && options.analysisType.trimmed().toLower() == "driven";
     massOptions.robotDynamics = options.robotDynamics;
     massOptions.robotDynamics.remove("pulleys");
-    massOptions.robotDynamics.remove("slidingInterface");
     massOptions.robotDynamics.remove("profileContacts");
     const auto jointSettings = massOptions.robotDynamics.take("jointDrives");
     const auto overrides = massOptions.robotDynamics.take("motorOverrides");
@@ -3209,7 +3207,7 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
                                                       const DynamicAnalysisOptions& options,
                                                       const std::unordered_set<int>* stressRuptureCableIds) {
     if (options.robotDynamics["slidingInterface"].toObject()["mode"] == "cycle")
-        return sliding::cycle(tables, options);
+        throw std::invalid_argument("旧版专用循环已停用。请用驱动模拟中的支座位移重新定义工况。");
     return integrateTimeHistory(tables, equilibriumState, options, stressRuptureCableIds, nullptr);
 }
 

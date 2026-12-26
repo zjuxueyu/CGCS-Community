@@ -1,4 +1,9 @@
-#include "analysis/SlidingAssemblyGeometry.h"
+#include "GuideAssemblyGeometry.h"
+
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 
 #include <algorithm>
 #include <cmath>
@@ -58,28 +63,55 @@ void cylinder(SlidingPart& p,V o,V axis,double radius,double h0,double h1,int co
     turn(p,o,axis,{{0,h0},{radius,h0},{radius,h1},{0,h1}},count);
 }
 
-// Convex aluminium skins or webs, CCW in the XY plane.
-void slab(SlidingPart& p,const Outline& boundary,double lo,double hi) {
-    const int start=int(p.vertices.size()),n=int(boundary.size());
-    for(auto [x,y]:boundary) {
-        push(p,v(x,y,lo)); push(p,v(x,y,hi));
+// The two IGES files have identical geometry and different headers. Their
+// CAD origins are far from the structure. Normalize while coordinates are
+// double precision, then rotate and translate each mesh in metres.
+// Both linear maps have determinant +1, preserving outward winding.
+void cad(SlidingPart& part,const SlidingAssemblySpec& s,bool moving) {
+    QFile file(QDir(s.cadDirectory).filePath(moving?"top.json":"bottom.json"));
+    if(!file.open(QFile::ReadOnly)) throw std::runtime_error("Cannot open the IGES tessellation.");
+    const auto source=QJsonDocument::fromJson(file.readAll()).object();
+    const auto vertices=source["vertices"].toArray(),faces=source["triangles"].toArray();
+    if(vertices.empty() || faces.empty()) throw std::runtime_error("Missing CAD mesh.");
+    std::array<double,3> lo{1.e30,1.e30,1.e30},hi{-1.e30,-1.e30,-1.e30};
+    for(auto row:vertices) {
+        const auto pt=row.toArray();
+        if(pt.size()!=3) throw std::invalid_argument("Invalid IGES point.");
+        for(int j=0;j<3;++j) {
+            if(!pt.at(j).isDouble()) throw std::invalid_argument("Invalid IGES point coordinate.");
+            lo[j]=std::min(lo[j],pt.at(j).toDouble());
+            hi[j]=std::max(hi[j],pt.at(j).toDouble());
+        }
     }
-    for(int j=1;j<n-1;++j) {
-        tri(p,start,start+2*j+2,start+2*j);
-        tri(p,start+1,start+2*j+1,start+2*j+3);
+    if(std::abs(hi[0]-lo[0]-75.)>1.e-3 || std::abs(hi[1]-lo[1]-300.)>1.e-3 ||
+       std::abs(hi[2]-lo[2]-30.)>1.e-3)
+        throw std::invalid_argument("Expected 75 x 300 x 30 mm IGES housing.");
+    part.vertices.reserve(vertices.size());
+    for(auto row:vertices) {
+        const auto pt=row.toArray();
+        const double x=(pt[0].toDouble()-lo[0])*.001;
+        const double y=(pt[1].toDouble()-lo[1])*.001;
+        const double z=(pt[2].toDouble()-lo[2])*.001;
+        // In the opposed installation the moving nose is 53.5 mm
+        // in front of the pulley centre (inferred from SI clearance).
+        part.vertices.push_back(moving ? s.center+v(y-.150,.0215-x,z-.015) :
+                                        v(y-.150,x-.015,.015-z));
     }
-    for(int j=0;j<n;++j) {
-        const int a=start+2*j,b=start+2*((j+1)%n);
-        quad(p,a,b,b+1,a+1);
+    part.triangles.reserve(faces.size());
+    for(auto row:faces) {
+        const auto face=row.toArray();
+        if(face.size()!=3) throw std::invalid_argument("Invalid IGES face.");
+        std::array<int,3> f;
+        for(int j=0;j<3;++j) {
+            f[j]=face.at(j).toInt(-1);
+            if(f[j]<0 || f[j]>=int(vertices.size())) throw std::invalid_argument("Invalid IGES face index.");
+        }
+        part.triangles.push_back(f);
     }
-}
-
-void box(SlidingPart& p,double x0,double y0,double x1,double y1,double z0,double z1) {
-    slab(p,{{x0,y0},{x1,y0},{x1,y1},{x0,y1}},z0,z1);
 }
 
 // Top and bottom surfaces are built simultaneously. Only unpaired edges
-// receive sidewalls, including the two slots and four real bolt bores.
+// receive sidewalls, including the profiled slot and four bolt bores.
 struct Plate {
     SlidingPart& mesh;
     double y0,y1,z;
@@ -125,12 +157,6 @@ struct Plate {
         }
         previous=std::move(cur);
     }
-    void holes(double x,double low,double high) {
-        for(int i=0;i<=14;++i) {
-            const double w=pi*i/14., d=(i==0 || i==14 ? 0. : .00335*std::sin(w));
-            strip(x-.00335*std::cos(w),{low-d,low+d,high-d,high+d},i!=0);
-        }
-    }
     void finish() {
         for(const auto& [ab,_]:boundary) {
             const auto [a,b]=ab;
@@ -170,9 +196,10 @@ std::vector<Sample> reduce(const std::vector<Sample>& points) {
     return out;
 }
 
-// The work surface is the prescribed lower edge. Reconstruct the centres
-// from its normal and sweep a slightly larger disc on the unloaded side.
-// Taking an envelope rather than an offset polyline avoids local foldbacks.
+// Sweep both rollers over their translated tracks. Two 140 mm strokes
+// and a 140 mm pitch share the central end relief in a 300 mm plate.
+// A single cut at the crossover avoids a thin web crossing the roller.
+// The solver uses the input profiles, not this tessellated clearance.
 std::vector<Sample> slot(const SlidingAssemblySpec& s) {
     Outline path,centres;
     for(const auto& point:s.points) {
@@ -182,47 +209,67 @@ std::vector<Sample> slot(const SlidingAssemblySpec& s) {
             throw std::invalid_argument("Sliding plate requires an ordered working surface.");
         path.push_back({a[0].toDouble(),a[1].toDouble()-s.dy});
     }
-    if(path.size()<3) throw std::invalid_argument("Sliding plate requires at least three points.");
+    if(path.size()<3) throw std::invalid_argument("Missing sliding module curve.");
     const int last=int(path.size())-1;
-    double minX=1.e9,maxX=-1.e9;
-    for(int i=0;i<=last;++i) {
+    for(int sign:{-1,1}) for(int i=0;i<=last;++i) {
         const auto a=path[std::max(0,i-1)],b=path[std::min(last,i+1)];
         const double dx=b[0]-a[0],dy=b[1]-a[1],l=std::hypot(dx,dy);
-        const double x=path[i][0]-s.roller*dy/l, y=path[i][1]+s.roller*dx/l;
-        centres.push_back({x,y});
-        minX=std::min(x,minX);maxX=std::max(x,maxX);
+        centres.push_back({path[i][0]+sign*s.dx-s.roller*dy/l,path[i][1]+s.roller*dx/l});
     }
-    const double guard=s.roller+.0008;
-    const double left=std::min(minX-guard,path.front()[0]-.00015);
-    const double right=std::max(maxX+guard,path.back()[0]+.00015);
-    if(right-left>=2*s.dx-.001)
-        throw std::invalid_argument("两轮的槽口间距不足。请增加轮距或缩短行程。");
+    std::sort(centres.begin(),centres.end());
+    const double guard=s.roller+.00065;
+    const double left=centres.front()[0]-guard,right=centres.back()[0]+guard;
+    if(left<-.148 || right>.148) throw std::invalid_argument("Roller travel exceeds the 300 mm guide.");
+    const int count=int(std::ceil((right-left)/.00005));
     std::vector<Sample> stations;
-    auto pushBand=[&](double x,double y) {
-        double upper=y+2*s.roller+.0005;
-        for(const auto& c:centres) {
-            const double d=c[0]-x;
-            if(std::abs(d)<=guard)
-                upper=std::max(upper,c[1]+std::sqrt(std::max(0.,guard*guard-d*d)));
+    for(int i=0;i<=count;++i) {
+        const double x=std::lerp(left,right,double(i)/count);
+        double lower=1.e9,upper=-1.e9;
+        for(auto it=std::lower_bound(centres.begin(),centres.end(),x-guard-1.e-10,
+                       [](const auto& pt,double value){return pt[0]<value;});
+            it!=centres.end() && (*it)[0]<=x+guard+1.e-10;++it) {
+            const double delta=std::abs((*it)[0]-x);
+            const double r=std::lerp(s.roller+.000010,guard,
+                std::clamp((delta/s.roller-.7)/.3,0.,1.));
+            const double y=(*it)[1];
+            lower=std::min(lower,y-std::sqrt(std::max(0.,r*r-delta*delta)));
+            upper=std::max(upper,y+std::sqrt(std::max(0.,guard*guard-delta*delta)));
         }
-        stations.push_back({x,y,upper});
-    };
-    auto extend=[&](int i,int j,double x) {
-        const double slope=(path[j][1]-path[i][1])/(path[j][0]-path[i][0]);
-        return path[i][1]+std::min(0.,slope*(x-path[i][0]));
-    };
-    for(int i=0;i<12;++i) {
-        const double x=std::lerp(left,path.front()[0],i/12.);
-        pushBand(x,extend(0,1,x));
-    }
-    for(auto [x,y]:path) pushBand(x,y);
-    for(int i=1;i<=12;++i) {
-        const double x=std::lerp(path.back()[0],right,i/12.);
-        pushBand(x,extend(last,last-1,x));
+        if(lower>upper || lower<.059 || upper>.120) throw std::invalid_argument("Check roller offsets.");
+        if(i==0 || i==count) {
+            const double mid=.5*(upper+lower);
+            lower=mid-.0002;upper=mid+.0002;
+        }
+        stations.push_back({x,lower,upper});
     }
     return reduce(stations);
 }
 
+// Drill four M5 clearance bores at the exact housing positions. Use the
+// same X stations on both sides of a bore even where the slot runs past it.
+void mill(Plate& panel,const std::vector<Sample>& cut) {
+    static constexpr double radius=.00265;
+    std::vector<double> stations;
+    for(auto pt:cut) stations.push_back(pt.x);
+    for(int sign:{-1,1}) for(int j=0;j<=24;++j)
+        stations.push_back(sign*.138+radius*std::cos(j*pi/24.));
+    std::sort(stations.begin(),stations.end());
+    stations.erase(std::unique(stations.begin(),stations.end(),
+        [](double a,double b){return std::abs(a-b)<1.e-7;}),stations.end());
+    panel.strip(-.150);
+    size_t j=1;
+    for(double x:stations) {
+        while(j+1<cut.size() && cut[j].x<x) ++j;
+        const auto a=cut[j-1],b=cut[j];
+        const double t=(x-a.x)/(b.x-a.x);
+        const double lo=std::lerp(a.lo,b.lo,t),hi=std::lerp(a.hi,b.hi,t);
+        const double delta=std::abs(std::abs(x)-.138);
+        const double d=delta>=radius-1.e-8?0.:std::sqrt(radius*radius-delta*delta);
+        panel.strip(x,{.045-d,.045+d,.055-d,.055+d,lo,hi},x>stations.front());
+    }
+    panel.strip(.150);
+    panel.finish();
+}
 
 // Rectangular wire, 35 mm outside diameter. The shape is drawn at the
 // current assembly length. Its axial compliance lives in the series cable.
@@ -279,13 +326,9 @@ std::vector<SlidingPart> slidingAssemblyGeometry(const SlidingAssemblySpec& s) {
     const auto cut=slot(s);
     const double cx=s.center.x(),cy=s.center.y(),h=s.halfSpan;
     const double rollerY=cy-s.dy;
-    const double slotOuter=s.dx+std::max(std::abs(cut.front().x),std::abs(cut.back().x));
-    const double edge=std::max(h+.041,slotOuter+.016);
-    const double bolt=edge-.008;
-    const double low=.037,high=.049;
-    const double outerY=std::max_element(cut.begin(),cut.end(),[](Sample a,Sample b){return a.hi<b.hi;})->hi+.0065;
-    if(outerY<high+.007 || std::min_element(cut.begin(),cut.end(),[](Sample a,Sample b){return a.lo<b.lo;})->lo<.033)
-        throw std::invalid_argument("滑板工作面与安装孔区干涉，请检查滚轮偏距。");
+    constexpr double bolt=.138,low=.045,high=.055;
+    const double outerY=std::max_element(cut.begin(),cut.end(),
+        [](Sample a,Sample b){return a.hi<b.hi;})->hi+.004;
     std::vector<SlidingPart> parts;
     parts.reserve(20);
     auto add=[&](QString name,QString color,bool moving,QString key=QString())->SlidingPart& {
@@ -294,52 +337,20 @@ std::vector<SlidingPart> slidingAssemblyGeometry(const SlidingAssemblySpec& s) {
         return p;
     };
 
-    // Fig. 1b and Supplementary Fig. 7. Dimensions of the aluminium
-    // housings, edge margins, counterbores and screw heads are illustrative.
-    // Leave the middle layer empty for the cable and the pulley.
-    auto& base=add("刚体 I · 固定锚板","#4B515A",false,"base");
-    const double shoulder=std::min(edge-.002,h+.050);
-    const Outline fixed{{-h+.022,-.022},{h-.022,-.022},{shoulder,shoulder-h},
-                        {shoulder,.055},{-shoulder,.055},{-shoulder,shoulder-h}};
-    auto& carriage=add("刚体 II · 活动滑座","#595E66",true,"carriage");
-    const double half=s.dx+.024;
-    const double left=cx-half,right=cx+half;
-    const double front=rollerY-.013,back=cy+.033;
-    const Outline movable{{left,front+.002},{left+.002,front},{right-.002,front},
-                          {right,front+.002},{right,back-.003},{right-.003,back},
-                          {left+.003,back},{left,back-.003}};
-    for(int sign:{-1,1}) {
-        double zLo=sign<0?-.0155:.008,zHi=sign<0?-.008:.0155;
-        slab(base,fixed,zLo,zHi);
-        slab(carriage,movable,sign<0?-.014:.008,sign<0?-.008:.014);
-    }
-    box(base,-h+.023,-.021,h-.023,-.015,-.008,.008);
-    box(carriage,left+.003,back-.008,right-.003,back,-.008,.008);
+    cad(add("刚体 I · 1215下半部分结构","#4B515A",false,"base"),s,false);
+    cad(add("刚体 II · 1215上半部分结构","#595E66",true,"carriage"),s,true);
     for(int side:{-1,1}) {
-        auto& part=add(side>0?"上滑动模块 · 双槽 304":"下滑动模块 · 双槽 304",
+        auto& part=add(side>0?"上滑动模块 · 双工作面":"下滑动模块 · 双工作面",
                        "#2868BA",false,side>0?"plateTop":"plateBottom");
-        Plate panel{part,.024,outerY,.018*side,{},{}};
-        panel.strip(-edge,{},false,.002);
-        panel.strip(-edge+.002);
-        panel.holes(-bolt,low,high);
-        for(int k:{-1,1}) {
-            bool through=false;
-            for(const Sample& pt:cut) {
-                panel.strip(pt.x+k*s.dx,{pt.lo,pt.hi},through);
-                through=true;
-            }
-        }
-        panel.holes(bolt,low,high);
-        panel.strip(edge-.002);
-        panel.strip(edge,{},false,.002);
-        panel.finish();
+        Plate panel{part,.0375,outerY,.0175*side,{},{}};
+        mill(panel,cut);
     }
 
-    auto& fasteners=add("滑板安装螺栓 · M6","#222B35",false,"plateBolts");
+    auto& fasteners=add("滑板安装螺栓 · M5","#222B35",false,"plateBolts");
     for(int side:{-1,1}) for(int z:{-1,1}) for(double y:{low,high}) {
-        V pos=v(side*bolt,y,z*.0205),axis=v(0,0,z);
-        cylinder(fasteners,pos,axis,.003,-.005,0.,16);
-        socketHead(fasteners,pos,axis,.005,.0038);
+        V pos=v(side*bolt,y,z*.020),axis=v(0,0,z);
+        cylinder(fasteners,pos,axis,.0024,-.010,0.,24);
+        socketHead(fasteners,pos,axis,.00425,.003);
     }
 
     // The two rollers at each end sit on coaxial stub shafts, above and
@@ -352,7 +363,7 @@ std::vector<SlidingPart> slidingAssemblyGeometry(const SlidingAssemblySpec& s) {
                       "#323B44",true,side<0?"axleL":"axleR");
         for(int z:{-1,1}) {
             const V axis=v(0,0,z);
-            turn(pin,position,axis,{{0,.014},{.0055,.014},{.0055,.0153},{.00295,.0153},
+            turn(pin,position,axis,{{0,.015},{.0055,.015},{.0055,.0153},{.00295,.0153},
                                     {.00295,.0217},{0,.0217}},24);
             turn(wheel,position,axis,{{.0031,.0154},{s.roller-.00025,.0154},{s.roller,.01565},
                                      {s.roller,.02035},{s.roller-.00025,.0206},{.0031,.0206}},40);
@@ -366,23 +377,34 @@ std::vector<SlidingPart> slidingAssemblyGeometry(const SlidingAssemblySpec& s) {
          {r+.002,-.0019},{r-.0005,-.001},{r-.001,0},{r-.0005,.001},
          {r+.002,.0019},{r+.002,.0030},{r+.0015,.0035},{.0032,.0035}},48);
     auto& axle=add("滑轮轴与端盖","#2D3541",true,"sheaveAxle");
-    cylinder(axle,center,zAxis,.003,-.008,.008);
+    cylinder(axle,center,zAxis,.003,-.010,.010);
     for(int z:{-1,1}) {
         const V axis=v(0,0,z);
-        turn(axle,center,axis,{{.0031,.0037},{.005,.0037},{.005,.008},{.0031,.008}},24);
-        socketHead(axle,center+axis*.014f,axis,.0055,.0038);
+        turn(axle,center,axis,{{.0031,.0037},{.005,.0037},{.005,.010},{.0031,.010}},24);
+        socketHead(axle,center+axis*.015f,axis,.0055,.0038);
     }
     auto& seats=add("锚板 · 弹簧支座","#303844",false,"seats");
     for(int sign:{-1,1}) {
         const V anchor=v(sign*h,0,0),axis=v(sign,-1,0).normalized();
-        const V seat=anchor+axis*.004f,end=seat+axis*float(s.springLength);
-        turn(seats,anchor,axis,{{.0045,0},{.019,0},{.019,.0033},{.0183,.004},{.0045,.004}},32);
-        auto& coil=add(sign<0?"左压簧 · ISO 10243":"右压簧 · ISO 10243","#F5CF26",
+        // The anchor hole centre is at (15,15) mm, the machined diagonal
+        // at x+y=20 mm. Put the 4 mm seat outside this face, not inside.
+        constexpr double offset=.010/std::numbers::sqrt2;
+        const V back=anchor+axis*float(offset);
+        const V seat=back+axis*.004f,end=seat+axis*float(s.springLength);
+        turn(seats,back,axis,{{.0045,0},{.019,0},{.019,.0033},{.0183,.004},{.0045,.004}},32);
+        for(int z:{-1,1}) {
+            const V direction=v(0,0,z);
+            // Stay inside the 7.071 mm distance to the bevel seat.
+            turn(seats,anchor,direction,{{0,.005},{.00635,.005},{.00635,.012},
+                 {.00695,.012},{.00695,.015},{0,.015}},32);
+            socketHead(seats,anchor+direction*.015f,direction,.005,.003);
+        }
+        auto& coil=add(sign<0?"左压簧 · Ø35":"右压簧 · Ø35","#F5CF26",
                        false,sign<0?"springL":"springR");
         spring(coil,seat,axis,s.springLength);
         auto& screw=add(sign<0?"左张紧螺杆与压盘":"右张紧螺杆与压盘","#B06A43",
                         false,sign<0?"screwL":"screwR");
-        turn(screw,end,axis,{{0,-s.springLength-.004},{.0039,-s.springLength-.004},
+        turn(screw,end,axis,{{0,-s.springLength-.004-offset},{.0039,-s.springLength-.004-offset},
              {.0039,0},{.0184,0},{.0184,.0028},{.0179,.0033},
              {.0039,.0033},{.0039,.020},{.0033,.0206},{0,.0206}},32);
         turn(screw,end,axis,{{.0041,.0033},{.0082,.0033},{.0082,.0107},

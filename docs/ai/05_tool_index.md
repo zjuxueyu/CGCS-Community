@@ -67,7 +67,6 @@
 ## 分析、后处理、优化、设计与施工
 - `analysis.query_tasks` / `analysis.create_static_task` / `analysis.create_modal_task` / `analysis.create_dynamic_task` / `analysis.create_driven_task` / `analysis.run_task`：查询、创建并运行静力/模态/动力时程/驱动任务（`run_task` 返回 `data.resultSummary`）。
 - `analysis.optimize_cable_jump` 对内置跳跃算例或当前工程的索驱动任务求解或优化，结果保存为独立的 `.cgcs` 工程。
-- `analysis.sliding_interface` 用于有限半径滑轮和轮廓机构的模板、预览、建模及结果分页。先 preview，再 create，然后 analysis.run_task，最后 read。
 - `analysis.read_drives` / `analysis.update_drives` / `analysis.optimize_drives` 分别查询运动副轴和时程、编辑动力驱动、优化指令幅值。按秒新建用 `analysis.create_dynamic_task` 的 `analysisType="driven"`。
 - `post.read_drive_results` 读取已求解任务的关节目标、实际值、力矩或推力、功率和做功。
 - `analysis.get_driven_task` / `analysis.update_driven_task` 查询、编辑按步加载的准静态驱动任务。

@@ -1,5 +1,6 @@
 // tests/run_solid_modeling_integration_tests.py --source tests/AiDynamicContactTests.cpp
 #include "MainWindow.h"
+#include "SupportGuideExample.h"
 #include "ai/tools/AiDynamicAnalysis.h"
 #include "analysis/JointDriveTasks.h"
 #include "dialogs/DynamicAnalysisTaskDialog.h"
@@ -154,7 +155,7 @@ void verifyMechanism() {
     auto task = gt::analysis::makeDynamicTask(7,"custom");
     check(gt::ai::dynamic::configure(input,model,nullptr,task).isEmpty() && task.dynamicOptions.rigidBodyContact,
           "custom profile activates contact");
-    task.dynamicOptions.robotDynamics["slidingInterface"] = Obj{{"mode","private"}};
+    task.dynamicOptions.robotDynamics["privateFixtureData"] = Obj{{"mode","private"}};
     Obj args{{"taskId",7},{"pointLimit",2}};
     const auto read = gt::ai::drives::read(args,model,&task);
     check(read.ok && read.data["pulleys"].toArray()==Arr{pulley} &&
@@ -165,8 +166,8 @@ void verifyMechanism() {
     bad["radius"] = .5;
     check(!gt::ai::drives::configure({{"taskId",7},{"pulleys",Arr{bad}}},model,{},task,true).isEmpty() &&
           task.dynamicOptions.robotDynamics == saved,"invalid pulley rejected atomically");
-    check(!gt::ai::drives::configure({{"taskId",7},{"slidingInterface",Obj{}}},model,{},task,true).isEmpty(),
-          "private template is not writable");
+    check(!gt::ai::drives::configure({{"taskId",7},{"privateFixtureData",Obj{}}},model,{},task,true).isEmpty(),
+          "private metadata is not writable");
     check(gt::ai::drives::configure({{"taskId",7},{"profileContacts",Arr{}}},model,{},task,true).isEmpty() &&
           !task.dynamicOptions.robotDynamics.contains("profileContacts") &&
           task.dynamicOptions.robotDynamics.value("pulleys")==saved.value("pulleys"),"selective mechanism edit");
@@ -178,14 +179,49 @@ void verifyMechanism() {
         auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
         auto* text = find<QPlainTextEdit>(dlg,"advancedDynamicsJson");
         auto publicData = QJsonDocument::fromJson(text->toPlainText().toUtf8()).object();
-        check(!publicData.contains("slidingInterface") && publicData["pulleys"]==saved["pulleys"],
+        check(!publicData.contains("privateFixtureData") && publicData["pulleys"]==saved["pulleys"],
               "only public mechanism arrays visible in JSON");
         publicData["profileContacts"] = Arr{profile};
         text->setPlainText(QString::fromUtf8(QJsonDocument(publicData).toJson()));
         dlg->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
     });
     find<QPushButton>(&editor,"editLegacyDynamics")->click();
-    check(editor.resultTask().dynamicOptions.robotDynamics == saved,"private template and public data round trip");
+    check(editor.resultTask().dynamicOptions.robotDynamics == saved,"private metadata and public data round trip");
+}
+
+void verifySupportProfiles(const QString& path) {
+    gt::io::ProjectWorkspace project;
+    const auto task=makeGuideTask(project.modellingModel,101);
+    project.analysisTaskState.tasks.append(task);
+    QString error;
+    check(gt::io::ProjectFileService::saveProjectWorkspace(path,project,&error),"save support drive");
+    MainWindow window;
+    check(window.loadProjectFromPath(path,&error),"load support drive");
+    auto& tools=window.*member(Registry{});
+    const Obj request{{"taskId",task.id},{"pointLimit",1}};
+    auto get=[&] {return tools.execute({"analysis.get_driven_task",request});};
+    auto first=get();
+    check(first.ok && first.data["driverMode"]=="support" && first.data["returnToStart"]==true,
+          "read support schedule through generic drive API");
+    const auto contact=first.data["contactOptions"].toObject();
+    const auto profiles=contact["profileContacts"].toArray();
+    check(profiles.size()==4 && profiles.first().toObject()["points"].toArray().size()==1 &&
+          first.data["nextPointOffset"]==1,"first page per support profile");
+    check(contact["pulleys"]==task.drivenOptions.contactOptions["pulleys"],"oriented pulley survives reopen");
+    auto second=request;
+    second["pointOffset"]=1;
+    const auto page=tools.execute({"analysis.get_driven_task",second});
+    const auto original=task.drivenOptions.contactOptions["profileContacts"].toArray();
+    check(page.ok && page.data["contactOptions"].toObject()["profileContacts"].toArray()
+          .first().toObject()["points"].toArray().first()==original.first().toObject()["points"].toArray().at(1),
+          "support profile paging");
+    check(!tools.execute({"analysis.update_driven_task",{{"taskId",task.id},{"contactOptions",contact}}}).ok &&
+          get().data["contactOptions"]==contact,"reject truncated profiles without replacing the task");
+    check(tools.execute({"analysis.update_driven_task",{{"taskId",task.id},{"returnToStart",false}}}).ok,
+          "change direction schedule");
+    auto updated=get();
+    check(updated.ok && updated.data["returnToStart"]==false && updated.data["contactOptions"]==contact,
+          "unrelated options preserve complete contact settings");
 }
 
 void verifyTools(MainWindow& window, const QString& path) {
@@ -338,6 +374,7 @@ int main(int argc, char** argv) {
     first.dynamicOptions.frictionMu = 0.;
     verifyEditors(project, shots);
     verifyMechanism();
+    verifySupportProfiles(temp.filePath("support.cgcs"));
     const auto path = temp.filePath("contacts.cgcs");
     QString error;
     check(gt::io::ProjectFileService::saveProjectWorkspace(path, project, &error), "save contact project");

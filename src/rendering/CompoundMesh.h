@@ -2,10 +2,18 @@
 
 #include "model/GuiModel.h"
 #include "analysis/PulleyCable.h"
+#include "analysis/MechanismPlane.h"
 #include <algorithm>
 #include <cmath>
 
 namespace gt::rendering::compound {
+
+inline QVector3D leftNormal(const QVector3D& direction, const std::array<int,3>& axes, int side) {
+    QVector3D n;
+    n[axes[0]]=-float(side)*direction[axes[1]];
+    n[axes[1]]= float(side)*direction[axes[0]];
+    return n;
+}
 
 // Per-vertex finishes apply to disjoint component meshes. A selected object,
 // result contours, or an explicit preview can still override their colors.
@@ -35,17 +43,24 @@ inline void springs(const model::GeneralizedNode& node, const model::GuiModel& m
     const auto* c=m.findSubnode(e->subnodeIds[1]);
     const auto* b=m.findSubnode(e->subnodeIds[2]);
     if(!a || !b || !c) return;
-    auto vec=[](const QVector3D& p){return std::array<double,3>{p.x(),p.y(),p.z()};};
+    const auto& section=e->sectionParameters;
+    const int side=settings.value("side").toInt(section["pulleySide"].toInt(1));
+    std::array<int,3> axes;
     double length;
     try {
+        axes=analysis::mechanismAxes(settings.contains("plane") ? settings.value("plane") : section.value("pulleyPlane"));
+        const auto vec=[&](const QVector3D& p) {
+            return std::array<double,3>{p[axes[0]],p[axes[1]],p[axes[2]]};
+        };
         length=analysis::pulleyCableLength(vec(a->localCoord),vec(c->localCoord),vec(b->localCoord),
-                                            settings["radius"].toDouble());
+                                            settings["radius"].toDouble(),side);
     } catch(const std::invalid_argument&) { return; }
     const double initial=settings["springLength"].toDouble();
-    const double current=.055-.5*std::max(0.,length-e->restLength);
+    const double current=settings.value("springFreeLength").toDouble(.055)-.5*std::max(0.,length-e->restLength);
     if(initial<=0. || current<=0. || std::abs(current-initial)<1.e-8) return;
+    const float offset=float(settings.value("springSeatOffset").toDouble(.004));
     const QVector3D u=(b->localCoord-a->localCoord).normalized();
-    const QVector3D down(u.y(),-u.x(),0.f);
+    const QVector3D down=-leftNormal(u,axes,side);
     for(const auto& raw:node.meshParts) {
         auto part=raw.toObject();
         auto key=part["key"].toString();
@@ -55,7 +70,7 @@ inline void springs(const model::GeneralizedNode& node, const model::GuiModel& m
         if(first<0 || n<=0 || first>int(vertices.size())-n) continue;
         bool left=key.endsWith("L");
         const auto axis=(down+(left?-u:u)).normalized();
-        const auto start=(left?a:b)->localCoord+.004f*axis;
+        const auto start=(left?a:b)->localCoord+offset*axis;
         for(int i=first;i<first+n;++i) {
             const double w=spring?QVector3D::dotProduct(vertices[i]-start,axis)/initial:1.;
             vertices[i]+=float((current-initial)*w)*axis;
@@ -72,12 +87,21 @@ std::vector<QVector3D> route(const model::Element& e, const Locate& locate) {
     if(radius<=0.) return {};
     QVector3D a,c,b;
     if(!locate(e.subnodeIds[0],&a) || !locate(e.subnodeIds[1],&c) || !locate(e.subnodeIds[2],&b)) return {};
-    const QVector3D x=(b-a).normalized(),y(-x.y(),x.x(),0.f);
-    auto proj=[](QVector3D p,QVector3D axis){return double(QVector3D::dotProduct(p,axis));};
-    const double left=proj(c-a,x),right=proj(b-c,x),height=proj(c-a,y);
-    if(height<=0. || left<=radius || right<=radius || std::abs(x.z())>1.e-5) return {};
-    auto angle=[&](double l){return std::atan2(height,l)+std::asin(radius/std::hypot(height,l));};
-    const double from=-angle(left),to=angle(right);
+    std::array<int,3> axes;
+    try {
+        axes=analysis::mechanismAxes(e.sectionParameters.value("pulleyPlane"));
+    } catch(const std::invalid_argument&) { return {}; }
+    const int side=e.sectionParameters["pulleySide"].toInt(1);
+    if((side!=1 && side!=-1) || std::abs((c-a)[axes[2]])>1.e-6 || std::abs((b-c)[axes[2]])>1.e-6) return {};
+    // Use A -> C as the angular reference. The signed turn then agrees
+    // with the energy expression even when C projects beyond either end.
+    const QVector3D x=(c-a).normalized(),y=leftNormal(x,axes,side);
+    const double da=(c-a).length(), db=(b-c).length();
+    if(!(da>radius && db>radius)) return {};
+    const double turn=std::atan2(-double(QVector3D::dotProduct(b-c,y)),
+                                  double(QVector3D::dotProduct(b-c,x)));
+    const double from=-std::asin(radius/da),to=turn+std::asin(radius/db);
+    if(!(to>from)) return {};
     std::vector<QVector3D> points{a};
     for(int j=0;j<=32;++j) {
         double t=std::lerp(from,to,double(j)/32.);

@@ -503,6 +503,8 @@ gt::analysis::AnalysisTask editableDrivenTaskSnapshot(const gt::analysis::Analys
     editable.drivenOptions.drivenInflationRanges = source.drivenOptions.drivenInflationRanges;
     editable.drivenOptions.drivenJointRanges = source.drivenOptions.drivenJointRanges;
     editable.drivenOptions.drivenSupportRanges = source.drivenOptions.drivenSupportRanges;
+    editable.drivenOptions.returnToStart = source.drivenOptions.returnToStart;
+    editable.drivenOptions.contactOptions = source.drivenOptions.contactOptions;
     editable.drivenOptions.startLength = source.drivenOptions.startLength;
     editable.drivenOptions.endLength = source.drivenOptions.endLength;
     editable.drivenOptions.stepCount = source.drivenOptions.stepCount;
@@ -5013,10 +5015,6 @@ void MainWindow::handleEditAnalysisTask() {
         }
         updated = *task;
         const auto* model = analysisBaselineModel();
-        if (task->dynamicOptions.robotDynamics.contains("slidingInterface")) {
-            editSlidingTask(task->id);
-            return;
-        }
         const auto settings = [this](gt::analysis::AnalysisTask& draft) { return editDynamicAnalysisTask(draft); };
         if (!model || !gt::ui::editDynamicTask(this, *model, updated, settings)) {
             return;
@@ -9172,6 +9170,7 @@ bool MainWindow::editDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
         dialog.setInflationLoadOptions(toDialogInflationLoadOptions(*baselineModelForLoads));
         dialog.setJointOptions(toDialogJointOptions(*baselineModelForLoads));
         dialog.setSupportOptions(toDialogSupportOptions(*baselineModelForLoads));
+        dialog.setContactModel(baselineModelForLoads);
     }
     dialog.setLoadGroupOptions(dialogLoadOptions);
 

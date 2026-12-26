@@ -340,6 +340,12 @@ std::vector<int> collectReferencedSubnodeIds(const GuiModel& guiModel,
         }
     }
 
+    for (const auto& raw:options.contactOptions.value("profileContacts").toArray()) {
+        const auto spec=raw.toObject();
+        for (const auto key:{"rail","roller"})
+            if(const auto* body=guiModel.findGeneralizedNode(spec[key].toInt()))
+                for(const auto& pt:body->subnodes) if(pt.active) ids.push_back(pt.id);
+    }
     if (options.includeRigidContact) {
         // Two free solids can have no other load, member or joint referencing them.
         for (const auto& node : guiModel.generalizedNodes())
@@ -489,6 +495,12 @@ std::vector<BodyRecord> buildBodyRecords(const GuiModel& guiModel,
     std::unordered_set<int> activeSet(referencedSubnodeIds.begin(), referencedSubnodeIds.end());
     std::unordered_set<int> rotationRequiredSubnodeIds;
     rotationRequiredSubnodeIds.reserve(guiModel.beamElements().size() * 2);
+    for(const auto& raw:options.contactOptions.value("profileContacts").toArray()) {
+        const auto spec=raw.toObject();
+        for(const auto key:{"rail","roller"})
+            if(const auto* body=guiModel.findGeneralizedNode(spec[key].toInt()))
+                for(const auto& pt:body->subnodes) if(pt.active) rotationRequiredSubnodeIds.insert(pt.id);
+    }
     for (const BeamElement& beamElement : guiModel.beamElements()) {
         if (!beamElement.enabled) {
             continue;
@@ -1778,6 +1790,8 @@ namespace gt::analysis {
 SolverTables FormFindingModelBuilder::build(const GuiModel& guiModel,
                                             const FormFindingOptions& options) {
     SolverTables tables;
+    tables.pulleys=options.contactOptions.value("pulleys").toArray();
+    tables.profileContacts=options.contactOptions.value("profileContacts").toArray();
     const std::vector<PointLoad> selectedLoads = filterLoads(guiModel, options);
     const std::vector<LineLoad> selectedLineLoads = filterLineLoads(guiModel, options);
     const std::vector<SurfaceLoad> selectedSurfaceLoads = filterSurfaceLoads(guiModel, options);

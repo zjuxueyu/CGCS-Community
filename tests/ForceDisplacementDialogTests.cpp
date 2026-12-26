@@ -2,6 +2,8 @@
 // Set CGCS_TEST_PROJECT to inspect an existing solved project instead of a generated cycle.
 // Set CGCS_XY_CAPTURE to the optional full path of a PNG screenshot.
 #include "MainWindow.h"
+#include "SupportGuideExample.h"
+#include "io/ProjectFileService.h"
 #include "ui/UiScale.h"
 
 #include <QApplication>
@@ -49,10 +51,15 @@ void expect(bool ok, const QString& test) {
 QString fixture(const QTemporaryDir& directory) {
     if(qEnvironmentVariableIsSet("CGCS_TEST_PROJECT")) return qEnvironmentVariable("CGCS_TEST_PROJECT");
     MainWindow window;
+    gt::io::ProjectWorkspace input;
+    const auto task=makeGuideTask(input.modellingModel,101);
+    input.analysisTaskState.tasks.append(task);
+    const auto base=directory.filePath("support-input.cgcs");
+    QString error;
+    expect(gt::io::ProjectFileService::saveProjectWorkspace(base,input,&error),error);
+    expect(window.loadProjectFromPath(base,&error),error);
     auto& tools=window.*member(Registry{});
-    auto r=tools.execute({"analysis.sliding_interface",{{"action","create"},{"preset","trilinear"},{"samples",101}}});
-    expect(r.ok,r.message);
-    r=tools.execute({"analysis.run_task",{{"taskId",1}}});
+    const auto r=tools.execute({"analysis.run_task",{{"taskId",task.id}}});
     expect(r.ok,r.message);
     QString path=directory.filePath("cycle.cgcs");
     expect((window.*member(Save{}))(path),"Save generated frame history");
@@ -78,6 +85,12 @@ void inspectDialog(QDialog* dialog, const QTemporaryDir& directory) {
     const int samples=slider->maximum();
     std::cout<<"Loaded "<<samples<<" samples for "<<force->currentText().toStdString()<<std::endl;
     expect(spin->maximum()==samples,"Matching slider and sample counts");
+    if(!qEnvironmentVariableIsSet("CGCS_TEST_PROJECT")) {
+        expect(samples==202 && node->currentData().toInt()==5 && force->currentData()=="support:5",
+               "Default to the driven support site and reaction");
+        expect(widget<QComboBox>(dialog,"fdDisplacementComponent")->currentData()=="z" &&
+               widget<QComboBox>(dialog,"fdForceComponent")->currentData()=="z","Z displacement and Z reaction");
+    }
     spin->setValue(samples/2);
     expect(slider->value()==spin->value() && readout->text().contains(" mm"),"Slider and displayed values");
     if(qEnvironmentVariableIsSet("CGCS_XY_CAPTURE"))

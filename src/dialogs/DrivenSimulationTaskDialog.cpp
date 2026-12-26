@@ -1,5 +1,11 @@
 ﻿#include <QCoreApplication>
 #include "dialogs/DrivenSimulationTaskDialog.h"
+#include "analysis/DrivenContact.h"
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QPlainTextEdit>
+#include <QRegularExpression>
+#include <QTabWidget>
 
 #include <QAbstractItemView>
 #include <QApplication>
@@ -81,6 +87,7 @@ enum DrivenSupportColumn {
 constexpr double kPaPerPa = 0.001;
 constexpr double paPerKpa = 1000.0;
 constexpr int kMaxDrivenStep = 1000;
+constexpr int kMaxSupportStep = 10001;
 // 线驱动组行的标记：组号存在 Qt::UserRole，防止把别的模式的表格行当成驱动组读回。
 constexpr int kLineGroupRowRole = Qt::UserRole + 2;
 
@@ -222,6 +229,13 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     airDriveModeLayout->addWidget(pressureDriveCheck_);
     airDriveModeLayout->addStretch(1);
     driverModeRowLayout->addWidget(airDriveModeWidget_, 0, Qt::AlignLeft | Qt::AlignVCenter);
+    returnToStartCheck_ = new QCheckBox(gt::ui::isEnglish() ? "Return" : "往返", driverModeRow);
+    returnToStartCheck_->setObjectName("drivenReturnToStart");
+    returnToStartCheck_->hide();
+    returnToStartCheck_->setToolTip(gt::ui::isEnglish() ?
+        "Repeat the displacement schedule in reverse. Step numbers refer to the outward leg." :
+        "按原步序反向卸载。表内步数为单程，换向处分别保留加载和卸载两帧。");
+    driverModeRowLayout->addWidget(returnToStartCheck_);
     driverModeRowLayout->addStretch(1);
     modeForm->addRow(QCoreApplication::translate("CGCS", "驱动类型"), driverModeRow);
 
@@ -252,6 +266,11 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     driveTitle->setFont(sectionFont);
     driveHeaderLayout->addWidget(driveTitle);
     driveHeaderLayout->addStretch(1);
+    contactButton_ = new QPushButton(driveHeaderRow);
+    contactButton_->setObjectName("drivenContactOptions");
+    contactButton_->hide();
+    driveHeaderLayout->addWidget(contactButton_);
+    connect(contactButton_, &QPushButton::clicked, this, &DrivenSimulationTaskDialog::editContactOptions);
 
     addGroupButton_ = new QPushButton(QCoreApplication::translate("CGCS", "\u65b0\u5efa"), driveHeaderRow);
     addGroupButton_->setObjectName(QStringLiteral("drivenAddGroupButton"));
@@ -505,6 +524,9 @@ void DrivenSimulationTaskDialog::setTask(const gt::analysis::AnalysisTask& task)
     drivenOptions_.drivenInflationRanges = task.drivenOptions.drivenInflationRanges;
     drivenOptions_.drivenJointRanges = task.drivenOptions.drivenJointRanges;
     drivenOptions_.drivenSupportRanges = task.drivenOptions.drivenSupportRanges;
+    drivenOptions_.returnToStart = task.drivenOptions.returnToStart;
+    drivenOptions_.contactOptions = task.drivenOptions.contactOptions;
+    returnToStartCheck_->setChecked(drivenOptions_.returnToStart);
     if (drivenOptions_.driverMode == QStringLiteral("line")
         && drivenOptions_.targetElementIds.empty()
         && drivenOptions_.targetElementId > 0) {
@@ -522,7 +544,8 @@ void DrivenSimulationTaskDialog::setTask(const gt::analysis::AnalysisTask& task)
     }
     drivenOptions_.startLength = task.drivenOptions.startLength;
     drivenOptions_.endLength = task.drivenOptions.endLength;
-    drivenOptions_.stepCount = std::clamp(task.drivenOptions.stepCount, 2, kMaxDrivenStep);
+    drivenOptions_.stepCount = std::clamp(task.drivenOptions.stepCount, 2,
+                                          taskDriverMode == "support" ? kMaxSupportStep : kMaxDrivenStep);
     rebuildLineGroupsFromRanges();
     drivenOptions_.solverAlgorithm =
         gt::analysis::normalizedFormFindingAlgorithm(task.drivenOptions.solverAlgorithm);
@@ -698,8 +721,247 @@ QString DrivenSimulationTaskDialog::lineDriveSelectionError() const {
                      .arg(wholeCables.join(QStringLiteral("、")));
 }
 
+QString DrivenSimulationTaskDialog::contactError(const QJsonObject& options, const gt::model::GuiModel* model) {
+    if (options.isEmpty()) return {};
+    try {
+        gt::analysis::validateDrivenContactOptions(options);
+    } catch (const std::exception& e) {
+        return QString::fromUtf8(e.what());
+    }
+    if (!model) return {};
+    for (const auto& raw : options["profileContacts"].toArray()) {
+        const auto row = raw.toObject();
+        const int rail = row["rail"].toInt(), roller = row["roller"].toInt(), site = row["rollerSite"].toInt();
+        if (!model->findGeneralizedNode(rail) || !model->findGeneralizedNode(roller))
+            return gt::ui::isEnglish() ? "Unknown track or roller body." : "找不到轨道或滚轮所在刚体。";
+        if (model->ownerNodeIdForSubnode(site) != roller)
+            return (gt::ui::isEnglish() ? QString("Site #%1 does not belong to body #%2.") :
+                                         QString("轮心子节点 #%1 不属于滚轮刚体 #%2。")).arg(site).arg(roller);
+    }
+    for (const auto& raw : options["pulleys"].toArray()) {
+        const int id = raw.toObject()["elementId"].toInt();
+        const auto* e = model->findElement(id);
+        if (!e || !gt::model::isLineElement(*e) || !gt::model::isCableRole(e->role) ||
+            e->subnodeIds.size() != 3)
+            return (gt::ui::isEnglish() ? QString("Select a three-site cable for pulley #%1.") :
+                                         QString("滑轮索 #%1 须为三节点连续索。")).arg(id);
+    }
+    return {};
+}
+
+void DrivenSimulationTaskDialog::syncContactOptions() {
+    const bool support = driverMode() == "support";
+    returnToStartCheck_->setVisible(support);
+    contactButton_->setVisible(support);
+    const auto& data = drivenOptions_.contactOptions;
+    const int contacts = int(data["profileContacts"].toArray().size());
+    const int pulleys = int(data["pulleys"].toArray().size());
+    frictionEnabledCheck_->setText(support ? (gt::ui::isEnglish() ? "Cable slip" : "索段摩擦") :
+                                             QCoreApplication::translate("CGCS", "考虑摩擦"));
+    const QString title = gt::ui::isEnglish() ? "Profiles / pulleys" : "轮廓接触 / 滑轮";
+    contactButton_->setText(title + QStringLiteral("…"));
+    contactButton_->setToolTip((gt::ui::isEnglish() ? QString("%1 profiles, %2 pulleys") :
+                                                     QString("%1 处轮廓接触，%2 个滑轮")).arg(contacts).arg(pulleys));
+}
+
+void DrivenSimulationTaskDialog::editContactOptions() {
+    const bool en = gt::ui::isEnglish();
+    QDialog dialog(this);
+    dialog.setWindowTitle(en ? "Profiles and pulleys" : "轮廓接触与滑轮");
+    dialog.resize(gt::ui::dp(920), gt::ui::dp(420));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* tabs = new QTabWidget(&dialog);
+    layout->addWidget(tabs, 1);
+    const auto& data = drivenOptions_.contactOptions;
+    const QStringList profileKeys{"rail","roller","rollerSite","plane","radius","side","stiffness","mu","points"};
+    const QStringList cableKeys{"elementId","plane","radius","side"};
+    auto makePage = [&](bool profile) {
+        auto* page = new QWidget(tabs);
+        tabs->addTab(page, profile ? (en ? "Roller contacts" : "滚轮接触") : (en ? "Pulleys" : "有限半径滑轮"));
+        auto* panel = new QVBoxLayout(page);
+        auto* table = new QTableWidget(page);
+        table->setObjectName(profile ? "drivenProfileTable" : "drivenPulleyTable");
+        table->setSelectionMode(QAbstractItemView::SingleSelection);
+        table->setSelectionBehavior(QAbstractItemView::SelectRows);
+        table->setAlternatingRowColors(true);
+        const auto fields = profile ? profileKeys : cableKeys;
+        table->setColumnCount(fields.size());
+        const QStringList headers = profile
+            ? (en ? QStringList{"Track ID","Roller ID","Site ID","Plane","R (m)","Side","K (N/m)","μ","Points"}
+                  : QStringList{"轨道刚体","滚轮刚体","轮心子节点","平面","半径 (m)","方向","刚度 (N/m)","μ","轮廓点"})
+            : (en ? QStringList{"Cable ID","Plane","R (m)","Side"}
+                  : QStringList{"连续索单元","平面","半径 (m)","方向"});
+        table->setHorizontalHeaderLabels(headers);
+        table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        table->horizontalHeader()->setMinimumSectionSize(gt::ui::dp(75));
+        table->verticalHeader()->setDefaultSectionSize(gt::ui::dp(34));
+        auto append = [table, fields, en](const QJsonObject& row) {
+            const int i = table->rowCount();
+            table->insertRow(i);
+            for (int j=0; j<fields.size(); ++j) {
+                const auto key = fields[j];
+                const auto value = row.value(key);
+                if (key == "points") {
+                    auto* edit = new QPushButton(table);
+                    auto setPoints = [edit,en](const QJsonArray& points) {
+                        edit->setProperty("points",points);
+                        edit->setText((en ? QString("%1 pts…") : QString("%1 点…")).arg(points.size()));
+                    };
+                    setPoints(value.toArray());
+                    table->setCellWidget(i,j,edit);
+                    QObject::connect(edit, &QPushButton::clicked, table, [edit, setPoints, en] {
+                        QDialog editor(edit);
+                        editor.setWindowTitle(en ? "Ordered profile points" : "有序轮廓点");
+                        editor.resize(gt::ui::dp(520),gt::ui::dp(460));
+                        auto* form = new QVBoxLayout(&editor);
+                        form->addWidget(new QLabel(en ? "Initial coordinates in plane order (m), two columns per row"
+                                                     : "按平面轴序填写初始坐标 (m)，每行两列，可直接粘贴表格。"));
+                        auto* text = new QPlainTextEdit(&editor);
+                        text->setObjectName("drivenProfilePoints");
+                        text->setLineWrapMode(QPlainTextEdit::NoWrap);
+                        QStringList lines;
+                        for (const auto& pair : edit->property("points").toJsonArray()) {
+                            const auto p = pair.toArray();
+                            if (p.size()==2)
+                                lines << QLocale::c().toString(p.at(0).toDouble(),'g',QLocale::FloatingPointShortest) + "\t" +
+                                         QLocale::c().toString(p.at(1).toDouble(),'g',QLocale::FloatingPointShortest);
+                        }
+                        text->setPlainText(lines.join('\n'));
+                        form->addWidget(text, 1);
+                        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &editor);
+                        form->addWidget(buttons);
+                        gt::ui::localizeWidgetTree(&editor);
+                        QObject::connect(buttons, &QDialogButtonBox::accepted, &editor, &QDialog::accept);
+                        QObject::connect(buttons, &QDialogButtonBox::rejected, &editor, &QDialog::reject);
+                        const QRegularExpression separator(QStringLiteral("[,，;\\s]+"));
+                        while (editor.exec() == QDialog::Accepted) {
+                            QJsonArray points;
+                            bool valid = true;
+                            int line = 0;
+                            for (const auto& entry : text->toPlainText().split('\n')) {
+                                ++line;
+                                if (entry.trimmed().isEmpty()) continue;
+                                const auto pair = entry.split(separator, Qt::SkipEmptyParts);
+                                bool xOk=false,yOk=false;
+                                const double x=pair.value(0).toDouble(&xOk),y=pair.value(1).toDouble(&yOk);
+                                if (pair.size()!=2 || !xOk || !yOk || !std::isfinite(x) || !std::isfinite(y)) {
+                                    valid=false;
+                                    break;
+                                }
+                                points.append(QJsonArray{x,y});
+                            }
+                            if (valid && points.size()>=2) {
+                                setPoints(points);
+                                return;
+                            }
+                            QMessageBox::warning(edit, editor.windowTitle(),
+                                valid ? (en ? "Enter at least two points." : "至少需要两个点。") :
+                                (en ? QString("Invalid row %1.") : QString("请检查第 %1 行。")).arg(line));
+                        }
+                    });
+                } else if (key == "plane" || key == "side") {
+                    auto* box = new QComboBox(table);
+                    if (key == "plane") {
+                        box->addItems({"XY","XZ","YX","YZ","ZX","ZY"});
+                        box->setCurrentText(value.toString("XY").toUpper());
+                    } else {
+                        box->addItems({"+1","-1"});
+                        box->setCurrentIndex(value.toInt(1)<0 ? 1 : 0);
+                    }
+                    table->setCellWidget(i,j,box);
+                } else {
+                    auto* item = new QTableWidgetItem(value.isDouble() ? QString::number(value.toDouble(),'g',10) :
+                                                      key=="mu" ? "0" : "");
+                    // Keep the exact stored parameter if only another cell was edited.
+                    if (value.isDouble()) item->setData(Qt::UserRole, value.toDouble());
+                    table->setItem(i,j,item);
+                }
+            }
+        };
+        for (const auto& row : data[profile ? "profileContacts" : "pulleys"].toArray())
+            append(row.toObject());
+        panel->addWidget(table,1);
+        auto* actions = new QHBoxLayout;
+        auto* add = new QPushButton(en ? "Add" : "添加", page);
+        auto* remove = new QPushButton(en ? "Remove" : "删除", page);
+        actions->addWidget(add);
+        actions->addWidget(remove);
+        actions->addStretch();
+        actions->addWidget(new QLabel(profile ? (en ? "Side +1 is left of the ordered profile." :
+                                                      "方向 +1 为沿轮廓点序的左侧。")
+                                             : (en ? "Cable A–centre–B. +1 wraps to the left of A→B." :
+                                                     "连续索按 A–轮心–B 排列，方向 +1 沿 A→B 左侧绕行。")));
+        panel->addLayout(actions);
+        connect(add, &QPushButton::clicked, table, [append, table] {
+            append({});
+            table->setCurrentCell(table->rowCount()-1,0);
+            table->editItem(table->currentItem());
+        });
+        connect(remove, &QPushButton::clicked, table, [table] {
+            if (table->currentRow()>=0) table->removeRow(table->currentRow());
+        });
+        return table;
+    };
+    auto* profiles = makePage(true);
+    auto* cables = makePage(false);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addWidget(buttons);
+    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    connect(buttons,&QDialogButtonBox::accepted,&dialog,[&] {
+        QJsonObject updated;
+        for (auto* table : {profiles,cables}) {
+            const auto& fields = table==profiles ? profileKeys : cableKeys;
+            QJsonArray rows;
+            for (int i=0; i<table->rowCount(); ++i) {
+                QJsonObject row;
+                for (int j=0; j<fields.size(); ++j) {
+                    const auto& key = fields[j];
+                    if (key == "points") row[key] = table->cellWidget(i,j)->property("points").toJsonArray();
+                    else if (auto* combo=qobject_cast<QComboBox*>(table->cellWidget(i,j))) {
+                        if (key=="plane") row[key]=combo->currentText();
+                        else row[key]=combo->currentText().toInt();
+                    } else {
+                        bool ok=false;
+                        const auto* item=table->item(i,j);
+                        const auto original=item->data(Qt::UserRole);
+                        const auto number=item->text().toDouble(&ok);
+                        if (!ok || !std::isfinite(number)) {
+                            tabs->setCurrentIndex(table==profiles ? 0 : 1);
+                            table->setCurrentCell(i,j);
+                            table->editItem(table->currentItem());
+                            return;
+                        }
+                        row[key]=original.isValid() && item->text()==QString::number(original.toDouble(),'g',10)
+                                   ? original.toDouble() : number;
+                    }
+                }
+                rows.append(row);
+            }
+            if (!rows.empty()) updated[table==profiles ? "profileContacts" : "pulleys"]=rows;
+        }
+        const auto error=contactError(updated,contactModel_);
+        if (!error.isEmpty()) {
+            QMessageBox::warning(&dialog,dialog.windowTitle(),error);
+            return;
+        }
+        drivenOptions_.contactOptions = updated;
+        syncContactOptions();
+        dialog.accept();
+    });
+    gt::ui::localizeWidgetTree(&dialog);
+    dialog.exec();
+}
+
 void DrivenSimulationTaskDialog::tryAccept() {
-    const QString error = lineDriveSelectionError();
+    QString error = lineDriveSelectionError();
+    if (error.isEmpty() && driverMode() == "support") {
+        error = contactError(drivenOptions_.contactOptions, contactModel_);
+        if (error.isEmpty() && frictionEnabled() &&
+            (!drivenOptions_.contactOptions["profileContacts"].toArray().isEmpty() ||
+             !drivenOptions_.contactOptions["pulleys"].toArray().isEmpty()))
+            error = gt::ui::isEnglish() ? "Disable cable slip friction when using profiles or pulleys." :
+                                          "使用轮廓接触或滑轮时，请关闭连续索分段摩擦。轮廓摩擦在各接触行中设置。";
+    }
     if (!error.isEmpty()) {
         QMessageBox::warning(this, QCoreApplication::translate("CGCS", "驱动模拟"), error);
         return;
@@ -918,6 +1180,7 @@ gt::analysis::AnalysisTask DrivenSimulationTaskDialog::resultTask() const {
                     : firstRange.endVolumeDelta;
         }
     } else if (task.drivenOptions.driverMode == QStringLiteral("support")) {
+        task.drivenOptions.returnToStart = returnToStartCheck_->isChecked();
         const QVector<gt::analysis::DrivenSupportDriveRange> ranges = tableDrivenSupportRanges();
         task.drivenOptions.drivenSupportRanges.reserve(static_cast<std::size_t>(ranges.size()));
         int inferredStepCount = 0;
@@ -928,7 +1191,7 @@ gt::analysis::AnalysisTask DrivenSimulationTaskDialog::resultTask() const {
         }
         task.drivenOptions.targetElementId = 0;
         task.drivenOptions.stepCount =
-            std::clamp(inferredStepCount > 0 ? inferredStepCount : drivenOptions_.stepCount, 2, kMaxDrivenStep);
+            std::clamp(inferredStepCount > 0 ? inferredStepCount : drivenOptions_.stepCount, 2, kMaxSupportStep);
         if (!task.drivenOptions.drivenSupportRanges.empty()) {
             task.drivenOptions.startLength = 0.0;
             task.drivenOptions.endLength =
@@ -1084,8 +1347,8 @@ void DrivenSimulationTaskDialog::rebuildElementTable() {
         elementTable_->setColumnWidth(SupportDispXColumn, gt::ui::dp(62));
         elementTable_->setColumnWidth(SupportDispYColumn, gt::ui::dp(62));
         elementTable_->setColumnWidth(SupportDispZColumn, gt::ui::dp(62));
-        elementTable_->setColumnWidth(SupportStartStepColumn, gt::ui::dp(44));
-        elementTable_->setColumnWidth(SupportEndStepColumn, gt::ui::dp(44));
+        elementTable_->setColumnWidth(SupportStartStepColumn, gt::ui::dp(54));
+        elementTable_->setColumnWidth(SupportEndStepColumn, gt::ui::dp(54));
     } else {
         elementTable_->setColumnWidth(0, gt::ui::dp(46));
         elementTable_->setColumnWidth(1, gt::ui::dp(58));
@@ -1240,10 +1503,10 @@ void DrivenSimulationTaskDialog::rebuildElementTable() {
             }
             const int defaultEndStep = inferredSupportDrivenStepCount(drivenOptions_.drivenSupportRanges,
                                                                       drivenOptions_.stepCount);
-            const int startStep = std::clamp(range.startStep <= 0 ? 1 : range.startStep, 1, kMaxDrivenStep);
+            const int startStep = std::clamp(range.startStep <= 0 ? 1 : range.startStep, 1, kMaxSupportStep);
             const int endStep = std::clamp(range.endStep <= 0 ? defaultEndStep : range.endStep,
                                            startStep,
-                                           kMaxDrivenStep);
+                                           kMaxSupportStep);
             setStepValueInCell(row, SupportStartStepColumn, startStep);
             setStepValueInCell(row, SupportEndStepColumn, endStep);
             insertedKeys.insert(QString::number(range.constraintId));
@@ -1864,7 +2127,7 @@ void DrivenSimulationTaskDialog::captureCurrentTableState(const QString& airDriv
             inferredSupportStepCount = std::max(inferredSupportStepCount, range.endStep);
         }
         if (inferredSupportStepCount > 0) {
-            drivenOptions_.stepCount = std::clamp(inferredSupportStepCount, 2, kMaxDrivenStep);
+            drivenOptions_.stepCount = std::clamp(inferredSupportStepCount, 2, kMaxSupportStep);
         }
         return;
     }
@@ -1965,6 +2228,7 @@ void DrivenSimulationTaskDialog::syncDriverModeUi() {
         elementTable_->setMaximumHeight(gt::ui::dp(lineMode ? 160 : 220));
     }
     // 索长驱动与位移加载都走分段摩擦求解；气压/关节驱动暂不支持摩擦。
+    syncContactOptions();
     const bool frictionCapable = !airMode && !jointMode;
     if (pickButton_ != nullptr) {
         pickButton_->setEnabled(!airMode);
@@ -2313,10 +2577,10 @@ QVector<gt::analysis::DrivenSupportDriveRange> DrivenSimulationTaskDialog::table
                                                spinValueFromCell(row, SupportDispZColumn, 0.0));
         const int defaultEndStep = inferredSupportDrivenStepCount(drivenOptions_.drivenSupportRanges,
                                                                   drivenOptions_.stepCount);
-        range.startStep = std::clamp(stepValueFromCell(row, SupportStartStepColumn, 1), 1, kMaxDrivenStep);
+        range.startStep = std::clamp(stepValueFromCell(row, SupportStartStepColumn, 1), 1, kMaxSupportStep);
         range.endStep = std::clamp(stepValueFromCell(row, SupportEndStepColumn, defaultEndStep),
                                    range.startStep,
-                                   kMaxDrivenStep);
+                                   kMaxSupportStep);
         ranges.push_back(range);
         seenIds.insert(constraintId);
     }
@@ -2378,10 +2642,11 @@ void DrivenSimulationTaskDialog::setStepValueInCell(int row, int column, int val
         return;
     }
     auto* spin = new QSpinBox(elementTable_);
-    spin->setRange(1, kMaxDrivenStep);
+    const int maxStep = drivenOptions_.driverMode == "support" ? kMaxSupportStep : kMaxDrivenStep;
+    spin->setRange(1, maxStep);
     spin->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     spin->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    spin->setValue(std::clamp(value, 1, kMaxDrivenStep));
+    spin->setValue(std::clamp(value, 1, maxStep));
     spin->setToolTip(QCoreApplication::translate("CGCS", "驱动生效步范围"));
     elementTable_->setCellWidget(row, column, spin);
 

@@ -6,6 +6,7 @@
 #include "analysis/DrivenSimulationService.h"
 #include "analysis/SectionOptimizationService.h"
 #include "dialogs/SectionOptimizationMonitorDialog.h"
+#include "dialogs/DrivenSimulationTaskDialog.h"
 #include "model/FormFindingResultApplier.h"
 #include "model/MembraneDirectionFieldService.h"
 #include "model/RealJointBuilder.h"
@@ -84,6 +85,10 @@ QJsonObject drivenSettings(const gt::analysis::AnalysisTask &task) {
     data["name"] = task.name;
     data["driverMode"] = o.driverMode;
     data["stepCount"] = o.stepCount;
+    if (o.driverMode == "support" || o.returnToStart || !o.contactOptions.isEmpty()) {
+        data["returnToStart"] = o.returnToStart;
+        data["contactOptions"] = o.contactOptions;
+    }
     data["considerGroundContact"] = o.considerGroundContact;
     data["activeLoadGroupIds"] = gt::ai::tools::intContainerToJson(o.activeLoadGroupIds);
     data["frictionMode"] = o.frictionMode;
@@ -127,8 +132,32 @@ QJsonObject drivenSettings(const gt::analysis::AnalysisTask &task) {
     return data;
 }
 
-QJsonObject drivenTaskData(const gt::analysis::AnalysisTask &task) {
+QJsonObject drivenTaskData(const gt::analysis::AnalysisTask &task, int pointOffset = 0, int pointLimit = 16) {
     QJsonObject data = drivenSettings(task);
+    // The internal settings are complete. Only page the public response so a
+    // one-field update never replaces a long working profile with its preview.
+    auto settings = data.value("contactOptions").toObject();
+    auto profiles = settings.value("profileContacts").toArray();
+    if (!profiles.isEmpty()) {
+        bool more = false;
+        for (int i = 0; i < profiles.size(); ++i) {
+            auto spec = profiles[i].toObject();
+            const auto points = spec.value("points").toArray();
+            if (points.size() > pointLimit || pointOffset > 0) {
+                QJsonArray page;
+                for (int k = pointOffset; k < points.size() && page.size() < pointLimit; ++k)
+                    page.append(points.at(k));
+                more = more || (pointOffset < points.size() && page.size() < points.size() - pointOffset);
+                spec["points"] = page;
+                spec["pointCount"] = points.size();
+                spec["pointOffset"] = pointOffset;
+                profiles[i] = spec;
+            }
+        }
+        settings["profileContacts"] = profiles;
+        data["contactOptions"] = settings;
+        if (more) data["nextPointOffset"] = pointOffset + pointLimit;
+    }
     data["taskId"] = task.id;
     data["status"] = task.runtimeStatus;
     data["hasResult"] = task.hasResult;
@@ -260,7 +289,19 @@ void MainWindow::registerAiAnalysisCreationTools() {
             "name":{"type":"string"},
             "driverMode":{"type":"string","enum":["line","air","joint","support"]},
             "airDriveMode":{"type":"string","enum":["volume_delta","pressure"]},
-            "stepCount":{"type":"integer","description":"2..1000. Defaults to 5. Joint and support modes infer the maximum specified endStep."},
+            "stepCount":{"type":"integer","description":"2..1000 or 2..10001 for support. Defaults to 5. Joint and support infer maximum specified endStep."},
+            "returnToStart":{"type":"boolean","description":"Support mode. Reverse the outward schedule after reaching the target and save both turning-point states. Total frames = 2 * stepCount."},
+            "contactOptions":{"type":"object","description":"Support mode. Replace the full profiles and pulleys. Use {} to clear. SI units. Incompatible with cable slip friction.","properties":{
+                "profileContacts":{"type":"array","items":{"type":"object","required":["rail","roller","rollerSite","radius","points","stiffness"],"properties":{
+                    "rail":{"type":"integer","description":"Track body id"},"roller":{"type":"integer","description":"Roller body id"},"rollerSite":{"type":"integer","description":"Roller centre subnode id"},
+                    "plane":{"type":"string","enum":["XY","XZ","YX","YZ","ZX","ZY"]},"radius":{"type":"number"},"side":{"type":"integer","description":"1 for left of the directed profile, -1 for right"},
+                    "stiffness":{"type":"number","description":"Normal stiffness in N/m"},"mu":{"type":"number"},
+                    "points":{"type":"array","description":"Ordered initial world coordinates in the specified plane (m)","items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}}
+                }}},
+                "pulleys":{"type":"array","items":{"type":"object","required":["elementId","radius"],"properties":{
+                    "elementId":{"type":"integer","description":"Three-site cable A, centre, B"},"radius":{"type":"number"},"side":{"type":"integer"},"plane":{"type":"string","enum":["XY","XZ","YX","YZ","ZX","ZY"]}
+                }}}
+            }},
             "drivenElementRanges":{"type":"array","description":"driverMode=line 时必填","items":{"type":"object","required":["elementId"],"properties":{"elementId":{"type":"integer"},"segmentIndex":{"type":"integer","description":"frictionMode=enabled 时连续索（type1、≥3 子节点）必填 1..段数，ΔL 只作用在这一段；其它情况忽略，整根驱动"},"startDelta":{"type":"number","description":"相对基准原长的变化量，m"},"endDelta":{"type":"number"},"startStep":{"type":"integer"},"endStep":{"type":"integer"}}}},
             "drivenInflationRanges":{"type":"array","description":"driverMode=air 时必填","items":{"type":"object","properties":{"loadId":{"type":"integer"},"chamberId":{"type":"integer"},"targetGasChamberSeedElementId":{"type":"integer"},"targetGasChamberSeedElementIds":{"type":"array","items":{"type":"integer"}},"targetMembraneElementId":{"type":"integer"},"targetMembraneElementIds":{"type":"array","items":{"type":"integer"}},"startVolumeDelta":{"type":"number"},"endVolumeDelta":{"type":"number"},"startGaugePressure":{"type":"number"},"endGaugePressure":{"type":"number"},"pressureUnit":{"type":"string","enum":["Pa","kPa"]},"externalPressure":{"type":"number"},"gasTemperature":{"type":"number"},"volumeRegularization":{"type":"number"},"closureMode":{"type":"string","enum":["closed_surface","auto_planar_cap"]},"reverseDirection":{"type":"boolean"},"startStep":{"type":"integer"},"endStep":{"type":"integer"}}}},
             "activeLoadGroupIds":{"type":"array","items":{"type":"integer"}},
@@ -337,11 +378,30 @@ void MainWindow::registerAiAnalysisCreationTools() {
             inferred = std::max(inferred, row.toObject()["endStep"].toInt());
         const bool inferSteps = (driverMode == "joint" || driverMode == "support") && inferred > 0;
         const int stepCount = parameters.value("stepCount").toInt(inferSteps ? std::max(2, inferred) : 5);
-        if (stepCount < 2 || stepCount > 1000)
-            return invalid("stepCount must be an integer from 2 to 1000.");
+        const int maxSteps = driverMode == "support" ? 10001 : 1000;
+        if (stepCount < 2 || stepCount > maxSteps)
+            return invalid(QString("stepCount must be an integer from 2 to %1.").arg(maxSteps));
+        if (driverMode != "support" && (changes.contains("contactOptions") || changes.contains("returnToStart")))
+            return invalid("Use driverMode=support to set returnToStart or contactOptions.");
+        if ((changes.contains("contactOptions") && !changes.value("contactOptions").isObject()) ||
+            (changes.contains("returnToStart") && !changes.value("returnToStart").isBool()))
+            return invalid("contactOptions must be an object and returnToStart must be a boolean.");
+        const auto contact = parameters.value("contactOptions").toObject();
+        if (driverMode == "support") {
+            for (const auto& value : contact["profileContacts"].toArray()) {
+                const auto profile = value.toObject();
+                if (profile.contains("pointCount") || profile.contains("pointOffset"))
+                    return invalid("Provide the complete points array without pagination fields. Omit contactOptions to keep the existing data.");
+            }
+            const auto error = DrivenSimulationTaskDialog::contactError(contact, model);
+            if (!error.isEmpty()) return invalid(error);
+        }
         const QString airDriveMode = parameters.value("airDriveMode").toString("volume_delta").trimmed().toLower();
         const QString frictionMode = gt::analysis::normalizedStaticFrictionMode(parameters.value("frictionMode").toString("disabled"));
         const bool frictionEnabled = frictionMode == "enabled";
+        if (driverMode == "support" && frictionEnabled &&
+            (!contact["profileContacts"].toArray().isEmpty() || !contact["pulleys"].toArray().isEmpty()))
+            return invalid("Set frictionMode=disabled for profiles and pulleys. Set mu per roller contact.");
         if (driverMode == "joint" && frictionEnabled)
             return invalid("The quasi-static joint solver does not support cable slip friction.");
         const double mu = parameters.value("globalFrictionMu").toDouble(0.);
@@ -372,6 +432,8 @@ void MainWindow::registerAiAnalysisCreationTools() {
             options.membraneHomotopyFactors = existing->drivenOptions.membraneHomotopyFactors;
         }
         options.driverMode = driverMode;
+        options.contactOptions = contact;
+        options.returnToStart = parameters.value("returnToStart").toBool();
         options.stepCount = stepCount;
         options.considerGroundContact = parameters.value("considerGroundContact").toBool(false);
         options.frictionMode = frictionMode;
@@ -756,19 +818,25 @@ void MainWindow::registerAiAnalysisCreationTools() {
         {QStringLiteral("analysis.create_driven_task"),
          QStringLiteral("Create a quasi-static driven simulation. Choose line/drivenElementRanges, air/drivenInflationRanges, "
                         "joint/drivenJointRanges (revolute or prismatic), or support/drivenSupportRanges. "
+                        "Support mode accepts returnToStart and contactOptions (profiles, pulleys). "
                         "Each range uses one-based startStep and endStep. Run with analysis.run_task."),
          drivenSchema},
         [writeDriven](const QJsonObject &input) { return writeDriven(input, false); });
 
     aiToolRegistry_.registerTool(
         {QStringLiteral("analysis.get_driven_task"),
-         QStringLiteral("Read a quasi-static driven task, including ranges, units in SI, solver settings and result status."),
-         gt::ai::toolSchema(R"JSON({"type":"object","required":["taskId"],"properties":{"taskId":{"type":"integer"}}})JSON")},
+         QStringLiteral("Read a quasi-static driven task in SI units. Profile points are paged per contact. "
+                        "Pass nextPointOffset as pointOffset until exhausted."),
+         gt::ai::toolSchema(R"JSON({"type":"object","required":["taskId"],"properties":{"taskId":{"type":"integer"},"pointOffset":{"type":"integer"},"pointLimit":{"type":"integer","description":"1..500 points per contact"}}})JSON")},
         [this](const QJsonObject &input) {
             const auto *task = findAnalysisTask(input["taskId"].toVariant().toInt());
             if (!task || task->typeKey != "drivensimulation")
                 return gt::ai::toolError("Select a quasi-static driven task by taskId.", "invalid_parameters", true);
-            return gt::ai::ToolResult{true, "Driven task settings.", drivenTaskData(*task)};
+            const int offset = input.value("pointOffset").toVariant().toInt();
+            const int limit = input.contains("pointLimit") ? input.value("pointLimit").toVariant().toInt() : 16;
+            if (offset < 0 || limit < 1 || limit > 500)
+                return gt::ai::toolError("Expected pointOffset >= 0 and pointLimit in [1,500].", "invalid_parameters", true);
+            return gt::ai::ToolResult{true, "Driven task settings.", drivenTaskData(*task, offset, limit)};
         });
 
     auto fields = drivenSchema["properties"].toObject();

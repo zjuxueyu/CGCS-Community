@@ -2,6 +2,7 @@
 
 #include "analysis/FormFindingTypes.h"
 #include "analysis/PulleyCable.h"
+#include "analysis/MechanismPlane.h"
 
 #include <QJsonArray>
 #include <QJsonObject>
@@ -24,11 +25,13 @@ struct PulleyCableRow {
     int side;
     std::array<int, 3> nodes; // zero-based solver rows in A, C, B order
 
+    std::array<int, 3> axes{0,1,2};
+
     template<class PointAt>
     auto length(PointAt pointAt) const {
         try {
-            return pulleyCableLength(pointAt(nodes[0]), pointAt(nodes[1]), pointAt(nodes[2]),
-                                      radius, side);
+            const auto local = [&](int id) { return mechanismCoordinates(pointAt(id), axes); };
+            return pulleyCableLength(local(nodes[0]), local(nodes[1]), local(nodes[2]), radius, side);
         } catch (const std::invalid_argument& e) {
             throw std::invalid_argument("Cable #" + std::to_string(elementId) + ": " + e.what());
         }
@@ -84,7 +87,7 @@ inline std::unordered_map<int, PulleyCableRow> pulleyCableRows(const SolverTable
                    || !(elements(row, 4) > 0.) || !std::isfinite(elements(row, 4))) {
             throw std::invalid_argument(prefix + "invalid elastic cable stiffness or rest length.");
         }
-        PulleyCableRow pulley{id, radius, side, {}};
+        PulleyCableRow pulley{id, radius, side, {}, mechanismAxes(spec.value("plane"))};
         for (int j = 0; j < 3; ++j) {
             const double node = elements(row, 6 + j);
             if (!(node >= 1 && node <= nodeCount) || node != std::floor(node))

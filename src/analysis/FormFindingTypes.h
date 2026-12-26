@@ -2,6 +2,7 @@
 
 #include <QDateTime>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QString>
 #include <QStringList>
 #include <cmath>
@@ -132,6 +133,7 @@ struct SolverTables {
     std::vector<int> referencedSubnodeIds;
     std::vector<BodyRecord> bodyRecords;
     std::vector<ContactMesh> contactMeshes;
+    QJsonArray profileContacts; // Reference tracks for the active equilibrium step.
     QJsonArray pulleys; // Optional finite-radius sheaves on three-site cable elements.
     std::vector<std::pair<int,int>> jointBodyPairs;
     std::vector<gt::model::MotorChannel> jointMotors;
@@ -273,6 +275,7 @@ struct FormFindingOptions {
     std::vector<gt::model::InflationLoad> transientInflationLoads;
     std::vector<TransientJointDriveConstraint> transientJointDriveConstraints;
     std::vector<TransientSupportDriveConstraint> transientSupportDriveConstraints;
+    QJsonObject contactOptions; // Task-local geometry, including the accepted slip reference.
     std::function<bool(const FormFindingIteration&)> iterationCallback;
     std::function<void(const LmXWeakTrialDiagnostic&)> lmxWeakTrialCallback;
     std::function<void(const QString& stage, double elapsedMs)> stageCallback;

@@ -1,0 +1,172 @@
+// Run via tests/run_solid_modeling_integration_tests.py --source tests/AiGuideProjectsTests.cpp
+#include "MainWindow.h"
+#include "SceneViewportWidget.h"
+#include "SupportGuideExample.h"
+#include "analysis/DrivenSimulationService.h"
+#include "io/ProjectFileService.h"
+#include "../tools/examples/BuildGuide.h"
+#include "../tools/examples/GuideAssemblyGeometry.cpp"
+#include <cmath>
+#include <algorithm>
+#include <QMessageBox>
+#include <QFile>
+#include <QTimer>
+#include "ui/UiScale.h"
+
+#include <QApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSettings>
+#include <QTemporaryDir>
+
+#include <array>
+#include <cstdlib>
+#include <iostream>
+#include <vector>
+#include <stdexcept>
+#include <string>
+
+namespace {
+
+template <class Tag, typename Tag::type Member> struct Access {
+    friend typename Tag::type member(Tag) { return Member; }
+};
+#define ACCESS(Name, Type, Field)                                                                                 \
+    struct Name {                                                                                                 \
+        using type = Type;                                                                                        \
+        friend type member(Name);                                                                                 \
+    };                                                                                                            \
+    template struct Access<Name, &Field>;
+ACCESS(SetFrame, void (MainWindow::*)(int), MainWindow::handleDrivenAnimationStepChanged)
+ACCESS(Viewport, SceneViewportWidget* MainWindow::*, MainWindow::viewport_)
+ACCESS(Registry, gt::ai::ToolRegistry MainWindow::*, MainWindow::aiToolRegistry_)
+ACCESS(Save, bool (MainWindow::*)(const QString&), MainWindow::saveProjectToPath)
+ACCESS(Route, QStringList (MainWindow::*)(const QString&, const QStringList&) const,
+       MainWindow::aiGuidePacksForRequest)
+#undef ACCESS
+int checks = 0;
+
+void check(bool value, const std::string& message) {
+    ++checks;
+    std::cout << "  [" << checks << "] " << message << (value ? "" : "  <-- FAILED") << '\n';
+    if (!value) {
+        throw std::runtime_error(message);
+    }
+}
+
+gt::ai::ToolResult tool(MainWindow& window, const QString& name, const QJsonObject& parameters = {}) {
+    return (window.*member(Registry{})).execute({name, parameters});
+}
+
+std::string text(const gt::ai::ToolResult& result) {
+    return (result.message + QStringLiteral(" ") +
+            QString::fromUtf8(QJsonDocument(result.data).toJson(QJsonDocument::Compact)).left(4000))
+        .toStdString();
+}
+
+QJsonObject call(MainWindow& w, const QString& name, const QJsonObject& p = {}) {
+    auto r = tool(w, name, p);
+    if (!r.ok)
+        std::cerr << text(r) << std::endl;
+    check(r.ok, name.toStdString());
+    return r.data;
+}
+
+const QString run = "analysis.run_task";
+using Obj = QJsonObject;
+
+
+void test() {
+    const QString dir=qEnvironmentVariable("CGCS_LAB_DIR");
+    const auto cad=qEnvironmentVariable("CGCS_GUIDE_CAD");
+    const auto bi=qEnvironmentVariableIsSet("CGCS_BISTABLE");
+    const int n=std::max(3,qEnvironmentVariable("CGCS_STEPS","101").toInt());
+    QTemporaryDir temp;
+    const auto root=dir.isEmpty()?temp.path():dir;
+    gt::io::ProjectWorkspace workspace;
+    auto task=cad.isEmpty()?makeGuideTask(workspace.modellingModel,n):
+                            gt::examples::buildGuide(workspace.modellingModel,cad,bi,n);
+    if(qEnvironmentVariableIsSet("CGCS_METHOD")) task.drivenOptions.solverAlgorithm=qEnvironmentVariable("CGCS_METHOD");
+    std::cout<<"START "<<n<<" "<<task.drivenOptions.solverAlgorithm.toStdString()<<std::endl;
+    if(qEnvironmentVariableIsSet("CGCS_DIRECT")) {
+        auto& o=task.drivenOptions;
+        o.stepResultCallback=[](const auto& s){
+            if(s.index<=3 || s.index%100==0 || !s.success) {
+                std::cout<<"step "<<s.index<<" norm "<<s.residualNorm<<" exit "<<s.exitFlag<<" x "
+                         <<s.formFindingResult.solution.transpose()<<std::endl;
+                if(!s.success) throw std::runtime_error("did not converge");
+            }
+        };
+        auto result=gt::analysis::DrivenSimulationService::run(workspace.modellingModel,{},o);
+        check(int(result.steps.size())==2*n,"all frames");
+        std::cout<<"OK"<<std::endl;
+        return;
+    }
+    workspace.analysisTaskState.tasks.push_back(task);
+    QString error;
+    const auto input=root+"/Input.cgcs";
+    check(gt::io::ProjectFileService::saveProjectWorkspace(input,workspace,&error),"save input");
+    MainWindow win;
+    check(win.loadProjectFromPath(input,&error),"open input");
+    check(!tool(win,"analysis.sliding_interface").ok,"no specialist analysis tool");
+    auto edit=call(win,"analysis.get_driven_task",{{"taskId",1}});
+    std::cout<<QJsonDocument(edit).toJson(QJsonDocument::Compact).left(300).toStdString()<<std::endl;
+    call(win,run,{{"taskId",1}});
+    const auto file=root+"/Solved.cgcs";
+    check((win.*member(Save{}))(file),"save results");
+    MainWindow w;
+    check(w.loadProjectFromPath(file,&error),"open solved model");
+    const QString fd="post.read_result_steps";
+    auto cat=call(w,fd,{{"taskId",1},{"forceDisplacement","catalog"}});
+    auto defaults=cat["defaults"].toObject();
+    std::cout<<cat["frameCount"].toInt()<<" frames "<<QJsonDocument(defaults).toJson().toStdString()<<std::endl;
+    check(cat["frameCount"]==2*n,"completed support cycle");
+    check(defaults["nodeId"]==5 && defaults["forceKey"]=="support:5" && defaults["component"]=="z" &&
+          defaults["forceComponent"]=="z","default support Z reaction vs Z displacement");
+    QJsonArray rows;
+    int offset=0;
+    do {
+        auto page=call(w,fd,{{"taskId",1},{"forceDisplacement","curve"},{"offset",offset},{"maxItems",500}});
+        for(auto row:page["rows"].toArray()) rows.append(row);
+        offset=page.value("nextOffset").toInt();
+    } while(offset>0);
+    check(rows.size()==2*n,"all reaction points");
+    for(int i=0;i<2*n;++i) {
+        auto row=rows[i].toArray();
+        if(std::abs(row[0].toDouble()-.14*std::min(i,2*n-1-i)/(n-1))>1.e-6 ||
+            !std::isfinite(row[1].toDouble())) throw std::runtime_error("wrong curve data");
+    }
+    std::cout<<"midpoint N "<<rows[n/2].toArray()[1].toDouble()<<" / "<<rows[2*n-1-n/2].toArray()[1].toDouble()<<std::endl;
+    check(rows[n/2].toArray()[1].toDouble()-rows[2*n-1-n/2].toArray()[1].toDouble()>1.,"hysteresis");
+    QFile csv(root+"/Curve.json");
+    check(csv.open(QIODevice::WriteOnly),"curve output");
+    csv.write(QJsonDocument(Obj{{"rows",rows},{"catalog",cat}}).toJson(QJsonDocument::Compact));csv.close();
+    if(qEnvironmentVariableIsSet("CGCS_RENDER")) {
+        w.resize(1280,980);w.show();QApplication::processEvents();
+        call(w,"post.show_result",{{"taskId",1},{"previewKind","driven_animation"}});
+        call(w,"view.render_settings",{{"mode","presentation"},{"shadows",true},{"ground",false},
+                                       {"grid",false},{"background","#EAF0F5"}});
+        for(int index:{1,n/2+1,n}) {
+            (w.*member(SetFrame{}))(index);
+            QApplication::processEvents();
+            auto* view=w.*member(Viewport{});
+            view->setElementScalarStyle({});
+            view->setNodalScalarStyle({});
+            call(w,"view.focus_items",{{"viewDir",QJsonArray{-.92,.46,-.65}},{"animate",false},{"fillRatio",.83}});
+            const QString path=root+"/"+QString::number(index)+".png";
+            call(w,"view.export",{{"path",path},{"width",1200},{"height",1260},{"highQuality",true},{"overwrite",true}});
+        }
+    }
+    std::cout<<"Guide drive OK"<<std::endl;
+}
+}
+int main(int argc,char**argv){
+    QApplication app(argc,argv);
+    QTemporaryDir temp;
+    app.setOrganizationName("CgcsSupportChecks");app.setApplicationName("SupportGuideTest");
+    QSettings::setDefaultFormat(QSettings::IniFormat);QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,temp.path());
+    gt::ui::UiScale::instance().initialize();
+    QTimer guard; QObject::connect(&guard,&QTimer::timeout,[](){for(auto *w:QApplication::topLevelWidgets())if(auto *b=qobject_cast<QMessageBox*>(w);b&&b->isVisible()){std::cerr<<b->text().toStdString()<<std::endl;std::_Exit(3);}});guard.start(100);
+    try {test();}catch(std::exception&e){std::cerr<<e.what()<<std::endl;std::_Exit(1);}
+    std::_Exit(0);
+}

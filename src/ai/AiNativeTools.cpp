@@ -137,7 +137,6 @@ QJsonArray nativeToolDefinitions(const std::vector<ToolSpec>& specs, bool respon
                 || spec.name == QStringLiteral("analysis.read_drives")
                 || spec.name == QStringLiteral("analysis.optimize_cable_jump")
                 || spec.name == QStringLiteral("analysis.create_dynamic_task")
-                || spec.name == QStringLiteral("analysis.sliding_interface")
                 || spec.name == QStringLiteral("analysis.update_drives")
                 || spec.name == QStringLiteral("analysis.optimize_drives")
                 || spec.name == QStringLiteral("analysis.create_driven_task")

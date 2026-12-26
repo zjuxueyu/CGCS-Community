@@ -20,7 +20,6 @@ void MainWindow::registerAiTools() {
     registerAiDesignWorkflowTools();
     registerAiViewTools();
     registerAiAssetTools();
-    registerSlidingTools();
     registerAiTurnedPartTools(aiToolRegistry_);
     registerAiProjectTools();
     registerAiSelectionTools();

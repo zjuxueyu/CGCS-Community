@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QString>
+#include <QJsonObject>
 
 #include <array>
 #include <functional>
@@ -133,6 +134,9 @@ inline bool isValidDrivenResponseCurveConfig(const DrivenResponseCurveConfig& co
 }
 
 struct DrivenSimulationOptions {
+    // Optional planar contacts and finite sheaves on ordinary support drives.
+    QJsonObject contactOptions;
+    bool returnToStart = false;
     QString driverMode = QStringLiteral("line");
     QString airDriveMode = QStringLiteral("volume_delta");
     QString baseTaskSourceKey = QStringLiteral("parameter");

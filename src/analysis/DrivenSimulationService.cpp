@@ -1,4 +1,5 @@
 #include "analysis/DrivenSimulationService.h"
+#include "analysis/DrivenContact.h"
 
 #include <QStringList>
 
@@ -1916,7 +1917,15 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
         throw std::runtime_error("Driven simulation stopped by user.");
     }
 
-    const SolverTables baseTables = FormFindingModelBuilder::build(baseModel, FormFindingOptions());
+    FormFindingOptions baseSettings;
+    if (supportDriven) {
+        validateDrivenContactOptions(options.contactOptions);
+        if (options.frictionMode=="enabled" && (!options.contactOptions.value("profileContacts").toArray().empty()
+            || !options.contactOptions.value("pulleys").toArray().empty()))
+            throw std::invalid_argument("请关闭分段滑索摩擦，轮廓摩擦由接触参数单独定义。");
+        baseSettings.contactOptions=options.contactOptions;
+    }
+    const SolverTables baseTables = FormFindingModelBuilder::build(baseModel,baseSettings);
     if (lineDriven && (baseTables.elementTable.rows() <= 0 || baseTables.lineElementIds.empty())) {
         throw std::runtime_error("Driven simulation base model is missing line-element mapping data.");
     }
@@ -2067,6 +2076,11 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
                 if (!std::isfinite(displacement)) {
                     throw std::runtime_error("Support displacement driven simulation requires finite displacement values.");
                 }
+            }
+            if (options.returnToStart) {
+                // Both limits of the reversal may be required for sliding friction.
+                const auto forward=displacementSequence;
+                displacementSequence.insert(displacementSequence.end(),forward.rbegin(),forward.rend());
             }
             targetLengthSequences.push_back(displacementSequence);
             deltaSequences.push_back(std::move(displacementSequence));
@@ -2413,17 +2427,49 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
                 }
             }
             tableOptions.transientSupportDriveConstraints = stepSupportDriveConstraints;
-            const SolverTables stepTables = FormFindingModelBuilder::build(workingModel, tableOptions);
+            int substeps=1;
+            if (supportDriven && !options.contactOptions.isEmpty()) {
+                tableOptions.contactOptions=options.contactOptions;
+                QJsonArray tracks;
+                for (const auto& raw:options.contactOptions.value("profileContacts").toArray()) {
+                    auto p=raw.toObject();
+                    const int roller=p["roller"].toInt(), rail=p["rail"].toInt();
+                    gt::math::Vector3 motion=gt::math::Vector3::Zero();
+                    for (size_t i=0;i<options.drivenSupportRanges.size();++i) {
+                        const auto* support=baseModel.findConstraint(options.drivenSupportRanges[i].constraintId);
+                        const int id=baseModel.ownerNodeIdForSubnode(support->subnodeIds.front());
+                        if (id!=rail && id!=roller) continue;
+                        const auto& u=targetLengthSequences.at(i);
+                        const bool outgoing=stepIndex==0 || (options.returnToStart && stepIndex==options.stepCount);
+                        const double delta=outgoing ? u.at(stepIndex+1)-u.at(stepIndex) :
+                                                       u.at(stepIndex)-u.at(stepIndex-1);
+                        motion+=(id==roller?delta:-delta)*supportUnitDirections.at(i);
+                    }
+                    if (stepIndex>0) {
+                        // Keep Newton trials on the same working face even when the
+                        // requested output increment exceeds the roller radius.
+                        const double count=std::ceil(motion.norm()/(.2*p.value("radius").toDouble()));
+                        if(count>1024) throw std::invalid_argument("支座位移步长过大，请增加单程步数。");
+                        substeps=std::max(substeps,int(count));
+                    }
+                    p["_increment"]=QJsonArray{motion.x(),motion.y(),motion.z()};
+                    tracks.append(p);
+                }
+                tableOptions.contactOptions["profileContacts"]=tracks;
+            }
             Vector stepGuess = currentGuess;
-            if (stepTables.elementTable.rows() != baseTables.elementTable.rows()
-                || stepTables.nodeTable.rows() != baseTables.nodeTable.rows()
-                || stepGuess.size() <= 0) {
-                stepGuess = rebaseStateToTables(baseResult, stepTables);
-            } else {
-                const gt::analysis::CasadiEquilibriumSystem system =
-                    gt::analysis::CasadiEquilibriumSystemBuilder::build(stepTables);
-                if (stepGuess.size() != system.unknownNumber) {
+            // Prescribed support values change only the constraint RHS. All
+            // bodies, DOFs and multipliers are already present in baseTables.
+            if (!supportDriven) {
+                const SolverTables stepTables = FormFindingModelBuilder::build(workingModel, tableOptions);
+                if (stepTables.elementTable.rows() != baseTables.elementTable.rows()
+                    || stepTables.nodeTable.rows() != baseTables.nodeTable.rows()
+                    || stepGuess.size() <= 0) {
                     stepGuess = rebaseStateToTables(baseResult, stepTables);
+                } else {
+                    const auto system=CasadiEquilibriumSystemBuilder::build(stepTables);
+                    if (stepGuess.size() != system.unknownNumber)
+                        stepGuess = rebaseStateToTables(baseResult, stepTables);
                 }
             }
 
@@ -2431,6 +2477,7 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
             stepOptions.transientInflationLoads = stepTransientInflationLoads;
             stepOptions.transientJointDriveConstraints = tableOptions.transientJointDriveConstraints;
             stepOptions.transientSupportDriveConstraints = tableOptions.transientSupportDriveConstraints;
+            stepOptions.contactOptions=tableOptions.contactOptions;
             stepOptions.iterationCallback =
                 [&options, stepIndex, &result, targetLength, targetDelta, airPressureDriven, jointDriven, supportDriven](const FormFindingIteration& iteration) {
                     if (!options.iterationCallback) {
@@ -2464,7 +2511,23 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
 
             // Driven steps share one topology with the base equilibrium and frames.
             stepOptions.remeshMembranesBetweenHomotopyStages = false;
-            stepResult = FormFindingService::run(workingModel, stepOptions);
+            for(int sub=1;sub<=substeps;++sub) {
+                if(substeps>1) {
+                    for(size_t i=0;i<options.drivenSupportRanges.size();++i) {
+                        const auto& sequence=targetLengthSequences.at(i);
+                        const auto target=std::lerp(sequence.at(stepIndex-1),sequence.at(stepIndex),
+                                                    double(sub)/substeps);
+                        const gt::math::Vector3 coord=supportBaseCoords.at(i)+target*supportUnitDirections.at(i);
+                        for(int d=0;d<3;++d)
+                            stepOptions.transientSupportDriveConstraints.at(3*i+d).targetCoordinate=coord[d];
+                    }
+                }
+                if (supportDriven && !stepOptions.contactOptions.isEmpty())
+                    setDrivenContactReference(stepOptions.contactOptions,baseTables,stepOptions.initialGuess);
+                stepResult=FormFindingService::run(workingModel,stepOptions);
+                if(stepResult.exitFlag<=0 || sub==substeps) break;
+                stepOptions.initialGuess=stepResult.solution;
+            }
         }
         const double residualNorm = convergenceResidualRmsNorm(stepResult);
 

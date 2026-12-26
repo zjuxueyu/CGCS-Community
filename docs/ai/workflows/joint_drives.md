@@ -143,29 +143,7 @@
 - 滑轮索的 `elementId` 指同一根 A、轮心 C、B 三节点连续索。三点需始终共用同一 XY 平面，两锚点必须在滑轮之外。滑轮 `radius` 用 m，沿 A 到 B 左侧绕行用 `side=1`，右侧用 `-1`。同一索不能同时使用分段滑移摩擦。索原长须按两段切线和包络圆弧的总长度核算。
 - `analysis.read_drives` 加 `taskId` 后，按 `nextOffset` 逐页读取全部对象。每条轮廓按 `pointOffset`、`pointLimit` 和返回的 `nextPointOffset` 取全轨面点。用 `elementId` 可筛选滑轮索。
 - `analysis.update_drives` 传 `taskId` 和需修改的完整数组。省略保留，空数组清除。先合并所有分页并移除只读的 `pointCount` 和 `nextPointOffset`，避免将部分轮廓写回。冲击等非驱动动力任务也可在这里更新这两组参数，其他碰撞选项用 `analysis.update_contact_settings`。修改后用 `analysis.run_task` 重算。
-- `slidingInterface` 由专用入口维护。不要通过高级 JSON 或工具参数写入此字段。
-
-## 滑动界面机构
-
-在分析页点“滑动界面”打开参数、机构预览和结果页。程序按参数新建独立工程。建模页的连续索连接点为 A、轮心 C、B。论文装配的主视口和对话框均按切线和滑轮弧段绘制钢索。曲线中的输入行程沿 +X，0 为左端。竖直落锤试验等效旋转至 +X，仅对锤施加沿导向的重力。
-
-论文预设默认 assembly=paper，含上下两块开槽滑板、对称滚轮组、中心滑轮、张紧螺杆和双端弹簧。assembly=simple 保留单轨模型。offsetXMm 为两根滚轮轴间距的一半，offsetYMm 为滚轮相对滑轮的横向偏距，默认 82、45 mm 均为估算。外壳、螺栓等外形尺寸须用实测值复核。两端弹簧按串联等效刚度 stiffness 判定索力，分别回算压缩量。检查 warning、maxSpringCompressionMm 和 cableSlack，论文单侧压缩上限为 27.5 mm。四处接触共同分配总刚度，准静态循环下按无转动、等位移合并平衡，动力时程逐处计算。同一刚体内的紧固件、轴和滚轮不单独求转动或应力。
-
-1. 调用 `analysis.sliding_interface`，传 action=defaults 和 preset。三折线用 trilinear，图 2 双稳态用 bistable，图 4 两种吸能机构用 drop_bistable 或 multistable，任意曲线用 custom。
-2. 用 action=preview 检查 centerMm、surfaceMm、target、wells、barriers。points 是行程与纵坐标的二维数组，行程须从 0 mm 开始严格递增。input=force 输入 N，energy 输入 J，center 输入轮心高度 mm。interpolation 选 linear、pchip、spline。半跨 halfSpanMm、基准高度 referenceMm、滚轮半径 rollerMm、滑轮半径 pulleyMm 均用 mm。stiffness 为 N/m。designTension 在力输入下控制设计，tension 只改变初始索长，图 4 的 tension 参考第一能谷，其余参考中点。
-3. action=create 使用和 preview 相同的顶层字段。mode=cycle 计算准静态加载和卸载，duration 为伪时间，samples 为单程采样点数。drive 用理想位移时程往返，drop 用落锤初速度和自重，时间及步长以秒计。正值 speed 为 m/s，覆盖 heightMm。startMm 为初始行程。carriageMass 和 hammerMass 用 kg。contactStiffness、impactStiffness 用 N/m，contactDamping、impactDamping 为阻尼比。mu 是单界面摩擦系数。等效质量、接触刚度和阻尼是试算参数。仅经用户确认切换且工程已保存时使用 replace=true。
-4. 调用 analysis.run_task，然后 action=read 并传 taskId。offset 从 0 开始，limit 默认为 16，每页至多 500 行。按 columns 解释 rows。压缩取首次冲击，回弹按首个顶点相对末段中位数计算。若 settled=false 或 apexObserved=false，需延长时程或检查接触。摩擦功由输出帧的法向弹力和切向行程估算，能量余项包含振动、冲击损失和离散误差。
-
-示例请求顺序
-
-```json
-[
-  {"tool":"analysis.sliding_interface","parameters":{"action":"preview","preset":"drop_bistable","tension":200,"heightMm":510,"speed":3.10860547}},
-  {"tool":"analysis.sliding_interface","parameters":{"action":"create","preset":"drop_bistable","tension":200,"heightMm":510,"speed":3.10860547}},
-  {"tool":"analysis.run_task","parameters":{"taskId":1}},
-  {"tool":"analysis.sliding_interface","parameters":{"action":"read","taskId":1,"limit":8}}
-]
-```
+- 准静态位移加载用驱动模拟（driverMode=support）。可在任务的 contactOptions 设轮廓接触和滑轮。往返与二维轮廓的定义见 driven_simulation 指南。动力任务的轮廓仍用全局 XY，滑轮可单独设置 plane。
 
 ## 荷载–位移曲线
 

@@ -2,6 +2,7 @@
 
 #include "analysis/ProfileContactGeometry.h"
 #include "analysis/PulleyCable.h"
+#include "analysis/MechanismPlane.h"
 #include "model/GuiModel.h"
 #include <QJsonArray>
 #include <QJsonObject>
@@ -25,7 +26,7 @@ inline QString validateMechanismSettings(const QJsonObject& settings, const mode
         const bool profile=QString::fromLatin1(key)=="profileContacts";
         const QStringList fields=profile
             ? QStringList{"rail","roller","radius","center","points","side","mu","stiffness","dampingRatio"}
-            : QStringList{"elementId","radius","side"};
+            : QStringList{"elementId","radius","side","plane"};
         int index=0;
         for (const auto& entry:settings[key].toArray()) {
             const auto prefix=QStringLiteral("%1[%2] ").arg(key).arg(index++);
@@ -62,6 +63,7 @@ inline QString validateMechanismSettings(const QJsonObject& settings, const mode
                     }
                     (void)ProfileContactGeometry(points,side);
                 } else {
+                    const auto axes=mechanismAxes(spec.value("plane"));
                     const int id=spec["elementId"].toInt();
                     if (id<=0 || seen.contains(id)) return prefix+"elementId 应为不重复的索单元 ID。";
                     seen.insert(id);
@@ -77,7 +79,7 @@ inline QString validateMechanismSettings(const QJsonObject& settings, const mode
                         const auto* node=model->findSubnode(cable->subnodeIds[i]);
                         if (!node) return prefix+"找不到滑轮索子节点。";
                         const auto& v=node->preciseLocalCoord;
-                        xyz[i]={v.x(),v.y(),v.z()};
+                        xyz[i]={v[axes[0]],v[axes[1]],v[axes[2]]};
                     }
                     (void)pulleyCableLength(xyz[0],xyz[1],xyz[2],radius,side);
                 }

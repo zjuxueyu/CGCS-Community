@@ -8,7 +8,7 @@
 
 namespace gt::analysis {
 
-// A -> tangent -> circular arc about C -> tangent -> B, on the XY plane.
+// A -> tangent -> circular arc about C -> tangent -> B, in local (u,v) coordinates.
 // side = +1 wraps on the left of oriented AB, -1 on the right. The sign is
 // fixed throughout the motion. Changing it at y=0 would switch the cable path.
 // The AD and numeric paths use the same signed turn and tangent correction.
@@ -32,7 +32,7 @@ T pulleyCableLength(const std::array<T, 3>& a, const std::array<T, 3>& c,
             throw std::invalid_argument("Both cable anchors must lie outside the pulley.");
         const double tol = 1.e-8 * std::max(1., static_cast<double>(sqrt(da2 + db2)));
         if (!(std::abs(a[2]-c[2]) <= tol && std::abs(b[2]-c[2]) <= tol))
-            throw std::invalid_argument("Pulley cable A, C and B must stay in a common XY plane.");
+            throw std::invalid_argument("Pulley cable A, C and B must lie in the selected plane.");
         if (dot < 0. && turn == 0.)
             throw std::invalid_argument("Degenerate pulley route: coincident anchors or reversed tangents.");
     }

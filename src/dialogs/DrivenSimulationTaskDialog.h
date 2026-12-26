@@ -99,6 +99,9 @@ public:
     void setElementOptions(const QVector<ElementOption>& options);
     void setInflationLoadOptions(const QVector<InflationLoadOption>& options);
     void setJointOptions(const QVector<JointOption>& options);
+    void setContactModel(const gt::model::GuiModel* model) { contactModel_ = model; }
+    // The editor and built-in agent share the same checks before changing any saved task.
+    static QString contactError(const QJsonObject& options, const gt::model::GuiModel* model);
     void setSupportOptions(const QVector<SupportOption>& options);
     void setLoadGroupOptions(const std::vector<LoadGroupOption>& groups);
     void addElementOption(const ElementOption& option);
@@ -132,6 +135,8 @@ private:
     };
 
     void tryAccept();
+    void editContactOptions();
+    void syncContactOptions();
     void rebuildElementTable();
     void syncElementHint();
     void handleElementTableSelectionChanged();
@@ -196,6 +201,9 @@ private:
     QCheckBox* pressureDriveCheck_ = nullptr;
     QTableWidget* elementTable_ = nullptr;
     QListWidget* loadGroupList_ = nullptr;
+    const gt::model::GuiModel* contactModel_ = nullptr;
+    QCheckBox* returnToStartCheck_ = nullptr;
+    QPushButton* contactButton_ = nullptr;
     QCheckBox* groundContactCheck_ = nullptr;
     QCheckBox* frictionEnabledCheck_ = nullptr;
     QComboBox* frictionModeCombo_ = nullptr;

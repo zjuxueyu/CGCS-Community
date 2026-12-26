@@ -42,10 +42,11 @@ inline QJsonObject baseSchema() {
                     "mu":{"type":"number","minimum":0,"maximum":10,"description":"覆盖该面静、动摩擦系数，省略时沿用任务值"},
                     "stiffness":{"type":"number","minimum":1e-6,"maximum":1e15},"dampingRatio":{"type":"number","minimum":0,"maximum":5}
                 }}},
-            "pulleys":{"type":"array","description":"有限半径绕索，整组替换。A、轮心 C、B 位于同一 XY 平面。","items":{
+            "pulleys":{"type":"array","description":"有限半径绕索，整组替换。A、轮心 C、B 位于选定的同一平面。","items":{
                 "type":"object","required":["elementId","radius"],"additionalProperties":false,"properties":{
                     "elementId":{"type":"integer","description":"A-C-B 三子节点连续索 ID"},
                     "radius":{"type":"number","description":"滑轮半径，m，正值"},
+                    "plane":{"type":"string","enum":["XY","XZ","YX","YZ","ZX","ZY"],"description":"有序世界坐标轴，默认 XY。两轴顺序决定侧向。"},
                     "side":{"type":"integer","enum":[1,-1],"description":"按 A 指向 B 的左侧 1（默认）或右侧 -1"}
                 }}},
             "rigidBodyContact":{"type":"boolean","description":"自动刚体碰撞，按每体的碰撞外形检测（默认凸包），显式接触单元优先。需有效网格、转动自由度、质量和惯量。"},

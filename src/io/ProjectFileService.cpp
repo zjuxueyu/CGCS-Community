@@ -2863,6 +2863,9 @@ QJsonObject serializeAnalysisTask(const gt::analysis::AnalysisTask& task) {
                              drivenJointRangesToJson(task.drivenOptions.drivenJointRanges));
         drivenOptions.insert(QStringLiteral("drivenSupportRanges"),
                              drivenSupportRangesToJson(task.drivenOptions.drivenSupportRanges));
+        drivenOptions.insert(QStringLiteral("returnToStart"), task.drivenOptions.returnToStart);
+        if (!task.drivenOptions.contactOptions.isEmpty())
+            drivenOptions.insert(QStringLiteral("contactOptions"), task.drivenOptions.contactOptions);
         drivenOptions.insert(QStringLiteral("activeLoadGroupIds"),
                              intVectorToJson(task.drivenOptions.activeLoadGroupIds));
         drivenOptions.insert(QStringLiteral("startLength"), task.drivenOptions.startLength);
@@ -3349,6 +3352,8 @@ gt::analysis::AnalysisTask deserializeAnalysisTask(const QJsonObject& object,
             drivenJointRangesFromJson(drivenOptions.value(QStringLiteral("drivenJointRanges")));
         task.drivenOptions.drivenSupportRanges =
             drivenSupportRangesFromJson(drivenOptions.value(QStringLiteral("drivenSupportRanges")));
+        task.drivenOptions.returnToStart = drivenOptions.value(QStringLiteral("returnToStart")).toBool();
+        task.drivenOptions.contactOptions = drivenOptions.value(QStringLiteral("contactOptions")).toObject();
         task.drivenOptions.activeLoadGroupIds =
             intVectorFromJson(drivenOptions.value(QStringLiteral("activeLoadGroupIds")));
         if (task.drivenOptions.targetElementIds.empty() && task.drivenOptions.targetElementId > 0) {
