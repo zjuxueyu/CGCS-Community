@@ -76,6 +76,11 @@ signals:
 
 private:
     void rebuildFromTask();
+    void editInertias();
+    void editMotorOverrides();
+    void refreshMotorSummary();
+    void editCableSchedule(int row);
+    void updateCableScheduleDisplay(int row);
     void openAdvancedSettings();
     void populateWavePool();
     void importWaveFile();
@@ -139,6 +144,9 @@ private:
     QTableWidget* driveTable_ = nullptr;
     QCheckBox* motorsEnabled_ = nullptr;
     QLabel* motorList_ = nullptr;
+    QPushButton* motorOverrideButton_ = nullptr;
+    std::vector<gt::model::Constraint> motorJoints_;
+    std::vector<std::pair<int, QString>> inertiaBodies_;
 
     // 冲击页：选一个已建静力荷载工况作为空间分布 × 脉冲时间函数（矩形/半正弦）+ 幅值系数
     // + 起始时刻 + 作用时间。运行期把该荷载工况的点荷载解析成 DynamicLoadCase.nodalForces。

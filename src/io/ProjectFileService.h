@@ -25,6 +25,7 @@ struct ProjectWorkspace {
     QJsonObject constructionSimulationState;
     // 工程结构优化模块的存档（基准、设置、结果），见 gt::optimization::StructuralOptimizationStorage。
     QJsonObject structuralOptimizationState;
+    QJsonObject robotDynamicsState;
     // 几何工作区（几何对象、设置），见 gt::geometry::GeometryWorkbench::saveState。
     QJsonObject geometryState;
 };

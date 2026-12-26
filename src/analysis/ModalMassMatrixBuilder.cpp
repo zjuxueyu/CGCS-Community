@@ -1189,7 +1189,8 @@ SX bodyR(const BodyMap &bodies, int id, const SX &q) {
                       SX::mtimes(rotationMatrixA2(q(i + 1)), rotationMatrixA3(q(i + 2))));
 }
 
-SX bodyKinetic(const BodyMap &bodies, int id, const QJsonObject &spec, const SX &q, const SX &v) {
+SX bodyKinetic(const BodyMap &bodies, int id, const QJsonObject &spec, const SX &q, const SX &v,
+               double gravity, SX& weightCorrection) {
     const auto &rec = *bodies.at(id);
     const int i = rec.baseIndex;
     if (!(rec.mass > 0.0))
@@ -1206,8 +1207,11 @@ SX bodyKinetic(const BodyMap &bodies, int id, const QJsonObject &spec, const SX 
     if (eigen.minCoeff() <= 0.0 || 2 * eigen.maxCoeff() > I.trace() * (1.0 + 1.e-10))
         throw std::invalid_argument("Nonphysical inertia tensor: check moments and triangle inequality.");
     const SX R = bodyR(bodies, id, q);
-    const SX center =
-        SX::vertcat({q(i), q(i + 1), q(i + 2)}) + SX::mtimes(R, vector3(offset.x(), offset.y(), offset.z()));
+    const SX offsetWorld = SX::mtimes(R, vector3(offset.x(), offset.y(), offset.z()));
+    const SX center = SX::vertcat({q(i), q(i + 1), q(i + 2)}) + offsetWorld;
+    // The static load table already applies mg at the point centroid. Its
+    // translational potential stays there; move only the body-weight moment.
+    weightCorrection += rec.mass * gravity * offsetWorld(2);
     const SX vc = SX::jtimes(center, q, v);
     const SX spin = SX::mtimes(R.T(), SX::jtimes(R, q, v));
     const SX w = SX::vertcat({spin(2, 1), spin(0, 2), spin(1, 0)});
@@ -1216,6 +1220,60 @@ SX bodyKinetic(const BodyMap &bodies, int id, const QJsonObject &spec, const SX 
         for (int b = 0; b < 3; ++b)
             energy += w(a) * I(a, b) * w(b);
     return 0.5 * energy;
+}
+
+// Native channels and legacy JSON must not silently apply the same torque
+// twice, even if the axis or the order of the bodies was reversed.
+void checkMotorOverlap(const SolverTables& tables, bool useJoints, const QJsonArray& legacy) {
+    if (legacy.isEmpty())
+        return;
+    struct Axis {
+        int first, second;
+        Vector3 direction;
+    };
+    std::vector<Axis> axes;
+    std::unordered_map<int, int> owner, fixed;
+    for (const auto& body : tables.bodyRecords)
+        for (int id : body.solverNodeIds)
+            owner[id] = body.solverType == 3 || body.solverType == 6 ? body.nodeId : 0;
+    const auto& c = tables.constraintTable;
+    for (int row = 0; row < c.rows(); ++row) {
+        if (c(row, 1) == 1 && c(row, 3) >= 4 && c(row, 3) <= 6)
+            fixed[owner[int(c(row, 2))]] |= 1 << (int(c(row, 3)) - 4);
+    }
+    const auto axis = [&](int a, int b, const Vector3& n) {
+        if (fixed[a] == 7) a = 0;
+        if (fixed[b] == 7) b = 0;
+        return Axis{std::min(a, b), std::max(a, b), n.normalized()};
+    };
+    if (useJoints) {
+        for (const auto& channel : tables.jointMotors) {
+            const auto& key = channel.motor.axis;
+            if (key == "translation")
+                continue;
+            const auto& ids = channel.solverIds;
+            if (key == "rotation") {
+                const Vector3 n = (tables.nodeTable.block<1, 3>(ids.at(1) - 1, 1) -
+                                   tables.nodeTable.block<1, 3>(ids.at(0) - 1, 1)).transpose();
+                axes.push_back(axis(owner.at(ids[0]), owner.at(ids.at(2)), n));
+            } else {
+                axes.push_back(axis(owner.at(ids.at(0)), owner.at(ids.at(1)),
+                                    Vector3::Unit(key == "x" ? 0 : key == "y" ? 1 : 2)));
+            }
+        }
+    }
+    for (const auto& item : legacy) {
+        const auto spec = item.toObject();
+        const auto current = axis(spec["parent"].toInt(-1), spec["child"].toInt(-1), robotVector(spec["axis"]));
+        for (const auto& other : axes) {
+            if (other.first == current.first && other.second == current.second &&
+                std::abs(other.direction.dot(current.direction)) > 1. - 1.e-10) {
+                throw std::invalid_argument("Duplicate motor on the same body pair and axis. "
+                                            "Remove the duplicate entry from robotDynamics.motors.");
+            }
+        }
+        axes.push_back(current);
+    }
 }
 
 // A servo applies virtual work tau * d(theta), with equal and opposite action
@@ -1294,7 +1352,9 @@ SX actuatorWork(const SX& theta, const gt::model::JointMotor& motor, const SX& q
         lastVel = vel;
         lastFF = feed;
     }
-    const SX error = linear ? SX(target - theta) : SX(atan2(sin(target - theta), cos(target - theta)));
+    // A bounded axis cannot take a shortcut across the principal-angle cut.
+    const SX error = linear || motor.limitsEnabled ? SX(target - theta)
+                                                  : SX(atan2(sin(target - theta), cos(target - theta)));
     SX torque = fmax(-limit, fmin(limit, kp * error + kd * (rate - speed) + ff));
     if (motor.power > 0.) {
         using std::fabs;
@@ -1302,12 +1362,27 @@ SX actuatorWork(const SX& theta, const gt::model::JointMotor& motor, const SX& q
         torque = fmax(-cap, fmin(cap, torque));
     }
     if (motor.speed > 0.) {
-        // No motoring above the speed limit. Braking remains available.
+        // A hard effort cut can leave the implicit step with no root. Reduce
+        // motoring effort continuously over the final 10% of speed. External
+        // forces can still back-drive the shaft; braking remains available.
         using std::fabs;
-        torque = SX::if_else((fabs(speed) >= motor.speed) && (torque * speed > 0.), 0., torque);
+        const SX taper = fmax(0., fmin(1., (motor.speed - fabs(speed)) / (0.1 * motor.speed)));
+        torque = SX::if_else(torque * speed > 0., torque * taper, torque);
     }
     if (samples) {
         samples->push_back(SX::vertcat({time, target, theta, rate, speed, torque, torque * speed}));
+    }
+    if (motor.limitsEnabled) {
+        // Passive, unilateral end stops are outside the motor envelope and
+        // shaft-power measurement. Damping only resists further penetration.
+        // Ramp it in over 1% of the allowed travel for a continuous residual.
+        const double ramp = 0.01 * (motor.upperLimit - motor.lowerLimit);
+        const auto stop = [&](const SX& overtravel, const SX& outwardSpeed) {
+            const SX depth = fmax(0., overtravel);
+            return motor.limitStiffness * depth +
+                   motor.limitDamping * fmin(1., depth / ramp) * fmax(0., outwardSpeed);
+        };
+        torque += stop(motor.lowerLimit - theta, -speed) - stop(theta - motor.upperLimit, speed);
     }
     return grad * torque;
 }
@@ -1534,7 +1609,7 @@ ModalMassSystem ModalMassMatrixBuilder::build(const SolverTables& tables,
         if ((key != "bodies" && key != "motors" && key != "tensionOnly") || !config[key].isArray())
             throw std::invalid_argument("Expected bodies, motors or tensionOnly arrays.");
     }
-    SX kinetic = 0;
+    SX kinetic = 0, weightCorrection = 0;
     for (const QJsonValue &item : config["bodies"].toArray()) {
         const auto spec = item.toObject();
         const int id = spec["id"].toInt(-1);
@@ -1543,7 +1618,7 @@ ModalMassSystem ModalMassMatrixBuilder::build(const SolverTables& tables,
                  .insert(static_cast<int>(bodies.at(id) - tables.bodyRecords.data()))
                  .second)
             throw std::invalid_argument("Invalid or duplicate body inertia id.");
-        kinetic += bodyKinetic(bodies, id, spec, q, qdot);
+        kinetic += bodyKinetic(bodies, id, spec, q, qdot, tables.selfWeightAcceleration, weightCorrection);
     }
     const casadi::SX remainingKineticEnergy =
         kinetic + buildRemainingKineticEnergy(tables, q, qdot, nodeCoords, skipPlan, consistent, &warnings);
@@ -1555,7 +1630,9 @@ ModalMassSystem ModalMassMatrixBuilder::build(const SolverTables& tables,
         (SX::depends_on(remainingMassMatrix, q) || !config["motors"].toArray().isEmpty() || useJoints)) {
         const SX acc = SX::sym("acc", system.dofNumber);
         const SX time = SX::sym("time"), dv = SX::sym("dv");
-        SX bias = gt::analysis::lagrangian::bias(remainingKineticEnergy, q, qdot);
+        SX bias = gt::analysis::lagrangian::bias(remainingKineticEnergy, q, qdot) +
+                  SX::gradient(weightCorrection, q);
+        checkMotorOverlap(tables, useJoints, config["motors"].toArray());
         for (const QJsonValue &item : config["motors"].toArray())
             bias -= actuatorWork(legacyHingeAngle(bodies, item.toObject(), q), legacyMotor(item.toObject()), q,
                                  qdot, time, nullptr);

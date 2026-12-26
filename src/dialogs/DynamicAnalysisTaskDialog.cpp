@@ -12,6 +12,10 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QJsonDocument>
+#include <QJsonArray>
+#include <QRegularExpression>
+#include <QSet>
+#include <Eigen/Eigenvalues>
 #include <QPlainTextEdit>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
@@ -246,7 +250,12 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     auto* advancedButton = new QPushButton(QCoreApplication::translate("CGCS", "高级求解参数…"));
     advancedRow->addWidget(advancedButton);
     const bool en = gt::ui::isEnglish();
-    auto* servoButton = new QPushButton(en ? "Advanced inertia / legacy inputs…" : "高级惯量与旧版参数…");
+    auto* inertiaButton = new QPushButton(en ? "COM and inertia…" : "质心与惯量…");
+    inertiaButton->setObjectName("editBodyInertia");
+    advancedRow->addWidget(inertiaButton);
+    connect(inertiaButton, &QPushButton::clicked, this, &DynamicAnalysisTaskDialog::editInertias);
+    auto* servoButton = new QPushButton(en ? "Advanced JSON…" : "高级 JSON…");
+    servoButton->setObjectName("editLegacyDynamics");
     advancedRow->addWidget(servoButton);
     connect(servoButton, &QPushButton::clicked, this, [this, en] {
         QDialog dlg(this);
@@ -260,12 +269,20 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
                  "[xx,yy,zz,xy,xz,yz]。\n"
                  "请先在模型建立铰。轴向量取初始姿态，母体 0 "
                  "表示地面。时程行依次为时间、目标角、目标角速度和前馈力矩。\n"
-                 "时间用秒，角度用弧度，力矩用 N·m。清空文本可移除所有覆盖项。");
+                 "时间用秒，角度用弧度，力矩用 N·m。清空文本可移除这里显示的参数。");
         help->setWordWrap(true);
         box->addWidget(help);
+        auto* warning = new QLabel(en
+            ? "Legacy motors run independently of the joint motor switch. Never drive the same axis twice. "
+              "Task motor overrides are edited separately and preserved here."
+            : "旧版 motors 独立生效，关闭运动副电机不会停用旧驱动。请勿重复驱动同一轴。此处保留单独编辑的任务电机设置。");
+        warning->setWordWrap(true);
+        box->addWidget(warning);
         auto *text = new QPlainTextEdit;
-        if (!task_.dynamicOptions.robotDynamics.isEmpty())
-            text->setPlainText(QString::fromUtf8(QJsonDocument(task_.dynamicOptions.robotDynamics).toJson()));
+        auto advanced = task_.dynamicOptions.robotDynamics;
+        const auto overrides = advanced.take("motorOverrides");
+        if (!advanced.isEmpty())
+            text->setPlainText(QString::fromUtf8(QJsonDocument(advanced).toJson()));
         const auto sample = QStringLiteral(R"JSON({
   "bodies":[{"id":1,"com":[0,0,0],"inertia":[0.1,0.1,0.08,0,0,0]}],
   "motors":[{"parent":0,"child":1,"axis":[0,1,0],"maxTorque":12,
@@ -289,14 +306,25 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
                                          : error.errorString());
                 return;
             }
-            task_.dynamicOptions.robotDynamics = doc.object();
+            for (const auto& key : doc.object().keys()) {
+                if ((key != "motors" && key != "bodies" && key != "tensionOnly") || !doc.object()[key].isArray()) {
+                    QMessageBox::warning(&dlg, "JSON", en ? "Only bodies, motors and tensionOnly arrays are supported."
+                                                          : "仅支持 bodies、motors、tensionOnly 三个数组。");
+                    return;
+                }
+            }
+            auto updated = doc.object();
+            if (!overrides.isUndefined())
+                updated.insert("motorOverrides", overrides);
+            task_.dynamicOptions.robotDynamics = updated;
+            refreshMotorSummary();
             dlg.accept();
         });
         box->addWidget(buttons);
         dlg.resize(720, 430);
         dlg.exec();
     });
-    basicForm->addRow(QString(), advancedRow);
+    basicForm->addRow(advancedRow);
     commonLayout->addWidget(basicGroup);
     connect(advancedButton, &QPushButton::clicked, this, [this]() { openAdvancedSettings(); });
 
@@ -428,18 +456,31 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     motorList_->setWordWrap(true);
     motorList_->setTextFormat(Qt::PlainText);
     motorList_->setText(en ? "Edit the joint to add a motor." : "在建模中编辑运动副，点击“添加电机”。");
-    drivenLayout->addWidget(motorsEnabled_);
+    auto* motorControls = new QHBoxLayout;
+    motorOverrideButton_ = new QPushButton(en ? "Task motor settings…" : "本任务电机设置…");
+    motorOverrideButton_->setObjectName("editMotorOverrides");
+    motorControls->addWidget(motorsEnabled_);
+    motorControls->addStretch(1);
+    motorControls->addWidget(motorOverrideButton_);
+    drivenLayout->addLayout(motorControls);
+    connect(motorOverrideButton_, &QPushButton::clicked, this, &DynamicAnalysisTaskDialog::editMotorOverrides);
+    connect(motorsEnabled_, &QCheckBox::toggled, this, &DynamicAnalysisTaskDialog::refreshMotorSummary);
     drivenLayout->addWidget(motorList_);
     auto* driveGroup = new QGroupBox(en ? "Cable drives" : "索驱动计划", drivenPage);
     auto* driveGroupLayout = new QVBoxLayout(driveGroup);
     driveGroupLayout->setContentsMargins(8, 8, 8, 8);
     driveGroupLayout->setSpacing(6);
-    driveTable_ = new QTableWidget(0, 4, driveGroup);
+    driveTable_ = new QTableWidget(0, 5, driveGroup);
+    driveTable_->setObjectName("cableScheduleList");
     driveTable_->setHorizontalHeaderLabels({QCoreApplication::translate("CGCS", "索单元"),
                                             QCoreApplication::translate("CGCS", "起始时刻 (s)"),
                                             QCoreApplication::translate("CGCS", "持续时间 (s)"),
-                                            QCoreApplication::translate("CGCS", "原长变化 ΔL (m)")});
-    driveTable_->horizontalHeader()->setStretchLastSection(true);
+                                            QCoreApplication::translate("CGCS", "原长变化 ΔL (m)"),
+                                            en ? "Schedule" : "时程"});
+    driveTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    driveTable_->horizontalHeader()->setMinimumSectionSize(74);
+    for (int column = 1; column < 5; ++column)
+        driveTable_->horizontalHeader()->resizeSection(column, column == 4 ? 95 : 105);
     driveTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
     driveTable_->setMinimumHeight(120);
     driveGroupLayout->addWidget(driveTable_);
@@ -456,8 +497,9 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
             [this]() { emit pickCableFromViewportRequested(); });
     drivenLayout->addWidget(driveGroup);
     auto* driveHint = new QLabel(
-        QCoreApplication::translate("CGCS", "原长在 [起始时刻, 起始时刻+持续时间] 内线性变化 ΔL，之后保持。"
-                       "ΔL<0 = 收缩（张拉），ΔL>0 = 放松。仅弹性索可驱动。"),
+        en ? "Use a linear ramp or open Schedule for multiple points. Negative ΔL shortens the cable. "
+             "Positive ΔL lengthens it. Only elastic cables can be driven."
+           : "可设置单段线性变化，或点击“时程”列输入多个点。ΔL 为负时收缩，为正时放松。仅弹性索可驱动。",
         drivenPage);
     driveHint->setWordWrap(true);
     driveHint->setStyleSheet(QStringLiteral("color:#8a97a4;"));
@@ -838,24 +880,324 @@ void DynamicAnalysisTaskDialog::openAdvancedSettings() {
 }
 
 void DynamicAnalysisTaskDialog::setJointMotorModel(const gt::model::GuiModel& model) {
-    const bool en = gt::ui::isEnglish();
-    QStringList list;
-    for (const auto& joint : model.constraints())
-        for (const auto& m : joint.motors)
-            if (m.enabled)
-                list << QString("#%1 %2 · %3").arg(joint.id).arg(joint.name, gt::ui::motorAxisLabel(m.axis));
-    motorsEnabled_->setEnabled(!list.isEmpty());
-    if (list.isEmpty()) {
-        motorList_->setToolTip({});
-        motorList_->setText(en ? "Edit a joint to add or enable a motor."
-                               : "在建模中编辑运动副，添加或启用电机。");
-        return;
+    motorJoints_.clear();
+    inertiaBodies_.clear();
+    for (const auto& joint : model.constraints()) {
+        if (joint.motors.empty())
+            continue;
+        auto copy = joint;
+        std::erase_if(copy.motors, [](const auto& m) { return !m.enabled; });
+        if (!copy.motors.empty())
+            motorJoints_.push_back(std::move(copy));
     }
-    motorList_->setToolTip(list.join("\n"));
-    const auto names = list.mid(0, 3).join("    ") + (list.size() > 3 ? " …" : "");
-    motorList_->setText((en ? QString("Model motors (%1)   ") : QString("模型电机（%1）   ")).arg(list.size()) +
-                        names +
-                        (en ? "\nCable drives are optional." : "\n可单独运行电机，也可与索驱动同时运行。"));
+    for (const auto& body : model.generalizedNodes()) {
+        if (body.kind.trimmed().compare("Single node", Qt::CaseInsensitive) == 0 || body.subnodes.empty())
+            continue;
+        const double mass = gt::model::generalizedNodeEffectiveMass(body);
+        if (mass > 0.)
+            inertiaBodies_.emplace_back(body.id,
+                QString("#%1  %2 · %3 kg").arg(body.id).arg(body.name).arg(mass, 0, 'g', 6));
+    }
+    refreshMotorSummary();
+}
+
+void DynamicAnalysisTaskDialog::refreshMotorSummary() {
+    const bool en = gt::ui::isEnglish();
+    const auto& config = task_.dynamicOptions.robotDynamics;
+    const auto overrides = config.value("motorOverrides").toArray();
+    QStringList names;
+    int disabled = 0;
+    for (const auto& joint : motorJoints_) {
+        for (const auto& motor : joint.motors) {
+            names << QString("#%1 %2 · %3").arg(joint.id).arg(joint.name, gt::ui::motorAxisLabel(motor.axis));
+            for (const auto item : overrides) {
+                const auto o = item.toObject();
+                if (o["jointId"].toInt() == joint.id && o["axis"].toString() == motor.axis && !o["enabled"].toBool(true))
+                    ++disabled;
+            }
+        }
+    }
+    motorsEnabled_->setEnabled(!names.isEmpty());
+    motorOverrideButton_->setEnabled(!names.isEmpty() || !overrides.isEmpty());
+    motorList_->setToolTip(names.join("\n"));
+    QStringList summary;
+    if (names.isEmpty())
+        summary << (en ? "Add or enable a motor when editing a joint." : "在建模中编辑运动副，添加或启用电机。");
+    else {
+        const int active = motorsEnabled_->isChecked() ? std::max(0, int(names.size()) - disabled) : 0;
+        summary << (en ? QString("%1/%2 motors active · %3 task overrides")
+                       : QString("启用 %1/%2 轴电机，任务单独设置 %3 轴"))
+                        .arg(active).arg(names.size()).arg(overrides.size());
+        summary << names.mid(0, 2).join("    ") + (names.size() > 2 ? " …" : "");
+    }
+    if (!config.value("motors").toArray().isEmpty())
+        summary << (en ? "Legacy motors in Advanced JSON remain active independently."
+                       : "高级 JSON 中的旧版电机独立生效，请避免重复驱动。");
+    motorList_->setText(summary.join("\n"));
+}
+
+void DynamicAnalysisTaskDialog::editMotorOverrides() {
+    const bool en = gt::ui::isEnglish();
+    QDialog dlg(this);
+    dlg.setWindowTitle(en ? "Task motor settings" : "本任务电机设置");
+    auto* box = new QVBoxLayout(&dlg);
+    auto* text = new QLabel(en
+        ? "Changes here affect only this task. Select an axis to change its schedule, gains, limits or enabled state."
+        : "选择电机轴，可单独调整本任务的时程、增益、限位或启用状态。其他任务和模型默认值保持不变。");
+    text->setWordWrap(true);
+    box->addWidget(text);
+    auto* list = new QListWidget;
+    list->setObjectName("taskMotorList");
+    box->addWidget(list);
+    auto* row = new QHBoxLayout;
+    auto* edit = new QPushButton(en ? "Edit axis…" : "编辑此轴…");
+    auto* reset = new QPushButton(en ? "Use model" : "使用模型设置");
+    auto* resetAll = new QPushButton(en ? "Reset all" : "全部恢复默认");
+    edit->setObjectName("editTaskAxis");
+    reset->setObjectName("resetTaskAxis");
+    for (auto* button : {edit, reset, resetAll}) {
+        button->setAutoDefault(false);
+        row->addWidget(button);
+    }
+    box->addLayout(row);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    box->addWidget(buttons);
+    auto overrides = task_.dynamicOptions.robotDynamics.value("motorOverrides").toArray();
+    struct Axis {
+        const gt::model::Constraint* joint;
+        gt::model::JointMotor settings;
+        int index;
+    };
+    std::vector<Axis> axes;
+    auto refresh = [&] {
+        const int selected = std::max(0, list->currentRow());
+        list->clear();
+        axes.clear();
+        QSet<int> used;
+        for (const auto& joint : motorJoints_) {
+            for (const auto& motor : joint.motors) {
+                Axis axis{&joint, motor, -1};
+                for (int i = 0; i < overrides.size(); ++i) {
+                    const auto obj = overrides.at(i).toObject();
+                    if (obj["jointId"].toInt() != joint.id || obj["axis"].toString() != motor.axis)
+                        continue;
+                    try {
+                        axis.settings = gt::model::jointMotorsFromJson(QJsonArray{obj}, joint.type).at(0);
+                        axis.index = i;
+                        used.insert(i);
+                    } catch (const std::exception&) {
+                        // The invalid row is listed separately, ready for removal.
+                    }
+                    break;
+                }
+                const QString origin = axis.index < 0 ? (en ? "Model" : "模型") : (en ? "Task" : "本任务");
+                const auto& m = axis.settings;
+                const QString mode = !m.enabled ? (en ? "Off" : "停用")
+                    : m.mode == "position" ? (en ? "Position" : "位置")
+                    : m.mode == "velocity" ? (en ? "Velocity" : "速度")
+                    : m.axis == "translation" ? (en ? "Force" : "推力") : (en ? "Torque" : "力矩");
+                list->addItem(QString("#%1  %2 · %3     %4 / %5     %6 s")
+                    .arg(joint.id).arg(joint.name, gt::ui::motorAxisLabel(m.axis), origin, mode)
+                    .arg(m.points.back()[0], 0, 'g', 7));
+                axes.push_back(axis);
+            }
+        }
+        for (int i = 0; i < overrides.size(); ++i) {
+            if (used.contains(i))
+                continue;
+            const auto obj = overrides.at(i).toObject();
+            list->addItem((en ? QString("Unavailable axis #%1 · %2. Reset to remove.")
+                              : QString("无效或停用的轴 #%1 · %2，请恢复默认以移除。"))
+                               .arg(obj["jointId"].toInt()).arg(obj["axis"].toString()));
+            axes.push_back({nullptr, {}, i});
+        }
+        resetAll->setEnabled(!overrides.isEmpty());
+        list->setCurrentRow(std::min(selected, list->count() - 1));
+    };
+    connect(list, &QListWidget::currentRowChanged, &dlg, [&](int i) {
+        edit->setEnabled(i >= 0 && axes.at(i).joint);
+        reset->setEnabled(i >= 0 && axes.at(i).index >= 0);
+    });
+    connect(edit, &QPushButton::clicked, &dlg, [&] {
+        if (list->currentRow() < 0)
+            return;
+        const auto& axis = axes.at(list->currentRow());
+        gt::model::JointMotors edited{axis.settings};
+        if (!axis.joint || !gt::ui::editJointMotors(&dlg, axis.joint->type, edited, true))
+            return;
+        auto o = gt::model::jointMotorsToJson(edited).first().toObject();
+        o.insert("jointId", axis.joint->id);
+        if (axis.index >= 0)
+            overrides.replace(axis.index, o);
+        else
+            overrides.append(o);
+        refresh();
+    });
+    connect(list, &QListWidget::itemDoubleClicked, edit, &QPushButton::click);
+    connect(reset, &QPushButton::clicked, &dlg, [&] {
+        if (list->currentRow() >= 0) {
+            overrides.removeAt(axes.at(list->currentRow()).index);
+            refresh();
+        }
+    });
+    connect(resetAll, &QPushButton::clicked, &dlg, [&] {
+        overrides = {};
+        refresh();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, [&] {
+        if (std::any_of(axes.begin(), axes.end(), [](const Axis& a) { return !a.joint; })) {
+            QMessageBox::warning(&dlg, "CGCS", en ? "Reset unavailable overrides before saving."
+                                                   : "请先移除失效的任务电机设置。");
+            return;
+        }
+        if (overrides.isEmpty())
+            task_.dynamicOptions.robotDynamics.remove("motorOverrides");
+        else
+            task_.dynamicOptions.robotDynamics.insert("motorOverrides", overrides);
+        refreshMotorSummary();
+        dlg.accept();
+    });
+    edit->setEnabled(false);
+    reset->setEnabled(false);
+    refresh();
+    dlg.resize(590, 390);
+    dlg.exec();
+}
+
+void DynamicAnalysisTaskDialog::editInertias() {
+    const bool en = gt::ui::isEnglish();
+    QDialog dlg(this);
+    dlg.setWindowTitle(en ? "Rigid body COM and inertia" : "刚体质心与惯量");
+    auto* box = new QVBoxLayout(&dlg);
+    auto* help = new QLabel(en
+        ? "This task uses the model mass. Enter the COM offset (m) from the initial active point centroid "
+          "and the inertia tensor at the COM (kg·m²), both in the initial global axes. "
+          "Remove a row to restore the default mass distribution. Verify the gravity load point separately."
+        : "本任务沿用模型质量。填入质心相对初始有效点形心的偏移 (m)，以及绕质心的惯量张量 (kg·m²)，均按初始全局轴表示。"
+          "删除行可恢复模型默认质量分布。请另行核对自重荷载作用点。");
+    help->setWordWrap(true);
+    box->addWidget(help);
+    auto* controls = new QHBoxLayout;
+    auto* bodies = new gt::ui::SmartComboBox;
+    bodies->setObjectName("inertiaBody");
+    for (const auto& [id, name] : inertiaBodies_)
+        bodies->addItem(name, id);
+    auto* add = new QPushButton(en ? "Add body" : "添加刚体");
+    auto* remove = new QPushButton(en ? "Remove row" : "删除所选");
+    add->setObjectName("addInertia");
+    add->setEnabled(!inertiaBodies_.empty());
+    if (inertiaBodies_.empty())
+        bodies->addItem(en ? "No rigid bodies with positive mass" : "尚无质量为正的刚体");
+    for (auto* button : {add, remove})
+        button->setAutoDefault(false);
+    controls->addWidget(bodies, 1);
+    controls->addWidget(add);
+    controls->addWidget(remove);
+    box->addLayout(controls);
+    auto* table = new QTableWidget(0, 10);
+    table->setObjectName("inertiaTable");
+    table->setHorizontalHeaderLabels({en ? "Body" : "刚体", "ΔX", "ΔY", "ΔZ",
+                                      "Ixx", "Iyy", "Izz", "Ixy", "Ixz", "Iyz"});
+    table->horizontalHeader()->resizeSection(0, 195);
+    table->horizontalHeader()->setMinimumSectionSize(72);
+    for (int j = 1; j <= 9; ++j)
+        table->horizontalHeader()->setSectionResizeMode(j, QHeaderView::Stretch);
+    table->setAlternatingRowColors(true);
+    box->addWidget(table);
+    auto insert = [&](int id, const QJsonArray& offset, const QJsonArray& moments) {
+        const int row = table->rowCount();
+        table->insertRow(row);
+        const int index = bodies->findData(id);
+        auto* label = new QTableWidgetItem(index >= 0 ? bodies->itemText(index)
+            : (en ? QString("#%1 · unavailable") : QString("#%1 · 不可用")).arg(id));
+        label->setData(Qt::UserRole, id);
+        label->setFlags(label->flags() & ~Qt::ItemIsEditable);
+        table->setItem(row, 0, label);
+        for (int col = 1; col <= 9; ++col) {
+            const auto& values = col <= 3 ? offset : moments;
+            const int component = col <= 3 ? col - 1 : col - 4;
+            const auto val = values.at(component);
+            auto* cell = new QTableWidgetItem(val.isDouble() ? QString::number(val.toDouble(), 'g', 17)
+                                    : (col >= 4 && col <= 6 ? QString() : QString("0")));
+            cell->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            table->setItem(row, col, cell);
+        }
+        table->setCurrentCell(row, 4);
+    };
+    for (auto item : task_.dynamicOptions.robotDynamics.value("bodies").toArray()) {
+        const auto o = item.toObject();
+        insert(o["id"].toInt(), o["com"].toArray(), o["inertia"].toArray());
+    }
+    connect(add, &QPushButton::clicked, &dlg, [&] {
+        const int id = bodies->currentData().toInt();
+        for (int row = 0; row < table->rowCount(); ++row)
+            if (table->item(row, 0)->data(Qt::UserRole).toInt() == id) {
+                table->selectRow(row);
+                return;
+            }
+        insert(id, {}, {});
+        table->setFocus();
+    });
+    connect(remove, &QPushButton::clicked, &dlg, [&] {
+        if (table->currentRow() >= 0)
+            table->removeRow(table->currentRow());
+    });
+    auto* hint = new QLabel(en
+        ? "Use actual tensor entries for Ixy, Ixz, Iyz. For principal axes, set all three to zero. "
+          "Only rigid bodies with three rotational DOFs can use these values."
+        : "Ixy、Ixz、Iyz 填张量的非对角分量，若全局轴即主惯量轴可填零。仅具有三个转动自由度的刚体可使用此设置。");
+    hint->setWordWrap(true);
+    box->addWidget(hint);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    box->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, [&] {
+        QJsonArray settings;
+        QSet<int> seen;
+        for (int row = 0; row < table->rowCount(); ++row) {
+            auto reject = [&](int col, const QString& reason) {
+                table->setCurrentCell(row, col);
+                QMessageBox::warning(&dlg, "CGCS", (en ? QString("Row %1 · ") : QString("第 %1 行 · ")).arg(row + 1) + reason);
+            };
+            const int id = table->item(row, 0)->data(Qt::UserRole).toInt();
+            if (bodies->findData(id) < 0 || seen.contains(id)) {
+                reject(0, en ? "Remove missing or duplicated bodies." : "请删除不存在或重复的刚体。");
+                return;
+            }
+            seen.insert(id);
+            QJsonArray offset, moments;
+            for (int col = 1; col <= 9; ++col) {
+                bool ok = false;
+                const double v = table->item(row, col)->text().trimmed().toDouble(&ok);
+                if (!ok || !std::isfinite(v)) {
+                    reject(col, en ? "Enter a finite value." : "请输入有限数值。");
+                    return;
+                }
+                (col <= 3 ? offset : moments).append(v);
+            }
+            Eigen::Matrix3d tensor;
+            tensor << moments.at(0).toDouble(), moments.at(3).toDouble(), moments.at(4).toDouble(),
+                      moments.at(3).toDouble(), moments.at(1).toDouble(), moments.at(5).toDouble(),
+                      moments.at(4).toDouble(), moments.at(5).toDouble(), moments.at(2).toDouble();
+            Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> solver(tensor, Eigen::EigenvaluesOnly);
+            if (solver.info() != Eigen::Success || !solver.eigenvalues().allFinite()
+                || solver.eigenvalues().minCoeff() <= 0.
+                || 2 * solver.eigenvalues().maxCoeff() > tensor.trace() * (1. + 1.e-10)) {
+                reject(4, en ? "Principal moments must be positive. None may exceed the sum of the other two."
+                             : "主惯量须为正，任一主惯量不得超过其余两项之和。");
+                return;
+            }
+            settings.append(QJsonObject{{"id", id}, {"com", offset}, {"inertia", moments}});
+        }
+        if (settings.isEmpty())
+            task_.dynamicOptions.robotDynamics.remove("bodies");
+        else
+            task_.dynamicOptions.robotDynamics.insert("bodies", settings);
+        dlg.accept();
+    });
+    dlg.resize(980, 410);
+    dlg.exec();
 }
 
 void DynamicAnalysisTaskDialog::setAvailableCableElements(
@@ -1071,6 +1413,113 @@ void DynamicAnalysisTaskDialog::addDriveRow(int elementId,
     deltaSpin->setSingleStep(0.01);
     deltaSpin->setValue(deltaLength);
     driveTable_->setCellWidget(row, 3, deltaSpin);
+    auto* schedule = new QPushButton;
+    schedule->setObjectName("editCableSchedule");
+    schedule->setAutoDefault(false);
+    driveTable_->setCellWidget(row, 4, schedule);
+    connect(schedule, &QPushButton::clicked, this, [this, schedule] {
+        // The row index can change when another cable is removed.
+        for (int i = 0; i < driveTable_->rowCount(); ++i)
+            if (driveTable_->cellWidget(i, 4) == schedule) {
+                editCableSchedule(i);
+                break;
+            }
+    });
+    updateCableScheduleDisplay(row);
+}
+
+void DynamicAnalysisTaskDialog::updateCableScheduleDisplay(int row) {
+    const auto points = driveTable_->cellWidget(row, 0)->property("timeDeltaTable").toJsonArray();
+    const bool en = gt::ui::isEnglish();
+    auto* button = qobject_cast<QPushButton*>(driveTable_->cellWidget(row, 4));
+    button->setText(points.isEmpty() ? (en ? "Ramp…" : "线性…")
+                                     : (en ? QString("%1 knots…") : QString("%1 点…")).arg(points.size()));
+    for (int col = 1; col <= 3; ++col) {
+        auto* spin = qobject_cast<QDoubleSpinBox*>(driveTable_->cellWidget(row, col));
+        spin->setEnabled(points.isEmpty());
+        spin->setToolTip(points.isEmpty() ? QString() :
+            (en ? "First time, time span and final ΔL. Open the schedule for all knots."
+                : "表中显示首时刻、跨度和末值。点击时程按钮可查看或修改全部点。"));
+        if (!points.isEmpty()) {
+            const double start = points.first().toArray().at(0).toDouble();
+            const auto last = points.last().toArray();
+            spin->setValue(col == 1 ? start : col == 2 ? last.at(0).toDouble() - start : last.at(1).toDouble());
+        }
+    }
+}
+
+void DynamicAnalysisTaskDialog::editCableSchedule(int row) {
+    const bool en = gt::ui::isEnglish();
+    auto* cell = driveTable_->cellWidget(row, 0);
+    auto points = cell->property("timeDeltaTable").toJsonArray();
+    QDialog dialog(this);
+    dialog.setWindowTitle(en ? "Cable rest length" : "索原长时程");
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* useTable = new QCheckBox(en ? "Use piecewise linear schedule" : "使用分段线性时程");
+    useTable->setObjectName("useCableTable");
+    useTable->setChecked(true);
+    layout->addWidget(useTable);
+    auto* hint = new QLabel(en
+        ? "One time (s) and ΔL (m) per row. Paste two columns from a spreadsheet. End values are held. "
+          "Uncheck to discard the points and use the ramp on the main page."
+        : "每行填写时间 (s) 和原长变化 ΔL (m)，可粘贴表格的两列数值。区间外保持端点值。取消勾选并确认后将丢弃分段点，使用主表的单段斜坡。");
+    hint->setWordWrap(true);
+    layout->addWidget(hint);
+    auto* text = new QPlainTextEdit;
+    text->setObjectName("cableSchedulePoints");
+    if (points.isEmpty()) {
+        const auto read = [&](int col) {
+            return qobject_cast<QDoubleSpinBox*>(driveTable_->cellWidget(row, col))->value();
+        };
+        points.append(QJsonArray{read(1), 0.});
+        points.append(QJsonArray{read(1) + std::max(read(2), timeStepSpin_->value()), read(3)});
+    }
+    QStringList lines;
+    for (auto p : points) {
+        const auto pair = p.toArray();
+        lines << QString::number(pair.at(0).toDouble(), 'g', 17) + "\t" +
+                 QString::number(pair.at(1).toDouble(), 'g', 17);
+    }
+    text->setPlainText(lines.join('\n'));
+    connect(useTable, &QCheckBox::toggled, text, &QWidget::setEnabled);
+    layout->addWidget(text);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    layout->addWidget(buttons);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        QJsonArray table;
+        if (useTable->isChecked()) {
+            double prev = -1.;
+            int number = 0;
+            for (const auto& line : text->toPlainText().split('\n')) {
+                ++number;
+                if (line.trimmed().isEmpty())
+                    continue;
+                const auto fields = line.trimmed().split(QRegularExpression("[,，\\s]+"), Qt::SkipEmptyParts);
+                bool validTime = false, validLength = false;
+                const double t = fields.value(0).toDouble(&validTime);
+                const double delta = fields.value(1).toDouble(&validLength);
+                if (fields.size() != 2 || !validTime || !validLength || !std::isfinite(t)
+                    || !std::isfinite(delta) || t < 0 || t <= prev) {
+                    QMessageBox::warning(&dialog, "CGCS",
+                        (en ? QString("Check row %1. Enter two finite numbers. Times must be nonnegative and increasing.")
+                            : QString("请检查第 %1 行。每行须有两个有限数值，时间非负且严格递增。")).arg(number));
+                    return;
+                }
+                table.append(QJsonArray{t, delta});
+                prev = t;
+            }
+            if (table.isEmpty()) {
+                QMessageBox::warning(&dialog, "CGCS", en ? "Enter at least one knot." : "请至少输入一个时程点。");
+                return;
+            }
+        }
+        cell->setProperty("timeDeltaTable", table);
+        updateCableScheduleDisplay(row);
+        dialog.accept();
+    });
+    dialog.resize(475, 380);
+    dialog.exec();
 }
 
 void DynamicAnalysisTaskDialog::addVelocityImpactRow(
@@ -1203,7 +1652,8 @@ void DynamicAnalysisTaskDialog::setTask(const gt::analysis::AnalysisTask& task,
 void DynamicAnalysisTaskDialog::rebuildFromTask() {
     const gt::analysis::DynamicAnalysisOptions& options = task_.dynamicOptions;
 
-    motorsEnabled_->setChecked(motorsEnabled_->isEnabled() && options.useJointMotors);
+    motorsEnabled_->setChecked(options.useJointMotors);
+    refreshMotorSummary();
     const QString type = options.analysisType.trimmed().toLower();
     int typeIdx = analysisTypeCombo_->findData(type);
     if (typeIdx < 0) {
@@ -1303,26 +1753,21 @@ void DynamicAnalysisTaskDialog::rebuildFromTask() {
         ruptureStressSpin_->setEnabled(options.autoRuptureByStress);
     }
 
-    // 驱动计划载入表。GUI 只编辑线性斜坡；带 timeDeltaTable 的计划（程序化生成）载入时
-    // 保留多段时程，禁止用等效斜坡覆盖。
-    if (driveTable_ != nullptr) {
+    // Store the knots on the row, so editing, reordering or deleting other rows
+    // cannot collapse a loading/unloading cycle to its (often zero) final value.
+    if (driveTable_) {
         driveTable_->setRowCount(0);
-        for (const gt::analysis::DrivenCableSchedule& drive : options.cableDrives) {
+        for (const auto& drive : options.cableDrives) {
+            addDriveRow(drive.elementId, drive.startTime, drive.duration, drive.deltaLength);
             if (!drive.timeDeltaTable.empty()) {
-                const double t0 = drive.timeDeltaTable.front()[0];
-                const double t1 = drive.timeDeltaTable.back()[0];
-                addDriveRow(drive.elementId, t0, std::max(0.0, t1 - t0),
-                            drive.timeDeltaTable.back()[1]);
-                const int row=driveTable_->rowCount()-1;
-                auto* cell=driveTable_->cellWidget(row,0);
-                cell->setProperty("scheduleIndex",int(&drive-options.cableDrives.data()));
-                for (int c=0;c<4;++c) {
-                    auto* widget=driveTable_->cellWidget(row,c);
-                    widget->setEnabled(false);
-                    widget->setToolTip(gt::ui::isEnglish() ? "Multi-point schedule (preserved)" : "保留原始多段时程，删除此行可移除计划");
-                }
-            } else {
-                addDriveRow(drive.elementId, drive.startTime, drive.duration, drive.deltaLength);
+                QJsonArray points;
+                for (const auto& pair : drive.timeDeltaTable)
+                    points.append(QJsonArray{pair[0], pair[1]});
+                const int row = driveTable_->rowCount() - 1;
+                auto* cell = driveTable_->cellWidget(row, 0);
+                cell->setProperty("scheduleIndex", int(&drive - options.cableDrives.data()));
+                cell->setProperty("timeDeltaTable", points);
+                updateCableScheduleDisplay(row);
             }
         }
     }
@@ -1381,7 +1826,7 @@ gt::analysis::AnalysisTask DynamicAnalysisTaskDialog::resultTask() const {
     options.massModel = massModelCombo_->currentData().toString();
     options.considerGroundContact = groundContactCheck_->isChecked();
     options.frictionMu = frictionMuSpin_->value();
-    options.useJointMotors = !motorsEnabled_->isEnabled() || motorsEnabled_->isChecked();
+    options.useJointMotors = motorsEnabled_->isChecked();
     options.startFromCurrentState = startStateCombo_->currentData().toBool();
     options.baseStaticTaskId =
         baseStaticTaskCombo_ != nullptr && baseStaticTaskCombo_->currentData().isValid()
@@ -1423,12 +1868,21 @@ gt::analysis::AnalysisTask DynamicAnalysisTaskDialog::resultTask() const {
                 || deltaSpin == nullptr) {
                 continue;
             }
-            const auto scheduleIndex=combo->property("scheduleIndex");
-            if (scheduleIndex.isValid()) {
-                options.cableDrives.push_back(task_.dynamicOptions.cableDrives.at(scheduleIndex.toInt()));
+            gt::analysis::DrivenCableSchedule drive;
+            const auto points = combo->property("timeDeltaTable").toJsonArray();
+            if (!points.isEmpty()) {
+                const auto index = combo->property("scheduleIndex");
+                if (index.isValid())
+                    drive = task_.dynamicOptions.cableDrives.at(index.toInt());
+                drive.elementId = combo->currentData().toInt();
+                drive.timeDeltaTable.clear();
+                for (const auto point : points) {
+                    const auto pair = point.toArray();
+                    drive.timeDeltaTable.push_back({pair.at(0).toDouble(), pair.at(1).toDouble()});
+                }
+                options.cableDrives.push_back(std::move(drive));
                 continue;
             }
-            gt::analysis::DrivenCableSchedule drive;
             drive.elementId = combo->currentData().toInt();
             drive.startTime = startSpin->value();
             drive.duration = durationSpin->value();

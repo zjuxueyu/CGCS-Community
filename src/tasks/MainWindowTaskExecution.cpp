@@ -1681,6 +1681,7 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
         }
         // 动力残差保留静力荷载，使结构在带载平衡态附近振动（当前状态起步时则作为不平衡激励）。
         gt::analysis::FormFindingOptions dynTableOptions = equilibriumOptions;
+        dynTableOptions.includeJointMotors = dynOptions.useJointMotors && dynOptions.analysisType == "driven";
         dynTableOptions.initialGuess = gt::math::Vector();
         dynTableOptions.iterationCallback = {};
         const gt::analysis::SolverTables tables =
@@ -8872,6 +8873,8 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         // 动力残差需保留静力荷载，使结构在“带载平衡态”附近振动（地震/驱动均如此），
         // 否则会从带载几何弹回无载态，污染动力响应。
         gt::analysis::FormFindingOptions dynTableOptions = equilibriumOptions;
+        dynTableOptions.includeJointMotors =
+            task.dynamicOptions.useJointMotors && task.dynamicOptions.analysisType == "driven";
         dynTableOptions.initialGuess = gt::math::Vector();
         tables = gt::analysis::FormFindingModelBuilder::build(dynModel, dynTableOptions);
         const gt::math::Vector rebasedState =
@@ -9000,8 +9003,8 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         for (const FrameDrive& frameDrive : frameDrives) {
             if (frameDrive.row >= 0 && frameDrive.row < dynamicFrameTables.elementTable.rows()) {
                 dynamicFrameTables.elementTable(frameDrive.row, 4) =
-                    frameDrive.baseRestLength
-                    + gt::analysis::drivenCableDeltaAt(*frameDrive.schedule, dynStep.time);
+                    std::max(frameDrive.baseRestLength * 1.0e-6, frameDrive.baseRestLength
+                        + gt::analysis::drivenCableDeltaAt(*frameDrive.schedule, dynStep.time));
             }
         }
         if (!gt::analysis::DynamicAnalysisService::applyFrictionFrameRestLengths(

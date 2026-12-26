@@ -38,6 +38,16 @@ bool validateJointMotors(const QString &type, const JointMotors &list, QString *
             return fail("Set a positive effort limit and a trajectory.");
         if ((m.mode == "position" && m.kp <= 0) || (m.mode == "velocity" && m.kd <= 0))
             return fail("Position control needs Kp > 0. Velocity control needs Kd > 0.");
+        if (!std::isfinite(m.lowerLimit) || !std::isfinite(m.upperLimit)
+            || !std::isfinite(m.limitStiffness) || !std::isfinite(m.limitDamping))
+            return fail("Joint limits must be finite.");
+        if (m.limitsEnabled) {
+            if (m.lowerLimit >= m.upperLimit || m.limitStiffness <= 0 || m.limitDamping < 0)
+                return fail("Joint stops require lower < upper, positive stiffness and nonnegative damping.");
+            if (m.axis != "translation"
+                && (m.lowerLimit <= -std::acos(-1.) || m.upperLimit >= std::acos(-1.)))
+                return fail("Angular joint limits must lie strictly between -180 and 180 degrees.");
+        }
         double previous = -1.;
         for (const auto &row : m.points) {
             for (double v : row)
@@ -64,6 +74,11 @@ QJsonArray jointMotorsToJson(const JointMotors &list) {
                              {"limit", m.limit},
                              {"power", m.power},
                              {"speed", m.speed},
+                             {"limitsEnabled", m.limitsEnabled},
+                             {"lowerLimit", m.lowerLimit},
+                             {"upperLimit", m.upperLimit},
+                             {"limitStiffness", m.limitStiffness},
+                             {"limitDamping", m.limitDamping},
                              {"points", pts}});
     }
     return a;
@@ -71,7 +86,7 @@ QJsonArray jointMotorsToJson(const JointMotors &list) {
 JointMotors jointMotorsFromJson(const QJsonArray &a, const QString &type) {
     JointMotors list;
     for (auto item : a) {
-        auto o = item.toObject();
+        const auto o = item.toObject();
         JointMotor m;
         m.axis = o["axis"].toString();
         m.mode = o["mode"].toString();
@@ -81,6 +96,17 @@ JointMotors jointMotorsFromJson(const QJsonArray &a, const QString &type) {
         m.limit = o["limit"].toDouble(-1);
         m.power = o["power"].toDouble(0);
         m.speed = o["speed"].toDouble(0);
+        for (const auto key : {"enabled", "limitsEnabled"})
+            if (o.contains(key) && !o[key].isBool())
+                throw std::invalid_argument("Invalid joint motor switch.");
+        for (const auto key : {"power", "speed", "lowerLimit", "upperLimit", "limitStiffness", "limitDamping"})
+            if (o.contains(key) && !o[key].isDouble())
+                throw std::invalid_argument("Invalid joint motor setting.");
+        m.limitsEnabled = o["limitsEnabled"].toBool(false);
+        m.lowerLimit = o["lowerLimit"].toDouble(m.lowerLimit);
+        m.upperLimit = o["upperLimit"].toDouble(m.upperLimit);
+        m.limitStiffness = o["limitStiffness"].toDouble(m.limitStiffness);
+        m.limitDamping = o["limitDamping"].toDouble(m.limitDamping);
         m.points.clear();
         for (auto p : o["points"].toArray()) {
             auto row = p.toArray();

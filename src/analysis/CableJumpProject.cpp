@@ -45,6 +45,7 @@ void run(const QString &file, const QString &dest, double target, int iterations
     check(std::isfinite(target) && target >= opt.timeStep && target <= opt.totalTime && opt.timeStep > 0.,
           "The target time must lie inside the dynamic task.");
     auto form = task.options;
+    form.includeJointMotors = opt.useJointMotors;
     form.considerLoads = opt.considerStaticLoads;
     form.considerGroundContact = opt.considerGroundContact;
     const auto &model = ws.hasDesignedModel ? ws.designedModel : ws.modellingModel;
@@ -134,7 +135,8 @@ void run(const QString &file, const QString &dest, double target, int iterations
             auto pos = std::find(tables.lineElementIds.begin(), tables.lineElementIds.end(), d.elementId);
             check(pos != tables.lineElementIds.end(), "missing line");
             int row = static_cast<int>(tables.elementTable.rows() - (tables.lineElementIds.end() - pos));
-            frame.elementTable(row, 4) += drivenCableDeltaAt(d, step.time);
+            const double rest = tables.elementTable(row, 4);
+            frame.elementTable(row, 4) = std::max(rest * 1.e-6, rest + drivenCableDeltaAt(d, step.time));
         }
         auto full = buildResultFrame(frame, system.coordinateFunction, step.displacement, result.dofNumber);
         for (size_t i = 0; i < std::min(full.tables.modelElementIds.size(), full.elementForces.size()); ++i)

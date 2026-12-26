@@ -9,6 +9,9 @@
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QHeaderView>
+#include <QGridLayout>
+#include <QHBoxLayout>
+#include "ui/UiHelpers.h"
 #include <QLabel>
 #include <QMessageBox>
 #include <QPushButton>
@@ -27,6 +30,9 @@ class MotorPage : public QWidget {
     bool linear;
     QComboBox *mode;
     QDoubleSpinBox *kp, *kd, *limit, *power, *speed;
+    QCheckBox* stops;
+    QWidget* stopPanel;
+    QDoubleSpinBox *lower, *upper, *stopK, *stopD;
     QTableWidget *points;
     QString unit;
     double scale;
@@ -49,6 +55,8 @@ class MotorPage : public QWidget {
         kd->setEnabled(active && key != "effort");
         for (auto *x : {limit, power, speed})
             x->setEnabled(active);
+        stops->setEnabled(active);
+        stopPanel->setVisible(active && stops->isChecked());
         points->setEnabled(active);
         points->setColumnHidden(1, key == "velocity" || key == "effort");
         points->setColumnHidden(2, key == "effort");
@@ -58,13 +66,15 @@ class MotorPage : public QWidget {
     }
 
   public:
-    explicit MotorPage(QString a, const model::JointMotor *existing)
+    explicit MotorPage(QString a, const model::JointMotor *existing, bool taskOverride)
         : axis(a), linear(a == "translation"), unit(linear ? "N" : "N·m"),
           scale(linear ? 1. : 180. / std::acos(-1.)) {
         if (existing)
             initial = *existing;
         else {
             initial.axis = axis;
+            initial.upperLimit = linear ? .1 : std::acos(-1.) * .5;
+            initial.lowerLimit = -initial.upperLimit;
             initial.limit = linear ? 100. : 12.;
             initial.kp = linear ? 400. : 40.;
             initial.kd = linear ? 20. : 3.;
@@ -73,7 +83,8 @@ class MotorPage : public QWidget {
         auto *layout = new QVBoxLayout(this);
         mode = new QComboBox;
         mode->setObjectName("motorMode");
-        mode->addItem(txt("不安装电机", "No motor"), "none");
+        if (!taskOverride)
+            mode->addItem(txt("不安装电机", "No motor"), "none");
         mode->addItem(txt("位置控制 · PD", "Position · PD"), "position");
         mode->addItem(txt("速度控制", "Velocity"), "velocity");
         mode->addItem(linear ? txt("推力控制", "Force") : txt("力矩控制", "Torque"), "effort");
@@ -88,7 +99,7 @@ class MotorPage : public QWidget {
         auto *tuning = new QGridLayout;
         layout->addLayout(tuning);
         auto spin = [&](QString title, double value, int j) {
-            auto *box = new QDoubleSpinBox;
+            auto *box = new SmartDoubleSpinBox;
             box->setRange(0, 1.e14);
             box->setDecimals(7);
             box->setValue(value);
@@ -104,6 +115,35 @@ class MotorPage : public QWidget {
         limit = spin(txt("输出上限", "Effort limit") + " (" + unit + ")", initial.limit, 2);
         power = spin(txt("功率上限 (W)", "Power limit (W)"), initial.power, 3);
         speed = spin(txt("速度上限", "Speed limit") + (linear ? " (m/s)" : " (°/s)"), initial.speed * scale, 4);
+        stops = new QCheckBox(txt("启用弹性限位（随本轴电机启停）", "Elastic stops while this motor is enabled"));
+        stops->setObjectName("jointStops");
+        stops->setChecked(initial.limitsEnabled);
+        layout->addWidget(stops);
+        stopPanel = new QWidget;
+        auto* stopGrid = new QGridLayout(stopPanel);
+        stopGrid->setContentsMargins(0, 0, 0, 0);
+        auto stopInput = [&](int index, const char* name, QString label, double value) {
+            auto* box = new SmartDoubleSpinBox;
+            const bool position = index < 2;
+            box->setObjectName(name);
+            box->setDecimals(9);
+            box->setRange(position ? (linear ? -1.e10 : -180.) : 0.,
+                          position ? (linear ? 1.e10 : 180.) : 1.e14);
+            box->setSingleStep(position && linear ? .001 : 1.);
+            box->setValue(value);
+            stopGrid->addWidget(new QLabel(label), index / 2, 2 * (index % 2));
+            stopGrid->addWidget(box, index / 2, 2 * (index % 2) + 1);
+            return box;
+        };
+        const auto stopUnit = linear ? " (m)" : " (°)";
+        lower = stopInput(0, "stopLower", txt("下限", "Lower") + stopUnit, initial.lowerLimit * scale);
+        upper = stopInput(1, "stopUpper", txt("上限", "Upper") + stopUnit, initial.upperLimit * scale);
+        stopK = stopInput(2, "stopStiffness", txt("刚度", "Stiffness") + (linear ? " (N/m)" : " (N·m/rad)"),
+                          initial.limitStiffness);
+        stopD = stopInput(3, "stopDamping", txt("阻尼", "Damping") + (linear ? " (N·s/m)" : " (N·m·s/rad)"),
+                          initial.limitDamping);
+        layout->addWidget(stopPanel);
+        connect(stops, &QCheckBox::toggled, this, [this] { updateFields(); });
         auto *buttons = new QHBoxLayout;
         auto *add = new QPushButton(txt("添加时刻", "Add time"));
         auto *del = new QPushButton(txt("删除行", "Delete row"));
@@ -190,6 +230,13 @@ class MotorPage : public QWidget {
         m.limit = limit->value();
         m.power = power->value();
         m.speed = speed->value() / scale;
+        m.limitsEnabled = stops->isChecked();
+        if (m.limitsEnabled) {
+            m.lowerLimit = lower->value() / scale;
+            m.upperLimit = upper->value() / scale;
+            m.limitStiffness = stopK->value();
+            m.limitDamping = stopD->value();
+        }
         m.points.clear();
         for (int i = 0; i < points->rowCount(); i++) {
             std::array<double, 4> row{};
@@ -217,13 +264,14 @@ QString motorAxisLabel(const QString &axis) {
         return txt("旋转电机", "Rotary motor");
     return axis.toUpper() + txt(" 轴电机", " axis motor");
 }
-bool editJointMotors(QWidget *parent, const QString &type, model::JointMotors &motors) {
+bool editJointMotors(QWidget *parent, const QString &type, model::JointMotors &motors, bool taskOverride) {
     QDialog dialog(parent);
-    dialog.setWindowTitle(txt("运动副电机", "Joint motors"));
-    dialog.resize(640, 520);
+    dialog.setWindowTitle(taskOverride ? txt("本任务电机设置", "Task motor settings")
+                                       : txt("运动副电机", "Joint motors"));
+    dialog.resize(740, 600);
     auto *outer = new QVBoxLayout(&dialog);
     auto *tip = new QLabel(
-        type == "spherical"
+        type.compare("spherical", Qt::CaseInsensitive) == 0
             ? txt("相对于 A 侧的初始局部轴，B 侧按右手定则为正。",
                   "Positive twist of B about each reference axis of A.")
             : txt("正方向由 A1 指向 A2。B 相对 A 平移或按右手定则转动。",
@@ -238,7 +286,9 @@ bool editJointMotors(QWidget *parent, const QString &type, model::JointMotors &m
         for (auto &m : motors)
             if (m.axis == axis)
                 existing = &m;
-        auto *page = new MotorPage(axis, existing);
+        if (taskOverride && !existing)
+            continue;
+        auto *page = new MotorPage(axis, existing, taskOverride);
         pages.push_back(page);
         tabs->addTab(page, motorAxisLabel(axis));
     }
@@ -251,11 +301,14 @@ bool editJointMotors(QWidget *parent, const QString &type, model::JointMotors &m
         for (auto *page : pages)
             if (!page->collect(edited) || !model::validateJointMotors(type, edited, &error)) {
                 tabs->setCurrentWidget(page);
+                const bool badStops = error.contains("Joint stops") || error.contains("Angular joint");
                 QMessageBox::warning(
                     &dialog, "CGCS",
                     isEnglish()
                         ? (error.isEmpty() ? "Enter finite numbers." : error)
-                        : QStringLiteral("请检查数值、正的输出上限、反馈增益和时程。时间必须非负且严格递增。"));
+                        : (badStops
+                               ? QStringLiteral("请确认下限小于上限、刚度为正、阻尼非负。角度限位必须在 −180° 与 180° 之间。")
+                               : QStringLiteral("请检查数值、正的输出上限、反馈增益和时程。时间必须非负且严格递增。")));
                 return;
             }
         motors = std::move(edited);

@@ -13,6 +13,8 @@ struct JointMotor {
     bool enabled = true;
     double kp=40., kd=3., limit=12., power=0., speed=0.;
     std::vector<std::array<double,4>> points{{0.,0.,0.,0.}};
+    bool limitsEnabled = false;
+    double lowerLimit = 0., upperLimit = 0., limitStiffness = 1000., limitDamping = 10.;
     bool operator==(const JointMotor&) const = default;
 };
 using JointMotors = std::vector<JointMotor>;
@@ -33,5 +35,8 @@ struct MotorHistory {
     QString axis;
     // t, target position, position, target speed, speed, effort, power.
     std::vector<std::array<double,7>> samples;
+    // Snapshot the active task settings, independent of later edits to the model.
+    QString mode;
+    double effortLimit = 0., powerLimit = 0., speedLimit = 0.;
 };
 }

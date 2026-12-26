@@ -1,0 +1,281 @@
+#include "dialogs/DynamicAnalysisTaskDialog.h"
+#include "dialogs/DynamicResponseCurveDialog.h"
+#include "io/ProjectFileService.h"
+#include "ui/UiLanguage.h"
+#include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QDir>
+#include <QDoubleSpinBox>
+#include <QFontDatabase>
+#include <QLabel>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QTableWidget>
+#include <QTemporaryDir>
+#include <QTimer>
+#include <QTranslator>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+// Link as a standalone main with the CGCS application objects apart from main.cpp.
+// Use QT_QPA_PLATFORM=offscreen. An optional directory receives UI screenshots.
+namespace {
+using namespace gt::model;
+using namespace gt::analysis;
+void check(bool ok, const char* message) {
+    if (!ok)
+        throw std::runtime_error(message);
+}
+
+template <typename T> T* widget(QWidget& page, const char* name) {
+    auto* w = page.findChild<T*>(name);
+    check(w != nullptr, name);
+    return w;
+}
+
+// Run interaction code inside the modal event loop. Propagate failures outside
+// Qt callbacks. Cancel a modal validation warning instead of hanging a test.
+template <typename Fn>
+void interact(QPushButton* trigger, Fn action) {
+    std::exception_ptr error;
+    bool visited = false;
+    QTimer driver;
+    driver.setSingleShot(true);
+    QObject::connect(&driver, &QTimer::timeout, [&] {
+        auto* page = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!page)
+            return;
+        visited = true;
+        try {
+            action(*page);
+            auto* buttons = page->findChild<QDialogButtonBox*>();
+            check(buttons && buttons->button(QDialogButtonBox::Ok), "no confirmation button");
+            QTimer guard;
+            guard.setSingleShot(true);
+            QObject::connect(&guard, &QTimer::timeout, [page] {
+                if (auto* warning = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                    warning && warning != page)
+                    warning->reject();
+            });
+            guard.start(250);
+            buttons->button(QDialogButtonBox::Ok)->click();
+            check(page->result() == QDialog::Accepted, "editor rejected valid settings");
+        } catch (...) {
+            error = std::current_exception();
+            page->reject();
+        }
+    });
+    driver.start(0);
+    trigger->click();
+    if (error)
+        std::rethrow_exception(error);
+    check(visited, "modal editor did not open");
+}
+
+GuiModel modelWithHinge(int& id) {
+    std::vector<GeneralizedNode> bodies(2);
+    int index = 0;
+    for (int i = 0; i != 2; ++i) {
+        auto& body = bodies[i];
+        body.id = i + 1;
+        body.name = i ? "Arm" : "Base";
+        body.kind = "Rigid body";
+        body.mass = 2.f;
+        for (auto p : std::vector<gt::math::Vector3>{{0.,0.,0.}, {0.,0.,.1}, {i ? .4 : -.2,0.,0.}}) {
+            Subnode node;
+            node.id = ++index;
+            node.name = QString::number(index);
+            node.preciseLocalCoord = p;
+            node.localCoord = QVector3D(float(p.x()), float(p.y()), float(p.z()));
+            body.subnodes.push_back(node);
+        }
+    }
+    GuiModel model;
+    model.replaceData(bodies, {}, {}, {}, {}, {}, {});
+    id = model.addRevoluteConstraint("Pitch", {1,2,4,5});
+    JointMotor m;
+    m.points = {{0.,0.,0.,0.},{.25,.2,0.,0.},{.5,0.,0.,0.}};
+    m.limitsEnabled = true;
+    m.lowerLimit = -.65;
+    m.upperLimit = .65;
+    check(model.setConstraintMotors(id, {m}), "install motor");
+    m.upperLimit = std::acos(-1.);
+    check(!model.setConstraintMotors(id, {m}), "accepted angular limit on branch cut");
+    m.axis = "translation";
+    check(validateJointMotors("Prismatic", {m}), "linear limits treated as radians");
+    return model;
+}
+
+void runUiChecks(const QString& images) {
+    int id = 0;
+    const auto model = modelWithHinge(id);
+    auto screenshot = [&](QWidget& window, const QString& file) {
+        const QString prefix = gt::ui::isEnglish() ? "en-" : "zh-";
+        if (!images.isEmpty())
+            check(window.grab().save(QDir(images).filePath(prefix + file)), "could not save screenshot");
+    };
+    auto task = makeDynamicTask(1, "Hinge cycle");
+    auto& options = task.dynamicOptions;
+    options.analysisType = "driven";
+    options.startFromCurrentState = true;
+    options.useJointMotors = true;
+    options.totalTime = 1.;
+    DrivenCableSchedule cycle;
+    cycle.elementId = 5;
+    cycle.timeDeltaTable = {{0.,0.},{.25,-.0312345678912},{.5,0.}};
+    // The initial cable deliberately has a simple ramp; delete it before editing
+    // the second row to exercise the widget-to-schedule mapping.
+    options.cableDrives = {{4, 0., .2, -.01, {}}, cycle};
+    options.robotDynamics["tensionOnly"] = QJsonArray{5};
+    DynamicAnalysisTaskDialog dialog;
+    dialog.setJointMotorModel(model);
+    dialog.setAvailableCableElements({{4,"Cable 4"},{5,"Cable 5"}});
+    dialog.setTask(task);
+    auto* cables = widget<QTableWidget>(dialog, "cableScheduleList");
+    check(cables->rowCount() == 2, "missing drive rows");
+    cables->removeRow(0);
+    auto edited = dialog.resultTask();
+    check(edited.dynamicOptions.cableDrives.at(0).timeDeltaTable == cycle.timeDeltaTable,
+          "round-trip lost a cable cycle");
+    interact(qobject_cast<QPushButton*>(cables->cellWidget(0, 4)), [&](QDialog& page) {
+        widget<QPlainTextEdit>(page, "cableSchedulePoints")->setPlainText("0,0\n0.22  -0.01\n0.48\t0");
+    });
+    const auto drives = dialog.resultTask().dynamicOptions.cableDrives;
+    check(drives.size() == 1 && drives.front().elementId == 5 && drives.front().timeDeltaTable.size() == 3
+          && std::abs(drivenCableDeltaAt(drives.front(), .22) + .01) < 1.e-12, "cable edit failed");
+    interact(widget<QPushButton>(dialog, "editBodyInertia"), [&](QDialog& page) {
+        widget<QComboBox>(page, "inertiaBody")->setCurrentIndex(1);
+        widget<QPushButton>(page, "addInertia")->click();
+        auto* table = widget<QTableWidget>(page, "inertiaTable");
+        check(table->rowCount() == 1, "inertia row missing");
+        table->item(0,1)->setText(".012");
+        table->item(0,4)->setText(".04");
+        table->item(0,5)->setText(".05");
+        table->item(0,6)->setText(".06");
+        screenshot(page, "inertia.png");
+    });
+    interact(widget<QPushButton>(dialog, "editMotorOverrides"), [&](QDialog& page) {
+        check(widget<QListWidget>(page, "taskMotorList")->count() == 1, "missing motor axis");
+        interact(widget<QPushButton>(page, "editTaskAxis"), [&](QDialog& axis) {
+            auto* points = widget<QTableWidget>(axis, "motorPoints");
+            check(points->horizontalHeaderItem(1)->text().contains("°")
+                  && points->horizontalHeaderItem(2)->text().contains("°/s")
+                  && points->horizontalHeaderItem(3)->text().contains("N·m"), "incorrect angular UI units");
+            if (gt::ui::isEnglish())
+                check(points->horizontalHeaderItem(1)->text().contains("Angle"), "motor editor localization");
+            points->item(1,1)->setText("30");
+            widget<QDoubleSpinBox>(axis, "stopUpper")->setValue(45.);
+            widget<QDoubleSpinBox>(axis, "stopDamping")->setValue(1.25);
+            screenshot(axis, "axis.png");
+        });
+        screenshot(page, "overrides.png");
+    });
+    edited = dialog.resultTask();
+    const auto cfg = edited.dynamicOptions.robotDynamics;
+    const auto bodies = cfg["bodies"].toArray();
+    check(bodies.size() == 1 && bodies.first().toObject()["id"].toInt() == 2
+          && bodies.first().toObject()["com"].toArray().first().toDouble() == .012, "inertia not persisted");
+    auto overrides = cfg["motorOverrides"].toArray();
+    check(overrides.size() == 1 && overrides.first().toObject()["jointId"].toInt() == id,
+          "task axis not persisted");
+    const auto motor = jointMotorsFromJson(overrides, "Revolute").at(0);
+    check(motor.limitsEnabled && std::abs(motor.points[1][1] - std::acos(-1.)/6) < 1.e-10
+          && std::abs(motor.upperLimit - std::acos(-1.)/4) < 1.e-10 && motor.limitDamping == 1.25,
+          "motor units not converted");
+    check(model.findConstraint(id)->motors.front().upperLimit == .65
+          && !task.dynamicOptions.robotDynamics.contains("motorOverrides"), "settings leaked to model or original task");
+    dialog.setTask(edited);
+    interact(widget<QPushButton>(dialog, "editLegacyDynamics"), [&](QDialog& page) {
+        const auto* editor = page.findChild<QPlainTextEdit*>();
+        check(editor && editor->toPlainText().contains("tensionOnly")
+              && !editor->toPlainText().contains("motorOverrides"), "legacy JSON exposes task overrides");
+    });
+    check(dialog.resultTask().dynamicOptions.robotDynamics == cfg, "legacy JSON dropped task overrides");
+    screenshot(dialog, "task-settings.png");
+    auto* enabled = widget<QCheckBox>(dialog, "useJointMotors");
+    enabled->setChecked(false);
+    check(!dialog.resultTask().dynamicOptions.useJointMotors
+          && dialog.resultTask().dynamicOptions.robotDynamics == cfg, "disabling erased settings");
+    enabled->setChecked(true);
+    interact(widget<QPushButton>(dialog, "editMotorOverrides"), [&](QDialog& page) {
+        widget<QPushButton>(page, "resetTaskAxis")->click();
+    });
+    const auto reset = dialog.resultTask().dynamicOptions.robotDynamics;
+    check(!reset.contains("motorOverrides") && reset["bodies"] == cfg["bodies"]
+          && reset["tensionOnly"] == cfg["tensionOnly"], "reset removed unrelated settings");
+
+    // Linear interpolated power +2 W to -2 W over one second gives +0.5 and -0.5 J.
+    MotorHistory series{id, "Pitch", "rotation", {{0.,0.,0.,0.,1.,2.,2.},{1.,0.,0.,0.,1.,-2.,-2.}},
+                        "effort", 2., 2., 1.};
+    edited.hasResult = true;
+    edited.dynamicResult.motorHistory.push_back(series);
+    edited.resultModel = model;
+    edited.staticResult.referenceModel = model;
+    gt::io::ProjectWorkspace ws;
+    ws.modellingModel = model;
+    ws.hasDesignedModel = true;
+    ws.designedModel = model;
+    ws.analysisTaskState.tasks.push_back(edited);
+    gt::io::ProjectWorkspace loaded;
+    QString msg;
+    QTemporaryDir dir;
+    const auto path = dir.filePath("task.cgcs");
+    check(dir.isValid() && gt::io::ProjectFileService::saveProjectWorkspace(path, ws, &msg), "save project");
+    check(gt::io::ProjectFileService::loadProjectWorkspace(path, loaded, &msg), "load project");
+    const auto& saved = loaded.analysisTaskState.tasks.at(0);
+    check(saved.dynamicOptions.robotDynamics == cfg, "lost override at project load");
+    check(saved.dynamicOptions.cableDrives.at(0).timeDeltaTable == drives[0].timeDeltaTable,
+          "project lost cable schedule");
+    check(loaded.modellingModel.findConstraint(id)->motors == model.findConstraint(id)->motors, "lost elastic stops");
+    const auto& history = saved.dynamicResult.motorHistory.at(0);
+    check(history.mode == series.mode && history.effortLimit == 2. && history.powerLimit == 2.
+          && history.speedLimit == 1. && history.samples == series.samples, "history metadata lost");
+    DynamicResponseCurveDialog response;
+    response.setResult(&saved.dynamicResult);
+    auto* quantity = widget<QComboBox>(response, "dynamicQuantity");
+    quantity->setCurrentIndex(quantity->findData("motor_9"));
+    const auto summary = widget<QLabel>(response, "dynamicSummary")->text();
+    check(quantity->currentIndex() >= 0 && summary.contains("-0.5") && summary.count("0.5") == 2,
+          "incorrect signed work at zero crossing");
+    screenshot(response, "work.png");
+    auto legacy = jointMotorsToJson({JointMotor{}}).first().toObject();
+    for (const auto field : {"enabled","power","speed","limitsEnabled","lowerLimit","upperLimit",
+                             "limitStiffness","limitDamping"})
+        legacy.remove(field);
+    const auto restored = jointMotorsFromJson(QJsonArray{legacy}, "Revolute").at(0);
+    check(!restored.limitsEnabled && restored.enabled && restored.power == 0. && restored.speed == 0.,
+          "old motor compatibility");
+}
+} // namespace
+
+int main(int argc, char** argv) {
+    QApplication app(argc, argv);
+    try {
+        const auto images = argc > 1 ? QString::fromLocal8Bit(argv[1])
+                                     : qEnvironmentVariable("CGCS_MOTOR_UI_SCREENSHOTS");
+        if (!images.isEmpty()) {
+            const auto families=QFontDatabase::applicationFontFamilies(
+                QFontDatabase::addApplicationFont("C:/Windows/Fonts/msyh.ttc"));
+            if (!families.isEmpty())
+                app.setFont(QFont(families.first(),10));
+            check(QDir().mkpath(images), "could not create screenshot directory");
+        }
+        QTranslator catalog;
+        for (bool english : {false, true}) {
+            if (english)
+                check(catalog.load(":/i18n/cgcs_en.qm") && app.installTranslator(&catalog),
+                      "missing English CGCS catalog");
+            gt::ui::englishUi = english;
+            runUiChecks(images);
+        }
+        std::cerr << "Joint motor UI tests passed\n";
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << "Joint motor UI checks: " << e.what() << '\n';
+        return 1;
+    }
+}

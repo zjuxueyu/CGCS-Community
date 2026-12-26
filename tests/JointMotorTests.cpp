@@ -1,7 +1,10 @@
+#include "analysis/CableTrajectoryDerivative.h"
+#include "analysis/CableJumpProject.h"
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
 #include "analysis/DynamicAnalysisService.h"
 #include "analysis/FormFindingModelBuilder.h"
 #include "analysis/FormFindingResultFrame.h"
+#include "analysis/ModalMassMatrixBuilder.h"
 #include "dialogs/ConstraintCreationDialog.h"
 #include "dialogs/DynamicAnalysisTaskDialog.h"
 #include "dialogs/DynamicResponseCurveDialog.h"
@@ -16,6 +19,8 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <algorithm>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 
@@ -66,9 +71,11 @@ GuiModel links(double z = 0., bool horizontal = false) {
 }
 AnalysisTask drive() {
     auto task = makeDynamicTask(1, "运动副电机 · 索牵引刚臂");
+    task.options.includeJointMotors = true;
     auto &o = task.dynamicOptions;
     o = DynamicAnalysisOptions();
     o.analysisType = "driven";
+    o.linearSolver = "lu"; // no blanket constraint damping in these regressions
     o.startFromCurrentState = true;
     o.timeStep = .001;
     o.totalTime = 1.6;
@@ -76,16 +83,28 @@ AnalysisTask drive() {
     return task;
 }
 DynamicAnalysisResult run(const GuiModel &model, const AnalysisTask &task) {
-    const auto sys = CasadiEquilibriumSystemBuilder::build(FormFindingModelBuilder::build(model, task.options));
+    auto options = task.options;
+    options.includeJointMotors = task.dynamicOptions.useJointMotors && task.dynamicOptions.analysisType == "driven";
+    const auto tables = FormFindingModelBuilder::build(model, options);
+    const auto sys = CasadiEquilibriumSystemBuilder::build(tables);
     check(sys.residualFunction(sys.initialGuess).tail(sys.constraintNumber).norm() < 1.e-9,
           "incompatible joint geometry");
-    auto result = DynamicAnalysisService::analyze(FormFindingModelBuilder::build(model, task.options), Vector(),
-                                                  task.dynamicOptions);
+    auto result = DynamicAnalysisService::analyze(tables, Vector(), task.dynamicOptions);
     for (auto &w : result.warnings)
         std::cerr << w.toStdString() << "\n";
     std::cerr << "steps " << result.completedSteps << " frames " << result.steps.size() << " channels "
               << result.motorHistory.size() << "\n";
     check(result.completed && !result.steps.empty(), "integration failed");
+    // Check every original equation, including dependent rows. The multiplier
+    // gauge must not turn a joint into a compliant constraint.
+    if (sys.constraintNumber > 0) {
+        Vector x = sys.initialGuess;
+        for (const auto& step : result.steps) {
+            x.head(sys.dofNumber) = step.displacement;
+            check(sys.residualFunction(x).tail(sys.constraintNumber).lpNorm<Eigen::Infinity>() < 2.e-6,
+                  "joint compatibility lost");
+        }
+    }
     for (const auto &h : result.motorHistory) {
         check(h.samples.size() == result.steps.size(), "lost motor frames");
         for (auto &row : h.samples) {
@@ -123,6 +142,224 @@ void slide(bool horizontal) {
     std::cerr << "slider z=" << samples.back()[2] << " max |error|=" << error << " m\n";
     check(error < 2.e-6, "slider exact comparison");
 }
+void speedEnvelope() {
+    // Hard cutoffs formerly failed up to eight levels of step bisection.
+    for (double k : {0., 200.}) {
+        auto model = links(.25);
+        int id = model.addPrismaticConstraint("Slide", {1, 2, 4, 5, 3, 6, 7}, {k, 0.});
+        auto task = drive();
+        task.dynamicOptions.totalTime = .08;
+        task.dynamicOptions.outputEveryNSteps = 1;
+        for (double speed : {0., .1, .101, .104995, .105, .2}) {
+            JointMotor motor;
+            motor.mode = "effort";
+            motor.axis = "translation";
+            motor.limit = 10.;
+            motor.speed = speed;
+            motor.points = {{0, 0, 0, 12.}};
+            check(model.setConstraintMotors(id, {motor}), "speed envelope");
+            const auto result = run(model, task);
+            check(result.completedSteps == 80, "speed limit stopped the solver");
+            bool tapered = false;
+            for (const auto& row : result.motorHistory.at(0).samples) {
+                if (speed <= 0.) {
+                    check(std::abs(row[5] - 10.) < 1.e-8, "disabled speed limit");
+                    continue;
+                }
+                const double expected = 10. * std::clamp((speed - row[4]) / (.1 * speed), 0., 1.);
+                check(std::abs(row[5] - expected) < 1.e-7, "motor speed envelope");
+                tapered |= row[5] < 9.99;
+            }
+            check(!speed || tapered, "limit not exercised");
+        }
+    }
+}
+
+void feedbackTangent() {
+    auto model = links(.25);
+    const int id = model.addPrismaticConstraint("Slide", {1, 2, 4, 5, 3, 6, 7});
+    JointMotor m;
+    m.axis = "translation";
+    m.speed = .1;
+    m.limit = 10.;
+    m.points = {{0., .10, 0., 0.}};
+    check(model.setConstraintMotors(id, {m}), "feedback motor");
+    const auto tables = FormFindingModelBuilder::build(model, drive().options);
+    ModalMassOptions opts;
+    opts.buildDynamics = opts.enableJointMotors = true;
+    const auto system = ModalMassMatrixBuilder::build(tables, opts);
+    const int n = system.dofNumber, z = tables.bodyRecords[1].baseIndex + 2;
+    const Vector q = CasadiEquilibriumSystemBuilder::build(tables).initialGuess.head(n);
+    Vector v = Vector::Zero(n);
+    v[z] = -.2;
+    const auto response = system.motorResponse(q, v, 0.);
+    check(std::abs(response(5, 0) - (m.kp * .1 + m.kd * .2)) < 1.e-9, "braking lost on overspeed");
+    v[z] = .095;
+    const Vector a = Vector::LinSpaced(n, -.1, .2);
+    const Vector dir = Vector::LinSpaced(n, .2, .8);
+    constexpr double dv = 3.;
+    gt::math::SparseMatrix derivative;
+    system.velocityBias(q, v, a, 0., dv, &derivative);
+    const auto evaluate = [&](double step) -> Vector {
+        const Vector x = q + step * dir;
+        return system.sparseMassMatrixFunction(x) * a +
+               system.velocityBias(x, v + dv * step * dir, a, 0., dv, nullptr);
+    };
+    const Vector difference = (evaluate(1.e-7) - evaluate(-1.e-7)) / 2.e-7;
+    check((difference - derivative * dir).norm() < 1.e-5, "implicit servo tangent");
+}
+
+void offsetGravity() {
+    auto nodes = links().generalizedNodes();
+    nodes.resize(1);
+    GuiModel model;
+    model.replaceData(nodes, {}, {}, {}, {}, {}, {});
+    auto task = drive();
+    task.dynamicOptions.totalTime = .02;
+    task.dynamicOptions.considerStaticLoads = true;
+    const QJsonObject body{{"id", 1}, {"com", QJsonArray{.05, 0., 0.}},
+                           {"inertia", QJsonArray{.1, .1, .1, 0., 0., 0.}}};
+    task.dynamicOptions.robotDynamics["bodies"] = QJsonArray{body};
+    task.options.considerSelfWeight = true;
+    for (double factor : {0., 1., 1.75}) {
+        task.options.loadGroupFactors = {{model.selfWeightGroupId(), factor}};
+        const auto result = run(model, task);
+        for (const auto& frame : result.steps) {
+            check(std::abs(frame.acceleration[2] + 9.81 * factor) < 1.e-6, "incorrect gravity");
+            check(frame.acceleration.tail(3).norm() < 1.e-6, "gravity induced free-body spin");
+        }
+    }
+}
+
+void taskControl() {
+    auto model = links();
+    const int id = model.addRevoluteConstraint("Hinge", axis);
+    const auto before = FormFindingModelBuilder::build(model, {});
+    JointMotor m;
+    m.kp = 30.;
+    m.kd = 2.;
+    m.points = {{0., .1, 0., 0.}};
+    check(model.setConstraintMotors(id, {m}), "install task motor");
+    const auto after = FormFindingModelBuilder::build(model, {});
+    check(after.jointMotors.empty() && after.referencedSubnodeIds == before.referencedSubnodeIds &&
+              after.bodyRecords[0].solverType == before.bodyRecords[0].solverType &&
+              after.bodyRecords[1].solverType == before.bodyRecords[1].solverType,
+          "disabled motor changed the baseline DOFs");
+    auto task = drive();
+    task.dynamicOptions.totalTime = .3;
+    auto& cfg = task.dynamicOptions.robotDynamics;
+    const auto tables = FormFindingModelBuilder::build(model, task.options);
+    const auto expectInvalid = [&] {
+        try {
+            DynamicAnalysisService::analyze(tables, Vector(), task.dynamicOptions);
+        } catch (const std::invalid_argument&) {
+            return;
+        }
+        throw std::runtime_error("invalid motor configuration accepted");
+    };
+    const QJsonObject legacy{{"parent", 0}, {"child", 2}, {"axis", QJsonArray{0, 0, -1}},
+                             {"maxTorque", 1.}, {"kp", 3.}, {"kd", 2.},
+                             {"points", QJsonArray{QJsonValue(QJsonArray{0, 0, 0, 0})}}};
+    cfg["motors"] = QJsonArray{legacy};
+    expectInvalid();
+    cfg.remove("motors");
+    auto spec = jointMotorsToJson({m}).at(0).toObject();
+    spec["jointId"] = id + 1;
+    cfg["motorOverrides"] = QJsonArray{spec};
+    expectInvalid();
+    spec["jointId"] = id;
+    cfg["motorOverrides"] = QJsonArray{spec, spec};
+    expectInvalid();
+    for (double sign : {1., -1.}) {
+        spec["mode"] = "effort";
+        spec["points"] = QJsonArray{QJsonValue(QJsonArray{0., 0., 0., sign})};
+        spec["limit"] = 2.;
+        spec["limitsEnabled"] = true;
+        spec["lowerLimit"] = -.015;
+        spec["upperLimit"] = .015;
+        spec["limitStiffness"] = 500.;
+        spec["limitDamping"] = 20.;
+        cfg["motorOverrides"] = QJsonArray{spec};
+        const auto result = run(model, task);
+        const auto& h = result.motorHistory.at(0);
+        check(h.mode == "effort" && h.effortLimit == 2., "task motor metadata");
+        double peak = 0.;
+        for (const auto& sample : h.samples) {
+            peak = std::max(peak, sample[2] * sign);
+            check(std::abs(sample[5] - sign) < 1.e-10, "stop counted as motor output");
+        }
+        check(peak > .015 && peak < .035, "angular stop");
+        check(model.findConstraint(id)->motors.at(0) == m, "task edited installed motor");
+    }
+    spec["enabled"] = false;
+    cfg["motorOverrides"] = QJsonArray{spec};
+    check(run(model, task).motorHistory.empty(), "disabled task override");
+}
+
+void freeMotorWork() {
+    GuiModel model;
+    model.replaceData(links().generalizedNodes(), {}, {}, {}, {}, {}, {});
+    const int id = model.addRevoluteConstraint("Internal actuator", axis);
+    JointMotor m;
+    m.mode = "effort";
+    m.points = {{0., 0., 0., .2}};
+    check(model.setConstraintMotors(id, {m}), "install free rotor");
+    auto task = drive();
+    task.dynamicOptions.totalTime = .2;
+    task.dynamicOptions.autoResidualTolerance = false;
+    task.dynamicOptions.residualTolerance = 1.e-9;
+    QJsonArray bodies;
+    for (int node : {1, 2})
+        bodies.append(QJsonObject{{"id", node}, {"inertia", QJsonArray{.1, .1, .1, 0., 0., 0.}}});
+    task.dynamicOptions.robotDynamics["bodies"] = bodies;
+    const auto result = run(model, task);
+    const auto& end = result.steps.back();
+    const double work = .2 * result.motorHistory.at(0).samples.back()[2];
+    check(work > 1.e-4 && std::abs(end.kineticEnergy - work) < 1.e-6, "internal motor work balance");
+    const Vector3 momentum = 4. * end.velocity.head(3) + 2. * end.velocity.segment(6, 3);
+    check(momentum.norm() < 1.e-7, "internal motor changed total momentum");
+}
+
+void cableGradient(const GuiModel& model, AnalysisTask task) {
+    const auto tables = FormFindingModelBuilder::build(model, task.options);
+    auto& options = task.dynamicOptions;
+    options.autoResidualTolerance = false;
+    options.residualTolerance = 1.e-9;
+    Vector sensitivity;
+    CableTrajectoryDerivative request;
+    request.directions = {{options.cableDrives.at(0)}};
+    request.sample = [&](double, const Vector&, const gt::math::Matrix& variation) {
+        sensitivity = variation.col(0);
+    };
+    const auto nominal = differentiateCableTrajectory(tables, Vector(), options, request);
+    check(nominal.completed && sensitivity.size() && sensitivity.norm() > 1.e-6, "drive sensitivity");
+    const auto solve = [&](double factor) -> Vector {
+        auto test = options;
+        test.cableDrives[0].deltaLength *= factor;
+        const auto result = DynamicAnalysisService::analyze(tables, Vector(), test);
+        check(result.completed, "perturbed cable simulation");
+        return result.steps.back().displacement;
+    };
+    const Vector fd = (solve(1.001) - solve(.999)) / .002;
+    check((sensitivity - fd).norm() < 1.e-5, "trajectory gradient mismatch");
+}
+
+void cableStart() {
+    GuiModel model;
+    model.addSingleNodePrecise("Anchor", Vector3::Zero(), 1.f);
+    model.addSingleNodePrecise("Free", Vector3(1., 0., 0.), 1.f);
+    model.addSupportConstraint("Fixed", 1, {true, true, true}, QVector3D());
+    const int cable = model.addElement("Cable", 1, 2, 1, "Cable", 200., 1.);
+    auto task = drive();
+    task.dynamicOptions.totalTime = .06;
+    task.dynamicOptions.cableDrives.push_back({cable, 0., .04, -.02, {}});
+    cableGradient(model, task);
+    task.dynamicOptions.cableDrives.at(0).timeDeltaTable = {{0., -.02}, {.06, -.02}};
+    const auto result = run(model, task);
+    check(std::abs(result.steps.front().acceleration[3] + 200. * .02 / .98) < 1.e-7,
+          "initial acceleration ignored the driven rest length");
+}
+
 void inspect(GuiModel &model, int id, AnalysisTask &task, const QString &dir) {
     ConstraintCreationDialog::Result edit;
     edit.typeKey = "revolute";
@@ -205,7 +442,7 @@ void project(const GuiModel &model, int id, AnalysisTask task, const QString &di
     task.runtimeStatus = "completed";
     task.runtimeMessage = QString("Converged · %1 frames").arg(series.stepCount);
     ws.analysisTaskState.tasks.push_back(task);
-    QString path = dir + "/Motor-cable.cgcs";
+    QString path = dir + "/Motor-passive-cable.cgcs";
     using gt::io::ProjectFileService;
     check(ProjectFileService::saveProjectWorkspace(path, ws, &msg), "save");
     gt::io::ProjectWorkspace loaded;
@@ -217,6 +454,32 @@ void project(const GuiModel &model, int id, AnalysisTask task, const QString &di
     check(copy.dynamicResult.motorHistory.at(0).samples == task.dynamicResult.motorHistory.at(0).samples,
           "saved history");
     QTemporaryDir tmp;
+    // Preserve the passive-cable result alongside a second task that reels
+    // the same cable in and out. Use the application's frame builder so the
+    // forces reflect the command at each saved time.
+    AnalysisTask active = drive();
+    active.id = 2;
+    active.name = "电机与收放索联合驱动";
+    active.dynamicOptions.robotDynamics = task.dynamicOptions.robotDynamics;
+    int cableId = active.dynamicOptions.robotDynamics["tensionOnly"].toArray().first().toInt();
+    active.dynamicOptions.cableDrives.push_back(
+        {cableId, 0., 1.35, 0., {{0., 0.}, {.35, -.04}, {.95, -.04}, {1.35, 0.}}});
+    ws.analysisTaskState.tasks.prepend(active);
+    const QString ticket = tmp.filePath("input.cgcs"), output = tmp.filePath("joint.cgcs");
+    check(ProjectFileService::saveProjectWorkspace(ticket, ws, &msg), "write coupled input");
+    check(runCableJumpProject({"cgcs", "--cable-jump", ticket, output, ".95", "0"}) == 0,
+          "coupled project solve");
+    gt::io::ProjectWorkspace pair;
+    check(ProjectFileService::loadProjectWorkspace(output, pair, &msg), "read coupled project");
+    const auto &cases = pair.analysisTaskState.tasks;
+    check(cases.size() == 2 && cases[0].hasResult && cases[1].hasResult, "missing comparison");
+    check(cases[0].dynamicOptions.cableDrives.at(0).timeDeltaTable.size() == 4, "lost reel trajectory");
+    double reeled = cases[0].dynamicResult.motorHistory.at(0).samples.at(190)[2];
+    std::cerr << "at .95 s, reeled in=" << reeled << " rad\n";
+    check(reeled < cases[1].dynamicResult.motorHistory.at(0).samples.at(190)[2] - .01,
+          "reeling in the resisting cable did not reduce the angle");
+    check(ProjectFileService::saveProjectWorkspace(dir + "/Motor-cable.cgcs", pair, &msg),
+          "write comparison project");
     const auto txt = tmp.filePath("model.txt");
     GuiModel textCopy;
     check(gt::io::TxtModelFileService::saveGuiModel(txt, model, &msg), "txt save");
@@ -271,6 +534,7 @@ void arm(const QString &dir) {
     auto combined = run(model, task);
     check(combined.motorHistory.at(0).samples.back()[2] < task.dynamicResult.motorHistory[0].samples.at(40)[2],
           "simultaneous cable shortening");
+    cableGradient(model, task);
 }
 
 void multipleAxes() {
@@ -325,6 +589,12 @@ int main(int argc, char **argv) {
         slide(false);
         slide(true);
         multipleAxes();
+        speedEnvelope();
+        feedbackTangent();
+        offsetGravity();
+        taskControl();
+        freeMotorWork();
+        cableStart();
         std::cerr << "Joint motor tests passed\n";
         return 0;
     } catch (const std::exception &e) {

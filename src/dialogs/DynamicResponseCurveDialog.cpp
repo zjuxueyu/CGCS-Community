@@ -27,6 +27,35 @@ namespace {
 QString motorText(const char* zh, const char* en) {
     return QString::fromUtf8(gt::ui::isEnglish() ? en : zh);
 }
+// Integrate only the stored frame samples. Split a zero crossing of the
+// interpolated shaft power so a braking interval never cancels positive work.
+struct MotorWork {
+    double positive = 0., negative = 0.;
+    double previousTime = 0., previousPower = 0.;
+    bool haveSample = false;
+
+    void add(double time, double power) {
+        if (haveSample && time > previousTime) {
+            const double halfStep = .5 * (time - previousTime);
+            if (previousPower >= 0. && power >= 0.)
+                positive += halfStep * (previousPower + power);
+            else if (previousPower <= 0. && power <= 0.)
+                negative += halfStep * (previousPower + power);
+            else {
+                const double high = std::max(power, previousPower), low = std::min(power, previousPower);
+                positive += halfStep * high * (high / (high - low));
+                negative += halfStep * low * (-low / (high - low));
+            }
+        }
+        haveSample = true;
+        previousTime = time;
+        previousPower = power;
+    }
+};
+
+bool atLimit(double value, double limit) {
+    return limit > 0. && std::abs(value) >= (1. - 1.e-8) * limit;
+}
 } // namespace
 
 class DynamicResponseCurveDialog::CurveCanvas : public QWidget {
@@ -171,6 +200,7 @@ DynamicResponseCurveDialog::DynamicResponseCurveDialog(QWidget* parent)
 
     auto* controlRow = new QHBoxLayout();
     quantityCombo_ = new QComboBox(this);
+    quantityCombo_->setObjectName("dynamicQuantity");
     componentCombo_ = new QComboBox(this);
     componentCombo_->addItem(QCoreApplication::translate("CGCS", "X 分量"), 0);
     componentCombo_->addItem(QCoreApplication::translate("CGCS", "Y 分量"), 1);
@@ -207,6 +237,8 @@ DynamicResponseCurveDialog::DynamicResponseCurveDialog(QWidget* parent)
     rootLayout->addWidget(canvas_, 1);
 
     infoLabel_ = new QLabel(this);
+    infoLabel_->setWordWrap(true);
+    infoLabel_->setObjectName("dynamicSummary");
     infoLabel_->setStyleSheet(QStringLiteral("color:#8a97a4;"));
     rootLayout->addWidget(infoLabel_);
 
@@ -243,6 +275,9 @@ void DynamicResponseCurveDialog::setResult(const gt::analysis::DynamicAnalysisRe
         quantityCombo_->addItem(motorText("电机 · 速度", "Motor velocity"), "motor_4");
         quantityCombo_->addItem(motorText("电机 · 力矩 / 推力", "Motor torque / force"), "motor_5");
         quantityCombo_->addItem(motorText("电机 · 机械功率", "Mechanical power"), "motor_6");
+        quantityCombo_->addItem(motorText("电机 · 累计正功", "Positive work"), "motor_7");
+        quantityCombo_->addItem(motorText("电机 · 累计负功", "Negative work"), "motor_8");
+        quantityCombo_->addItem(motorText("电机 · 累计净功", "Net work"), "motor_9");
         for (const auto& h : result->motorHistory) {
             motorCombo_->addItem(
                 QString("#%1  %2 · %3").arg(h.jointId).arg(h.name, gt::ui::motorAxisLabel(h.axis)));
@@ -308,24 +343,33 @@ void DynamicResponseCurveDialog::refreshCurve() {
         const auto& h = result_->motorHistory.at(motorCombo_->currentIndex());
         const int column = selectedQuantity.mid(6).toInt();
         const bool motion = column == 2 || column == 4;
-        bool compare = motion;
-        if (const auto* joint = referenceModel_ ? referenceModel_->findConstraint(h.jointId) : nullptr) {
-            for (const auto& motor : joint->motors) {
-                if (h.axis == motor.axis) {
-                    compare = motion && (motor.mode == "position" || (motor.mode == "velocity" && column == 4));
-                }
-            }
+        auto mode = h.mode;
+        if (mode.isEmpty() && referenceModel_) {
+            if (const auto* joint = referenceModel_->findConstraint(h.jointId))
+                for (const auto& motor : joint->motors)
+                    if (h.axis == motor.axis)
+                        mode = motor.mode;
         }
+        const bool compare = motion && (mode == "position" || (mode == "velocity" && column == 4));
         const bool linear = h.axis == "translation";
         const double scale = motion && !linear ? 180. / std::acos(-1.) : 1.;
-        const QString unit = column == 6   ? "W"
+        const QString unit = column >= 7   ? "J"
+                             : column == 6   ? "W"
                              : column == 5 ? (linear ? "N" : "N·m")
                              : column == 4 ? (linear ? "m/s" : "°/s")
                                            : (linear ? "m" : "°");
         QVector<CurvePoint> reference;
         double peak = 0.;
+        MotorWork work;
+        int effortHits = 0, powerHits = 0, speedHits = 0;
         for (const auto& row : h.samples) {
-            points.push_back({row[0], scale * row[column]});
+            work.add(row[0], row[6]);
+            effortHits += atLimit(row[5], h.effortLimit);
+            powerHits += atLimit(row[6], h.powerLimit);
+            speedHits += atLimit(row[4], h.speedLimit);
+            const double value = column == 7 ? work.positive : column == 8 ? work.negative :
+                                 column == 9 ? work.positive + work.negative : scale * row[column];
+            points.push_back({row[0], value});
             if (compare)
                 reference.push_back({row[0], scale * row[column - 1]});
             peak = std::max(peak, std::abs(points.back().y));
@@ -339,8 +383,28 @@ void DynamicResponseCurveDialog::refreshCurve() {
                                 .arg(peak, 0, 'g', 6)
                                 .arg(unit)
                                 .arg(points.size()));
+        QString details = motorText("\n按保存帧估算机械功（J）    正功 %1    负功 %2    净功 %3",
+                                    "\nEstimated shaft work (J) from stored frames    Positive %1    Negative %2    Net %3")
+                              .arg(work.positive, 0, 'g', 6)
+                              .arg(work.negative, 0, 'g', 6)
+                              .arg(work.positive + work.negative, 0, 'g', 6);
+        QStringList hits;
+        if (h.effortLimit > 0.)
+            hits << motorText("输出 %1", "Effort %1").arg(effortHits);
+        if (h.powerLimit > 0.)
+            hits << motorText("功率 %1", "Power %1").arg(powerHits);
+        if (h.speedLimit > 0.)
+            hits << motorText("速度 %1", "Speed %1").arg(speedHits);
+        if (!hits.isEmpty())
+            details += motorText("\n达到上限的帧数    ", "\nSamples at or above limits    ") + hits.join("    ");
+        infoLabel_->setText(infoLabel_->text() + details);
+        infoLabel_->setToolTip(motorText("按相邻保存帧之间的线性功率积分。负功为机械制动功，不能直接等同于回收电能。"
+                                         "为捕捉峰值，建议每步输出。",
+                                         "Power is interpolated linearly between stored frames. Negative shaft work "
+                                         "does not measure recovered electricity. Save every step to capture peaks."));
         return;
     }
+    infoLabel_->setToolTip({});
     if (kineticEnergyMode) {
         if (result_ == nullptr || result_->steps.empty()) {
             canvas_->setCurve(points, QStringLiteral("时间 (s)"), QStringLiteral("动能 (J)"));
@@ -472,12 +536,27 @@ void DynamicResponseCurveDialog::exportMotorCsv() {
     QTextStream out(&file);
     out.setRealNumberPrecision(17);
     out << "joint_id,axis,time_s,target_rad_or_m,position_rad_or_m,target_rate_rad_s_or_m_s,"
-           "rate_rad_s_or_m_s,effort_Nm_or_N,power_W\n";
+           "rate_rad_s_or_m_s,effort_Nm_or_N,power_W,estimated_positive_work_J,estimated_negative_work_J,"
+           "estimated_net_work_J,mode,effort_limit_Nm_or_N,power_limit_W,speed_limit_rad_s_or_m_s,"
+           "at_effort_limit,at_power_limit,at_or_above_speed_limit\n";
     for (const auto& h : result_->motorHistory) {
+        MotorWork work;
         for (const auto& row : h.samples) {
+            work.add(row[0], row[6]);
             out << h.jointId << ',' << h.axis;
             for (const auto v : row)
                 out << ',' << v;
+            out << ',' << work.positive << ',' << work.negative << ',' << work.positive + work.negative
+                << ',' << h.mode;
+            if (h.effortLimit > 0.) {
+                out << ',' << h.effortLimit << ',' << h.powerLimit << ',' << h.speedLimit
+                    << ',' << int(atLimit(row[5], h.effortLimit))
+                    << ',' << int(atLimit(row[6], h.powerLimit))
+                    << ',' << int(atLimit(row[4], h.speedLimit));
+            } else {
+                // Historical projects did not persist the active drive settings.
+                out << ",,,,,,";
+            }
             out << '\n';
         }
     }

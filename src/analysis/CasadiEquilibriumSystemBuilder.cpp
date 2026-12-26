@@ -1870,7 +1870,8 @@ struct ElementAdPlan {
 ElementAdPlan buildElementAdPlan(const SolverTables& tables,
                                  int dofNumber,
                                  int constraintNumber,
-                                 int unknownNumber, const std::unordered_set<int>& tensionRows) {
+                                 int unknownNumber, const std::unordered_set<int>& tensionRows,
+                                 bool differentiateLengths) {
     ElementAdPlan plan;
     if (elementAdDisabledByEnvironment()) {
         plan.reason = QStringLiteral("disabled_by_environment");
@@ -1906,7 +1907,11 @@ ElementAdPlan buildElementAdPlan(const SolverTables& tables,
     for (int lineIdx = 0; lineIdx < static_cast<int>(tables.lineElementIds.size()); ++lineIdx) {
         const int row = bodyRowCount + lineIdx;
         ElementAdLineFunction lineFunction;
-        if (!tensionRows.contains(row) && makeElementAdLineFunction(tables, freeNodes, row, &lineFunction)) {
+        // The cross derivative dR/dL is assembled from the global graph.
+        // Include ordinary two-point elastic cables there on gradient runs,
+        // even when both endpoints would otherwise use element-local AD.
+        if (!differentiateLengths && !tensionRows.contains(row) &&
+            makeElementAdLineFunction(tables, freeNodes, row, &lineFunction)) {
             data.lineFunctions.push_back(std::move(lineFunction));
             plan.skipPlan.lineRows.insert(row);
         }
@@ -2472,8 +2477,13 @@ CasadiEquilibriumSystem detail::buildParametric(const SolverTables& tables,
     std::unordered_set<int> tensionRows;
     if (!tensionOnlyIds.empty()) {
         const int offset = lineBodyRowCount(tables);
-        for (int i=0; i<static_cast<int>(tables.lineElementIds.size()); ++i)
-            if (tensionOnlyIds.contains(tables.lineElementIds[i])) tensionRows.insert(offset+i);
+        for (int i = 0; i < static_cast<int>(tables.lineElementIds.size()); ++i) {
+            if (!tensionOnlyIds.contains(tables.lineElementIds[i]))
+                continue;
+            if (tables.elementTable(offset + i, 1) != 1.)
+                throw std::invalid_argument("Tension-only behavior requires an elastic line with a rest length.");
+            tensionRows.insert(offset + i);
+        }
         if (tensionRows.size()!=tensionOnlyIds.size())
             throw std::invalid_argument("Unknown tension-only cable id.");
     }
@@ -2511,7 +2521,7 @@ CasadiEquilibriumSystem detail::buildParametric(const SolverTables& tables,
     const int unknownNumber = dofNumber + constraintNumber;
 
     ElementAdPlan elementAdPlan =
-        buildElementAdPlan(tables, dofNumber, constraintNumber, unknownNumber, tensionRows);
+        buildElementAdPlan(tables, dofNumber, constraintNumber, unknownNumber, tensionRows, partials != nullptr);
 
     casadi::SX q = casadi::SX::sym("q", dofNumber, 1);
     casadi::SX lambda = casadi::SX::sym("lambda", constraintNumber, 1);

@@ -122,6 +122,9 @@ struct SolverTables {
     std::vector<int> referencedSubnodeIds;
     std::vector<BodyRecord> bodyRecords;
     std::vector<gt::model::MotorChannel> jointMotors;
+    // Self weight already applied at the active-node centroid, including the load factor.
+    // Used only for the additional moment of an explicit offset center of mass.
+    double selfWeightAcceleration = 0.0;
     std::vector<int> modelElementIds;
     std::vector<int> lineElementIds;
     std::vector<int> membraneElementIds;
@@ -227,6 +230,8 @@ struct FormFindingOptions {
     QString solverAlgorithm = QStringLiteral("improved_lm");
     bool considerLoads = false;
     bool considerSelfWeight = false;
+    // Only driven histories that request joint actuation need extra orientation DOFs.
+    bool includeJointMotors = false;
     bool considerGroundContact = false;
     bool estimateInitialLagrangeMultipliers = false;
     std::vector<int> activeLoadGroupIds;

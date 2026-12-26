@@ -343,10 +343,12 @@ std::vector<int> collectReferencedSubnodeIds(const GuiModel& guiModel,
     // Include off-axis points in the inertia of motorized links, including
     // links with only the two axis points referenced by elements.
     std::unordered_set<int> drivenEnds;
-    for (const auto& joint : guiModel.constraints())
-        if (std::any_of(joint.motors.begin(), joint.motors.end(),
-                        [](const auto& motor) { return motor.enabled; }))
-            drivenEnds.insert(joint.subnodeIds.begin(), joint.subnodeIds.end());
+    if (options.includeJointMotors) {
+        for (const auto& joint : guiModel.constraints())
+            if (std::any_of(joint.motors.begin(), joint.motors.end(),
+                            [](const auto& motor) { return motor.enabled; }))
+                drivenEnds.insert(joint.subnodeIds.begin(), joint.subnodeIds.end());
+    }
     if (!drivenEnds.empty())
         for (const auto& node : guiModel.generalizedNodes()) {
             if (std::any_of(node.subnodes.begin(), node.subnodes.end(),
@@ -474,7 +476,8 @@ Matrix buildNodeTable(const GuiModel& guiModel,
 
 std::vector<BodyRecord> buildBodyRecords(const GuiModel& guiModel,
                                          const std::vector<int>& referencedSubnodeIds,
-                                         const std::unordered_map<int, int>& subnodeIdToSolverId) {
+                                          const std::unordered_map<int, int>& subnodeIdToSolverId,
+                                          bool includeJointMotors) {
     std::unordered_set<int> activeSet(referencedSubnodeIds.begin(), referencedSubnodeIds.end());
     std::unordered_set<int> rotationRequiredSubnodeIds;
     rotationRequiredSubnodeIds.reserve(guiModel.beamElements().size() * 2);
@@ -489,8 +492,8 @@ std::vector<BodyRecord> buildBodyRecords(const GuiModel& guiModel,
     // (revolute/cylindrical) or a single spherical anchor in the active set.
     for (const auto& joint : guiModel.constraints()) {
         if (joint.stiffness.rotational > 0.0 ||
-            std::any_of(joint.motors.begin(), joint.motors.end(),
-                        [](const auto& m) { return m.enabled && m.axis != "translation"; })) {
+            (includeJointMotors && std::any_of(joint.motors.begin(), joint.motors.end(),
+                        [](const auto& m) { return m.enabled && m.axis != "translation"; }))) {
             rotationRequiredSubnodeIds.insert(joint.subnodeIds.begin(), joint.subnodeIds.end());
         }
     }
@@ -1727,9 +1730,12 @@ SolverTables FormFindingModelBuilder::build(const GuiModel& guiModel,
                                       &tables.solverNodeToSubnodeId);
     tables.bodyRecords = buildBodyRecords(guiModel,
                                           tables.referencedSubnodeIds,
-                                          tables.subnodeIdToSolverId);
+                                          tables.subnodeIdToSolverId,
+                                          options.includeJointMotors);
 
     for (const auto& joint : guiModel.constraints()) {
+        if (!options.includeJointMotors || joint.motors.empty())
+            continue;
         QString error;
         if (!gt::model::validateJointMotors(joint.type, joint.motors, &error))
             throw std::invalid_argument(error.toStdString());
@@ -1774,6 +1780,14 @@ SolverTables FormFindingModelBuilder::build(const GuiModel& guiModel,
                                       selectedSurfaceLoads,
                                       guiModel,
                                       tables.subnodeIdToSolverId);
+    // Body weight is distributed over the active points by syncSelfWeightLoads.
+    // Remember its coefficient separately so dynamic COM overrides do not move
+    // user point loads, member weights or externally applied moments.
+    const int gravityGroup = guiModel.selfWeightGroupId();
+    if (gravityGroup > 0 && std::any_of(selectedLoads.begin(), selectedLoads.end(),
+            [gravityGroup](const PointLoad& load) { return load.groupId == gravityGroup; })) {
+        tables.selfWeightAcceleration = gravityAcceleration * loadFactorForGroup(options, gravityGroup);
+    }
     std::vector<InflationLoad> inflationLoadsForRecords = selectedInflationLoads;
     inflationLoadsForRecords.insert(inflationLoadsForRecords.end(),
                                     options.transientInflationLoads.begin(),

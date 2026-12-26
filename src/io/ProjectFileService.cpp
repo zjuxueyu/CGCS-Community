@@ -3000,6 +3000,10 @@ QJsonObject serializeAnalysisTask(const gt::analysis::AnalysisTask& task) {
                 histories.append(QJsonObject{{"joint", history.jointId},
                                              {"name", history.name},
                                              {"axis", history.axis},
+                                             {"mode", history.mode},
+                                             {"effortLimit", history.effortLimit},
+                                             {"speedLimit", history.speedLimit},
+                                             {"powerLimit", history.powerLimit},
                                              {"samples", rows}});
             }
             if (!histories.isEmpty())
@@ -3563,6 +3567,10 @@ gt::analysis::AnalysisTask deserializeAnalysisTask(const QJsonObject& object,
                 const auto obj = value.toObject();
                 gt::model::MotorHistory motor{
                     obj["joint"].toInt(), obj["name"].toString(), obj["axis"].toString(), {}};
+                motor.mode = obj["mode"].toString();
+                motor.effortLimit = obj["effortLimit"].toDouble();
+                motor.speedLimit = obj["speedLimit"].toDouble();
+                motor.powerLimit = obj["powerLimit"].toDouble();
                 for (auto row : obj["samples"].toArray()) {
                     const auto a = row.toArray();
                     if (a.size() == 7)
@@ -4870,6 +4878,8 @@ bool ProjectFileService::saveProjectWorkspace(const QString& filePath,
     if (!workspace.constructionSimulationState.isEmpty()) {
         root.insert(QStringLiteral("constructionSimulation"), workspace.constructionSimulationState);
     }
+    if (!workspace.robotDynamicsState.isEmpty())
+        root.insert(QStringLiteral("robotDynamicsWorkspace"), workspace.robotDynamicsState);
     if (!workspace.structuralOptimizationState.isEmpty()) {
         root.insert(QStringLiteral("structuralOptimization"), workspace.structuralOptimizationState);
     }
@@ -4920,6 +4930,7 @@ bool ProjectFileService::loadProjectWorkspaceObject(const QJsonObject& root,
         workspace.constructionSimulationState = root.value(QStringLiteral("constructionSimulation")).toObject();
     }
     workspace.structuralOptimizationState = root.value(QStringLiteral("structuralOptimization")).toObject();
+    workspace.robotDynamicsState = root.value(QStringLiteral("robotDynamicsWorkspace")).toObject();
     workspace.geometryState = root.value(QStringLiteral("geometry")).toObject();
   
     if (version <= 1 || !root.contains(QStringLiteral("modellingModel"))) {

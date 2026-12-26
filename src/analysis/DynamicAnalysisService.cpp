@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -14,6 +15,7 @@
 #include <vector>
 
 #include <QStringList>
+#include <Eigen/LU>
 #include <Eigen/SparseQR>
 
 #ifdef GT_HAS_MKL_PARDISO
@@ -325,6 +327,85 @@ void scaleSparseRows(SparseMatrix* matrix, const Vector& rowScale) {
     matrix->makeCompressed();
 }
 
+// A task can replace an installed channel without changing the model, its
+// motor definitions or the DOF layout used when forming its initial state.
+void applyMotorOverrides(SolverTables& tables, const QJsonArray& overrides) {
+    std::unordered_set<std::size_t> seen;
+    for (const auto& value : overrides) {
+        const auto spec = value.toObject();
+        const int id = spec["jointId"].toInt(-1);
+        const auto key = spec["axis"].toString();
+        auto& channels = tables.jointMotors;
+        const auto it = std::find_if(channels.begin(), channels.end(), [&](const auto& channel) {
+            return channel.jointId == id && channel.motor.axis == key;
+        });
+        if (it == channels.end() || id <= 0)
+            throw std::invalid_argument("Task override refers to a missing or disabled joint motor.");
+        if (!seen.insert(static_cast<std::size_t>(it - channels.begin())).second)
+            throw std::invalid_argument("Duplicate joint motor override in the same task.");
+        // The installed channel already fixes the coordinate and its type.
+        const auto type = key == "rotation" || key == "translation" ? "cylindrical" : "spherical";
+        it->motor = gt::model::jointMotorsFromJson({spec}, type).at(0);
+    }
+    std::erase_if(tables.jointMotors, [](const auto& channel) { return !channel.motor.enabled; });
+}
+
+// A rigid hinge described by two coincident point pairs has six equations
+// but only five independent reactions. Cylinders and slides likewise contain
+// one and two dependent equations. Fix only the unobservable part of each
+// local multiplier increment, never remove a physical equation or soften G.
+// In [A G'; G -N*N'] the extra block acts in ker(G') and leaves the primal
+// solution and G'*lambda unchanged. Keep the original residual for acceptance.
+// Closed-loop dependencies between different joints still use the ordinary
+// global fallback. Other constraints, including cable slip, are untouched.
+void fixJointReactionGauge(SparseMatrix& kkt, const Matrix& constraints, int dofNumber) {
+    std::vector<Triplet> terms;
+    int offset = dofNumber;
+    for (int row = 0; row < constraints.rows(); ++row) {
+        const int type = static_cast<int>(std::llround(constraints(row, 1)));
+        const int count = type == 2 ? 6 : type == 3 ? 3 : type == 4 ? 5 : type == 5 ? 7 : 1;
+        const int first = offset;
+        offset += count;
+        if (type != 2 && type != 4 && type != 5)
+            continue;
+        if (offset > kkt.cols())
+            throw std::logic_error("Inconsistent joint constraint layout.");
+        // Extract G' on this joint's DOFs only. Each column has at most
+        // seven anchors, each with at most six DOFs. Using G' directly
+        // avoids squaring the condition number on very short guide axes.
+        std::unordered_map<int, int> local;
+        Matrix transpose = Matrix::Zero(42, count);
+        for (int j = 0; j < count; ++j) {
+            for (SparseMatrix::InnerIterator it(kkt, first + j); it; ++it) {
+                if (it.row() >= dofNumber || it.value() == 0.)
+                    continue;
+                const auto index = local.emplace(int(it.row()), int(local.size())).first->second;
+                if (index >= transpose.rows())
+                    throw std::logic_error("Invalid joint kinematics.");
+                transpose(index, j) = it.value();
+            }
+        }
+        if (local.empty() || !transpose.allFinite())
+            continue;
+        Eigen::FullPivLU<Matrix> lu(transpose.topRows(local.size()));
+        lu.setThreshold(1.e-11);
+        const int nullity = static_cast<int>(lu.dimensionOfKernel());
+        if (nullity <= 0 || nullity > (type == 5 ? 2 : 1))
+            continue;
+        const Matrix null = lu.kernel();
+        const Matrix gauge = null * null.transpose();
+        for (int i = 0; i < count; ++i)
+            for (int j = 0; j < count; ++j)
+                terms.emplace_back(first + i, first + j, -gauge(i, j));
+    }
+    if (!terms.empty()) {
+        SparseMatrix gauge(kkt.rows(), kkt.cols());
+        gauge.setFromTriplets(terms.begin(), terms.end());
+        kkt += gauge;
+        kkt.makeCompressed();
+    }
+}
+
 } // namespace
 
 static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
@@ -512,13 +593,36 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
     }
     result.equilibriumState = x0;
 
-    // 2) 质量矩阵 M（dof×dof，在 q0 处取值，时程内视为常量——绕平衡态的标准做法）。
+    // 2) Initial mass for contact projection and damping. Moving bodies use
+    // the trial configuration during Newton iterations.
     ModalMassOptions massOptions;
-    massOptions.buildDynamics = true;
     massOptions.enableJointMotors = options.useJointMotors && options.analysisType.trimmed().toLower() == "driven";
-    if (massOptions.enableJointMotors && !tables.jointMotors.empty()) {
-        for (const auto& motor : tables.jointMotors)
-            result.motorHistory.push_back({motor.jointId, motor.name, motor.motor.axis, {}});
+    massOptions.robotDynamics = options.robotDynamics;
+    const auto overrides = massOptions.robotDynamics.take("motorOverrides");
+    std::optional<SolverTables> taskTables;
+    if (massOptions.enableJointMotors && !overrides.isUndefined()) {
+        if (!overrides.isArray())
+            throw std::invalid_argument("motorOverrides must be an array of joint motor settings.");
+        if (!overrides.toArray().isEmpty()) {
+            taskTables.emplace(tables);
+            applyMotorOverrides(*taskTables, overrides.toArray());
+        }
+    }
+    const auto& activeTables = taskTables ? *taskTables : tables;
+    // Legacy structural histories froze M at q0. Do not silently change them
+    // when loading a model with inactive motor definitions. Native motors,
+    // explicit robot settings and driven cable histories opt into M(q), h(q,v).
+    // The nominal trajectory and sensitivity runs must make the same choice.
+    massOptions.buildDynamics = (massOptions.enableJointMotors && !activeTables.jointMotors.empty()) ||
+        !massOptions.robotDynamics.value("motors").toArray().isEmpty() ||
+        !massOptions.robotDynamics.value("bodies").toArray().isEmpty() || !tensionOnly.empty() ||
+        (options.analysisType.trimmed().toLower() == "driven" && !options.cableDrives.empty());
+    if (massOptions.enableJointMotors && !activeTables.jointMotors.empty()) {
+        for (const auto& channel : activeTables.jointMotors) {
+            const auto& m = channel.motor;
+            result.motorHistory.push_back({channel.jointId, channel.name, m.axis, {},
+                                           m.mode, m.limit, m.power, m.speed});
+        }
         if (options.startFromCurrentState && constraintNumber > slipNumber) {
             const Vector g = system.residualFunction(x0).segment(dofNumber, constraintNumber - slipNumber);
             if (!g.allFinite() || g.lpNorm<Eigen::Infinity>() > 1.e-6)
@@ -526,12 +630,12 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                                             "guide points and supports or select a static equilibrium state.");
         }
     }
-    massOptions.robotDynamics = options.robotDynamics;
     massOptions.massModel = options.massModel.trimmed().toLower() == QStringLiteral("lumped")
                                 ? QStringLiteral("lumped")
                                 : QStringLiteral("consistent");
     result.massModelUsed = massOptions.massModel;
-    const ModalMassSystem massSystem = ModalMassMatrixBuilder::build(tables, massOptions);
+    const ModalMassSystem massSystem = ModalMassMatrixBuilder::build(activeTables, massOptions);
+    taskTables.reset();
     if (massSystem.dofNumber != dofNumber) {
         throw std::runtime_error("DynamicAnalysisService: mass matrix DOF mismatch with equilibrium system.");
     }
@@ -548,6 +652,12 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
     mass.makeCompressed();
 
     const bool movingMass = static_cast<bool>(massSystem.velocityBias);
+    const bool motorKinematics = bool(massSystem.motorResponse) ||
+                                 !massOptions.robotDynamics.value("motors").toArray().isEmpty();
+    const auto fixJointGauge = [&](SparseMatrix& matrix) {
+        if (motorKinematics)
+            fixJointReactionGauge(matrix, tables.constraintTable, dofNumber);
+    };
     const auto constrainedMassMatrix = [&](const SparseMatrix& jacobian, int count,
                                            const SparseMatrix& inertia) {
         const SparseMatrix g = jacobian.block(dofNumber, 0, count, dofNumber);
@@ -619,15 +729,17 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
         int contactProjectionSize = dofNumber;
         bool constrainedMassProjection = false;
         bool constrainedMassProjectionFailed = false;
-        if (constraintNumber > 0) {
+        const int projectionRows = massOptions.buildDynamics ? constraintNumber - slipNumber : constraintNumber;
+        if (projectionRows > 0) {
             SparseMatrix equilibriumJacobian =
                 system.sparseJacobianFunction
                     ? system.sparseJacobianFunction(x0)
                     : SparseMatrix(system.jacobianFunction(x0).sparseView());
             if (equilibriumJacobian.rows() == unknownNumber
                 && equilibriumJacobian.cols() == unknownNumber) {
-                contactProjectionMatrix = constrainedMassMatrix(equilibriumJacobian, constraintNumber, mass);
-                contactProjectionSize = unknownNumber;
+                contactProjectionMatrix = constrainedMassMatrix(equilibriumJacobian, projectionRows, mass);
+                fixJointGauge(contactProjectionMatrix);
+                contactProjectionSize = dofNumber + projectionRows;
                 constrainedMassProjection = true;
             } else {
                 constrainedMassProjectionFailed = true;
@@ -1280,6 +1392,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
 
     // 与找形一致的 KKT 行缩放，从平衡态有效雅可比计算（见 computeKktRowScale）。
     SparseMatrix jeff0 = currentJacobian(x0) + effMassDamp;
+    if (movingMass)
+        jeff0 += embedDofBlock(SparseMatrix(a0 * mass), unknownNumber);
     jeff0.makeCompressed();
     const Vector rowScale = computeKktRowScale(jeff0, tables, dofNumber, unknownNumber);
 
@@ -1479,7 +1593,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
     // At nonzero velocity the acceleration constraint is G a = -Gdot v.
     const auto projectAcceleration = [&](const Vector& rhs) {
         const int kinematicRows = constraintNumber - slipNumber;
-        if (kinematicRows <= 0) return false;
+        if (kinematicRows <= 0 || (!massOptions.buildDynamics && !velocity.isZero(1.e-12)))
+            return false;
         const SparseMatrix kkt = constrainedMassMatrix(currentJacobian(x), kinematicRows, currentMass);
         Vector load = Vector::Zero(kkt.rows());
         load.head(dofNumber) = rhs;
@@ -1504,7 +1619,13 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
             return true;
         };
         gt::math::SparseLUSolver solver;
-        solver.compute(kkt);
+        if (motorKinematics) {
+            SparseMatrix gauged = kkt;
+            fixJointGauge(gauged);
+            solver.compute(gauged);
+        } else {
+            solver.compute(kkt);
+        }
         if (solver.info() == Eigen::Success) {
             const Vector solution = solver.solve(load);
             if (solver.info() == Eigen::Success && accept(solution))
@@ -1513,7 +1634,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
         // Two coincident axis points impose six scalar equations on a five-constraint
         // hinge. Reactions can be nonunique while acceleration remains unique.
         // Keep all rows and verify both force balance and acceleration compatibility.
-        if (massSystem.motorResponse) {
+        if (motorKinematics) {
             Eigen::SparseQR<SparseMatrix, Eigen::COLAMDOrdering<int>> qr;
             qr.compute(kkt);
             if (qr.info() == Eigen::Success) {
@@ -1548,7 +1669,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
         const double imbalance = imbalanceVector.norm();
         const double scale = std::max(1.0, f0.norm());
         const bool solveInitial = movingMass ? imbalance > 1.e-12 * scale : imbalance > 1.e-3 * scale;
-        if ((solveInitial || hasNonzeroInitialVelocity) && projectAcceleration(-imbalanceVector)) {
+        if ((solveInitial || (massOptions.buildDynamics && hasNonzeroInitialVelocity)) &&
+            projectAcceleration(-imbalanceVector)) {
             result.warnings.push_back(
                 QStringLiteral("起步不平衡力范数 %1，已计入运动学约束求解初始加速度与反力。").arg(imbalance));
         } else if (solveInitial) {
@@ -1739,11 +1861,11 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
     std::unordered_map<int,int> driveColumns;
     if (requested) {
         if (dampingUsesTangent || !partials.evaluate)
-            throw std::invalid_argument("Use frozen or zero Rayleigh damping and tension-only drive ids for gradients.");
+            throw std::invalid_argument("Drive sensitivities need frozen or zero Rayleigh damping and elastic lines.");
         for (const auto& drive : drives) {
-            if (partials.columnByRow.contains(drive.row)) {
-                driveColumns[drive.schedule.elementId]=partials.columnByRow.at(drive.row);
-            }
+            if (partials.columnByRow.contains(drive.row) &&
+                !driveColumns.emplace(drive.schedule.elementId, partials.columnByRow.at(drive.row)).second)
+                throw std::invalid_argument("Duplicate cable schedules cannot be differentiated.");
         }
         for (const auto& group:requested->directions)
             for (const auto& d:group)
@@ -1910,7 +2032,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
 
     // 速度跳变保持位移连续，但速度相关的阻尼、接触和摩擦力会同步跳变；因此必须在
     // 事件帧用当前 q/v 与该帧外载重新建立 a=M^-1(F-r-Cv+F_contact/friction)。
-    const auto recomputeAccelAfterVelocityImpulse = [&](double eventFrameTime) {
+    const auto recomputeAccelerationAtEvent = [&](double eventFrameTime) {
         Vector rhs = externalForce(eventFrameTime)
                      - system.residualFunction(x).head(dofNumber);
         if (useGroundFriction) {
@@ -2062,6 +2184,13 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
     // 起步，初始即不平衡，动力响应即由此驱动突变激起）。
     if (hasDrives && applyDrivesAtTime(0.0)) {
         rebuildDampingMatrices(x);
+        // The initial acceleration above was based on the stored cable
+        // lengths. If a table starts at a nonzero offset, match the cable
+        // forces recorded in frame zero before making the first prediction.
+        if (std::any_of(drives.begin(), drives.end(), [](const DriveState& d) {
+                return d.row >= 0 && d.lastApplied != d.baseRestLength;
+            }))
+            recomputeAccelerationAtEvent(0.);
     }
 
     // 7) 时间步进 + Newton-Raphson。
@@ -2425,7 +2554,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                 if (!residual.allFinite()) {
                     break; // 迭代点发散到非有限值：本段按不收敛处理，交给二分重试
                 }
-                if ((useGroundFriction || useNormalContactDamping) && !backtrackingArmed
+                if ((useGroundFriction || useNormalContactDamping || motorKinematics) && !backtrackingArmed
                     && iter > 0 && !(residualNorm < 0.9 * previousResidualNorm)) {
                     backtrackingArmed = true;
                 }
@@ -2460,6 +2589,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                         // 本段按不收敛处理，交给二分重试。
                         break;
                     }
+                    fixJointGauge(jeff);
                     scaleSparseRows(&jeff, rowScale);
                     if (!jeffPatternMatchesAnalyzed(jeff)) {
                         analyzedOuter.assign(jeff.outerIndexPtr(),
@@ -2627,7 +2757,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                         QStringLiteral("第 %1 次迭代线性求解失败。").arg(iter);
                     break;
                 }
-                if ((useGroundFriction || useNormalContactDamping) && backtrackingArmed) {
+                if (backtrackingArmed) {
                     // 正则化摩擦或单边法向阻尼在状态切换区高度非线性，全步 Newton 易跨过切换面
                     // 振荡不收敛：带回溯的阻尼 Newton（Armijo 下降判据，最多减半 6 次，取
                     // 试过的最优步长）。惰性激活：仅在循环头部检测到全步未获实质下降后活跃，
@@ -2722,8 +2852,9 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
                     return block;
                 };
                 const SparseMatrix Kq = localSlope(0.), Kv = localSlope(1.) - Kq;
-                const SparseMatrix tangent =
+                SparseMatrix tangent =
                     currentJacobian(x) + embedDofBlock(SparseMatrix(a0 * M + Kq + a1 * Kv), unknownNumber);
+                fixJointGauge(tangent);
                 dLength.setZero();
                 for (int col = 0; col < pCount; ++col)
                     for (const auto &d : requested->directions[col])
@@ -2792,7 +2923,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& tables,
             if (useDamping && dampingUsesTangent) {
                 rebuildDampingMatrices(x);
             }
-            recomputeAccelAfterVelocityImpulse(tNext);
+            recomputeAccelerationAtEvent(tNext);
             velocityImpulseAppliedOnPreviousFrame = true;
         }
 
