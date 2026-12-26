@@ -476,8 +476,8 @@ Matrix buildNodeTable(const GuiModel& guiModel,
 
 std::vector<BodyRecord> buildBodyRecords(const GuiModel& guiModel,
                                          const std::vector<int>& referencedSubnodeIds,
-                                          const std::unordered_map<int, int>& subnodeIdToSolverId,
-                                          bool includeJointMotors) {
+                                         const std::unordered_map<int, int>& subnodeIdToSolverId,
+                                         const FormFindingOptions& options) {
     std::unordered_set<int> activeSet(referencedSubnodeIds.begin(), referencedSubnodeIds.end());
     std::unordered_set<int> rotationRequiredSubnodeIds;
     rotationRequiredSubnodeIds.reserve(guiModel.beamElements().size() * 2);
@@ -492,9 +492,22 @@ std::vector<BodyRecord> buildBodyRecords(const GuiModel& guiModel,
     // (revolute/cylindrical) or a single spherical anchor in the active set.
     for (const auto& joint : guiModel.constraints()) {
         if (joint.stiffness.rotational > 0.0 ||
-            (includeJointMotors && std::any_of(joint.motors.begin(), joint.motors.end(),
+            (options.includeJointMotors && std::any_of(joint.motors.begin(), joint.motors.end(),
                         [](const auto& m) { return m.enabled && m.axis != "translation"; }))) {
             rotationRequiredSubnodeIds.insert(joint.subnodeIds.begin(), joint.subnodeIds.end());
+        }
+    }
+    // A prescribed hinge angle also observes rotation about the axis. Keep
+    // that DOF on both bodies only while this constraint is actually driven.
+    for (const auto& drive : options.transientJointDriveConstraints) {
+        if (drive.constraintId <= 0 || !std::isfinite(drive.targetValue) ||
+            drive.coordinate.trimmed().compare(QStringLiteral("angle"), Qt::CaseInsensitive) != 0) {
+            continue;
+        }
+        const Constraint* joint = guiModel.findConstraint(drive.constraintId);
+        if (joint && joint->subnodeIds.size() >= 4 &&
+            joint->type.trimmed().compare(QStringLiteral("revolute"), Qt::CaseInsensitive) == 0) {
+            rotationRequiredSubnodeIds.insert(joint->subnodeIds.begin(), joint->subnodeIds.end());
         }
     }
     std::vector<BodyRecord> records;
@@ -1731,7 +1744,7 @@ SolverTables FormFindingModelBuilder::build(const GuiModel& guiModel,
     tables.bodyRecords = buildBodyRecords(guiModel,
                                           tables.referencedSubnodeIds,
                                           tables.subnodeIdToSolverId,
-                                          options.includeJointMotors);
+                                          options);
 
     for (const auto& joint : guiModel.constraints()) {
         if (!options.includeJointMotors || joint.motors.empty())

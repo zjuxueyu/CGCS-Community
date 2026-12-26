@@ -413,6 +413,11 @@ add_executable(general_tensegrity_native
     src/export/CalculationReportGenerator.h
     src/export/MainWindowCalculationReport.cpp
     src/ai/tools/MainWindowAiAnalysisTools.cpp
+    src/ai/tools/AiDrives.cpp
+    src/ai/tools/AiDrives.h
+    src/ai/tools/AiDriveResults.inl
+    src/ai/tools/AiRobotDrives.inl
+    src/ai/tools/AiRobotDriveRun.inl
     src/ai/tools/MainWindowAiAdvancedModelTools.cpp
     src/ai/tools/MainWindowAiAnalysisCreationTools.cpp
     src/ai/tools/AiToolSharedHelpers.cpp

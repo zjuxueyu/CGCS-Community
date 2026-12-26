@@ -63,8 +63,75 @@ void write(const QString &path, const QByteArray &bytes) {
     require(f.open(QIODevice::WriteOnly) && f.write(bytes) == bytes.size() && f.commit(),
             t("文件保存失败", "Cannot save file") + " · " + path);
 }
+QDir roboticsAssets() {
+    return QDir(QCoreApplication::applicationDirPath() + "/tools/robotics");
+}
+bool fourLegProfile(const QString &key) {
+    return key == "go2" || key == "flip" || key == "quad" || key == "quadFlip";
+}
+bool internalModel(const QString &key) { return key == "hopper" || key == "pendulum"; }
+QString scenarioProfile(const QString &key) {
+    return key == "quadFlip" ? "flip"
+           : key == "quad"   ? "go2"
+                             : (internalModel(key) || fourLegProfile(key) ? key : QString("passive"));
+}
+Obj scenarioRecord(const Obj &cfg, const QString &file, const QByteArray &source, const Obj &result = {}) {
+    Obj record{{"config", cfg}, {"file", file}, {"source", QString::fromLatin1(source.toBase64())}};
+    if (!result.isEmpty())
+        record["result"] = result;
+    return record;
+}
+Obj controlDefaults(const QString &active, Obj cfg) {
+    cfg.remove("model");
+    cfg["iterations"] = cfg.value("iterations").toInt();
+    if (active == "cables") {
+        cfg["targetTime"] = cfg.value("targetTime").toDouble(.355);
+        return cfg;
+    }
+    cfg.remove("targetTime");
+    cfg["profile"] = scenarioProfile(active);
+    cfg["en"] = isEnglish();
+    cfg["floating"] = cfg.value("floating").toBool(active == "quad" || active == "biped");
+    cfg["floor"] = cfg.value("floor").toBool(active != "pendulum");
+    cfg["closedLoop"] = cfg.value("closedLoop").toBool();
+    cfg["selfCollision"] = cfg.value("selfCollision").toBool();
+    cfg["duration"] = cfg.value("duration").toDouble(2.2);
+    cfg["dt"] = cfg.value("dt").toDouble(.001);
+    cfg["groundStiffness"] = cfg.value("groundStiffness").toDouble(400000);
+    cfg["groundDamping"] = cfg.value("groundDamping").toDouble(500);
+    cfg["footTangentialCompliance"] = cfg.value("footTangentialCompliance").toDouble();
+    cfg["contactIterations"] = cfg.value("contactIterations").toInt(24);
+    cfg["impulseTolerance"] = cfg.value("impulseTolerance").toDouble(1.e-8);
+    cfg["maxInternalStep"] = cfg.value("maxInternalStep").toDouble();
+    cfg["gravity"] = cfg.value("gravity").toDouble(9.81);
+    cfg["friction"] = cfg.value("friction").toDouble(-1);
+    return cfg;
+}
+void presetInputs(const QDir &assets, const QString &active, Obj &cfg, QString &sourceName, QByteArray &xml) {
+    if (active == "biped" || active == "humanoid" || active == "quad" || active == "quadFlip") {
+        auto stem = active == "biped"      ? QString("Biped")
+                    : active == "humanoid" ? QString("Humanoid")
+                                           : QString("Quadruped");
+        cfg = parse(
+            contents(assets.filePath(active == "quadFlip" ? "QuadrupedFlip.json" : stem + ".json")));
+        sourceName = stem + ".urdf";
+        xml = contents(assets.filePath(sourceName));
+    } else if (active == "go2" || active == "flip") {
+        cfg["closedLoop"] = true;
+        cfg["selfCollision"] = true;
+    } else if (active == "cables") {
+        sourceName = "Jump.cgcs";
+        xml = contents(assets.filePath(sourceName), 100000000);
+    } else if (active == "passive") {
+        sourceName = "lever.urdf";
+        xml = contents(assets.filePath(sourceName));
+        cfg = parse(
+            R"({"duration":1.8,"servos":{"hinge":{"kp":42,"kd":2,"limit":6,"power":20,"speed":9,"points":[[0,0,0,0],[0.3,-0.5,0,0],[1,0.65,0,0],[1.65,0,0,0]]}}})");
+    }
+}
+
 class Workbench final : public QDialog {
-    const QDir assets{QCoreApplication::applicationDirPath() + "/tools/robotics"};
+    const QDir assets = roboticsAssets();
     QTemporaryDir temp;
     SaveRobotState store;
     Obj library, currentResult;
@@ -92,15 +159,8 @@ class Workbench final : public QDialog {
     QLabel *landingInfo = new QLabel;
     QPushButton *takeoff = nullptr, *apex = nullptr, *touchdown = nullptr;
     bool cable() const { return active == "cables"; }
-    bool go() const {
-        return active == "go2" || active == "flip" || active == "quad" || active == "quadFlip";
-    }
-    bool builtin() const { return active == "hopper" || active == "pendulum"; }
-    QString profile() const {
-        return active == "quadFlip" ? "flip"
-               : active == "quad"   ? "go2"
-                                    : (builtin() || go() ? active : QString("passive"));
-    }
+    bool go() const { return fourLegProfile(active); }
+    bool builtin() const { return internalModel(active); }
     void message(const QString &msg, bool bad = false) {
         status->setStyleSheet(bad ? "color:#c44736;font-weight:600" : "");
         status->setText(msg);
@@ -181,7 +241,7 @@ class Workbench final : public QDialog {
             cfg["iterations"] = iters->value();
             return cfg;
         }
-        cfg["profile"] = profile();
+        cfg["profile"] = scenarioProfile(active);
         cfg["floating"] = floating->isChecked();
         cfg["floor"] = floor->isChecked();
         cfg["closedLoop"] = closed->isChecked();
@@ -222,12 +282,7 @@ class Workbench final : public QDialog {
         cfg["model"] = path;
         return cfg;
     }
-    Obj record() const {
-        Obj obj{{"config", config()}, {"file", sourceName}, {"source", QString::fromLatin1(xml.toBase64())}};
-        if (!currentResult.isEmpty())
-            obj["result"] = currentResult;
-        return obj;
-    }
+    Obj record() const { return scenarioRecord(config(), sourceName, xml, currentResult); }
     bool commitState() {
         if (!store)
             return true;
@@ -277,30 +332,14 @@ class Workbench final : public QDialog {
         display(data);
     }
     void defaults(Obj &cfg) {
-        if (active == "biped" || active == "humanoid" || active == "quad" || active == "quadFlip") {
-            auto stem = active == "biped"      ? QString("Biped")
-                        : active == "humanoid" ? QString("Humanoid")
-                                               : QString("Quadruped");
-            cfg = parse(
-                contents(assets.filePath(active == "quadFlip" ? "QuadrupedFlip.json" : stem + ".json")));
-            sourceName = stem + ".urdf";
-            xml = contents(assets.filePath(sourceName));
-        } else if (go()) {
-            cfg["closedLoop"] = true;
-            cfg["selfCollision"] = true;
+        presetInputs(assets, active, cfg, sourceName, xml);
+        // Only the interactive workbench probes for the optional external Go2 model.
+        if (active == "go2" || active == "flip") {
             const auto file = assets.absoluteFilePath("../../../robot-models/go2.xml");
             if (QFileInfo::exists(file)) {
                 sourceName = "go2.xml";
                 xml = contents(file);
             }
-        } else if (cable()) {
-            sourceName = "Jump.cgcs";
-            xml = contents(assets.filePath(sourceName), 100000000);
-        } else if (active == "passive") {
-            sourceName = "lever.urdf";
-            xml = contents(assets.filePath(sourceName));
-            cfg = parse(
-                R"({"duration":1.8,"servos":{"hinge":{"kp":42,"kd":2,"limit":6,"power":20,"speed":9,"points":[[0,0,0,0],[0.3,-0.5,0,0],[1,0.65,0,0],[1.65,0,0,0]]}}})");
         }
     }
     void select(const QString &key, bool reset = false) {
@@ -336,6 +375,7 @@ class Workbench final : public QDialog {
             sourceName = saved["file"].toString();
             xml = QByteArray::fromBase64(saved["source"].toString().toLatin1());
         }
+        cfg = controlDefaults(active, cfg);
         bool custom = !go() && !builtin() && !cable();
         modelName->setText(builtin()              ? mode->currentText()
                            : sourceName.isEmpty() ? t("未选择模型", "No model")
@@ -345,25 +385,25 @@ class Workbench final : public QDialog {
         motors->setEnabled(!cable() && (builtin() || !xml.isEmpty()));
         inspect->setEnabled(!cable());
         floating->setEnabled(custom || go());
-        floating->setChecked(cfg["floating"].toBool(active == "quad" || active == "biped"));
-        floor->setChecked(cfg["floor"].toBool(active != "pendulum"));
+        floating->setChecked(cfg["floating"].toBool());
+        floor->setChecked(cfg["floor"].toBool());
         closed->setEnabled(go() || custom);
         closed->setChecked(cfg["closedLoop"].toBool());
         self->setChecked(cfg["selfCollision"].toBool());
-        duration->setValue(cfg["duration"].toDouble(2.2));
-        step->setValue(cfg["dt"].toDouble(.001) * 1000);
-        stiffness->setValue(cfg["groundStiffness"].toDouble(400000));
-        damping->setValue(cfg["groundDamping"].toDouble(500));
+        duration->setValue(cfg["duration"].toDouble());
+        step->setValue(cfg["dt"].toDouble() * 1000);
+        stiffness->setValue(cfg["groundStiffness"].toDouble());
+        damping->setValue(cfg["groundDamping"].toDouble());
         tangent->setValue(cfg["footTangentialCompliance"].toDouble());
-        sweeps->setValue(cfg["contactIterations"].toInt(24));
-        tolerance->setValue(cfg["impulseTolerance"].toDouble(1.e-8));
+        sweeps->setValue(cfg["contactIterations"].toInt());
+        tolerance->setValue(cfg["impulseTolerance"].toDouble());
         maxStep->setValue(cfg["maxInternalStep"].toDouble() * 1000);
-        gravity->setValue(cfg["gravity"].toDouble(9.81));
-        friction->setValue(cfg["friction"].toDouble(-1));
+        gravity->setValue(cfg["gravity"].toDouble());
+        friction->setValue(cfg["friction"].toDouble());
         iters->setMaximum(cable() ? 12 : 32);
         iters->setValue(cfg["iterations"].toInt());
         iters->setEnabled(active != "pendulum");
-        target->setValue(cfg["targetTime"].toDouble(.355));
+        target->setValue(cfg["targetTime"].toDouble());
         target->setEnabled(cable());
         duration->setEnabled(!cable());
         step->setEnabled(!cable());
@@ -882,6 +922,46 @@ class Workbench final : public QDialog {
     }
 };
 } // namespace
+
+QStringList robots::driveScenarios() {
+    return {"biped", "humanoid", "quad", "quadFlip", "passive", "hopper", "pendulum", "go2", "flip", "cables"};
+}
+
+QJsonObject robots::driveRecord(const QJsonObject &state, const QString &scenario) {
+    require(driveScenarios().contains(scenario), t("未知机器人场景。", "Unknown robot scenario."));
+    require(!state.contains("scenarios") || state["scenarios"].isObject(),
+            t("场景库格式无效。", "Invalid scenario library."));
+    const auto scenarios = state["scenarios"].toObject();
+    if (scenarios.contains(scenario)) {
+        const auto saved = scenarios[scenario].toObject();
+        const auto cfg = saved["config"].toObject();
+        const auto error = t("场景记录或内嵌模型无效。", "Invalid scenario record or embedded model.");
+        require(!cfg.isEmpty() && !cfg.contains("model") && saved["file"].isString() && saved["source"].isString()
+                    && (!saved.contains("result") || saved["result"].isObject()), error);
+        if (scenario == "cables")
+            require(cfg["targetTime"].toDouble() > 0., error);
+        else
+            require(cfg["profile"] == scenarioProfile(scenario) && cfg["duration"].toDouble() > 0.
+                        && cfg["dt"].toDouble() > 0., error);
+        if (internalModel(scenario)) {
+            require(saved["source"].toString().isEmpty(), error);
+        } else {
+            const auto encoded = saved["source"].toString();
+            const qsizetype limit = scenario == "cables" ? 100000000 : 8000000;
+            require(!encoded.isEmpty() && encoded.size() <= ((limit + 2) / 3) * 4, error);
+            const auto data = QByteArray::fromBase64(encoded.toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+            require(!data.isEmpty() && data.size() <= limit, error);
+        }
+        return saved;
+    }
+    require(scenario != "go2" && scenario != "flip",
+            t("请先在工作台中导入并保存外部模型。", "Import and save the external model in the workbench first."));
+    Obj cfg;
+    QString file;
+    QByteArray source;
+    presetInputs(roboticsAssets(), scenario, cfg, file, source);
+    return scenarioRecord(controlDefaults(scenario, cfg), file, source);
+}
 
 void showRobotWorkbench(QWidget *parent, const QJsonObject &state, SaveRobotState save) {
     if (parent)

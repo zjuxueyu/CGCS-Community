@@ -18,6 +18,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QMap>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QSet>
@@ -73,6 +74,89 @@ gt::math::Matrix diagonalMatrix(int size, double diagonalValue) {
         matrix(i, i) = diagonalValue;
     }
     return matrix;
+}
+
+// Settings are in solver units so a read, edit and re-solve never applies
+// degree or kPa conversion a second time.
+QJsonObject drivenSettings(const gt::analysis::AnalysisTask &task) {
+    const auto &o = task.drivenOptions;
+    QJsonObject data = gt::ai::tools::solverOptionsToJson(o);
+    data["name"] = task.name;
+    data["driverMode"] = o.driverMode;
+    data["stepCount"] = o.stepCount;
+    data["considerGroundContact"] = o.considerGroundContact;
+    data["activeLoadGroupIds"] = gt::ai::tools::intContainerToJson(o.activeLoadGroupIds);
+    data["frictionMode"] = o.frictionMode;
+    data["globalFrictionMu"] = o.globalFrictionMu;
+    QJsonArray rows;
+    if (o.driverMode == "joint") {
+        for (const auto &r : o.drivenJointRanges)
+            rows.append(QJsonObject{{"constraintId", r.constraintId}, {"jointType", r.jointType},
+                                    {"coordinate", r.coordinate}, {"unit", r.coordinate == "angle" ? "rad" : "m"},
+                                    {"startValue", r.startValue}, {"endValue", r.endValue},
+                                    {"startStep", r.startStep}, {"endStep", r.endStep}});
+        data["drivenJointRanges"] = rows;
+    } else if (o.driverMode == "support") {
+        for (const auto &r : o.drivenSupportRanges)
+            rows.append(QJsonObject{{"constraintId", r.constraintId},
+                                    {"displacement", QJsonArray{r.displacement.x(), r.displacement.y(), r.displacement.z()}},
+                                    {"startStep", r.startStep}, {"endStep", r.endStep}});
+        data["drivenSupportRanges"] = rows;
+    } else if (o.driverMode == "air") {
+        data["airDriveMode"] = o.airDriveMode;
+        for (const auto &r : o.drivenInflationRanges) {
+            const auto closure = r.closureMode == gt::model::InflationClosureMode::AutoPlanarCap
+                                     ? "auto_planar_cap" : "closed_surface";
+            rows.append(QJsonObject{{"loadId", r.loadId}, {"chamberId", r.chamberId},
+                                    {"targetMembraneElementIds", gt::ai::tools::intContainerToJson(r.targetMembraneElementIds)},
+                                    {"closureMode", closure}, {"externalPressure", r.externalPressure},
+                                    {"gasTemperature", r.gasTemperature}, {"volumeRegularization", r.volumeRegularization},
+                                    {"reverseDirection", r.reverseDirection}, {"pressureUnit", "Pa"},
+                                    {"startVolumeDelta", r.startVolumeDelta}, {"endVolumeDelta", r.endVolumeDelta},
+                                    {"startGaugePressure", r.startGaugePressure}, {"endGaugePressure", r.endGaugePressure},
+                                    {"startStep", r.startStep}, {"endStep", r.endStep}});
+        }
+        data["drivenInflationRanges"] = rows;
+    } else {
+        for (const auto &r : o.drivenElementRanges)
+            rows.append(QJsonObject{{"elementId", r.elementId}, {"segmentIndex", r.segmentIndex},
+                                    {"startDelta", r.startDelta}, {"endDelta", r.endDelta},
+                                    {"startStep", r.startStep}, {"endStep", r.endStep}});
+        data["drivenElementRanges"] = rows;
+    }
+    return data;
+}
+
+QJsonObject drivenTaskData(const gt::analysis::AnalysisTask &task) {
+    QJsonObject data = drivenSettings(task);
+    data["taskId"] = task.id;
+    data["status"] = task.runtimeStatus;
+    data["hasResult"] = task.hasResult;
+    data["solverOptions"] = gt::ai::tools::solverOptionsToJson(task.drivenOptions);
+    data["targetElementIds"] = gt::ai::tools::intContainerToJson(task.drivenOptions.targetElementIds);
+    return data;
+}
+
+// The registry accepts numeric strings. Convert only fields declared numeric
+// by this tool, including ranges and vectors, before using QJsonValue::toDouble.
+QJsonValue drivenNumbers(const QJsonValue &value, const QJsonObject &schema) {
+    if (value.isObject()) {
+        auto object = value.toObject();
+        const auto fields = schema["properties"].toObject();
+        for (auto it = object.begin(); it != object.end(); ++it)
+            it.value() = drivenNumbers(it.value(), fields[it.key()].toObject());
+        return object;
+    }
+    if (value.isArray()) {
+        QJsonArray converted;
+        for (const auto &item : value.toArray())
+            converted.append(drivenNumbers(item, schema["items"].toObject()));
+        return converted;
+    }
+    const auto type = schema["type"].toString();
+    if (value.isString() && (type == "integer" || type == "number"))
+        return value.toString().toDouble();
+    return value;
 }
 
 } // namespace
@@ -170,217 +254,361 @@ void MainWindow::registerAiAnalysisCreationTools() {
             return gt::ai::ToolResult{true, QStringLiteral("Static task created."), data};
         });
 
-    aiToolRegistry_.registerTool(
-        {QStringLiteral("analysis.create_driven_task"), QStringLiteral("Create driven simulation task. Use driverMode:'line' with drivenElementRanges, or driverMode:'air' with drivenInflationRanges. Air supports airDriveMode:'volume_delta'|'pressure', gas chamber seed membrane expansion, stepCount, solver options, frictionMode and ground contact."), gt::ai::toolSchema(R"JSON({"properties":{"name":{"type":"string"},"driverMode":{"type":"string","enum":["line","air"]},"airDriveMode":{"type":"string","enum":["volume_delta","pressure"]},"stepCount":{"type":"integer"},"drivenElementRanges":{"type":"array","description":"driverMode=line 时必填","items":{"type":"object","required":["elementId"],"properties":{"elementId":{"type":"integer"},"segmentIndex":{"type":"integer","description":"frictionMode=enabled 时连续索（type1、≥3 子节点）必填 1..段数，ΔL 只作用在这一段；其它情况忽略，整根驱动"},"startDelta":{"type":"number","description":"相对基准原长的变化量，m"},"endDelta":{"type":"number"},"startStep":{"type":"integer"},"endStep":{"type":"integer"}}}},"drivenInflationRanges":{"type":"array","description":"driverMode=air 时必填","items":{"type":"object","properties":{"loadId":{"type":"integer"},"chamberId":{"type":"integer"},"targetGasChamberSeedElementId":{"type":"integer"},"targetGasChamberSeedElementIds":{"type":"array","items":{"type":"integer"}},"targetMembraneElementId":{"type":"integer"},"targetMembraneElementIds":{"type":"array","items":{"type":"integer"}},"startVolumeDelta":{"type":"number"},"endVolumeDelta":{"type":"number"},"startGaugePressure":{"type":"number"},"endGaugePressure":{"type":"number"},"pressureUnit":{"type":"string","enum":["Pa","kPa"]},"externalPressure":{"type":"number"},"gasTemperature":{"type":"number"},"volumeRegularization":{"type":"number"},"closureMode":{"type":"string","enum":["closed_surface","auto_planar_cap"]},"reverseDirection":{"type":"boolean"},"startStep":{"type":"integer"},"endStep":{"type":"integer"}}}},"activeLoadGroupIds":{"type":"array","items":{"type":"integer"}},"considerGroundContact":{"type":"boolean"},"frictionMode":{"type":"string","enum":["disabled","enabled"]},"globalFrictionMu":{"type":"number"},"solverAlgorithm":{"type":"string","enum":["improved_lm","damped_newton","lm_unit_damping","lm_membrane","lm","lm_x","lm_qr","broyden"],"description":"默认 improved_lm；梁与长索混合模型用 damped_newton 或 lm_unit_damping；含 type0 索用 lm_membrane"},"autoResidualTolerance":{"type":"boolean"},"residualTolerance":{"type":"number"},"stepTolerance":{"type":"number"},"maxIterations":{"type":"integer"}},"type":"object"})JSON")},
-        [this, toIntVector, toJsonArray, applySolverOptionsFromJson, solverOptionsToJson](const QJsonObject& parameters) {
-            const int stepCount = std::max(2, parameters.value(QStringLiteral("stepCount")).toInt(5));
-            const QString driverMode =
-                parameters.value(QStringLiteral("driverMode")).toString(QStringLiteral("line")).trimmed().toLower()
-                        == QStringLiteral("air")
-                    ? QStringLiteral("air")
-                    : QStringLiteral("line");
-            const QString airDriveMode =
-                parameters.value(QStringLiteral("airDriveMode")).toString(QStringLiteral("volume_delta")).trimmed().toLower()
-                        == QStringLiteral("pressure")
-                    ? QStringLiteral("pressure")
-                    : QStringLiteral("volume_delta");
-            const QString frictionMode =
-                gt::analysis::normalizedStaticFrictionMode(parameters.value(QStringLiteral("frictionMode")).toString(QStringLiteral("disabled")));
-            const bool frictionEnabled = frictionMode == QStringLiteral("enabled");
-            if (driverMode == QStringLiteral("air")) {
-                const QJsonArray rangeArray = parameters.value(QStringLiteral("drivenInflationRanges")).toArray();
-                if (rangeArray.empty()) {
-                    QJsonObject exampleRange;
-                    exampleRange.insert(QStringLiteral("targetGasChamberSeedElementId"), 101);
-                    exampleRange.insert(QStringLiteral("startVolumeDelta"), 0.0);
-                    exampleRange.insert(QStringLiteral("endVolumeDelta"), 0.01);
-                    exampleRange.insert(QStringLiteral("startStep"), 1);
-                    exampleRange.insert(QStringLiteral("endStep"), stepCount);
-                    QJsonObject data;
-                    data.insert(QStringLiteral("requiredSchema"),
-                                QStringLiteral("Use drivenInflationRanges for air driving. Provide a gas chamber seed membrane or targetMembraneElementIds."));
-                    data.insert(QStringLiteral("example"), QJsonArray{exampleRange});
+    auto drivenSchema = gt::ai::toolSchema(R"JSON({
+        "type":"object",
+        "properties":{
+            "name":{"type":"string"},
+            "driverMode":{"type":"string","enum":["line","air","joint","support"]},
+            "airDriveMode":{"type":"string","enum":["volume_delta","pressure"]},
+            "stepCount":{"type":"integer","description":"2..1000. Defaults to 5. Joint and support modes infer the maximum specified endStep."},
+            "drivenElementRanges":{"type":"array","description":"driverMode=line 时必填","items":{"type":"object","required":["elementId"],"properties":{"elementId":{"type":"integer"},"segmentIndex":{"type":"integer","description":"frictionMode=enabled 时连续索（type1、≥3 子节点）必填 1..段数，ΔL 只作用在这一段；其它情况忽略，整根驱动"},"startDelta":{"type":"number","description":"相对基准原长的变化量，m"},"endDelta":{"type":"number"},"startStep":{"type":"integer"},"endStep":{"type":"integer"}}}},
+            "drivenInflationRanges":{"type":"array","description":"driverMode=air 时必填","items":{"type":"object","properties":{"loadId":{"type":"integer"},"chamberId":{"type":"integer"},"targetGasChamberSeedElementId":{"type":"integer"},"targetGasChamberSeedElementIds":{"type":"array","items":{"type":"integer"}},"targetMembraneElementId":{"type":"integer"},"targetMembraneElementIds":{"type":"array","items":{"type":"integer"}},"startVolumeDelta":{"type":"number"},"endVolumeDelta":{"type":"number"},"startGaugePressure":{"type":"number"},"endGaugePressure":{"type":"number"},"pressureUnit":{"type":"string","enum":["Pa","kPa"]},"externalPressure":{"type":"number"},"gasTemperature":{"type":"number"},"volumeRegularization":{"type":"number"},"closureMode":{"type":"string","enum":["closed_surface","auto_planar_cap"]},"reverseDirection":{"type":"boolean"},"startStep":{"type":"integer"},"endStep":{"type":"integer"}}}},
+            "activeLoadGroupIds":{"type":"array","items":{"type":"integer"}},
+            "considerGroundContact":{"type":"boolean"},
+            "frictionMode":{"type":"string","enum":["disabled","enabled"]},
+            "globalFrictionMu":{"type":"number"},
+            "solverAlgorithm":{"type":"string","enum":["improved_lm","damped_newton","lm_unit_damping","lm_membrane","lm","lm_x","lm_qr","broyden"],"description":"默认 improved_lm；梁与长索混合模型用 damped_newton 或 lm_unit_damping；含 type0 索用 lm_membrane"},
+            "autoResidualTolerance":{"type":"boolean"},
+            "residualTolerance":{"type":"number"},
+            "stepTolerance":{"type":"number"},
+            "maxIterations":{"type":"integer"},
+            "drivenJointRanges":{"type":"array","description":"Quasi-static relative revolute angle (rad unless unit is deg), or prismatic translation (m). Read joint type from constraintId.","items":{"type":"object","required":["constraintId","endValue"],"properties":{"constraintId":{"type":"integer"},"jointType":{"type":"string","enum":["revolute","prismatic"]},"coordinate":{"type":"string","enum":["angle","translation"]},"unit":{"type":"string","enum":["rad","deg","m"]},"startValue":{"type":"number"},"endValue":{"type":"number"},"startStep":{"type":"integer"},"endStep":{"type":"integer"}}}},
+            "drivenSupportRanges":{"type":"array","description":"Support displacement in fixed world axes [x,y,z] in m.","items":{"type":"object","required":["constraintId","displacement"],"properties":{"constraintId":{"type":"integer"},"displacement":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3},"startStep":{"type":"integer"},"endStep":{"type":"integer"}}}},
+            "initialLambda":{"type":"number"},
+            "lambdaFactor":{"type":"number"},
+            "maxLambda":{"type":"number"},
+            "minLambda":{"type":"number"},
+            "finiteDifferenceStep":{"type":"number"}
+        }
+    })JSON");
+    const auto writeDriven = [this, toIntVector, applySolverOptionsFromJson, drivenSchema](
+                                 const QJsonObject &input, bool editing) -> gt::ai::ToolResult {
+        const auto invalid = [](const QString &message) {
+            return gt::ai::toolError(message, "invalid_parameters", true);
+        };
+        auto changes = drivenNumbers(input, drivenSchema).toObject();
+        gt::analysis::AnalysisTask *existing = nullptr;
+        QJsonObject parameters;
+        if (editing) {
+            const int taskId = changes.take("taskId").toVariant().toInt();
+            existing = findAnalysisTask(taskId);
+            if (!existing || existing->typeKey != "drivensimulation")
+                return invalid("Select a quasi-static driven task by taskId.");
+            if (existing->runtimeStatus == "running")
+                return invalid("Cannot edit a running driven task.");
+            if (changes.isEmpty())
+                return invalid("Specify at least one setting to update.");
+            for (const auto &key : changes.keys())
+                if (!drivenSchema["properties"].toObject().contains(key))
+                    return invalid("Unknown driven task setting: " + key);
+            parameters = drivenSettings(*existing);
+        }
+        const auto *model = analysisBaselineModel();
+        if (!model)
+            return invalid("No analysis model is available.");
+        const QString driverMode = changes.value("driverMode").toString(parameters.value("driverMode").toString("line"))
+                                       .trimmed().toLower();
+        const QMap<QString, QString> rangeKeys{{"line", "drivenElementRanges"}, {"air", "drivenInflationRanges"},
+                                               {"joint", "drivenJointRanges"}, {"support", "drivenSupportRanges"}};
+        if (!rangeKeys.contains(driverMode))
+            return invalid("Select line, air, joint or support as driverMode.");
+        if (editing && driverMode != "air" && changes.contains("airDriveMode"))
+            return invalid("Set airDriveMode only on an air-driven task.");
+        for (auto it = rangeKeys.cbegin(); it != rangeKeys.cend(); ++it) {
+            if (it.key() != driverMode && changes.contains(it.value()))
+                return invalid(it.value() + " is incompatible with driverMode=" + driverMode);
+        }
+        if (existing && driverMode != existing->drivenOptions.driverMode) {
+            if (!changes.contains(rangeKeys[driverMode]))
+                return invalid("Supply new ranges when changing driverMode.");
+            parameters.remove("airDriveMode");
+            parameters.remove("frictionMode");
+            parameters.remove("globalFrictionMu");
+        }
+        if (existing && driverMode == "air" && changes.contains("airDriveMode") &&
+            changes["airDriveMode"].toString().trimmed().toLower() != existing->drivenOptions.airDriveMode &&
+            !changes.contains("drivenInflationRanges"))
+            return invalid("Supply new drivenInflationRanges when changing airDriveMode.");
+        for (auto it = changes.constBegin(); it != changes.constEnd(); ++it)
+            parameters[it.key()] = it.value();
+        const auto rows = parameters.value(rangeKeys[driverMode]).toArray();
+        int inferred = 0;
+        for (const auto &row : rows)
+            inferred = std::max(inferred, row.toObject()["endStep"].toInt());
+        const bool inferSteps = (driverMode == "joint" || driverMode == "support") && inferred > 0;
+        const int stepCount = parameters.value("stepCount").toInt(inferSteps ? std::max(2, inferred) : 5);
+        if (stepCount < 2 || stepCount > 1000)
+            return invalid("stepCount must be an integer from 2 to 1000.");
+        const QString airDriveMode = parameters.value("airDriveMode").toString("volume_delta").trimmed().toLower();
+        const QString frictionMode = gt::analysis::normalizedStaticFrictionMode(parameters.value("frictionMode").toString("disabled"));
+        const bool frictionEnabled = frictionMode == "enabled";
+        if (driverMode == "joint" && frictionEnabled)
+            return invalid("The quasi-static joint solver does not support cable slip friction.");
+        const double mu = parameters.value("globalFrictionMu").toDouble(0.);
+        if (!std::isfinite(mu) || mu < 0.)
+            return invalid("globalFrictionMu must be finite and nonnegative.");
+        if (parameters.contains("maxIterations") && parameters["maxIterations"].toInt() <= 0)
+            return invalid("maxIterations must be positive.");
+        for (const auto *key : {"residualTolerance", "stepTolerance", "initialLambda", "lambdaFactor",
+                                "maxLambda", "minLambda", "finiteDifferenceStep"}) {
+            if (parameters.contains(key) && !(parameters[key].toDouble() > 0.))
+                return invalid(QString("%1 must be positive.").arg(key));
+        }
+
+        // Build locally. An invalid partial update must leave the old settings,
+        // solved frames and currently selected task intact.
+        const int id = existing ? existing->id : gt::analysis::nextTaskId(analysisTaskState_);
+        QString name = parameters.value("name").toString().trimmed();
+        if (name.isEmpty())
+            name = QStringLiteral("AI 驱动模拟 %1").arg(id);
+        auto task = gt::analysis::makeDrivenSimulationTask(id, name);
+        auto &options = task.drivenOptions;
+        if (existing) {
+            options.baseTaskSourceKey = existing->drivenOptions.baseTaskSourceKey;
+            options.baseTaskId = existing->drivenOptions.baseTaskId;
+            options.baseTaskName = existing->drivenOptions.baseTaskName;
+            options.considerSelfWeight = existing->drivenOptions.considerSelfWeight;
+            options.useCasadi = existing->drivenOptions.useCasadi;
+            options.membraneHomotopyFactors = existing->drivenOptions.membraneHomotopyFactors;
+        }
+        options.driverMode = driverMode;
+        options.stepCount = stepCount;
+        options.considerGroundContact = parameters.value("considerGroundContact").toBool(false);
+        options.frictionMode = frictionMode;
+        options.globalFrictionMu = mu;
+        for (const auto &entry : parameters.value("activeLoadGroupIds").toArray()) {
+            const int group = entry.toInt();
+            if (group <= 0 || !model->findLoadGroup(group))
+                return invalid(QString("Unknown load group id %1.").arg(group));
+        }
+        options.activeLoadGroupIds = toIntVector(parameters.value("activeLoadGroupIds").toArray());
+        applySolverOptionsFromJson(options, parameters);
+        if (options.lambdaFactor <= 1. || options.minLambda > options.initialLambda ||
+            options.initialLambda >= options.maxLambda)
+            return invalid("Use lambdaFactor > 1 and minLambda <= initialLambda < maxLambda.");
+        QJsonArray chamberVolumes;
+        if (driverMode == "joint" || driverMode == "support") {
+            if (rows.isEmpty())
+                return invalid(rangeKeys[driverMode] + " must be a non-empty array.");
+            QSet<int> seen;
+            for (const auto &row : rows) {
+                const auto data = row.toObject();
+                const int constraintId = data["constraintId"].toInt();
+                const auto *constraint = model->findConstraint(constraintId);
+                if (!constraint || constraintId <= 0 || seen.contains(constraintId))
+                    return invalid(QString("Unknown or duplicate constraintId %1.").arg(constraintId));
+                seen.insert(constraintId);
+                const int first = data.value("startStep").toInt(1);
+                const int last = data.value("endStep").toInt(stepCount);
+                if (first < 1 || last < first || last > stepCount)
+                    return invalid("Expected 1 <= startStep <= endStep <= stepCount.");
+                const auto type = constraint->type.trimmed().toLower();
+                if (driverMode == "support") {
+                    const auto values = data["displacement"].toArray();
+                    if (type != "support" || constraint->subnodeIds.empty() || values.size() != 3)
+                        return invalid("Select a support and provide displacement [x,y,z] in metres.");
+                    gt::math::Vector3 delta;
+                    for (int axis = 0; axis < 3; ++axis) {
+                        delta[axis] = values[axis].toDouble();
+                        if (!values[axis].isDouble() || !std::isfinite(delta[axis]) ||
+                            (!constraint->fixedTranslations[axis] && delta[axis] != 0.))
+                            return invalid("Only fixed support directions can receive finite displacements.");
+                    }
+                    if (std::none_of(constraint->fixedTranslations.begin(), constraint->fixedTranslations.end(),
+                                     [](bool fixed) { return fixed; }))
+                        return invalid("The support must restrain at least one translation.");
+                    options.drivenSupportRanges.push_back({constraintId, delta, first, last});
+                    continue;
+                }
+                const bool rotation = type == "revolute";
+                const QString coordinate = rotation ? "angle" : "translation";
+                if ((!rotation && type != "prismatic") || constraint->subnodeIds.size() < (rotation ? 4u : 7u))
+                    return invalid("A quasi-static joint drive requires a revolute or prismatic joint.");
+                if (data.value("jointType").toString(type).trimmed().toLower() != type ||
+                    data.value("coordinate").toString(coordinate).trimmed().toLower() != coordinate)
+                    return invalid("jointType or coordinate does not match the selected constraint.");
+                const auto unit = data.value("unit").toString(rotation ? "rad" : "m").trimmed().toLower();
+                if (rotation ? (unit != "rad" && unit != "deg") : unit != "m")
+                    return invalid("A revolute joint takes rad or deg, and a prismatic joint takes m.");
+                const double factor = unit == "deg" ? std::acos(-1.) / 180. : 1.;
+                const double from = data.value("startValue").toDouble() * factor;
+                const double to = data.value("endValue").toDouble() * factor;
+                if (!data.value("endValue").isDouble() || !std::isfinite(from) || !std::isfinite(to) ||
+                    (std::abs(from) <= 1.e-12 && std::abs(to) <= 1.e-12))
+                    return invalid("Provide finite joint values with at least one nonzero endpoint.");
+                if (rotation && std::max(std::abs(from), std::abs(to)) > std::acos(-1.))
+                    return invalid("Quasi-static revolute angles must be within [-pi, pi] radians.");
+                options.drivenJointRanges.push_back({constraintId, type, coordinate, from, to, first, last});
+            }
+            if (driverMode == "joint") {
+                options.startLength = options.drivenJointRanges.front().startValue;
+                options.endLength = options.drivenJointRanges.front().endValue;
+            } else {
+                options.endLength = options.drivenSupportRanges.front().displacement.norm();
+            }
+        } else if (driverMode == "air") {
+            const QJsonArray rangeArray = parameters.value(QStringLiteral("drivenInflationRanges")).toArray();
+            if (rangeArray.empty()) {
+                QJsonObject exampleRange;
+                exampleRange.insert(QStringLiteral("targetGasChamberSeedElementId"), 101);
+                exampleRange.insert(QStringLiteral("startVolumeDelta"), 0.0);
+                exampleRange.insert(QStringLiteral("endVolumeDelta"), 0.01);
+                exampleRange.insert(QStringLiteral("startStep"), 1);
+                exampleRange.insert(QStringLiteral("endStep"), stepCount);
+                QJsonObject data;
+                data.insert(QStringLiteral("requiredSchema"),
+                            QStringLiteral("Use drivenInflationRanges for air driving. Provide a gas chamber seed membrane or targetMembraneElementIds."));
+                data.insert(QStringLiteral("example"), QJsonArray{exampleRange});
+                return gt::ai::ToolResult{false,
+                                          QStringLiteral("drivenInflationRanges must be a non-empty array for air driving."),
+                                          data};
+            }
+
+            auto pressureScale = [](const QJsonObject& object) {
+                const QString unit = object.value(QStringLiteral("pressureUnit")).toString(QStringLiteral("Pa")).trimmed().toLower();
+                return unit == QStringLiteral("kpa") || unit == QStringLiteral("kn/m2") ? 1000.0 : 1.0;
+            };
+            auto parseClosureMode = [](const QJsonObject& object) {
+                const QString text =
+                    object.value(QStringLiteral("closureMode")).toString(QStringLiteral("closed_surface")).trimmed().toLower();
+                return text == QStringLiteral("auto_planar_cap") || text == QStringLiteral("autoplanarcap")
+                           ? gt::model::InflationClosureMode::AutoPlanarCap
+                           : gt::model::InflationClosureMode::ClosedSurface;
+            };
+            std::vector<gt::analysis::DrivenInflationDriveRange> inflationRanges;
+            inflationRanges.reserve(static_cast<std::size_t>(rangeArray.size()));
+            QSet<int> chambers;
+            std::set<std::vector<int>> chamberSurfaces;
+            for (int row = 0; row < rangeArray.size(); ++row) {
+                const QJsonValue value = rangeArray.at(row);
+                if (!value.isObject()) {
                     return gt::ai::ToolResult{false,
-                                              QStringLiteral("drivenInflationRanges must be a non-empty array for air driving."),
+                                              QStringLiteral("Each drivenInflationRanges item must be an object."),
+                                              {}};
+                }
+                const QJsonObject object = value.toObject();
+                gt::analysis::DrivenInflationDriveRange range;
+                range.loadId = object.value(QStringLiteral("loadId")).toInt(0);
+                range.chamberId = object.value(QStringLiteral("chamberId")).toInt(row + 1);
+                if (range.chamberId <= 0 || chambers.contains(range.chamberId))
+                    return invalid("Each gas chamber must have a unique positive chamberId.");
+                chambers.insert(range.chamberId);
+                range.targetMembraneElementIds =
+                    toIntVector(object.value(QStringLiteral("targetMembraneElementIds")).toArray());
+                std::vector<int> seedIds =
+                    toIntVector(object.value(QStringLiteral("targetGasChamberSeedElementIds")).toArray());
+                const int seedId = object.value(QStringLiteral("targetGasChamberSeedElementId")).toInt(
+                    object.value(QStringLiteral("gasChamberSeedMembraneElementId")).toInt(0));
+                if (seedId > 0) {
+                    seedIds.push_back(seedId);
+                }
+                const int singleMembraneId = object.value(QStringLiteral("targetMembraneElementId")).toInt(0);
+                if (singleMembraneId > 0) {
+                    if (range.targetMembraneElementIds.empty()) {
+                        seedIds.push_back(singleMembraneId);
+                    } else {
+                        range.targetMembraneElementIds.push_back(singleMembraneId);
+                    }
+                }
+                if (!seedIds.empty()) {
+                    range.targetMembraneElementIds = gt::ai::connectedType1MembraneRegion(*model, seedIds);
+                }
+                range.closureMode = parseClosureMode(object);
+                range.externalPressure = object.value(QStringLiteral("externalPressure")).toDouble(101325.0);
+                range.gasTemperature = object.value(QStringLiteral("gasTemperature")).toDouble(293.15);
+                range.volumeRegularization = object.value(QStringLiteral("volumeRegularization")).toDouble(0.0);
+                range.reverseDirection = object.value(QStringLiteral("reverseDirection")).toBool(false);
+                if (range.targetMembraneElementIds.empty() && range.loadId > 0) {
+                    const gt::model::InflationLoad* load = model->findInflationLoad(range.loadId);
+                    if (load != nullptr) {
+                        range.targetMembraneElementIds = load->targetMembraneElementIds;
+                        range.closureMode = load->closureMode;
+                        range.externalPressure = load->externalPressure;
+                        range.gasTemperature = load->gasTemperature;
+                        range.volumeRegularization = load->volumeRegularization;
+                        range.reverseDirection = load->reverseDirection;
+                    }
+                }
+                if (range.targetMembraneElementIds.empty()) {
+                    QJsonObject data;
+                    data.insert(QStringLiteral("row"), row);
+                    return gt::ai::ToolResult{false,
+                                              QStringLiteral("Air driven range requires a gas chamber seed membrane element id or targetMembraneElementIds."),
+                                              data};
+                }
+                std::sort(range.targetMembraneElementIds.begin(), range.targetMembraneElementIds.end());
+                range.targetMembraneElementIds.erase(
+                    std::unique(range.targetMembraneElementIds.begin(), range.targetMembraneElementIds.end()),
+                    range.targetMembraneElementIds.end());
+                if (!chamberSurfaces.insert(range.targetMembraneElementIds).second)
+                    return invalid("The same membrane cavity cannot be driven twice.");
+
+                double currentVolume = 0.0;
+                QString volumeError;
+                if (!model->inflationCavityVolume(range.targetMembraneElementIds,
+                                                     range.closureMode,
+                                                     &currentVolume,
+                                                     &volumeError)) {
+                    QJsonObject data;
+                    data.insert(QStringLiteral("row"), row);
+                    data.insert(QStringLiteral("chamberId"), range.chamberId);
+                    data.insert(QStringLiteral("error"), volumeError);
+                    return gt::ai::ToolResult{false,
+                                              QStringLiteral("Air driven gas chamber volume cannot be calculated."),
                                               data};
                 }
 
-                auto pressureScale = [](const QJsonObject& object) {
-                    const QString unit = object.value(QStringLiteral("pressureUnit")).toString(QStringLiteral("Pa")).trimmed().toLower();
-                    return unit == QStringLiteral("kpa") || unit == QStringLiteral("kn/m2") ? 1000.0 : 1.0;
-                };
-                auto parseClosureMode = [](const QJsonObject& object) {
-                    const QString text =
-                        object.value(QStringLiteral("closureMode")).toString(QStringLiteral("closed_surface")).trimmed().toLower();
-                    return text == QStringLiteral("auto_planar_cap") || text == QStringLiteral("autoplanarcap")
-                               ? gt::model::InflationClosureMode::AutoPlanarCap
-                               : gt::model::InflationClosureMode::ClosedSurface;
-                };
-                auto closureModeText = [](gt::model::InflationClosureMode mode) {
-                    return mode == gt::model::InflationClosureMode::AutoPlanarCap
-                               ? QStringLiteral("auto_planar_cap")
-                               : QStringLiteral("closed_surface");
-                };
-
-                std::vector<gt::analysis::DrivenInflationDriveRange> inflationRanges;
-                inflationRanges.reserve(static_cast<std::size_t>(rangeArray.size()));
-                QJsonArray drivenRangesJson;
-                for (int row = 0; row < rangeArray.size(); ++row) {
-                    const QJsonValue value = rangeArray.at(row);
-                    if (!value.isObject()) {
-                        return gt::ai::ToolResult{false,
-                                                  QStringLiteral("Each drivenInflationRanges item must be an object."),
-                                                  {}};
-                    }
-                    const QJsonObject object = value.toObject();
-                    gt::analysis::DrivenInflationDriveRange range;
-                    range.loadId = object.value(QStringLiteral("loadId")).toInt(0);
-                    range.chamberId = object.value(QStringLiteral("chamberId")).toInt(row + 1);
-                    range.targetMembraneElementIds =
-                        toIntVector(object.value(QStringLiteral("targetMembraneElementIds")).toArray());
-                    std::vector<int> seedIds =
-                        toIntVector(object.value(QStringLiteral("targetGasChamberSeedElementIds")).toArray());
-                    const int seedId = object.value(QStringLiteral("targetGasChamberSeedElementId")).toInt(
-                        object.value(QStringLiteral("gasChamberSeedMembraneElementId")).toInt(0));
-                    if (seedId > 0) {
-                        seedIds.push_back(seedId);
-                    }
-                    const int singleMembraneId = object.value(QStringLiteral("targetMembraneElementId")).toInt(0);
-                    if (singleMembraneId > 0) {
-                        if (range.targetMembraneElementIds.empty()) {
-                            seedIds.push_back(singleMembraneId);
-                        } else {
-                            range.targetMembraneElementIds.push_back(singleMembraneId);
-                        }
-                    }
-                    if (!seedIds.empty()) {
-                        range.targetMembraneElementIds = gt::ai::connectedType1MembraneRegion(guiModel_, seedIds);
-                    }
-                    range.closureMode = parseClosureMode(object);
-                    range.externalPressure = object.value(QStringLiteral("externalPressure")).toDouble(101325.0);
-                    range.gasTemperature = object.value(QStringLiteral("gasTemperature")).toDouble(293.15);
-                    range.volumeRegularization = object.value(QStringLiteral("volumeRegularization")).toDouble(0.0);
-                    range.reverseDirection = object.value(QStringLiteral("reverseDirection")).toBool(false);
-                    if (range.targetMembraneElementIds.empty() && range.loadId > 0) {
-                        const gt::model::InflationLoad* load = guiModel_.findInflationLoad(range.loadId);
-                        if (load != nullptr) {
-                            range.targetMembraneElementIds = load->targetMembraneElementIds;
-                            range.closureMode = load->closureMode;
-                            range.externalPressure = load->externalPressure;
-                            range.gasTemperature = load->gasTemperature;
-                            range.volumeRegularization = load->volumeRegularization;
-                            range.reverseDirection = load->reverseDirection;
-                        }
-                    }
-                    if (range.targetMembraneElementIds.empty()) {
-                        QJsonObject data;
-                        data.insert(QStringLiteral("row"), row);
-                        return gt::ai::ToolResult{false,
-                                                  QStringLiteral("Air driven range requires a gas chamber seed membrane element id or targetMembraneElementIds."),
-                                                  data};
-                    }
-                    std::sort(range.targetMembraneElementIds.begin(), range.targetMembraneElementIds.end());
-                    range.targetMembraneElementIds.erase(
-                        std::unique(range.targetMembraneElementIds.begin(), range.targetMembraneElementIds.end()),
-                        range.targetMembraneElementIds.end());
-
-                    double currentVolume = 0.0;
-                    QString volumeError;
-                    if (!guiModel_.inflationCavityVolume(range.targetMembraneElementIds,
-                                                         range.closureMode,
-                                                         &currentVolume,
-                                                         &volumeError)) {
-                        QJsonObject data;
-                        data.insert(QStringLiteral("row"), row);
-                        data.insert(QStringLiteral("chamberId"), range.chamberId);
-                        data.insert(QStringLiteral("error"), volumeError);
-                        return gt::ai::ToolResult{false,
-                                                  QStringLiteral("Air driven gas chamber volume cannot be calculated."),
-                                                  data};
-                    }
-
-                    const double scale = pressureScale(object);
-                    range.startVolumeDelta = object.value(QStringLiteral("startVolumeDelta")).toDouble(0.0);
-                    range.endVolumeDelta = object.value(QStringLiteral("endVolumeDelta")).toDouble(0.0);
-                    range.startGaugePressure =
-                        object.value(QStringLiteral("startGaugePressure")).toDouble(0.0) * scale;
-                    range.endGaugePressure =
-                        object.value(QStringLiteral("endGaugePressure")).toDouble(0.0) * scale;
-                    range.startStep = object.contains(QStringLiteral("startStep"))
-                                          ? object.value(QStringLiteral("startStep")).toInt(1)
-                                          : 1;
-                    range.endStep = object.contains(QStringLiteral("endStep"))
-                                        ? object.value(QStringLiteral("endStep")).toInt(stepCount)
-                                        : stepCount;
-                    if (range.startStep < 1 || range.endStep < range.startStep || range.endStep > stepCount) {
-                        QJsonObject data;
-                        data.insert(QStringLiteral("row"), row);
-                        data.insert(QStringLiteral("stepCount"), stepCount);
-                        data.insert(QStringLiteral("startStep"), range.startStep);
-                        data.insert(QStringLiteral("endStep"), range.endStep);
-                        return gt::ai::ToolResult{false,
-                                                  QStringLiteral("Air driven startStep/endStep must satisfy 1 <= startStep <= endStep <= stepCount."),
-                                                  data};
-                    }
-                    if (airDriveMode == QStringLiteral("pressure")
-                        && (!std::isfinite(range.startGaugePressure) || !std::isfinite(range.endGaugePressure))) {
-                        return gt::ai::ToolResult{false,
-                                                  QStringLiteral("Pressure driving requires finite startGaugePressure and endGaugePressure."),
-                                                  {}};
-                    }
-                    if (airDriveMode != QStringLiteral("pressure")
-                        && (!std::isfinite(range.startVolumeDelta) || !std::isfinite(range.endVolumeDelta))) {
-                        return gt::ai::ToolResult{false,
-                                                  QStringLiteral("Volume driving requires finite startVolumeDelta and endVolumeDelta."),
-                                                  {}};
-                    }
-
-                    QJsonObject item;
-                    item.insert(QStringLiteral("chamberId"), range.chamberId);
-                    item.insert(QStringLiteral("loadId"), range.loadId);
-                    item.insert(QStringLiteral("targetMembraneElementCount"),
-                                static_cast<int>(range.targetMembraneElementIds.size()));
-                    item.insert(QStringLiteral("closureMode"), closureModeText(range.closureMode));
-                    item.insert(QStringLiteral("currentVolume"), currentVolume);
-                    item.insert(QStringLiteral("startVolumeDelta"), range.startVolumeDelta);
-                    item.insert(QStringLiteral("endVolumeDelta"), range.endVolumeDelta);
-                    item.insert(QStringLiteral("startGaugePressure"), range.startGaugePressure);
-                    item.insert(QStringLiteral("endGaugePressure"), range.endGaugePressure);
-                    item.insert(QStringLiteral("startStep"), range.startStep);
-                    item.insert(QStringLiteral("endStep"), range.endStep);
-                    drivenRangesJson.push_back(item);
-                    inflationRanges.push_back(std::move(range));
+                if (range.externalPressure < 0. || range.gasTemperature <= 0. || range.volumeRegularization < 0.)
+                    return invalid("Invalid external pressure, gas temperature or volume regularization.");
+                const double scale = pressureScale(object);
+                range.startVolumeDelta = object.value(QStringLiteral("startVolumeDelta")).toDouble(0.0);
+                range.endVolumeDelta = object.value(QStringLiteral("endVolumeDelta")).toDouble(0.0);
+                range.startGaugePressure =
+                    object.value(QStringLiteral("startGaugePressure")).toDouble(0.0) * scale;
+                range.endGaugePressure =
+                    object.value(QStringLiteral("endGaugePressure")).toDouble(0.0) * scale;
+                range.startStep = object.contains(QStringLiteral("startStep"))
+                                      ? object.value(QStringLiteral("startStep")).toInt(1)
+                                      : 1;
+                range.endStep = object.contains(QStringLiteral("endStep"))
+                                    ? object.value(QStringLiteral("endStep")).toInt(stepCount)
+                                    : stepCount;
+                if (range.startStep < 1 || range.endStep < range.startStep || range.endStep > stepCount) {
+                    QJsonObject data;
+                    data.insert(QStringLiteral("row"), row);
+                    data.insert(QStringLiteral("stepCount"), stepCount);
+                    data.insert(QStringLiteral("startStep"), range.startStep);
+                    data.insert(QStringLiteral("endStep"), range.endStep);
+                    return gt::ai::ToolResult{false,
+                                              QStringLiteral("Air driven startStep/endStep must satisfy 1 <= startStep <= endStep <= stepCount."),
+                                              data};
+                }
+                if (airDriveMode == QStringLiteral("pressure")
+                    && (!std::isfinite(range.startGaugePressure) || !std::isfinite(range.endGaugePressure))) {
+                    return gt::ai::ToolResult{false,
+                                              QStringLiteral("Pressure driving requires finite startGaugePressure and endGaugePressure."),
+                                              {}};
+                }
+                if (airDriveMode != QStringLiteral("pressure")
+                    && (!std::isfinite(range.startVolumeDelta) || !std::isfinite(range.endVolumeDelta))) {
+                    return gt::ai::ToolResult{false,
+                                              QStringLiteral("Volume driving requires finite startVolumeDelta and endVolumeDelta."),
+                                              {}};
                 }
 
-                const int id = gt::analysis::nextTaskId(analysisTaskState_);
-                gt::analysis::AnalysisTask task = gt::analysis::makeDrivenSimulationTask(
-                    id,
-                    parameters.value(QStringLiteral("name")).toString().trimmed().isEmpty()
-                        ? QStringLiteral("AI 驱动模拟 %1").arg(id)
-                        : parameters.value(QStringLiteral("name")).toString().trimmed());
-                task.drivenOptions.driverMode = QStringLiteral("air");
-                task.drivenOptions.airDriveMode = airDriveMode;
-                task.drivenOptions.activeLoadGroupIds = toIntVector(parameters.value(QStringLiteral("activeLoadGroupIds")).toArray());
-                applySolverOptionsFromJson(task.drivenOptions, parameters);
-                task.drivenOptions.stepCount = stepCount;
-                task.drivenOptions.considerGroundContact = parameters.value(QStringLiteral("considerGroundContact")).toBool(false);
-                task.drivenOptions.frictionMode = frictionMode;
-                task.drivenOptions.globalFrictionMu = std::max(0.0, parameters.value(QStringLiteral("globalFrictionMu")).toDouble(0.0));
-                task.drivenOptions.drivenInflationRanges = std::move(inflationRanges);
+                if (airDriveMode == "volume_delta" &&
+                    currentVolume + std::min(range.startVolumeDelta, range.endVolumeDelta) <= 0.)
+                    return invalid("The driven chamber volume must remain positive.");
 
-                analysisTaskState_.tasks.push_back(task);
-                refreshTaskTreeView();
-                markProjectDirty();
-                QJsonObject data;
-                data.insert(QStringLiteral("taskId"), id);
-                data.insert(QStringLiteral("name"), task.name);
-                data.insert(QStringLiteral("driverMode"), task.drivenOptions.driverMode);
-                data.insert(QStringLiteral("airDriveMode"), task.drivenOptions.airDriveMode);
-                data.insert(QStringLiteral("stepCount"), task.drivenOptions.stepCount);
-                data.insert(QStringLiteral("drivenInflationRanges"), drivenRangesJson);
-                data.insert(QStringLiteral("solverOptions"), solverOptionsToJson(task.drivenOptions));
-                return gt::ai::ToolResult{true, QStringLiteral("Driven task created."), data};
+                chamberVolumes.append(currentVolume);
+                inflationRanges.push_back(std::move(range));
             }
+            options.airDriveMode = airDriveMode;
+            options.drivenInflationRanges = std::move(inflationRanges);
+            const auto &first = options.drivenInflationRanges.front();
+            options.startLength = airDriveMode == "pressure" ? first.startGaugePressure : first.startVolumeDelta;
+            options.endLength = airDriveMode == "pressure" ? first.endGaugePressure : first.endVolumeDelta;
+        } else {
             const QJsonArray rangeArray = parameters.value(QStringLiteral("drivenElementRanges")).toArray();
             if (rangeArray.empty()) {
                 QJsonObject exampleRange;
@@ -430,7 +658,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
                                               QStringLiteral("Each drivenElementRanges item requires a positive elementId."),
                                               {}};
                 }
-                const gt::model::Element* drivenElement = guiModel_.findElement(range.elementId);
+                const gt::model::Element* drivenElement = model->findElement(range.elementId);
                 if (drivenElement == nullptr) {
                     QJsonObject data;
                     data.insert(QStringLiteral("elementId"), range.elementId);
@@ -438,6 +666,8 @@ void MainWindow::registerAiAnalysisCreationTools() {
                                               QStringLiteral("Driven element does not exist in the current model."),
                                               data};
                 }
+                if (!gt::model::isLineElement(*drivenElement) || drivenElement->subnodeIds.size() < 2)
+                    return invalid("Select a line element for line driving.");
                 // 考虑摩擦时连续索拆成索段求解，ΔL 必须落在一段上；其它单元整根驱动。
                 if (frictionEnabled && gt::analysis::isDrivenFrictionSegmentCable(*drivenElement)) {
                     const int segmentCount = static_cast<int>(drivenElement->subnodeIds.size()) - 1;
@@ -472,6 +702,12 @@ void MainWindow::registerAiAnalysisCreationTools() {
                                               QStringLiteral("Driven startStep/endStep must satisfy 1 <= startStep <= endStep <= stepCount."),
                                               data};
                 }
+                if (range.segmentIndex == 0) {
+                    const double rest = drivenElement->restLength > 0. ? drivenElement->restLength
+                                      : model->sequenceLengthPrecise(drivenElement->subnodeIds);
+                    if (!(rest + std::min(range.startDelta, range.endDelta) > 0.))
+                        return invalid("The driven line length must remain positive.");
+                }
                 const QString rangeKey = QStringLiteral("%1:%2").arg(range.elementId).arg(range.segmentIndex);
                 if (seenRangeKeys.contains(rangeKey)) {
                     QJsonObject data;
@@ -487,46 +723,65 @@ void MainWindow::registerAiAnalysisCreationTools() {
                     targetIds.push_back(range.elementId);
                 }
             }
-
-            const int id = gt::analysis::nextTaskId(analysisTaskState_);
-            gt::analysis::AnalysisTask task = gt::analysis::makeDrivenSimulationTask(
-                id,
-                parameters.value(QStringLiteral("name")).toString().trimmed().isEmpty()
-                                                ? QStringLiteral("AI 模态分析 %1").arg(id)
-                    : parameters.value(QStringLiteral("name")).toString().trimmed());
-            task.drivenOptions.targetElementIds = targetIds;
-            task.drivenOptions.targetElementId = targetIds.front();
-            task.drivenOptions.activeLoadGroupIds = toIntVector(parameters.value(QStringLiteral("activeLoadGroupIds")).toArray());
-            applySolverOptionsFromJson(task.drivenOptions, parameters);
-            task.drivenOptions.stepCount = stepCount;
-            task.drivenOptions.considerGroundContact = parameters.value(QStringLiteral("considerGroundContact")).toBool(false);
-            task.drivenOptions.frictionMode = frictionMode;
-            task.drivenOptions.globalFrictionMu = std::max(0.0, parameters.value(QStringLiteral("globalFrictionMu")).toDouble(0.0));
-            task.drivenOptions.drivenElementRanges = std::move(ranges);
-
-            QJsonArray drivenRangesJson;
-            for (const gt::analysis::DrivenElementDriveRange& range : task.drivenOptions.drivenElementRanges) {
-                QJsonObject object;
-                object.insert(QStringLiteral("elementId"), range.elementId);
-                object.insert(QStringLiteral("segmentIndex"), range.segmentIndex);
-                object.insert(QStringLiteral("startDelta"), range.startDelta);
-                object.insert(QStringLiteral("endDelta"), range.endDelta);
-                object.insert(QStringLiteral("startStep"), range.startStep);
-                object.insert(QStringLiteral("endStep"), range.endStep);
-                drivenRangesJson.push_back(object);
+            options.targetElementIds = std::move(targetIds);
+            options.targetElementId = options.targetElementIds.front();
+            options.drivenElementRanges = std::move(ranges);
+            options.startLength = options.drivenElementRanges.front().startDelta;
+            options.endLength = options.drivenElementRanges.front().endDelta;
+            task.drivenResult.responseCurveConfig.targetId = options.targetElementId;
+        }
+        if (existing && drivenSettings(*existing) == drivenSettings(task))
+            return {true, QStringLiteral("Driven task unchanged."), drivenTaskData(*existing)};
+        auto data = drivenTaskData(task);
+        if (!chamberVolumes.isEmpty()) {
+            auto ranges = data["drivenInflationRanges"].toArray();
+            for (int i = 0; i < ranges.size(); ++i) {
+                auto row = ranges[i].toObject();
+                row["currentVolume"] = chamberVolumes.at(i);
+                row["targetMembraneElementCount"] = int(row["targetMembraneElementIds"].toArray().size());
+                ranges[i] = row;
             }
-            analysisTaskState_.tasks.push_back(task);
-            refreshTaskTreeView();
-            markProjectDirty();
-            QJsonObject data;
-            data.insert(QStringLiteral("taskId"), id);
-            data.insert(QStringLiteral("name"), task.name);
-            data.insert(QStringLiteral("stepCount"), task.drivenOptions.stepCount);
-            data.insert(QStringLiteral("targetElementIds"), toJsonArray(task.drivenOptions.targetElementIds));
-            data.insert(QStringLiteral("drivenElementRanges"), drivenRangesJson);
-            data.insert(QStringLiteral("solverOptions"), solverOptionsToJson(task.drivenOptions));
-            return gt::ai::ToolResult{true, QStringLiteral("Driven task created."), data};
+            data["drivenInflationRanges"] = ranges;
+        }
+        if (existing)
+            *existing = std::move(task);
+        else
+            analysisTaskState_.tasks.push_back(std::move(task));
+        refreshTaskTreeView();
+        markProjectDirty();
+        return {true, editing ? QStringLiteral("Driven task updated.") : QStringLiteral("Driven task created."), data};
+    };
+
+    aiToolRegistry_.registerTool(
+        {QStringLiteral("analysis.create_driven_task"),
+         QStringLiteral("Create a quasi-static driven simulation. Choose line/drivenElementRanges, air/drivenInflationRanges, "
+                        "joint/drivenJointRanges (revolute or prismatic), or support/drivenSupportRanges. "
+                        "Each range uses one-based startStep and endStep. Run with analysis.run_task."),
+         drivenSchema},
+        [writeDriven](const QJsonObject &input) { return writeDriven(input, false); });
+
+    aiToolRegistry_.registerTool(
+        {QStringLiteral("analysis.get_driven_task"),
+         QStringLiteral("Read a quasi-static driven task, including ranges, units in SI, solver settings and result status."),
+         gt::ai::toolSchema(R"JSON({"type":"object","required":["taskId"],"properties":{"taskId":{"type":"integer"}}})JSON")},
+        [this](const QJsonObject &input) {
+            const auto *task = findAnalysisTask(input["taskId"].toVariant().toInt());
+            if (!task || task->typeKey != "drivensimulation")
+                return gt::ai::toolError("Select a quasi-static driven task by taskId.", "invalid_parameters", true);
+            return gt::ai::ToolResult{true, "Driven task settings.", drivenTaskData(*task)};
         });
+
+    auto fields = drivenSchema["properties"].toObject();
+    fields["taskId"] = QJsonObject{{"type", "integer"}};
+    drivenSchema["properties"] = fields;
+    drivenSchema["required"] = QJsonArray{"taskId"};
+    aiToolRegistry_.registerTool(
+        {QStringLiteral("analysis.update_driven_task"),
+         QStringLiteral("Edit a quasi-static driven task by taskId. Unspecified fields are preserved. "
+                        "Supplied ranges replace the entire array. Changing mode requires matching new ranges. "
+                        "Changed settings clear old results. Run again with analysis.run_task."),
+         drivenSchema},
+        [writeDriven](const QJsonObject &input) { return writeDriven(input, true); });
 
 
 

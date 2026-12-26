@@ -97,11 +97,19 @@ int main(int argc, char** argv) {
         QJsonObject payload = build(request);
         const QJsonArray tools = payload.value(QStringLiteral("tools")).toArray();
         bool hasPlanTool = false;
+        QStringList driveTools{"analysis__read_drives", "analysis__create_dynamic_task",
+                               "analysis__update_drives", "analysis__optimize_drives",
+                               "post__read_drive_results", "analysis__create_driven_task",
+                               "analysis__get_driven_task", "analysis__update_driven_task",
+                               "analysis__read_robot_drives", "analysis__update_robot_drives",
+                               "analysis__run_robot_drives"};
         for (const QJsonValue& tool : tools) {
             const QString name = tool.toObject().value(QStringLiteral("function")).toObject().value(QStringLiteral("name")).toString();
             check(!name.contains(QLatin1Char('.')) && name.size() <= 64, "wire names are valid function names");
             hasPlanTool = hasPlanTool || name == QStringLiteral("agent__plan");
+            driveTools.removeAll(name);
         }
+        check(driveTools.isEmpty(), "native chat receives dynamic and quasi-static drive tools");
         check(tools.size() > 50 && tools.size() <= 128 && hasPlanTool, "all registered tools are sent in the tools field");
         QJsonArray messages = messagesOf(payload);
         const QString system = messages[0].toObject().value(QStringLiteral("content")).toString();

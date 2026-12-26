@@ -69,6 +69,10 @@
       "tool_contracts/optimizations.md",
       "tool_contracts/analysis_post.md"
     ],
+    "joint_drives": [
+      "workflows/joint_drives.md",
+      "tool_contracts/analysis_post.md"
+    ],
     "driven_simulation": [
       "workflows/driven_simulation.md",
       "tool_contracts/analysis_post.md"
@@ -91,6 +95,16 @@
       "name": "import_workflow",
       "keywords": ["文件夹", "格式转换", "智能导入", "格式转化", "midas", "3d3s", "sap2000", "sup2000", "ansys", "folder", "import_workflow"],
       "packs": ["import_workflow"]
+    },
+    {
+      "name": "joint_drives",
+      "keywords": ["URDF", "MJCF", "机器人工作台", "robot_drives", "关节", "运动副", "转动副", "移动副", "棱柱副", "圆柱副", "球副", "球铰", "电机", "伺服", "伸缩杆", "机械臂", "机器人", "机器狗", "四足", "双足", "驱动", "收放索", "索长时程", "时程索长", "行程优化", "功率控制", "joint", "motor", "actuator", "robot", "servo", "hinge", "prismatic", "revolute", "cylindrical", "spherical", "drive", "angleunit", "峰值力矩", "轴功率", "正负功", "推力控制", "动作优化", "trajectory optimization", "quadruped", "biped"],
+      "packs": ["joint_drives"]
+    },
+    {
+      "name": "driven_simulation",
+      "keywords": ["驱动", "气室", "准静态", "支座位移", "driven", "quasi-static"],
+      "packs": ["driven_simulation"]
     },
     {
       "name": "modelling",
@@ -124,7 +138,7 @@
     },
     {
       "name": "load_or_support",
-      "keywords": ["压力", "内压", "充气", "荷载", "恒荷载", "活荷载", "温度荷载", "雪荷载", "风荷载", "恒载", "活载", "温度", "雪", "风", "支座", "pressure", "load", "dead load", "live load", "temperature", "snow", "wind", "support"],
+      "keywords": ["压力", "内压", "充气", "荷载", "恒荷载", "活荷载", "温度荷载", "雪荷载", "风荷载", "恒载", "活载", "温度", "雪", "风", "支座", "运动副", "转动副", "移动副", "棱柱副", "圆柱副", "球副", "球铰", "kinematic", "prismatic", "revolute", "cylindrical", "spherical", "pressure", "load", "dead load", "live load", "temperature", "snow", "wind", "support"],
       "packs": ["loads_constraints"]
     },
     {
@@ -171,11 +185,6 @@
       "name": "structural_optimization",
       "keywords": ["预应力优化", "索力优化", "初始索力", "内力水平优化", "形状优化", "几何优化", "优化矢高", "优化节点高度", "结构优化", "prestress", "shape optimization", "structural optimization"],
       "packs": ["structural_optimization"]
-    },
-    {
-      "name": "driven_simulation",
-      "keywords": ["驱动", "充气驱动", "气室", "driven"],
-      "packs": ["driven_simulation"]
     },
     {
       "name": "construction_simulation",

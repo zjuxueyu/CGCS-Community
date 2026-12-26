@@ -75,9 +75,14 @@
 
 需要的指南包：`static_analysis`、`result_reading`。
 
+动力时程与关节驱动
+
+- 地震、断索、冲击和按时间定义的驱动用 `analysis.create_dynamic_task`，再用 `analysis.run_task`。缺少基准、激励、步长或时长且无法推断时先问用户，禁止编造地震波或擅自改变起步状态。
+- 机器人、运动副、电机、索长时程用 `joint_drives` 指南包。先用 `analysis.read_drives` 核对轴。按秒新建选 `analysisType="driven"`，修改已有任务用 `analysis.update_drives`，调关节幅值用 `analysis.optimize_drives`。
+- 已有结果直接读取。关节跟踪、力矩、推力、功率和做功用 `post.read_drive_results`，节点时程和索力峰值用 `post.read_dynamic_results`。常规动力分析可加载 `static_analysis` 和 `result_reading`。
+
 模态分析：
 
-- 动力时程、地震、断索、冲击、按时间驱动索长使用 `analysis.create_dynamic_task`，再用 `analysis.run_task`。已有结果直接用 `post.read_dynamic_results`。缺少基准、激励、步长或时长时先问用户，禁止编造地震波或擅自改成当前状态直接起步。按时间驱动索长和按步数驱动模拟须区分。
 - 用户明确要求“模态分析 / 固有频率 / 振型 / 频率分析”时，使用 `analysis.create_modal_task`，再用 `analysis.run_task` 运行，最后用 `post.read_modal_results` 读取结果。
 - 模态分析不等同于稳定性分析，不运行 `stabilityanalysis`。
 
@@ -116,11 +121,11 @@
 
 需要的指南包：`construction_simulation`。
 
-驱动模拟：
+分步驱动模拟
 
-- 用户说“驱动模拟 / 分步驱动 / 改变索长过程”时，使用驱动模拟工具。
+- 按步数求平衡路径时用 `analysis.create_driven_task`。索杆原长选 `driverMode="line"`，转动副转角或移动副行程选 `"joint"`，支座位移选 `"support"`。查询已有任务用 `analysis.get_driven_task`，修改用 `analysis.update_driven_task`。
 - 用户说“充气驱动 / 空气驱动 / 气量驱动 / 压强驱动 / 气室压力变化 / 气室体积变化”时，也使用驱动模拟工具，并在 `analysis.create_driven_task` 中设置 `driverMode:"air"`。
-- 驱动模拟是独立分析流程，不要用静力分析任务代替分步驱动。
+- 仅说“改变索长”或“转过某角度”时，结合任务类型、秒或步数判断流程。仍无法确定时先确认要研究惯性响应还是平衡路径。
 
 需要的指南包：`driven_simulation`。
 

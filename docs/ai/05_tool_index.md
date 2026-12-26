@@ -62,6 +62,10 @@
 
 ## 分析、后处理、优化、设计与施工
 - `analysis.query_tasks` / `analysis.create_static_task` / `analysis.create_modal_task` / `analysis.create_dynamic_task` / `analysis.create_driven_task` / `analysis.run_task`：查询、创建并运行静力/模态/动力时程/驱动任务（`run_task` 返回 `data.resultSummary`）。
+- `analysis.read_robot_drives` / `analysis.update_robot_drives` / `analysis.run_robot_drives` 用于独立的 Ctrl+Alt+R 机器人工作台。
+- `analysis.read_drives` / `analysis.update_drives` / `analysis.optimize_drives` 分别查询运动副轴和时程、编辑动力驱动、优化指令幅值。按秒新建用 `analysis.create_dynamic_task` 的 `analysisType="driven"`。
+- `post.read_drive_results` 读取已求解任务的关节目标、实际值、力矩或推力、功率和做功。
+- `analysis.get_driven_task` / `analysis.update_driven_task` 查询、编辑按步加载的准静态驱动任务。
 - `post.query_results` / `post.summarize_result` / `post.read_result_steps` / `post.read_modal_results` / `post.read_dynamic_results` / `post.show_result` / `post.export_image`：查询可用结果、摘要/前 N 名、明细读取、云图/动画显示、导出图片。
 - `section.optimize_full_stress`：满应力截面选配（内部运行静力分析并写回截面）。
 - `structure.optimize`：工程结构优化（节点形状变量与 type1 预应力分组联合优化）。

@@ -113,11 +113,25 @@ QJsonArray nativeToolDefinitions(const std::vector<ToolSpec>& specs, bool respon
                                  {QStringLiteral("name"), name},
                                  {QStringLiteral("description"), description},
                                  {QStringLiteral("parameters"), functionParameters(spec)}};
-            // Responses must not turn optional material or boundary choices into required fields.
+            // Keep conditional material, boundary and drive options optional in Responses.
+            // In particular, a drive patch must omit the fields the user wants preserved.
             if (spec.name == QStringLiteral("model.create_line_elements")
                 || spec.name == QStringLiteral("model.update_line_elements")
                 || spec.name == QStringLiteral("model.create_membrane_elements")
-                || spec.name == QStringLiteral("membrane.create_patches")) {
+                || spec.name == QStringLiteral("membrane.create_patches")
+                || spec.name == QStringLiteral("constraint.create_kinematic")
+                || spec.name == QStringLiteral("constraint.update")
+                || spec.name == QStringLiteral("analysis.read_drives")
+                || spec.name == QStringLiteral("analysis.read_robot_drives")
+                || spec.name == QStringLiteral("analysis.update_robot_drives")
+                || spec.name == QStringLiteral("analysis.run_robot_drives")
+                || spec.name == QStringLiteral("analysis.create_dynamic_task")
+                || spec.name == QStringLiteral("analysis.update_drives")
+                || spec.name == QStringLiteral("analysis.optimize_drives")
+                || spec.name == QStringLiteral("analysis.create_driven_task")
+                || spec.name == QStringLiteral("analysis.get_driven_task")
+                || spec.name == QStringLiteral("analysis.update_driven_task")
+                || spec.name == QStringLiteral("post.read_drive_results")) {
                 function.insert(QStringLiteral("strict"), false);
             }
             tools.append(function);

@@ -301,6 +301,9 @@ bool MainWindow::isReadOnlyAiTool(const QString& toolName) const {
         || normalized.startsWith(QStringLiteral("guide."))
         || normalized.startsWith(QStringLiteral("diagnose."))
         || normalized.startsWith(QStringLiteral("post."))
+        || normalized == QStringLiteral("analysis.read_drives")
+        || normalized == QStringLiteral("analysis.read_robot_drives")
+        || normalized == QStringLiteral("analysis.get_driven_task")
         || normalized.startsWith(QStringLiteral("cache."))
         || normalized.startsWith(QStringLiteral("agent."))) {
         return true;

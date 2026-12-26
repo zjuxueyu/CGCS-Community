@@ -3,7 +3,7 @@
 读取结果流程：
 
 1. 刚运行完的任务，`analysis.run_task` 返回的 `resultSummary` 已有控制值，够用时直接引用。读取之前已有的结果时，先调用 `post.query_results` 确认 `taskId` 和可用结果。
-2. 需要表格数值时调用 `post.read_result_steps`。
+2. 动力任务的关节结果用 `post.read_drive_results`，先按 `taskId` 读各轴摘要，再给 `jointId` 和 `axis` 读保存帧，按 `nextOffset` 翻页。节点时程和线单元峰值用 `post.read_dynamic_results`。静力、分步驱动和单元内力表用 `post.read_result_steps`。
 3. 读取梁内力时传 `beamElementIds` 或留空，并设置 `includeBeamForces=true`、`includeBeamMoments=true`。
 4. 读取线内力时传 `lineElementIds` 或留空，并设置 `includeLineForces=true`。
 5. 读取节点位移时传 `subnodeIds` 或留空，并设置 `includeNodes=true`。

@@ -7,10 +7,12 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QStringList>
+#include <QVariant>
 #include <QVector3D>
 
 #include <algorithm>
 #include <array>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -737,53 +739,52 @@ void MainWindow::registerAiLoadTools() {
         });
 
     aiToolRegistry_.registerTool(
-        {QStringLiteral("constraint.create_kinematic"), QStringLiteral("创建运动学约束。constraints [{type,name,subnodeIds,slidingStiffness,rotationalStiffness}]。类型: spherical,revolute,cylindrical,prismatic。"), gt::ai::toolSchema(R"JSON({"required":["constraints"],"properties":{"constraints":{"type":"array","items":{"type":"object","required":["type","subnodeIds"],"properties":{"type":{"type":"string","enum":["spherical","revolute","cylindrical","prismatic"]},"name":{"type":"string"},"slidingStiffness":{"type":"number","minimum":0,"description":"滑动刚度 N/m"},"rotationalStiffness":{"type":"number","minimum":0,"description":"转动刚度 N·m/rad"},"subnodeIds":{"type":"array","items":{"type":"integer"}}}}}},"type":"object"})JSON")},
+        {QStringLiteral("constraint.create_kinematic"), QStringLiteral("批量创建运动副，全部校验通过后写入。subnodeIds 顺序为 spherical [A1,B1]、revolute/cylindrical [A1,A2,B1,B2]、prismatic [A1,A2,B1,B2,A3,B3,B4]。驱动指令另设于分析任务。"), gt::ai::toolSchema(R"JSON({"required":["constraints"],"properties":{"constraints":{"type":"array","items":{"type":"object","required":["type","subnodeIds"],"properties":{"type":{"type":"string","enum":["spherical","revolute","cylindrical","prismatic"]},"name":{"type":"string"},"slidingStiffness":{"type":"number","minimum":0,"description":"滑动刚度 N/m"},"rotationalStiffness":{"type":"number","minimum":0,"description":"转动刚度 N·m/rad"},"subnodeIds":{"type":"array","items":{"type":"integer"}}}}}},"type":"object"})JSON")},
         [this, toIntVector, finishStructuralMutation](const QJsonObject& parameters) {
             const QJsonArray constraints = parameters.value(QStringLiteral("constraints")).toArray();
             if (constraints.isEmpty()) {
                 return gt::ai::ToolResult{false, QStringLiteral("未提供约束。"), {}};
             }
+            // Adding a joint activates its anchors. Stage the whole batch before changing
+            // either those flags or the undo and analysis state of the current project.
+            auto working = guiModel_;
+            QJsonArray created;
+            for (qsizetype i = 0; i < constraints.size(); ++i) {
+                const auto invalid = [i](const QString& message) {
+                    return gt::ai::toolError(QStringLiteral("constraints[%1] %2").arg(i).arg(message),
+                                             QStringLiteral("invalid_parameters"), true);
+                };
+                const QJsonObject object = constraints.at(i).toObject();
+                const QString type = object.value(QStringLiteral("type")).toString().trimmed().toLower();
+                const QJsonArray anchors = object.value(QStringLiteral("subnodeIds")).toArray();
+                const auto subnodeIds = toIntVector(anchors);
+                if (subnodeIds.size() != static_cast<std::size_t>(anchors.size()))
+                    return invalid(QStringLiteral("subnodeIds 须为互不重复的正整数，请按运动副锚点顺序给出。"));
+                QString name = object.value(QStringLiteral("name")).toString().trimmed();
+                if (name.isEmpty()) name = QStringLiteral("约束");
+                const gt::model::JointStiffness stiffness{
+                    object.value(QStringLiteral("slidingStiffness")).toVariant().toDouble(),
+                    object.value(QStringLiteral("rotationalStiffness")).toVariant().toDouble()};
+                const auto check = gt::model::ConstraintValidationService::validate(working, type, subnodeIds,
+                                                                                   {}, {}, stiffness);
+                if (!check.success) return invalid(check.message);
+                int id = 0;
+                if (type == QStringLiteral("spherical")) {
+                    id = working.addSphericalConstraint(name, subnodeIds[0], subnodeIds[1], stiffness);
+                } else if (type == QStringLiteral("revolute")) {
+                    id = working.addRevoluteConstraint(name, subnodeIds, stiffness);
+                } else if (type == QStringLiteral("cylindrical")) {
+                    id = working.addCylindricalConstraint(name, subnodeIds, stiffness);
+                } else if (type == QStringLiteral("prismatic")) {
+                    id = working.addPrismaticConstraint(name, subnodeIds, stiffness);
+                }
+                if (id <= 0) return invalid(QStringLiteral("无法创建该运动副。"));
+                created.append(QJsonObject{{"id", id}, {"name", name}, {"type", type}, {"subnodeIds", anchors}});
+            }
             if (!prepareModellingMutation(ModellingMutationImpact::StructuralInvalidating, QStringLiteral("AI 创建约束"), true)) {
                 return gt::ai::toolError(QStringLiteral("操作已取消。"), QStringLiteral("user_cancelled"), false);
             }
-            QJsonArray created;
-            for (const QJsonValue& value : constraints) {
-                const QJsonObject object = value.toObject();
-                const QString type = object.value(QStringLiteral("type")).toString().trimmed().toLower();
-                const std::vector<int> subnodeIds = toIntVector(object.value(QStringLiteral("subnodeIds")).toArray());
-                const QString name = object.value(QStringLiteral("name")).toString().trimmed().isEmpty()
-                                              ? QStringLiteral("约束")
-                                         : object.value(QStringLiteral("name")).toString().trimmed();
-                const gt::model::JointStiffness stiffness{
-                    object.value(QStringLiteral("slidingStiffness")).toDouble(),
-                    object.value(QStringLiteral("rotationalStiffness")).toDouble()};
-                if ((stiffness.sliding != 0.0 || stiffness.rotational != 0.0)
-                    && !gt::model::ConstraintValidationService::validate(guiModel_, type, subnodeIds,
-                                                                          {}, {}, stiffness).success) {
-                    continue;
-                }
-                int id = 0;
-                if (type == QStringLiteral("spherical") && subnodeIds.size() >= 2) {
-                    id = guiModel_.addSphericalConstraint(name, subnodeIds[0], subnodeIds[1], stiffness);
-                } else if (type == QStringLiteral("revolute")) {
-                    id = guiModel_.addRevoluteConstraint(name, subnodeIds, stiffness);
-                } else if (type == QStringLiteral("cylindrical")) {
-                    id = guiModel_.addCylindricalConstraint(name, subnodeIds, stiffness);
-                } else if (type == QStringLiteral("prismatic")) {
-                    id = guiModel_.addPrismaticConstraint(name, subnodeIds, stiffness);
-                }
-                if (id > 0) {
-                    QJsonObject item;
-                    item.insert(QStringLiteral("id"), id);
-                    item.insert(QStringLiteral("name"), name);
-                    item.insert(QStringLiteral("type"), type);
-                    created.push_back(item);
-                }
-            }
-            if (created.isEmpty()) {
-                discardLatestModellingUndoSnapshot();
-                return gt::ai::ToolResult{false, QStringLiteral("未创建有效约束。"), {}};
-            }
+            guiModel_ = std::move(working);
             finishStructuralMutation();
             QJsonObject data;
             data.insert(QStringLiteral("created"), created);

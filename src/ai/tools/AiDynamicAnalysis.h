@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ai/AiToolRegistry.h"
+#include "AiDrives.h"
 #include "analysis/AnalysisTaskTypes.h"
 
 #include <QJsonArray>
@@ -10,14 +11,14 @@
 
 namespace gt::ai::dynamic {
 
-inline QJsonObject creationSchema() {
+inline QJsonObject baseSchema() {
     return toolSchema(R"JSON({
         "type":"object","required":["analysisType","totalTime","timeStep"],
         "properties":{
             "name":{"type":"string"},
             "analysisType":{"type":"string","enum":["seismic","impact","cable_rupture","driven"]},
             "baseStaticTaskId":{"type":"integer","description":"已完成且收敛的静力任务，与直接起步二选一"},
-            "startFromCurrentState":{"type":"boolean","description":"仅明确要求直接释放时为 true"},
+            "startFromCurrentState":{"type":"boolean","description":"从当前构形直接起步，不能同时指定静力基准。关节驱动默认 true。"},
             "activeLoadGroupIds":{"type":"array","items":{"type":"integer"}},
             "considerSelfWeight":{"type":"boolean"},
             "totalTime":{"type":"number","description":"秒，取步长的整数倍"},
@@ -45,18 +46,22 @@ inline QJsonObject creationSchema() {
             "cableRuptures":{"type":"array","items":{"type":"object","required":["elementId","ruptureTime"],"properties":{
                 "elementId":{"type":"integer"},"ruptureTime":{"type":"number"}
             }}},
-            "ruptureStressMPa":{"type":"number","description":"仅用户要求自动应力断索时设置"},
-            "cableDrives":{"type":"array","items":{"type":"object","required":["elementId","duration","deltaLength"],"properties":{
-                "elementId":{"type":"integer"},"startTime":{"type":"number"},"duration":{"type":"number"},
-                "deltaLength":{"type":"number","description":"原长变化 m，收缩为负"}
-            }}}
+            "ruptureStressMPa":{"type":"number","description":"仅用户要求自动应力断索时设置"}
         }
     })JSON");
+}
+
+inline QJsonObject creationSchema() {
+    return drives::extendSchema(baseSchema());
 }
 
 // The shared registry permits numeric strings and extra fields. Reject either here so a
 // misspelled excitation or a quoted number cannot silently become a zero/default value.
 inline QString checkFields(const QJsonValue& value, const QJsonObject& schema, const QString& path = {}) {
+    if (((schema["type"]=="integer" || schema["type"]=="number") && !value.isDouble()) ||
+        (schema["type"]=="boolean" && !value.isBool()) || (schema["type"]=="string" && !value.isString()) ||
+        (schema["type"]=="array" && !value.isArray()) || (schema["type"]=="object" && !value.isObject()))
+        return QStringLiteral("动力参数 %1 的类型错误。").arg(path);
     if (value.isObject()) {
         const auto fields = schema.value("properties").toObject();
         const auto object = value.toObject();
@@ -100,7 +105,7 @@ inline QString checkTimeGrid(const analysis::DynamicAnalysisOptions& o) {
 
 inline QString configure(const QJsonObject& p, const model::GuiModel& model,
                          const analysis::AnalysisTask* base, analysis::AnalysisTask& task) {
-    const auto fieldError = checkFields(p, creationSchema());
+    const auto fieldError = checkFields(p, baseSchema());
     if (!fieldError.isEmpty()) return fieldError;
     auto& o = task.dynamicOptions;
     o.analysisType = p.value("analysisType").toString().trimmed().toLower();
@@ -146,8 +151,7 @@ inline QString configure(const QJsonObject& p, const model::GuiModel& model,
     const auto type = o.analysisType;
     if ((type != "seismic" && p.contains("groundMotions"))
         || (type != "impact" && (p.contains("impactLoad") || p.contains("velocityImpacts")))
-        || (type != "cable_rupture" && (p.contains("cableRuptures") || p.contains("ruptureStressMPa")))
-        || (type != "driven" && p.contains("cableDrives"))) {
+        || (type != "cable_rupture" && (p.contains("cableRuptures") || p.contains("ruptureStressMPa")))) {
         return QStringLiteral("激励字段与 analysisType 不匹配，请分开创建任务。");
     }
     const auto eventTimeOk = [&](double t) {
@@ -220,7 +224,7 @@ inline QString configure(const QJsonObject& p, const model::GuiModel& model,
         }
         if (o.loadCases.empty() && o.velocityImpacts.empty()) return QStringLiteral("请提供速度冲击或荷载脉冲。");
     } else {
-        const bool drive = type == "driven";
+
         if (p.contains("ruptureStressMPa")) {
             o.autoRuptureByStress = true;
             o.ruptureStressThreshold = p.value("ruptureStressMPa").toDouble() * 1.e6;
@@ -228,31 +232,18 @@ inline QString configure(const QJsonObject& p, const model::GuiModel& model,
                 return QStringLiteral("自动断索应力阈值必须为正，单位 MPa。");
         }
         QSet<int> seen;
-        for (const auto& entry : p.value(drive ? "cableDrives" : "cableRuptures").toArray()) {
+        for (const auto& entry : p.value("cableRuptures").toArray()) {
             const auto item = entry.toObject();
             const int id = item.value("elementId").toInt();
             const auto* e = model.findElement(id);
             if (!e || !model::isLineElement(*e) || !model::isCableRole(e->role) || seen.contains(id))
                 return QStringLiteral("单元 %1 不存在、不是索或重复指定。").arg(id);
             seen.insert(id);
-            const double t = item.value(drive ? "startTime" : "ruptureTime").toDouble();
+            const double t = item.value("ruptureTime").toDouble();
             if (!eventTimeOk(t)) return QStringLiteral("事件起点必须对齐步长且早于终点。");
-            if (drive) {
-                analysis::DrivenCableSchedule schedule;
-                schedule.elementId = id;
-                schedule.startTime = t;
-                schedule.duration = item.value("duration").toDouble();
-                schedule.deltaLength = item.value("deltaLength").toDouble();
-                if (e->analysisType != 1 || !(e->restLength > 0) || schedule.duration < o.timeStep
-                    || t + schedule.duration > o.totalTime + 1.e-9*o.timeStep || schedule.deltaLength == 0
-                    || e->restLength + schedule.deltaLength <= 1.e-6 * e->restLength)
-                    return QStringLiteral("驱动需 type1 弹性索，非零原长变化且目标原长为正，持续至少一步并在总时长内完成。");
-                o.cableDrives.push_back(schedule);
-            } else {
-                o.cableRuptures.push_back({id, t});
-            }
+            o.cableRuptures.push_back({id, t});
         }
-        if (seen.isEmpty() && !o.autoRuptureByStress) return QStringLiteral("缺少断索事件、自动断索阈值或驱动计划。");
+        if (seen.isEmpty() && !o.autoRuptureByStress) return QStringLiteral("缺少断索事件或自动断索阈值。");
     }
     return {};
 }
@@ -275,6 +266,7 @@ inline QJsonObject summary(const analysis::AnalysisTask& task, int subnodeId = 0
                      {"outputEveryNSteps", o.outputEveryNSteps},
                      {"frameCount", int(frames.size())}, {"solverMetadataAvailable", metadata},
                      {"peakScope", "saved_frames_only"}, {"kinematicsAvailable", !history.steps.empty()}};
+    if (o.analysisType == "driven") data.insert("drives", drives::counts(task));
     if (history.timeStepUsed > 0) {
         data.insert("timeStepUsed", history.timeStepUsed);
         data.insert("contactSubsteps", history.contactSubsteps);

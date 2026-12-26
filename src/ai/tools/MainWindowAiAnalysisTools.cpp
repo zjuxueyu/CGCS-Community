@@ -1,5 +1,22 @@
 #include "MainWindow.h"
 #include "AiDynamicAnalysis.h"
+#include "analysis/CableJumpProject.h"
+#include "analysis/JointDriveTasks.h"
+#include "analysis/ArticulatedDynamics.h"
+#include "dialogs/RobotWorkbench.h"
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QProcess>
+#include <QTemporaryDir>
+#include <QStandardPaths>
+#include <stdexcept>
+#include <QJsonDocument>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <future>
 
 #include <QEventLoop>
 #include <QProgressDialog>
@@ -111,6 +128,7 @@ void MainWindow::registerAiAnalysisTools() {
                 } else if (task.typeKey == "dynamic") {
                     const auto& o = task.dynamicOptions;
                     item.insert("analysisType", o.analysisType);
+                    if(o.analysisType=="driven") item.insert("drives",gt::ai::drives::counts(task));
                     item.insert("startFromCurrentState", o.startFromCurrentState);
                     item.insert("baseStaticTaskId", o.baseStaticTaskId);
                     item.insert("timeStep", o.timeStep);
@@ -168,7 +186,7 @@ void MainWindow::registerAiAnalysisTools() {
 
     aiToolRegistry_.registerTool(
         {QStringLiteral("analysis.create_dynamic_task"),
-         QStringLiteral("创建动力时程任务。地震 groundMotions，冲击 velocityImpacts/impactLoad，断索 cableRuptures/ruptureStressMPa，索长驱动 cableDrives。指定收敛静力任务或明确直接起步。时长和步长用秒。"),
+         QStringLiteral("创建动力时程任务。驱动用 driven + jointDrives 或 cableDrives，可混用。关节驱动默认理想位置、当前构形起步，时间 s，转角 rad，平移 m。地震 groundMotions，冲击 velocityImpacts/impactLoad，断索 cableRuptures。"),
          gt::ai::dynamic::creationSchema()},
         [this](const QJsonObject& p) {
             const auto* model = analysisBaselineModel();
@@ -178,7 +196,9 @@ void MainWindow::registerAiAnalysisTools() {
             if (name.isEmpty()) name = QStringLiteral("AI 动力时程 %1").arg(id);
             auto task = gt::analysis::makeDynamicTask(id, name);
             const auto* base = findAnalysisTask(p.value("baseStaticTaskId").toInt());
-            const auto error = gt::ai::dynamic::configure(p, *model, base, task);
+            const auto error = p.value("analysisType")=="driven"
+                ? gt::ai::drives::configure(p,*model,analysisTaskState_,task,false)
+                : gt::ai::dynamic::configure(p, *model, base, task);
             if (!error.isEmpty()) return gt::ai::toolError(error, "invalid_parameters", true);
             if (task.dynamicOptions.considerGroundContact && !guiModel_.groundContactOptions().enabled)
                 return gt::ai::toolError(QStringLiteral("请先在模型中启用地面接触。"), "ground_disabled", false);
@@ -188,6 +208,57 @@ void MainWindow::registerAiAnalysisTools() {
             refreshTaskTreeView();
             markProjectDirty();
             return gt::ai::ToolResult{true, QStringLiteral("已创建动力时程任务，尚未求解。"), data};
+        });
+
+#include "AiDriveResults.inl"
+#include "AiRobotDrives.inl"
+#include "AiRobotDriveRun.inl"
+
+    aiToolRegistry_.registerTool(
+        {"analysis.read_drives",
+         QStringLiteral("列出模型可驱动运动副及轴。传 taskId 读取已有动力任务的关节、电机、索驱动和物性，SI 单位。atTime 可预览各轴指令。"),
+         gt::ai::drives::readSchema()},
+        [this](const QJsonObject& p) {
+            const auto* model = analysisBaselineModel();
+            if(!model) return gt::ai::toolError("请先打开模型。","no_model",false);
+            return gt::ai::drives::read(p,*model,findAnalysisTask(p.value("taskId").toInt()));
+        });
+
+    aiToolRegistry_.registerTool(
+        {"analysis.update_drives",
+         QStringLiteral("编辑驱动动力任务，按运动副 ID 和轴合并关节字段，points 替换整条时程。索计划及物性数组均为全量替换。设置成功后清除旧结果，重新运行 analysis.run_task。"),
+         gt::ai::drives::editSchema()},
+        [this,commitDriveTask](const QJsonObject& p) {
+            auto* current=findAnalysisTask(p.value("taskId").toInt());
+            const auto* model=analysisBaselineModel();
+            if(!model || !current || current->typeKey!="dynamic" || current->dynamicOptions.analysisType!="driven")
+                return gt::ai::toolError("请指定驱动动力任务。","invalid_drive_task",true);
+            if(current->runtimeStatus=="running" || constructionSimulationRunning())
+                return gt::ai::toolError("请在计算结束后修改驱动。","task_running",false);
+            auto revised=gt::analysis::makeDynamicTask(current->id,current->name);
+            revised.options=current->options;
+            revised.drivenOptions=current->drivenOptions;
+            revised.dynamicOptions=current->dynamicOptions;
+            const auto error=gt::ai::drives::configure(p,*model,analysisTaskState_,revised,true);
+            if(!error.isEmpty()) return gt::ai::toolError(error,"invalid_parameters",true);
+            if(revised.dynamicOptions.considerGroundContact && !guiModel_.groundContactOptions().enabled)
+                return gt::ai::toolError("请先在模型中启用地面接触。","ground_disabled",false);
+            if (gt::ai::drives::sameSettings(*current, revised)) {
+                if (current->name != revised.name) {
+                    current->name = revised.name;
+                    refreshTaskTreeView();
+                    markProjectDirty();
+                }
+                auto data = gt::ai::dynamic::summary(*current);
+                data["name"] = current->name;
+                data["needsSolve"] = !current->hasResult || !current->dynamicResult.completed;
+                return gt::ai::ToolResult{true, "驱动参数没有变化，保留已有结果。", data};
+            }
+            auto data=gt::ai::dynamic::summary(revised);
+            data["name"]=revised.name;
+            data["needsSolve"]=true;
+            commitDriveTask(*current,std::move(revised));
+            return gt::ai::ToolResult{true,"已更新驱动。原时程结果已清除，请重新求解。",data};
         });
 
     aiToolRegistry_.registerTool(
@@ -235,6 +306,12 @@ void MainWindow::registerAiAnalysisTools() {
                 ok = executeModalAnalysisTask(*task);
             } else if (task->typeKey == "dynamic") {
                 const auto& options = task->dynamicOptions;
+                if (options.analysisType == "driven" && options.cableDrives.empty() &&
+                    options.robotDynamics.value("motors").toArray().isEmpty()) {
+                    const auto* model = analysisBaselineModel();
+                    if (!model || !gt::analysis::hasActiveDrives(*model, options))
+                        return gt::ai::toolError(QStringLiteral("请先启用关节驱动或添加索驱动计划。"), "missing_drive", true);
+                }
                 if (options.analysisType == "seismic" && options.groundMotions.empty())
                     return gt::ai::toolError(QStringLiteral("该地震任务没有地震记录，请先在动力分析中选择地震波。"), "missing_record", false);
                 const QString gridError = gt::ai::dynamic::checkTimeGrid(options);

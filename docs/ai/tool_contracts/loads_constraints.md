@@ -141,7 +141,16 @@
 }
 ```
 
-约束引用 `subnodeId`，不是广义 `nodeId`。
+`constraint.create_kinematic` 的 `subnodeIds` 按下列顺序填写。A 和 B 各属于一个不同的广义节点，同一关节用不同的子节点编号。先核对初始几何，避免起步时被迫纠偏。
+
+| `type` | 子节点顺序 | 初始装配建议 | 动力驱动 `axis` |
+| --- | --- | --- | --- |
+| `spherical` 球副 | A1, B1 | 两点重合，旋转驱动须有可确定的姿态 | `x`、`y`、`z` |
+| `revolute` 转动副 | A1, A2, B1, B2 | A1 与 B1、A2 与 B2 分别重合，轴有长度 | `rotation` |
+| `cylindrical` 圆柱副 | A1, A2, B1, B2 | 两条非零轴线同向共线 | `rotation`、`translation` |
+| `prismatic` 移动副 | A1, A2, B1, B2, A3, B3, B4 | 主轴同向共线。B3 到 B4 定义偏离主轴的平行导线，A3 落在该导线上 | `translation` |
+
+A1 指向 A2 确定正轴，B 相对 A 运动，转角按右手定则。球副按 A 侧初始局部轴取角。用 `query.model_items` 查约束编号和锚点，再用 `analysis.read_drives` 确认可用轴。`jointId` 取运动副的约束编号。时程随分析任务保存，见 `joint_drives`。`constraint.create_kinematic` 和 `constraint.update` 每次整批校验，任一行失败时整批都未写入。按报错中的 `constraints[i]` 定位行（下标从 0 开始），改正后重发整批。
 
 运动副可选填非负刚度，默认值为 0。移动副使用 `slidingStiffness`（N/m），转动副使用 `rotationalStiffness`（N·m/rad），圆柱副可以同时使用两者。球副的 `rotationalStiffness` 对三个转动方向相同，两端须有转动自由度。弹簧以初始构型为零位。`constraint.update` 只改刚度时可省略锚点，未指定的刚度保持原值。
 

@@ -9,11 +9,13 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QSet>
+#include <QVariant>
 #include <QVector>
 #include <QVector3D>
 
 #include <algorithm>
 #include <array>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -821,25 +823,43 @@ void MainWindow::registerAiModelTools() {
                     QStringLiteral("constraints must be a non-empty array. Example: {\"constraints\":[{\"id\":1,\"type\":\"Support\",\"targetSubnodeId\":10,\"fixX\":true,\"fixY\":true,\"fixZ\":true}]}"),
                     {}};
             }
-            if (!prepareModellingMutation(ModellingMutationImpact::StructuralInvalidating, QStringLiteral("AI Update Constraints"), true)) {
-                return gt::ai::toolError(QStringLiteral("操作已取消。"), QStringLiteral("user_cancelled"), false);
-            }
+            // Repeated edits of the same constraint see previous edits in this batch,
+            // but a rejected row must not change the actual model or invalidate results.
+            auto working = guiModel_;
             QJsonArray updated;
-            int failed = 0;
-            for (const QJsonValue& value : constraints) {
-                const QJsonObject object = value.toObject();
-                const int id = object.value(QStringLiteral("id")).toInt();
-                const gt::model::Constraint* existing = guiModel_.findConstraint(id);
-                if (existing == nullptr) {
-                    ++failed;
-                    continue;
-                }
+            for (qsizetype i = 0; i < constraints.size(); ++i) {
+                const QJsonObject object = constraints.at(i).toObject();
+                const int id = intFromJsonValue(object.value(QStringLiteral("id")));
+                const auto invalid = [i, id](const QString& message) {
+                    return gt::ai::toolError(QStringLiteral("constraints[%1] (#%2) %3").arg(i).arg(id).arg(message),
+                                             QStringLiteral("invalid_parameters"), true);
+                };
+                const auto* existing = working.findConstraint(id);
+                if (!existing) return invalid(QStringLiteral("约束编号不存在。"));
                 const QString type = object.value(QStringLiteral("type")).toString(existing->type).trimmed();
+                const auto anchors = object.value(QStringLiteral("subnodeIds")).toArray();
+                if (object.contains(QStringLiteral("subnodeIds"))
+                    && anchors.size() != gt::model::ConstraintValidationService::expectedTargetCount(type))
+                    return invalid(QStringLiteral("subnodeIds 的数量与约束类型不匹配。"));
+                const auto previous = existing->stiffness.forType(type);
+                const auto number = [&object](const QString& key, double fallback) {
+                    return object.contains(key) ? object.value(key).toVariant().toDouble() : fallback;
+                };
+                const gt::model::JointStiffness stiffness{
+                    number(QStringLiteral("slidingStiffness"), previous.sliding),
+                    number(QStringLiteral("rotationalStiffness"), previous.rotational)};
                 bool ok = false;
-                if (type.compare(QStringLiteral("Support"), Qt::CaseInsensitive) == 0
-                    || type.compare(QStringLiteral("support"), Qt::CaseInsensitive) == 0) {
-                    const int targetSubnodeId = object.value(QStringLiteral("targetSubnodeId")).toInt(
-                        existing->subnodeIds.empty() ? 0 : existing->subnodeIds.front());
+                if (type.compare(QStringLiteral("Support"), Qt::CaseInsensitive) == 0) {
+                    const int anchor = !anchors.isEmpty() ? intFromJsonValue(anchors.first())
+                        : (existing->subnodeIds.empty() ? 0 : existing->subnodeIds.front());
+                    const int targetSubnodeId = object.contains(QStringLiteral("targetSubnodeId"))
+                        ? intFromJsonValue(object.value(QStringLiteral("targetSubnodeId"))) : anchor;
+                    if (!anchors.isEmpty() && targetSubnodeId != anchor)
+                        return invalid(QStringLiteral("支座的 targetSubnodeId 与 subnodeIds 不一致。"));
+                    for (const auto* key : {"fixedTranslations", "fixedRotations", "prescribedTranslation", "prescribedRotation"}) {
+                        if (object.contains(key) && object.value(key).toArray().size() != 3)
+                            return invalid(QStringLiteral("%1 应有三个分量。").arg(QLatin1String(key)));
+                    }
                     const std::array<bool, 3> fixedTranslations =
                         bool3FromJsonObject(object,
                                             QStringLiteral("fixedTranslations"),
@@ -854,69 +874,50 @@ void MainWindow::registerAiModelTools() {
                                             "ry",
                                             "rz",
                                             existing->fixedRotations);
-                    const QVector3D prescribedTranslation =
-                        vector3FromJsonObject(object,
-                                              QStringLiteral("prescribedTranslation"),
-                                              "dx",
-                                              "dy",
-                                              "dz",
-                                              existing->prescribedTranslation);
-                    const QVector3D prescribedRotation =
-                        vector3FromJsonObject(object,
-                                              QStringLiteral("prescribedRotation"),
-                                              "rpx",
-                                              "rpy",
-                                              "rpz",
-                                              existing->prescribedRotation);
-                    ok = guiModel_.updateSupportConstraint(id,
-                                                           targetSubnodeId,
-                                                           fixedTranslations,
-                                                           prescribedTranslation,
-                                                           fixedRotations,
-                                                           prescribedRotation);
+                    const auto check = gt::model::ConstraintValidationService::validate(
+                        working, type, {targetSubnodeId}, fixedTranslations, fixedRotations, stiffness);
+                    if (!check.success) return invalid(check.message);
+                    const auto prescribed = [&](const QString& key, const char* x, const char* y, const char* z,
+                                                const gt::math::Vector3& fallback) -> gt::math::Vector3 {
+                        const auto values = object.value(key).toArray();
+                        if (!values.isEmpty())
+                            return {values.at(0).toVariant().toDouble(), values.at(1).toVariant().toDouble(),
+                                    values.at(2).toVariant().toDouble()};
+                        return {number(x, fallback.x()), number(y, fallback.y()), number(z, fallback.z())};
+                    };
+                    ok = working.updateSupportConstraint(
+                        id, targetSubnodeId, fixedTranslations,
+                        prescribed("prescribedTranslation", "dx", "dy", "dz", existing->precisePrescribedTranslation),
+                        fixedRotations, prescribed("prescribedRotation", "rpx", "rpy", "rpz", existing->precisePrescribedRotation));
                 } else {
                     const auto ids = object.contains(QStringLiteral("subnodeIds"))
-                        ? intVectorFromJsonArray(object.value(QStringLiteral("subnodeIds")).toArray())
-                        : existing->subnodeIds;
-                    const auto previous = existing->stiffness.forType(type);
-                    const gt::model::JointStiffness stiffness{
-                        object.value(QStringLiteral("slidingStiffness")).toDouble(previous.sliding),
-                        object.value(QStringLiteral("rotationalStiffness")).toDouble(previous.rotational)};
-                    if (!gt::model::ConstraintValidationService::validate(guiModel_, type, ids,
-                                                                          {}, {}, stiffness).success) {
-                        ++failed;
-                        continue;
-                    }
+                        ? intVectorFromJsonArray(anchors) : existing->subnodeIds;
+                    const auto check = gt::model::ConstraintValidationService::validate(working, type, ids,
+                                                                                       {}, {}, stiffness);
+                    if (!check.success) return invalid(check.message);
                     if (type.compare(QStringLiteral("Spherical"), Qt::CaseInsensitive) == 0) {
-                        ok = guiModel_.updateSphericalConstraint(id, ids[0], ids[1], stiffness);
+                        ok = working.updateSphericalConstraint(id, ids[0], ids[1], stiffness);
                     } else if (type.compare(QStringLiteral("Revolute"), Qt::CaseInsensitive) == 0) {
-                        ok = guiModel_.updateRevoluteConstraint(id, ids, stiffness);
+                        ok = working.updateRevoluteConstraint(id, ids, stiffness);
                     } else if (type.compare(QStringLiteral("Cylindrical"), Qt::CaseInsensitive) == 0) {
-                        ok = guiModel_.updateCylindricalConstraint(id, ids, stiffness);
+                        ok = working.updateCylindricalConstraint(id, ids, stiffness);
                     } else if (type.compare(QStringLiteral("Prismatic"), Qt::CaseInsensitive) == 0) {
-                        ok = guiModel_.updatePrismaticConstraint(id, ids, stiffness);
+                        ok = working.updatePrismaticConstraint(id, ids, stiffness);
                     }
                 }
-                if (ok) {
-                    const gt::model::Constraint* updatedConstraint = guiModel_.findConstraint(id);
-                    QJsonObject item;
-                    item.insert(QStringLiteral("id"), id);
-                    item.insert(QStringLiteral("type"), updatedConstraint != nullptr ? updatedConstraint->type : type);
-                    item.insert(QStringLiteral("subnodeIds"),
-                                updatedConstraint != nullptr ? idJsonArray(updatedConstraint->subnodeIds) : QJsonArray{});
-                    updated.push_back(item);
-                } else {
-                    ++failed;
-                }
+                if (!ok) return invalid(QStringLiteral("无法更新该约束。"));
+                const auto* changed = working.findConstraint(id);
+                updated.append(QJsonObject{{"id", id}, {"type", changed->type},
+                                           {"subnodeIds", idJsonArray(changed->subnodeIds)}});
             }
-            if (updated.isEmpty()) {
-                discardLatestModellingUndoSnapshot();
-                return gt::ai::ToolResult{false, QStringLiteral("No constraints updated."), {}};
+            if (!prepareModellingMutation(ModellingMutationImpact::StructuralInvalidating, QStringLiteral("AI Update Constraints"), true)) {
+                return gt::ai::toolError(QStringLiteral("操作已取消。"), QStringLiteral("user_cancelled"), false);
             }
+            guiModel_ = std::move(working);
             finishStructuralMutation();
             QJsonObject data;
             data.insert(QStringLiteral("updated"), updated);
-            data.insert(QStringLiteral("failed"), failed);
+            data.insert(QStringLiteral("failed"), 0);
             return gt::ai::ToolResult{true, QStringLiteral("Constraints updated."), data};
         });
 }

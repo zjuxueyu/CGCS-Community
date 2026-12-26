@@ -8,6 +8,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 
@@ -34,6 +35,12 @@ def main():
     objects = [build / path for path in re.findall(r"(CMakeFiles\\\S+\.obj)(?=\s)", lines[link_start])
                if not path.endswith("\\main.cpp.obj")]
     source = args.source.resolve()
+    # The agent looks up its tool guides relative to applicationDirPath().
+    if source.name.startswith("Ai") and work != root:
+        shutil.copytree(root / "docs/ai", work / "docs/ai", dirs_exist_ok=True)
+    if source.name == "AiRobotDriveTests.cpp" and work != build:
+        shutil.copytree(build / "tools/robotics", work / "tools/robotics", dirs_exist_ok=True)
+        shutil.copy2(build / "cgcs.exe", work / "cgcs.exe")
     obj, exe = work / "tests.obj", work / "solid-modeling-integration-tests.exe"
     compile_rsp, link_rsp = work / "compile.rsp", work / "link.rsp"
     flags = "\n".join(setting(compile_start, key) for key in ("DEFINES", "FLAGS", "INCLUDES"))

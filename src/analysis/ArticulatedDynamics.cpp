@@ -1125,7 +1125,7 @@ void improve(Run &run, Vec &p, int budget, Arr &history) {
 }
 } // namespace
 } // namespace robot
-ArticulatedResult DynamicAnalysisService::analyzeArticulated(const QJsonObject &spec) {
+static ArticulatedResult evaluateArticulated(const QJsonObject &spec, bool inspectOnly) {
     using namespace robot;
     const QString profile = spec["profile"].toString("passive"), path = spec["model"].toString();
     for (QString builtin : {"pendulum", "hopper"})
@@ -1164,9 +1164,10 @@ ArticulatedResult DynamicAnalysisService::analyzeArticulated(const QJsonObject &
     if (budget) {
         check(run.controller.leg || run.controller.go || !run.controller.servos.empty(),
               "Optimization needs active servos");
-        improve(run, p, budget, history);
+        if (!inspectOnly)
+            improve(run, p, budget, history);
     }
-    auto met = run.simulate(p, &out);
+    auto met = inspectOnly ? Obj{} : run.simulate(p, &out);
     auto &m = run.model;
     Arr geoms, names, parents;
     Obj qpos, qvel, jointTypes, limits;
@@ -1215,6 +1216,14 @@ ArticulatedResult DynamicAnalysisService::analyzeArticulated(const QJsonObject &
     data["history"] = history;
     data["profile"] = profile;
     return out;
+}
+
+ArticulatedResult DynamicAnalysisService::analyzeArticulated(const QJsonObject &spec) {
+    return evaluateArticulated(spec, false);
+}
+
+QJsonObject inspectArticulatedDrives(const QJsonObject &spec) {
+    return evaluateArticulated(spec, true).summary;
 }
 
 int runRobotAnalysis(const QStringList &args) {

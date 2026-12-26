@@ -87,7 +87,9 @@ AI 单次最多 100 万个外部时间步，常规输出最多 2 万步，输出
 - seismic 用 groundMotions 数组，每方向一条，格式 `{"direction":"x","scale":1,"accelTable":[[时间,加速度],...]}`，时间非负严格递增，单位 m/s²。已有长记录可由用户在动力对话框导入并保存任务后再运行。
 - impact 用 velocityImpacts 数组，元素 `{"nodeId":3,"direction":[0,0,-1],"speed":1,"applicationTime":0}`，广义节点整体平动增量，m/s。可单独或同时用 impactLoad 对象 `{"loadGroupId":2,"shape":"half_sine","amplitude":1,"startTime":0,"duration":0.05}`，仅节点力，幅值为倍率，也可用 rectangular。
 - cable_rupture 用 cableRuptures 数组，用户明确要求自动断索时传 ruptureStressMPa。
-- driven 用 cableDrives 数组，元素 `{"elementId":8,"startTime":0,"duration":0.2,"deltaLength":-0.01}`，type1 弹性索原长变化，单位 m。
+- `driven` 可同时给出 `jointDrives` 和 `cableDrives`。用 `analysis.read_drives` 查轴及已有任务设置，`analysis.update_drives` 按轴修改，`analysis.optimize_drives` 同步缩放指定轴的目标。详细参数和单位见 `joint_drives` 指南包。
+- 已保存的轴结果用 `post.read_drive_results`。只给 `taskId` 查看各轴摘要，再给 `jointId` 和 `axis` 读单轴时程。按 `nextOffset` 分页。`analysis.read_drives` 的 `atTime` 只采样指令。
+- 按步求平衡路径用 `analysis.create_driven_task`，支持 `line / air / joint / support`。查询和更新分别用 `analysis.get_driven_task`、`analysis.update_driven_task`，详见 `driven_simulation`。
 
 `post.read_dynamic_results` 传 taskId 得到保存帧位移峰值和线单元绝对轴力峰值 peakAbsLineForce（signedForceN 保留正负号）。指定 subnodeId 可读该子节点峰值及 XYZ 时程，offset 从 0 开始，limit 最大 200。位移相对起步参考几何，单位 m。速度和加速度为广义节点平动量，地震工况相对地面，工程重开后不可读。solverMetadataAvailable=false 时无求解警告与实际断索记录，不能推断未断索。内力用 post.read_result_steps，stepIndices 为保存帧号，从 1 开始，timeS 为秒。动画、包络和末态取 post.query_results 的 previews。
 

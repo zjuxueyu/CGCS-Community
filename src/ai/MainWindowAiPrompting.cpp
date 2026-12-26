@@ -226,9 +226,14 @@ void MainWindow::prepareAiRequestContext(const QStringList& guidePackHints) {
             aiNativeToolsActive() ? QStringLiteral("system_prompts/main_native.md")
                                   : QStringLiteral("system_prompts/main_text.md"));
         const qsizetype systemPromptChars = std::max<qsizetype>(4000, externalSystemPrompt.size());
-        const qsizetype fixedChars =
-            QJsonDocument(gt::ai::nativeToolDefinitions(aiToolRegistry_.specs(), false)).toJson(QJsonDocument::Compact).size()
-            + aiGuideTextForPacks(aiLoadedGuidePacks_, true).size() + systemPromptChars;
+        // The history estimator and guide use QString characters. Counting
+        // UTF-8 bytes here charged Chinese tool descriptions three times.
+        const qsizetype toolChars = aiNativeToolsActive()
+            ? QString::fromUtf8(QJsonDocument(gt::ai::nativeToolDefinitions(aiToolRegistry_.specs(), false))
+                                    .toJson(QJsonDocument::Compact)).size()
+            : aiToolPromptText().size();
+        const qsizetype fixedChars = toolChars + aiGuideTextForPacks(aiLoadedGuidePacks_, true).size()
+                                     + systemPromptChars;
         aiHistoryBudgetChars_ = gt::ai::historyBudgetCharsForContext(aiContextWindowTokens(), aiMaxOutputTokens_, fixedChars);
     }
     loadAiGuidePacks(guidePackHints);
@@ -380,6 +385,18 @@ QStringList MainWindow::aiGuidePacksForRequest(const QString& userMessage,
                          QStringLiteral("雪"),
                          QStringLiteral("风"),
                          QStringLiteral("支座"),
+                         QStringLiteral("运动副"),
+                         QStringLiteral("转动副"),
+                         QStringLiteral("移动副"),
+                         QStringLiteral("棱柱副"),
+                         QStringLiteral("圆柱副"),
+                         QStringLiteral("球副"),
+                         QStringLiteral("球铰"),
+                         QStringLiteral("kinematic"),
+                         QStringLiteral("prismatic"),
+                         QStringLiteral("revolute"),
+                         QStringLiteral("cylindrical"),
+                         QStringLiteral("spherical"),
                          QStringLiteral("pressure"),
                          QStringLiteral("load"),
                          QStringLiteral("dead load"),
@@ -487,12 +504,58 @@ QStringList MainWindow::aiGuidePacksForRequest(const QString& userMessage,
                          QStringLiteral("prestress"),
                          QStringLiteral("shape optimization"),
                          QStringLiteral("structural optimization")});
+    const bool jointDriveRequest =
+        containsAnyText(normalized,
+                        {QStringLiteral("关节"),
+                         QStringLiteral("运动副"),
+                         QStringLiteral("转动副"),
+                         QStringLiteral("移动副"),
+                         QStringLiteral("棱柱副"),
+                         QStringLiteral("圆柱副"),
+                         QStringLiteral("球副"),
+                         QStringLiteral("球铰"),
+                         QStringLiteral("电机"),
+                         QStringLiteral("伺服"),
+                         QStringLiteral("伸缩杆"),
+                         QStringLiteral("机械臂"),
+                         QStringLiteral("机器人"),
+                         QStringLiteral("机器狗"),
+                         QStringLiteral("四足"),
+                         QStringLiteral("双足"),
+                         QStringLiteral("驱动"),
+                         QStringLiteral("收放索"),
+                         QStringLiteral("索长时程"),
+                         QStringLiteral("时程索长"),
+                         QStringLiteral("行程优化"),
+                         QStringLiteral("功率控制"),
+                         QStringLiteral("joint"),
+                         QStringLiteral("motor"),
+                         QStringLiteral("actuator"),
+                         QStringLiteral("robot"),
+                         QStringLiteral("servo"),
+                         QStringLiteral("hinge"),
+                         QStringLiteral("prismatic"),
+                         QStringLiteral("revolute"),
+                         QStringLiteral("cylindrical"),
+                         QStringLiteral("spherical"),
+                         QStringLiteral("drive"),
+                         QStringLiteral("angleunit"),
+                         QStringLiteral("峰值力矩"),
+                         QStringLiteral("轴功率"),
+                         QStringLiteral("正负功"),
+                         QStringLiteral("推力控制"),
+                         QStringLiteral("动作优化"),
+                         QStringLiteral("trajectory optimization"),
+                         QStringLiteral("quadruped"),
+                         QStringLiteral("biped")});
     const bool drivenRequest =
         containsAnyText(normalized,
                         {QStringLiteral("驱动"),
-                         QStringLiteral("充气驱动"),
                          QStringLiteral("气室"),
-                         QStringLiteral("driven")});
+                         QStringLiteral("准静态"),
+                         QStringLiteral("支座位移"),
+                         QStringLiteral("driven"),
+                         QStringLiteral("quasi-static")});
     const bool constructionRequest =
         containsAnyText(normalized,
                         {QStringLiteral("施工"),
@@ -530,6 +593,12 @@ QStringList MainWindow::aiGuidePacksForRequest(const QString& userMessage,
                          QStringLiteral("torus"),
                          QStringLiteral("geometry")});
 
+    if (jointDriveRequest) {
+        appendUnique(&packs, QStringLiteral("joint_drives"));
+    }
+    if (drivenRequest) {
+        appendUnique(&packs, QStringLiteral("driven_simulation"));
+    }
     if (modellingRequest || membraneRequest || capsuleRequest || beamStructureRequest) {
         appendUnique(&packs, QStringLiteral("modelling"));
     }
@@ -581,9 +650,6 @@ QStringList MainWindow::aiGuidePacksForRequest(const QString& userMessage,
     }
     if (structuralOptRequest) {
         appendUnique(&packs, QStringLiteral("structural_optimization"));
-    }
-    if (drivenRequest) {
-        appendUnique(&packs, QStringLiteral("driven_simulation"));
     }
     if (constructionRequest) {
         appendUnique(&packs, QStringLiteral("construction_simulation"));
@@ -672,10 +738,19 @@ QStringList MainWindow::aiGuidePacksForTool(const QString& toolName) const {
         {QStringLiteral("section.optimize_full_stress"), {QStringLiteral("full_stress_optimization")}},
         {QStringLiteral("structure.optimize"), {QStringLiteral("structural_optimization")}},
         {QStringLiteral("analysis.query_tasks"), {QStringLiteral("static_analysis"), QStringLiteral("driven_simulation"), QStringLiteral("result_reading")}},
-        {QStringLiteral("analysis.create_dynamic_task"), {QStringLiteral("static_analysis"), QStringLiteral("result_reading")}},
+        {QStringLiteral("analysis.read_drives"), {QStringLiteral("joint_drives")}},
+        {QStringLiteral("analysis.read_robot_drives"), {QStringLiteral("joint_drives")}},
+        {QStringLiteral("analysis.update_robot_drives"), {QStringLiteral("joint_drives")}},
+        {QStringLiteral("analysis.run_robot_drives"), {QStringLiteral("joint_drives")}},
+        {QStringLiteral("analysis.create_dynamic_task"), {QStringLiteral("joint_drives"), QStringLiteral("static_analysis"), QStringLiteral("result_reading")}},
+        {QStringLiteral("analysis.update_drives"), {QStringLiteral("joint_drives"), QStringLiteral("static_analysis")}},
+        {QStringLiteral("analysis.optimize_drives"), {QStringLiteral("joint_drives"), QStringLiteral("result_reading")}},
+        {QStringLiteral("post.read_drive_results"), {QStringLiteral("joint_drives"), QStringLiteral("result_reading")}},
         {QStringLiteral("post.read_dynamic_results"), {QStringLiteral("static_analysis"), QStringLiteral("result_reading")}},
         {QStringLiteral("analysis.create_static_task"), {QStringLiteral("static_analysis")}},
         {QStringLiteral("analysis.create_driven_task"), {QStringLiteral("driven_simulation")}},
+        {QStringLiteral("analysis.get_driven_task"), {QStringLiteral("driven_simulation")}},
+        {QStringLiteral("analysis.update_driven_task"), {QStringLiteral("driven_simulation")}},
         {QStringLiteral("analysis.run_task"), {QStringLiteral("static_analysis"), QStringLiteral("driven_simulation")}},
         {QStringLiteral("post.query_results"), {QStringLiteral("result_reading")}},
         {QStringLiteral("post.read_result_steps"), {QStringLiteral("result_reading")}},
@@ -728,12 +803,19 @@ QStringList MainWindow::aiGuidePacksForTool(const QString& toolName) const {
 }
 
 QString MainWindow::aiCapabilityGuideExcerpt(const QString& query, int maxChars) const {
-    const QString guide = aiCapabilityGuideText();
+    const QString normalizedQuery = query.trimmed().toLower().replace(QStringLiteral("__"), QStringLiteral("."));
+    // Loading the entire library alphabetically can cut off the drive contracts
+    // before the keyword search, especially with a reduced context budget.
+    const QStringList requested = aiGuidePacksForRequest(normalizedQuery, {});
+    QString guide;
+    if (requested.contains(QStringLiteral("joint_drives")) || requested.contains(QStringLiteral("driven_simulation"))) {
+        guide = aiGuideTextForPacks(requested, false);
+    }
+    if (guide.isEmpty()) guide = aiCapabilityGuideText();
     if (guide.trimmed().isEmpty()) {
         return QString();
     }
     QStringList keywords;
-    const QString normalizedQuery = query.trimmed().toLower();
     for (const QString& token : normalizedQuery.split(QRegularExpression(QStringLiteral(R"([\s,;，；、。]+)")),
                                                       Qt::SkipEmptyParts)) {
         if (token.size() >= 2 && !keywords.contains(token)) {
@@ -815,8 +897,8 @@ QString MainWindow::currentWorkspaceContextText() const {
     } else if (currentWorkspaceTab_ == AnalysisTab) {
         workspaceKey = QStringLiteral("analysis");
         workspaceLabel = QStringLiteral("分析/后处理");
-        preferredTools = QStringLiteral("analysis.*, post.query_results, post.read_result_steps, post.show_result/export");
-        workflowHint = QStringLiteral("优先理解为创建/运行/查看分析任务和读取结果；查看已有结果时不要重新创建任务，除非用户明确要求重新计算。");
+        preferredTools = QStringLiteral("analysis.*, post.query_results, post.read_result_steps, post.read_drive_results, post.show_result/export");
+        workflowHint = QStringLiteral("优先处理分析任务和结果。查看已有结果时直接读取。按秒的驱动查 analysis.read_drives，按步的准静态驱动查 analysis.get_driven_task。");
     }
 
     QStringList lines;
@@ -1009,6 +1091,7 @@ QJsonObject MainWindow::buildAiRequestPayload(const QString& userMessage,
             "始终把当前激活的工作区作为主要上下文，优先使用匹配当前工作区的工具；除非用户明确要求，或任务无法用当前概念流程完成，否则不要切换概念工作流。"
             "建模请求需要先规划几何，按需创建节点/单元/荷载/约束，适配视图，然后给出简洁完成报告。"
             "通过模板建立结构时，必须根据结构类型、跨度、曲率、层高/矢高、荷载复杂度和常用工程经验确定合理网格尺寸与划分数，并说明假设；不要机械套用固定默认网格。\n"
+            "按秒的关节、索长驱动用 analysis__read_drives 核对设置，已有轴结果用 post__read_drive_results。按步的准静态驱动用 analysis__get_driven_task 查设置。"
             "工具调用方式：只能通过函数调用（tools）操作 CGCS，不要在正文里输出 JSON 工具指令。函数名把指南中工具名的点号写成双下划线，例如指南里的 model.create_line_elements 对应函数 model__create_line_elements。"
             "每次回复可以同时发起多个参数互不依赖的函数调用（例如互不相关的查询、基于已知 id 的多组荷载/支座创建、收尾的视图适配）；需要用到前序调用返回的 id 或数值的调用，必须等结果返回后在下一轮发起。"
             "调用按顺序执行，某个调用失败后同批其后的调用不会执行，其结果会注明“未执行”，修正后需要重新发起。发起函数调用时正文可用一句中文说明当前步骤。\n"
@@ -1045,6 +1128,7 @@ QJsonObject MainWindow::buildAiRequestPayload(const QString& userMessage,
                       "只有必需参数无法推断、操作具有破坏性/高风险，或正确的 CGCS 任务/模块/工具路径确实不确定时，才询问用户。"
                       "始终把当前激活的工作区作为主要上下文，优先使用匹配当前工作区的工具。"
                       "除非用户明确要求，或任务无法用当前概念流程完成，否则不要切换概念工作流。"
+                      "按秒的关节、索长驱动用 analysis.read_drives 核对设置，已有轴结果用 post.read_drive_results。按步的准静态驱动用 analysis.get_driven_task 查设置。"
                       "建模请求需要先规划几何，按需创建节点/单元/荷载/约束，适配视图，然后给出简洁完成报告。"
                       "通过模板建立结构时，必须根据结构类型、跨度、曲率、层高/矢高、荷载复杂度和常用工程经验确定合理网格尺寸与划分数，并在 thinking 中说明假设；不要机械套用固定默认网格。"
                       "只能通过工具操作 CGCS。需要软件操作时，只返回一个 JSON 对象: "

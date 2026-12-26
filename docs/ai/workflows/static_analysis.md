@@ -40,6 +40,6 @@
 
 ## 动力时程分析
 
-1. 先查 `analysis.query_tasks`。只读结果用 `post.read_dynamic_results`，不重算。用户要求运行已建任务时直接调用 `analysis.run_task`。
-2. 新建时核对质量、支座、荷载、激励对象和单位。静力起步用 `usableAsDynamicBase=true` 的任务，继承荷载组合和自重。仅在用户明确指定当前状态直接起步时设 `startFromCurrentState=true`。缺少输入请用 `agent.ask_user` 确认；不能为通过校验随意改动输入。
+1. 先查 `analysis.query_tasks`。关节驱动时程按 `joint_drives` 指南调用 `analysis.read_drives`。读取已有轴响应用 `post.read_drive_results`，节点响应及线单元峰值用 `post.read_dynamic_results`，不重算。用户要求运行已建任务时直接调用 `analysis.run_task`。
+2. 新建时核对质量、支座、荷载、激励对象和单位。静力起步用 `usableAsDynamicBase=true` 的任务，继承荷载组合和自重。新建关节驱动默认从当前构形起步，需核对初始平衡和参考零位。其他工况仅在用户明确指定当前状态直接起步时设 `startFromCurrentState=true`。缺少输入请用 `agent.ask_user` 确认；不能为通过校验随意改动输入。
 3. `analysis.create_dynamic_task` 只创建。运行后检查 `resultSummary.completed`、`lastFrameTimeS`、`warnings`、实际断索和步长。失败或中止只报告已保存区间，不要据此判断全程安全，不自动替换起步条件。采样峰值可能漏掉帧间峰值，重要结论要复核步长和输出间隔。

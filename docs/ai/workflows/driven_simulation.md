@@ -1,11 +1,38 @@
-# Driven Simulation Workflow
+# 准静态分步驱动
 
-驱动模拟用于模拟某个驱动量随步数连续变化的过程。它不是建模时的初应变输入，也不是普通静力分析。
+每一步对当前驱动量求平衡，适合研究索杆原长、气室、关节或支座变化引起的平衡路径。研究速度、力矩、功率、跳跃等惯性响应时，用 `joint_drives` 指南中的 `analysis.create_dynamic_task`，时间单位为秒。
 
-当前支持两类驱动：
+- `analysis.create_driven_task` 创建任务。`driverMode` 每次选一种，分别为 `line`、`air`、`joint`、`support`。
+- `analysis.get_driven_task` 传 `taskId` 查询已有任务的驱动范围、求解设置与结果状态。读出值使用 SI 单位。
+- `analysis.update_driven_task` 传 `taskId` 和要修改的创建字段。未给字段保留，范围数组整组替换。切换模式时提供相应的新数组。更新成功会清除旧结果。
+- 新建或改完后，按用户要求用 `analysis.run_task` 求解，`post.read_result_steps` 读取分步数值。`stepCount` 取 2 到 1000 的整数，默认 5。新建 `joint`、`support` 时若只给出 `endStep`，程序按最大的结束步推断步数，至少 2 步。`startStep` 默认 1，`endStep` 默认 `stepCount`，满足 `1 ≤ startStep ≤ endStep ≤ stepCount`。
 
-- `driverMode:"line"`：线驱动，按步改变索/杆的目标原长增量。
-- `driverMode:"air"`：空气驱动，按步改变气室气量或恒定压差。
+## 关节与支座
+
+先用 `query.model_items` 确认约束编号、类型和锚点。`constraintId` 是约束编号。以下示例中的编号需换成实际值，数组中同一约束只写一次。
+
+```json
+{
+  "tool": "analysis.create_driven_task",
+  "parameters": {
+    "name": "转动与伸缩",
+    "driverMode": "joint",
+    "stepCount": 20,
+    "drivenJointRanges": [
+      {"constraintId":3,"endValue":30,"unit":"deg","startStep":1,"endStep":10},
+      {"constraintId":4,"endValue":0.02,"unit":"m","startStep":11,"endStep":20}
+    ]
+  }
+}
+```
+
+转动副自动取 `angle`，默认 rad，也可填 `unit="deg"`，角度范围为 [−π, π] rad。移动副自动取 `translation`，单位 m。`startValue` 默认为零，`endValue` 必填，两端不可同时为零。圆柱副和球副的多轴驱动请用动力时程。
+
+```json
+{"tool":"analysis.create_driven_task","parameters":{"driverMode":"support","stepCount":10,"drivenSupportRanges":[{"constraintId":6,"displacement":[0,0,-0.01]}]}}
+```
+
+`displacement` 给出支座在全局 X、Y、Z 方向的位移向量，单位 m。支座至少有一个固定平动方向，仅固定方向可施加非零位移。
 
 ## 线驱动
 
