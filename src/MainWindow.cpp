@@ -1,6 +1,10 @@
 #include "ui/UiLanguage.h"
 #include "MainWindow.h"
 #include "dialogs/GlobalStabilityWindow.h"
+#include "dialogs/AssetAppearanceDialog.h"
+#include "dialogs/RenderSettingsDialog.h"
+
+#include <QActionGroup>
 
 #include "util/ExceptionText.h"
 #include "postprocessing/MainWindowPostProcessingHelpers.h"
@@ -6019,7 +6023,9 @@ QWidget* MainWindow::buildViewportPanel() {
     viewportAnimationResultCombo_->setToolTip(QCoreApplication::translate("CGCS", "动力动画云图结果"));
     viewportAnimationResultCombo_->addItem(QCoreApplication::translate("CGCS", "位移"), QStringLiteral("displacement"));
     viewportAnimationResultCombo_->addItem(QCoreApplication::translate("CGCS", "内力"), QStringLiteral("force"));
-    viewportAnimationResultCombo_->setFixedWidth(gt::ui::dp(70));
+    viewportAnimationResultCombo_->addItem(gt::ui::isEnglish() ? QStringLiteral("Original") : QStringLiteral("原色"),
+                                            QStringLiteral("appearance"));
+    viewportAnimationResultCombo_->setFixedWidth(gt::ui::dp(gt::ui::isEnglish() ? 130 : 70));
     viewportAnimationResultCombo_->hide();
     animationLayout->addWidget(viewportAnimationResultCombo_, 0);
     viewportAnimationSlider_ = new QSlider(Qt::Horizontal, viewportAnimationPanel_);
@@ -6134,7 +6140,8 @@ QWidget* MainWindow::buildViewportPanel() {
     viewportExportImageButton_ = new QToolButton(viewportExportPanel_);
     viewportExportImageButton_->setObjectName(QStringLiteral("viewportExportButton"));
     viewportExportImageButton_->setText(QStringLiteral("PNG"));
-    viewportExportImageButton_->setToolTip(QCoreApplication::translate("CGCS", "导出当前云图图片"));
+    viewportExportImageButton_->setToolTip(gt::ui::isEnglish() ? QStringLiteral("Export current view as an image")
+                                                               : QStringLiteral("导出当前视图图片"));
     viewportExportImageButton_->setFixedWidth(gt::ui::dp(54));
     exportLayout->addWidget(viewportExportImageButton_);
     viewportExportMp4Button_ = new QToolButton(viewportExportPanel_);
@@ -6200,21 +6207,46 @@ QWidget* MainWindow::buildViewportPanel() {
     viewportActualSectionButton_->setToolTip(viewportOverlayDescription(QStringLiteral("SEC")));
     viewportActualSectionButton_->setAccessibleName(viewportOverlayDescription(QStringLiteral("SEC")));
     auto* threeDimensionalMenu = new QMenu(viewportActualSectionButton_);
+    threeDimensionalMenu->setObjectName(QStringLiteral("viewportRenderModeMenu"));
+    using gt::rendering::RenderMode;
+    auto* modes = new QActionGroup(threeDimensionalMenu);
+    modes->setExclusive(true);
+    auto addMode = [this, threeDimensionalMenu, modes](RenderMode mode, const QString& name) {
+        auto* action = threeDimensionalMenu->addAction(RenderSettingsDialog::modeName(mode));
+        action->setObjectName(QStringLiteral("renderMode") + name);
+        action->setCheckable(true);
+        action->setProperty("renderMode", int(mode));
+        modes->addAction(action);
+        connect(action, &QAction::triggered, this, [this, mode] {
+            if (!viewport_) return;
+            auto settings = viewport_->renderSettings();
+            settings.mode = mode;
+            applyViewportRenderSettings(settings, true);
+        });
+    };
+    addMode(RenderMode::Wireframe, QStringLiteral("Wireframe"));
+    addMode(RenderMode::Engineering, QStringLiteral("Engineering"));
+    addMode(RenderMode::Realistic, QStringLiteral("Realistic"));
+    addMode(RenderMode::Presentation, QStringLiteral("Presentation"));
+    threeDimensionalMenu->addSeparator();
+    auto switchGeometry = [this](const char* key, bool on) {
+        if (!viewport_ || !viewportActualSectionButton_) return;
+        viewportActualSectionButton_->setProperty(key, on);
+        auto settings = viewport_->renderSettings();
+        if (!settings.studio() && !viewportActualSectionButton_->property("showRigidBody3d").toBool()
+            && !viewportActualSectionButton_->property("showActualSections3d").toBool()) {
+            settings.mode = RenderMode::Wireframe;
+        } else if (settings.mode == RenderMode::Wireframe) {
+            settings.mode = RenderMode::Engineering;
+        }
+        applyViewportRenderSettings(settings, true);
+    };
     QAction* rigidBody3dAction = threeDimensionalMenu->addAction(QCoreApplication::translate("CGCS", "刚体 3D"));
     rigidBody3dAction->setCheckable(true);
     rigidBody3dAction->setChecked(true);
     rigidBody3dAction->setProperty("threeDimensionalMode", QStringLiteral("rigidBody"));
-    connect(rigidBody3dAction, &QAction::triggered, this, [this](bool checked) {
-        if (viewportActualSectionButton_ == nullptr) {
-            return;
-        }
-        viewportActualSectionButton_->setProperty("showRigidBody3d", checked);
-        if (checked) {
-            viewportActualSectionButton_->setChecked(true);
-        } else if (!viewportActualSectionButton_->property("showActualSections3d").toBool()) {
-            viewportActualSectionButton_->setChecked(false);
-        }
-        updateViewportDisplayOptions();
+    connect(rigidBody3dAction, &QAction::triggered, this, [switchGeometry](bool checked) {
+        switchGeometry("showRigidBody3d", checked);
     });
     QAction* actualSection3dAction =
         threeDimensionalMenu->addAction(QCoreApplication::translate("CGCS", "单元实际截面 3D"));
@@ -6222,21 +6254,28 @@ QWidget* MainWindow::buildViewportPanel() {
     actualSection3dAction->setChecked(true);
     actualSection3dAction->setProperty("threeDimensionalMode", QStringLiteral("actualSection"));
     actualSection3dAction->setToolTip(QCoreApplication::translate("CGCS", "按实际截面尺寸显示线单元和梁单元"));
-    connect(actualSection3dAction, &QAction::triggered, this, [this](bool checked) {
-        if (viewportActualSectionButton_ == nullptr) {
-            return;
-        }
-        viewportActualSectionButton_->setProperty("showActualSections3d", checked);
-        if (checked) {
-            viewportActualSectionButton_->setChecked(true);
-        } else if (!viewportActualSectionButton_->property("showRigidBody3d").toBool()) {
-            viewportActualSectionButton_->setChecked(false);
-        }
-        updateViewportDisplayOptions();
+    connect(actualSection3dAction, &QAction::triggered, this, [switchGeometry](bool checked) {
+        switchGeometry("showActualSections3d", checked);
     });
+    threeDimensionalMenu->addSeparator();
+    auto* settingsAction = threeDimensionalMenu->addAction(
+        gt::ui::isEnglish() ? QStringLiteral("Rendering settings…") : QStringLiteral("渲染设置…"));
+    settingsAction->setObjectName(QStringLiteral("renderSettingsAction"));
+    connect(settingsAction, &QAction::triggered, this, &MainWindow::editViewportRenderSettings);
+    auto* assetAction = threeDimensionalMenu->addAction(
+        gt::ui::isEnglish() ? QStringLiteral("Appearance and collision…") : QStringLiteral("外观与碰撞…"));
+    assetAction->setObjectName(QStringLiteral("assetAppearanceAction"));
+    connect(assetAction, &QAction::triggered, this, &MainWindow::editAssetAppearance);
     viewportActualSectionButton_->setMenu(threeDimensionalMenu);
     viewportActualSectionButton_->setPopupMode(QToolButton::MenuButtonPopup);
-    connect(viewportActualSectionButton_, &QToolButton::clicked, this, &MainWindow::handleViewportOverlayClicked);
+    connect(viewportActualSectionButton_, &QToolButton::toggled, this, [this](bool on) {
+        if (!viewport_) return;
+        auto settings = viewport_->renderSettings();
+        const int previous = viewportActualSectionButton_->property("last3dMode").toInt();
+        settings.mode = on ? (previous ? RenderMode(previous) : RenderMode::Engineering) : RenderMode::Wireframe;
+        applyViewportRenderSettings(settings, true);
+    });
+    applyViewportRenderSettings(RenderSettingsDialog::load(), false, true);
     y += gt::ui::dp(3) + gt::ui::dp(28);
 
     // 显示开关与视图工具合并为右侧单列功能区，组间用短分隔线。
@@ -8907,6 +8946,7 @@ void MainWindow::handleTaskTreeSelectionChanged() {
     if (currentWorkspaceTab_ == AnalysisTab) {
         updateUtilityRailUi();
         const gt::analysis::AnalysisTask* task = selectedAnalysisTask();
+        dynamicFrameFraction_ = 0.0;
         if (task == nullptr) {
             updateTopSolverControls();
             clearStatusOverrideText();
@@ -10595,21 +10635,6 @@ void MainWindow::handleViewportOverlayClicked() {
         }
         refreshContextInspector();
         return;
-    }
-    if (button != nullptr
-        && button->property("overlayKey").toString() == QStringLiteral("SEC")
-        && button->isChecked()
-        && !button->property("showRigidBody3d").toBool()
-        && !button->property("showActualSections3d").toBool()) {
-        button->setProperty("showRigidBody3d", true);
-        if (QToolButton* toolButton = qobject_cast<QToolButton*>(button)) {
-            for (QAction* action : toolButton->menu()->actions()) {
-                if (action->property("threeDimensionalMode").toString() == QStringLiteral("rigidBody")) {
-                    action->setChecked(true);
-                    break;
-                }
-            }
-        }
     }
     updateViewportDisplayOptions();
     if (button != nullptr
@@ -12958,6 +12983,172 @@ void MainWindow::syncModelTreeSelectionFromSubnodes(const QVector<int>& subnodeI
     updateUtilityRailUi();
 }
 
+void MainWindow::applyViewportRenderSettings(const gt::rendering::RenderSettings& settings,
+                                             bool persist, bool initializing) {
+    using gt::rendering::RenderMode;
+    auto* button = viewportActualSectionButton_;
+    if (!button || !viewport_) return;
+    const bool wasStudio = viewport_->renderSettings().studio();
+    if (!persist && !initializing && viewport_->renderSettings().mode == settings.mode) {
+        viewport_->setRenderSettings(settings);
+        return;
+    }
+    const bool solid = settings.mode != RenderMode::Wireframe;
+    const QSignalBlocker block(button);
+    if (initializing && !solid) {
+        const int last = QSettings().value(QStringLiteral("viewport/rendering/last3dMode")).toInt();
+        if (last >= int(RenderMode::Engineering) && last <= int(RenderMode::Presentation))
+            button->setProperty("last3dMode", last);
+    }
+    if (solid) {
+        button->setProperty("last3dMode", int(settings.mode));
+        if (!settings.studio() && !button->property("showRigidBody3d").toBool()
+            && !button->property("showActualSections3d").toBool())
+            button->setProperty("showRigidBody3d", true);
+    }
+    button->setChecked(solid);
+    for (auto* action : button->menu()->actions()) {
+        const auto mode = action->property("renderMode");
+        if (mode.isValid()) action->setChecked(mode.toInt() == int(settings.mode));
+        const auto geometry = action->property("threeDimensionalMode").toString();
+        if (geometry == QStringLiteral("rigidBody")) action->setChecked(button->property("showRigidBody3d").toBool());
+        if (geometry == QStringLiteral("actualSection")) action->setChecked(button->property("showActualSections3d").toBool());
+    }
+    viewport_->setRenderSettings(settings);
+    if (!initializing) updateViewportDisplayOptions();
+
+    // Change the animation default only when crossing between engineering and studio modes.
+    auto* combo = viewportAnimationResultCombo_;
+    if (combo && (initializing || wasStudio != settings.studio())) {
+        QSignalBlocker comboBlock(combo);
+        if (!initializing) comboBlock.unblock();
+        const auto original = QStringLiteral("appearance");
+        if (settings.studio()) {
+            combo->setProperty("priorResult", combo->currentData());
+            combo->setCurrentIndex(combo->findData(original));
+        } else if (combo->currentData() == original) {
+            combo->setCurrentIndex(qMax(0, combo->findData(combo->property("priorResult"))));
+        }
+    }
+    if (!initializing) updateViewportExportButtonsUi();
+    if (persist) {
+        RenderSettingsDialog::save(settings);
+        QSettings().setValue(QStringLiteral("viewport/rendering/last3dMode"), button->property("last3dMode"));
+    }
+}
+
+void MainWindow::editViewportRenderSettings() {
+    if (!viewport_ || !viewportActualSectionButton_) return;
+    auto* button = viewportActualSectionButton_;
+    auto* combo = viewportAnimationResultCombo_;
+    const auto previous = viewport_->renderSettings();
+    const auto previousMode = button->property("last3dMode");
+    const auto rigid = button->property("showRigidBody3d");
+    const auto result = combo->currentIndex();
+    const auto priorResult = combo->property("priorResult");
+    auto draft = previous;
+    auto preview = [this](const auto& settings) { applyViewportRenderSettings(settings, false); };
+    if (!draft.studio()) {
+        draft.mode = gt::rendering::RenderMode::Realistic;
+        preview(draft);
+    }
+    if (RenderSettingsDialog::edit(this, draft, preview)) {
+        applyViewportRenderSettings(draft, true);
+    } else {
+        button->setProperty("last3dMode", previousMode);
+        button->setProperty("showRigidBody3d", rigid);
+        preview(previous);
+        combo->setProperty("priorResult", priorResult);
+        combo->setCurrentIndex(result);
+    }
+}
+
+void MainWindow::editAssetAppearance() {
+    const QString title = gt::ui::isEnglish() ? QStringLiteral("Appearance and collision") : QStringLiteral("外观与碰撞");
+    if (modelFileOpenRunning() || projectSaveInProgress_ || sectionOptimizationRunning_
+        || constructionSimulationRunning() || structuralOptimizationRunning() || solveInProgress_
+        || std::any_of(backgroundSolveJobs_.cbegin(), backgroundSolveJobs_.cend(),
+                       [](const auto& job) { return job.running; })) {
+        QMessageBox::information(this, title, gt::ui::isEnglish()
+            ? QStringLiteral("Wait for the current task to finish before editing the model.")
+            : QStringLiteral("请在当前任务完成后编辑模型。"));
+        return;
+    }
+    if (guiModel_.beamElements().empty()
+        && std::none_of(guiModel_.elements().begin(), guiModel_.elements().end(),
+                        [](const auto& e) { return !gt::model::isContactElement(e); })
+        && std::none_of(guiModel_.generalizedNodes().begin(), guiModel_.generalizedNodes().end(),
+                        [](const auto& n) { return !n.meshVertices.empty() && !n.meshFaces.empty(); })) {
+        QMessageBox::information(this, title, gt::ui::isEnglish()
+            ? QStringLiteral("Create a rigid body or a structural element first.")
+            : QStringLiteral("请先创建刚体或结构单元。"));
+        return;
+    }
+    auto ids = [](const QVector<int>& values) { return QSet<int>(values.begin(), values.end()); };
+    AssetAppearanceDialog dialog(guiModel_, this);
+    dialog.setSelectedIds(ids(selectedOwnerNodeIds()), ids(aiSelectedLineElementIds()), ids(aiSelectedBeamElementIds()));
+    if (dialog.exec() != QDialog::Accepted || !dialog.changed()) return;
+    const auto impact = dialog.collisionChanged() ? ModellingMutationImpact::StructuralInvalidating
+                                                   : ModellingMutationImpact::DisplayOnly;
+    if (!prepareModellingMutation(impact, title)) return;
+    dialog.applyTo(guiModel_);
+    if (impact == ModellingMutationImpact::DisplayOnly) {
+        modellingUndoStack_.back().appearanceOnly = true;
+        synchronizeAssetAppearances(modellingUndoStack_.back().model, guiModel_);
+    } else {
+        markProjectDirty();
+        refreshModelTreeView();
+        refreshSceneModelBindings();
+        updateUtilityRailUi();
+    }
+}
+
+void MainWindow::synchronizeAssetAppearances(const gt::model::GuiModel& previous,
+                                             const gt::model::GuiModel& next) {
+    // Only copy changed appearance fields. Analysis snapshots have independent geometry and results.
+    using Changes = std::vector<std::pair<int, gt::rendering::AssetAppearance>>;
+    Changes nodes, elements, beams;
+    for (const auto& n : next.generalizedNodes()) {
+        const auto* old = previous.findGeneralizedNode(n.id);
+        if (old && old->appearance != n.appearance) nodes.emplace_back(n.id, n.appearance);
+    }
+    for (const auto& e : next.elements()) {
+        const auto* old = previous.findElement(e.id);
+        if (old && old->appearance != e.appearance) elements.emplace_back(e.id, e.appearance);
+    }
+    for (const auto& b : next.beamElements()) {
+        const auto* old = previous.findBeamElement(b.id);
+        if (old && old->appearance != b.appearance) beams.emplace_back(b.id, b.appearance);
+    }
+    auto apply = [&](gt::model::GuiModel& model) {
+        if (model.generalizedNodes().empty()) return;
+        for (const auto& [id, style] : nodes)
+            if (auto* n = model.findGeneralizedNodeMutable(id)) n->appearance = style;
+        for (const auto& [id, style] : elements) model.setElementAppearance(id, style);
+        for (const auto& [id, style] : beams) model.setBeamAppearance(id, style);
+    };
+    if (&next != &guiModel_) apply(guiModel_);
+    apply(designedModel_);
+    apply(topologyDesignState_.designModel);
+    apply(parameterDesignState_.designModel);
+    apply(shapeDesignState_.designModel);
+    for (auto& task : analysisTaskState_.tasks) {
+        apply(task.resultModel);
+        apply(task.staticResult.referenceModel);
+        apply(task.staticResult.finalStep.previewModel);
+        for (auto& step : task.staticResult.steps) apply(step.previewModel);
+        apply(task.drivenResult.baseModel);
+        for (auto& step : task.drivenResult.steps) apply(step.previewModel);
+    }
+    cachedTopologyGalleryKey_.clear();
+    clearAnalysisPreviewCache();
+    invalidateAiToolCache(QStringLiteral("appearance"));
+    if (designedModelSourceVersion_ == modellingModelVersion_) ++designedModelSourceVersion_;
+    completeModellingMutation(ModellingMutationImpact::DisplayOnly);
+    refreshSceneModelBindings();
+    if (viewport_) viewport_->update();
+}
+
 void MainWindow::updateViewportDisplayOptions() {
     if (viewport_ == nullptr) {
         return;
@@ -13032,19 +13223,11 @@ void MainWindow::updateViewportDisplayOptions() {
         options.showActualSections = threeDimensionalModeEnabled
                                      && actualSectionAvailable
                                      && showActualSections3d;
-        QStringList enabledModes;
-        if (showRigidBody3d) {
-            enabledModes.push_back(QCoreApplication::translate("CGCS", "刚体 3D"));
-        }
-        if (showActualSections3d) {
-            enabledModes.push_back(actualSectionAvailable
-                                       ? QCoreApplication::translate("CGCS", "单元实际截面 3D")
-                                       : QCoreApplication::translate("CGCS", "单元实际截面 3D（当前不可用）"));
-        }
+        const auto modeName = RenderSettingsDialog::modeName(viewport_->renderSettings().mode);
         viewportActualSectionButton_->setToolTip(
-            enabledModes.isEmpty()
-                ? QCoreApplication::translate("CGCS", "3D 显示：请从下拉菜单选择显示内容")
-                : QCoreApplication::translate("CGCS", "3D 显示：%1").arg(enabledModes.join(gt::ui::isEnglish() ? QStringLiteral(", ") : QStringLiteral("、"))));
+            (gt::ui::isEnglish()
+                ? QStringLiteral("3D · %1\nClick to toggle wireframe. Open the menu for modes, lighting and materials.")
+                : QStringLiteral("3D · %1\n单击切换线框，点下拉箭头选择模式、光照与材质。")).arg(modeName));
         viewportActualSectionButton_->setAccessibleName(QCoreApplication::translate("CGCS", "3D 显示模式"));
     }
     if (viewportLoadDisplayButton_ != nullptr) {

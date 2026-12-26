@@ -1722,6 +1722,55 @@ std::vector<SuperElementRecord> buildSuperElementRecords(
     return records;
 }
 
+// Proxies live in the undeformed frame, relative to the same origin used by
+// rigid kinematics. They never replace meshVertices used for display or inertia.
+void prepareCollisionMesh(const GeneralizedNode& body, const Vector3& origin,
+                          gt::analysis::ContactMesh& mesh) {
+    using Shape = gt::model::CollisionProxy::Shape;
+    const auto& proxy = body.collision;
+    const auto offset = [&](const QVector3D& point) -> Vector3 {
+        return Vector3(point.x(), point.y(), point.z()) - origin;
+    };
+    if (proxy.shape == Shape::Automatic) {
+        mesh.vertices.reserve(body.meshVertices.size());
+        for (const auto& v : body.meshVertices) mesh.vertices.push_back(offset(v));
+        mesh.triangles = body.meshFaces;
+        return;
+    }
+    Vector3 lo = offset(body.meshVertices.front()), hi = lo;
+    for (const auto& v : body.meshVertices) {
+        const Vector3 p = offset(v);
+        lo = lo.cwiseMin(p);
+        hi = hi.cwiseMax(p);
+    }
+    const Vector3 center = 0.5 * (hi + lo);
+    if (proxy.shape == Shape::Sphere) {
+        mesh.sphereCenter = center;
+        mesh.sphereRadius = proxy.radius;
+        if (mesh.sphereRadius == 0.) {
+            for (const auto& v : body.meshVertices)
+                mesh.sphereRadius = std::max(mesh.sphereRadius, (offset(v) - center).norm());
+        }
+        if (!center.allFinite() || !(mesh.sphereRadius > 0.) || !std::isfinite(mesh.sphereRadius))
+            throw std::invalid_argument(QStringLiteral("刚体 #%1 的碰撞球尺寸无效。").arg(body.id).toStdString());
+        return;
+    }
+    Vector3 extent = 0.5 * (hi - lo);
+    for (int i = 0; i < 3; ++i)
+        if (proxy.boxSize[i] != 0.) extent[i] = proxy.boxSize[i] * 0.5;
+    if (!center.allFinite() || !extent.allFinite() || extent.minCoeff() <= 0.)
+        throw std::invalid_argument(QStringLiteral("刚体 #%1 的碰撞盒尺寸无效。").arg(body.id).toStdString());
+    for (int i = 0; i < 8; ++i) {
+        Vector3 vertex = center;
+        for (int axis = 0; axis < 3; ++axis)
+            vertex[axis] += (i & (1 << axis)) ? extent[axis] : -extent[axis];
+        mesh.vertices.push_back(vertex);
+    }
+    mesh.triangles = {{0, 2, 3}, {0, 3, 1}, {4, 5, 7}, {4, 7, 6},
+                      {0, 1, 5}, {0, 5, 4}, {2, 6, 7}, {2, 7, 3},
+                      {0, 4, 6}, {0, 6, 2}, {1, 3, 7}, {1, 7, 5}};
+}
+
 } // namespace
 
 namespace gt::analysis {
@@ -1761,18 +1810,19 @@ SolverTables FormFindingModelBuilder::build(const GuiModel& guiModel,
             const auto* body = guiModel.findGeneralizedNode(record.nodeId);
             if (!body || body->meshVertices.empty() || body->meshFaces.empty() || isSingleNodeKind(body->kind))
                 continue;
+            auto& mesh = tables.contactMeshes.emplace_back();
+            mesh.nodeId = record.nodeId;
+            if (body->collision.shape == gt::model::CollisionProxy::Shape::Disabled) {
+                mesh.disabled = true;
+                continue;
+            }
             if (record.solverType != 3 || record.initialActiveCoords.empty())
                 throw std::invalid_argument(QStringLiteral("刚体 #%1 的实体接触需要完整的六个自由度，请启用至少三个不共线的子节点。")
                                             .arg(record.nodeId).toStdString());
-            auto& mesh = tables.contactMeshes.emplace_back();
-            mesh.nodeId = record.nodeId;
             gt::math::Vector3 center = gt::math::Vector3::Zero();
             for (const auto& point : record.initialActiveCoords) center += point;
             center /= double(record.initialActiveCoords.size());
-            mesh.vertices.reserve(body->meshVertices.size());
-            for (const auto& v : body->meshVertices)
-                mesh.vertices.push_back(gt::math::Vector3(v.x(), v.y(), v.z()) - center);
-            mesh.triangles = body->meshFaces;
+            prepareCollisionMesh(*body, center, mesh);
         }
         for (const auto& joint : guiModel.constraints()) {
             const auto type = joint.type.trimmed().toLower();

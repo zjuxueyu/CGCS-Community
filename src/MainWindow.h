@@ -78,6 +78,7 @@ class LoadCreationManager;
 class MembraneCreationManager;
 class NodePlacementManager;
 class SubnodeEditManager;
+struct ViewportExportSettings;
 class DrivenResponseCurveDialog;
 class GlobalStabilityWindow;
 class DynamicResponseCurveDialog;
@@ -606,12 +607,14 @@ private:
     void handleAiReplyFinished(QNetworkReply* reply, bool connectionTest, int agentLoopDepth, int networkRetry);
     void handleAiModelListFinished(QNetworkReply* reply, bool connectAfterLoad = false, int networkRetry = 0);
     QImage captureViewportImageForExport(const SceneViewportWidget::DisplayStyle& style,
-                                         const QSize& outputSize);
+                                         const QSize& outputSize,
+                                         const ViewportExportSettings* settings = nullptr);
     bool exportViewportAnimationMp4(const QString& filePath,
-                                    const SceneViewportWidget::DisplayStyle& style,
-                                    const QSize& outputSize,
-                                    int fps,
+                                    const ViewportExportSettings& settings,
                                     QString* errorMessage);
+    void displayDynamicFrame(int sliderValue, double fraction);
+    QImage renderMovieFrame(const ViewportExportSettings& settings, const QSize& size,
+                            double progress);
     bool saveProjectToPath(const QString& filePath);
     // 打开 MGT/IGES/APDL 时的转换结果：title 是日志窗口标题（.cgcs/TXT 为空），log 是转换日志。
     struct ModelFileConversion {
@@ -692,6 +695,11 @@ private:
                               bool scrollToFirst = true);
     QVector<ModelTreeModel::ItemRef> currentSelectedItemRefs() const;
     void updateViewportDisplayOptions();
+    void applyViewportRenderSettings(const gt::rendering::RenderSettings& settings,
+                                     bool persist, bool initializing = false);
+    void editViewportRenderSettings();
+    void editAssetAppearance();
+    void synchronizeAssetAppearances(const gt::model::GuiModel& previous, const gt::model::GuiModel& next);
     QVector<int> selectedTreeSubnodeIds() const;
     QVector<int> currentValidSuperElementSubnodeSelection() const;
     void openSuperElementDialog(int editSuperElementId = 0);
@@ -1187,15 +1195,10 @@ private:
     QToolButton* viewportAnimationPlayButton_ = nullptr;
     QToolButton* viewportAnimationReverseButton_ = nullptr;
     QComboBox* viewportAnimationSpeedCombo_ = nullptr;
-    QComboBox* viewportAnimationResultCombo_ = nullptr; // 动力动画云图：位移/内力
+    QComboBox* viewportAnimationResultCombo_ = nullptr; // 动力动画：位移/内力/原色
     QComboBox* viewportAnimationScaleCombo_ = nullptr; // 动力动画位移放大倍数
     double dynamicAnimationScale_ = 1.0;
-    int dynamicAnimationFrameStep_ = 1; // 抽帧：每个定时器 tick 推进的帧数（≤30fps 时为 1）
-    // 墙钟驱动的动力播放：按每个 tick 的实际流逝时间推进物理帧，渲染慢时多跳帧、
-    // 保持实时时长（修正“比实时慢”的慢动作）。physicalMsPerFrame>0 时启用。
     QElapsedTimer dynamicPlaybackClock_;
-    double dynamicPlaybackPhysicalMsPerFrame_ = 0.0; // 每输出帧代表的物理毫秒（不含 speed）
-    double dynamicPlaybackResidualFrames_ = 0.0;     // 未消费的分数帧，跨 tick 累积
     QTimer* viewportAnimationTimer_ = nullptr;
     QWidget* viewportViewToolRail_ = nullptr;
     QButtonGroup* viewportToolGroup_ = nullptr;
@@ -1298,6 +1301,7 @@ private:
     struct ModellingUndoEntry {
         gt::model::GuiModel model;
         gt::geometry::GeometryWorkbench::Snapshot geometry;
+        bool appearanceOnly = false;
     };
     ModellingUndoEntry currentModellingUndoEntry() const;
     void restoreModellingUndoEntry(ModellingUndoEntry&& entry);
@@ -1337,6 +1341,8 @@ private:
     QString designedModelStageKey_;
     int drivenAnimationStepIndex_ = -1;
     int staticAnimationStepIndex_ = -1;
+    double dynamicFrameFraction_ = 0.0;
+    mutable double cachedStaticPreviewFraction_ = 0.0;
     mutable int cachedDrivenPreviewTaskId_ = 0;
     mutable int cachedDrivenPreviewStepIndex_ = -1;
     mutable gt::model::GuiModel cachedDrivenPreviewModel_;

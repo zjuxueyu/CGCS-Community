@@ -11,8 +11,18 @@
 
 #include "math/LinearAlgebra.h"
 #include "model/JointMotor.h"
+#include "rendering/AssetAppearance.h"
 
 namespace gt::model {
+
+// The proxy moves with the body. Dimensions in m, zero fits the rest mesh.
+struct CollisionProxy {
+    enum class Shape { Automatic, Box, Sphere, Disabled };
+    Shape shape = Shape::Automatic;
+    std::array<double, 3> boxSize{};
+    double radius = 0.;
+    bool operator==(const CollisionProxy&) const = default;
+};
 
 struct Subnode {
     int id = 0;
@@ -43,6 +53,8 @@ struct GeneralizedNode {
     // 几何模块生成的刚体：源几何对象、生成时的对象版本、恢复位姿用的参考点与生成设置
     // （见 gt::geometry::BodyLink）。为空表示与几何模块无关联。
     QJsonObject geometryLink;
+    gt::rendering::AssetAppearance appearance;
+    CollisionProxy collision;
 };
 
 struct Element {
@@ -83,6 +95,7 @@ struct Element {
     double contactDampingRatio = 0.0;
     // "repulsion"（默认，越穿透推得越狠）或 "adhesion"（同二次能量取负号，激活范围内越近吸得越狠）。
     QString contactMode = QStringLiteral("repulsion");
+    gt::rendering::AssetAppearance appearance;
 };
 
 inline QString normalizedElementFamily(const QString& family) {
@@ -335,6 +348,7 @@ struct BeamElement {
     QJsonObject sectionParameters;
     QString formulation = timoshenkoBeam;
     bool enabled = true;
+    gt::rendering::AssetAppearance appearance;
 };
 
 struct UnitInputRecord {
@@ -510,6 +524,12 @@ public:
     const Constraint* findConstraint(int constraintId) const noexcept;
     const SuperElement* findSuperElement(int superElementId) const noexcept;
     const BeamElement* findBeamElement(int beamElementId) const noexcept;
+    void setElementAppearance(int id, const gt::rendering::AssetAppearance& style) {
+        if (auto* e = findElementMutable(id)) e->appearance = style;
+    }
+    void setBeamAppearance(int id, const gt::rendering::AssetAppearance& style) {
+        if (auto* e = findBeamElementMutable(id)) e->appearance = style;
+    }
     const ItemGroup* findNodeGroup(int groupId) const noexcept;
     const ItemGroup* findElementGroup(int groupId) const noexcept;
     const ItemGroup* findBeamElementGroup(int groupId) const noexcept;

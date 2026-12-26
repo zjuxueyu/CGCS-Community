@@ -27,7 +27,10 @@
 #include <utility>
 #include <vector>
 
+#include "rendering/RenderSettings.h"
 #include "geometry/GeometryViewLayer.h"
+
+namespace gt::rendering { class StudioRenderer; }
 #include "model/GuiModel.h"
 #include "modelling/PlacementSnapService.h"
 
@@ -497,6 +500,10 @@ public:
     void setDisplayStyle(const DisplayStyle& style);
     DisplayStyle displayStyle() const noexcept;
     QImage renderToImage(const QSize& imageSize);
+    const gt::model::GuiModel* displayedModel() const noexcept { return guiModel_; }
+    const gt::rendering::RenderSettings& renderSettings() const noexcept { return renderSettings_; }
+    void setRenderSettings(const gt::rendering::RenderSettings& settings);
+    bool studioRendered() const noexcept { return studioRendered_; }
     QPointF scaledPanOffsetForCanvas(const QRectF& canvasRect) const;
 
     // 几何模块显示层：层激活时（几何工作区）本视图冻结投影基准、画出几何对象与工作平面网格，
@@ -1192,6 +1199,10 @@ private:
     QHash<QString, std::array<double, 2>> scalarColorRanges_;
     std::optional<std::array<double, 2>> customScalarColorRange_;
     GroupPreviewStyle groupPreviewStyle_;
+    gt::rendering::RenderSettings renderSettings_;
+    std::unique_ptr<gt::rendering::StudioRenderer> studio_;
+    bool studioRendered_ = false;
+    bool renderStudio(const QRectF& canvas, const QRectF& safeRect, const ProjectionFrame& frame, const QPointF& pan);
     DisplayStyle displayStyle_ = defaultDisplayStyle();
     QOpenGLShaderProgram* sectionShaderProgram_ = nullptr;
     bool sectionShaderTried_ = false;

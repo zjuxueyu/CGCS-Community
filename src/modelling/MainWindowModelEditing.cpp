@@ -6738,7 +6738,7 @@ bool MainWindow::undoModellingStep() {
         setStatusOverrideText(QCoreApplication::translate("CGCS", "没有可撤销的操作。"));
         return false;
     }
-    if (hasAnyDesignResultData() || hasAnyAnalysisResultData()) {
+    if (!modellingUndoStack_.back().appearanceOnly && (hasAnyDesignResultData() || hasAnyAnalysisResultData())) {
         const QMessageBox::StandardButton choice =
             QMessageBox::question(this, QCoreApplication::translate("CGCS", "撤销"), QCoreApplication::translate("CGCS", "撤销会清除已有的设计与分析结果。是否继续？"),
                                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
@@ -6749,6 +6749,7 @@ bool MainWindow::undoModellingStep() {
     ModellingUndoEntry entry = std::move(modellingUndoStack_.back());
     modellingUndoStack_.pop_back();
     modellingRedoStack_.push_back(currentModellingUndoEntry());
+    modellingRedoStack_.back().appearanceOnly = entry.appearanceOnly;
     restoreModellingUndoEntry(std::move(entry));
     setStatusOverrideText(QCoreApplication::translate("CGCS", "已撤销。"));
     return true;
@@ -6759,7 +6760,7 @@ bool MainWindow::redoModellingStep() {
         setStatusOverrideText(QCoreApplication::translate("CGCS", "没有可重做的操作。"));
         return false;
     }
-    if (hasAnyDesignResultData() || hasAnyAnalysisResultData()) {
+    if (!modellingRedoStack_.back().appearanceOnly && (hasAnyDesignResultData() || hasAnyAnalysisResultData())) {
         const QMessageBox::StandardButton choice =
             QMessageBox::question(this, QCoreApplication::translate("CGCS", "重做"), QCoreApplication::translate("CGCS", "重做会清除已有的设计与分析结果。是否继续？"),
                                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
@@ -6770,12 +6771,17 @@ bool MainWindow::redoModellingStep() {
     ModellingUndoEntry entry = std::move(modellingRedoStack_.back());
     modellingRedoStack_.pop_back();
     modellingUndoStack_.push_back(currentModellingUndoEntry());
+    modellingUndoStack_.back().appearanceOnly = entry.appearanceOnly;
     restoreModellingUndoEntry(std::move(entry));
     setStatusOverrideText(QCoreApplication::translate("CGCS", "已重做。"));
     return true;
 }
 
 void MainWindow::restoreModellingUndoEntry(ModellingUndoEntry&& entry) {
+    if (entry.appearanceOnly) {
+        synchronizeAssetAppearances(guiModel_, entry.model);
+        return;
+    }
     if (constraintCreationManager_ != nullptr) {
         constraintCreationManager_->close();
     }

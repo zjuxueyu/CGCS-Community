@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <utility>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -97,37 +98,36 @@ bool writeFramesToMp4(const QString& filePath,
                       const QVector<QImage>& frames,
                       int fps,
                       QString* errorMessage) {
+    return writeStreamToMp4(filePath, int(frames.size()), fps,
+                            [&frames](int i) { return frames[i]; }, errorMessage);
+}
+
+bool writeStreamToMp4(const QString& filePath, int frameCount, int fps,
+                      const FrameProvider& provider, QString* errorMessage) {
 #ifndef _WIN32
     Q_UNUSED(filePath);
-    Q_UNUSED(frames);
+    Q_UNUSED(frameCount);
+    Q_UNUSED(provider);
     Q_UNUSED(fps);
     if (errorMessage != nullptr) {
         *errorMessage = QStringLiteral("当前平台暂不支持 MP4 导出。");
     }
     return false;
 #else
-    if (frames.isEmpty()) {
+    if (frameCount < 1 || !provider) {
         if (errorMessage != nullptr) {
             *errorMessage = QStringLiteral("没有可导出的动画帧。");
         }
         return false;
     }
-    const QSize rawFrameSize = frames.front().size();
+    QImage firstFrame = provider(0);
+    const QSize rawFrameSize = firstFrame.size();
     if (!rawFrameSize.isValid() || rawFrameSize.width() <= 0 || rawFrameSize.height() <= 0) {
         if (errorMessage != nullptr) {
             *errorMessage = QStringLiteral("动画帧尺寸无效。");
         }
         return false;
     }
-    for (const QImage& frame : frames) {
-        if (frame.size() != rawFrameSize) {
-            if (errorMessage != nullptr) {
-                *errorMessage = QStringLiteral("动画帧尺寸不一致。");
-            }
-            return false;
-        }
-    }
-
     // H.264 (YUV 4:2:0) 要求宽高为偶数；窗口尺寸常为奇数，会触发
     // MF_E_INVALIDMEDIATYPE（“为此媒体类型指定的数据无效…”）。这里统一裁成偶数兜底。
     const QSize frameSize(rawFrameSize.width() & ~1, rawFrameSize.height() & ~1);
@@ -161,8 +161,8 @@ bool writeFramesToMp4(const QString& filePath,
     const UINT32 height = static_cast<UINT32>(frameSize.height());
     const UINT32 inputStride = width * 4;
     const UINT32 fpsSafe = static_cast<UINT32>(std::clamp(fps, 1, 120));
-    const UINT32 bitrate = std::clamp(width * height * fpsSafe * 6u, 2'000'000u, 80'000'000u);
-    const LONGLONG frameDuration = 10'000'000LL / static_cast<LONGLONG>(fpsSafe);
+    const UINT32 bitrate = UINT32(std::clamp<quint64>(quint64(width) * height * fpsSafe / 3,
+                                                        2'000'000, 80'000'000));
 
     ComPtr<IMFSinkWriter> sinkWriter;
     HRESULT hr = MFCreateSinkWriterFromURL(widePath.c_str(), nullptr, nullptr, sinkWriter.GetAddressOf());
@@ -216,9 +216,14 @@ bool writeFramesToMp4(const QString& filePath,
         return false;
     }
 
-    LONGLONG sampleTime = 0;
-    for (int frameIndex = 0; frameIndex < frames.size(); ++frameIndex) {
-        QImage frameImage = frames[frameIndex];
+    for (int frameIndex = 0; frameIndex < frameCount; ++frameIndex) {
+        const LONGLONG sampleTime = 10'000'000LL * frameIndex / fpsSafe;
+        const LONGLONG frameDuration = 10'000'000LL * (frameIndex + 1) / fpsSafe - sampleTime;
+        QImage frameImage = frameIndex == 0 ? std::move(firstFrame) : provider(frameIndex);
+        if (frameImage.size() != rawFrameSize) {
+            if (errorMessage) *errorMessage = QStringLiteral("无法获取相同尺寸的动画帧 %1。").arg(frameIndex + 1);
+            return false;
+        }
         if (needCrop) {
             frameImage = frameImage.copy(0, 0, frameSize.width(), frameSize.height());
         }
@@ -269,8 +274,6 @@ bool writeFramesToMp4(const QString& filePath,
             }
             return false;
         }
-
-        sampleTime += frameDuration;
     }
 
     hr = sinkWriter->Finalize();

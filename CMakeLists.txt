@@ -374,6 +374,15 @@ add_executable(general_tensegrity_native
     src/MainWindow.h
     src/SceneViewportWidget.cpp
     src/rendering/DrivePreview.cpp
+    src/rendering/StudioRenderer.cpp
+    src/rendering/StudioRenderer.h
+    src/rendering/RenderSettings.h
+    src/rendering/AssetAppearance.h
+    src/dialogs/RenderSettingsDialog.cpp
+    src/dialogs/RenderSettingsDialog.h
+    src/dialogs/AssetAppearanceDialog.cpp
+    src/dialogs/AssetAppearanceDialog.h
+    src/postprocessing/ViewportMovie.h
     src/SceneViewportWidget.h
     src/ai/AiToolHelpers.cpp
     src/ai/AiToolHelpers.h

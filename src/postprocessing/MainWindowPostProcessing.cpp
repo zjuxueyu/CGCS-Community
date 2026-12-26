@@ -10,6 +10,11 @@
 #include "dialogs/DrivenResponseCurveDialog.h"
 #include "dialogs/DynamicResponseCurveDialog.h"
 #include "dialogs/ViewportExportDialog.h"
+#include "postprocessing/ViewportMovie.h"
+#include <QTemporaryDir>
+#include <QSaveFile>
+#include <QDir>
+#include <QScopeGuard>
 #include "export/ViewportVideoExporter.h"
 #include "ui/ChineseLocalization.h"
 #include "ui/UiHelpers.h"
@@ -1548,7 +1553,10 @@ MainWindow::AnalysisPreviewConfig MainWindow::buildAnalysisPreviewConfig() const
                 // 用未变形的参考模型作投影基准，保证逐帧视图（中心/缩放）稳定，
                 // 否则每帧用变形后的模型重算包围盒→整体被重新 fit、支座看起来也在动。
                 config.projectionAnchorModel = config.referenceModel;
-                if (task->typeKey == QStringLiteral("dynamic")) {
+                if (task->typeKey == QStringLiteral("dynamic") && viewportAnimationResultCombo_
+                    && viewportAnimationResultCombo_->currentData().toString() == QStringLiteral("appearance")) {
+                    config.referenceModel = nullptr; // Keep a stable projection anchor, hide the undeformed copy.
+                } else if (task->typeKey == QStringLiteral("dynamic")) {
                     const bool showInternalForce =
                         viewportAnimationResultCombo_ != nullptr
                         && viewportAnimationResultCombo_->currentData().toString()
@@ -2328,7 +2336,13 @@ const gt::model::GuiModel* MainWindow::previewModelForStaticStep(
     // 动力时程动画：位移放大倍数（仅对动力任务生效），让微小振动可见。
     const double displayScale =
         task.typeKey == QStringLiteral("dynamic") ? dynamicAnimationScale_ : 1.0;
+    const auto& steps = task.staticResult.steps;
+    const double fraction = task.typeKey == QStringLiteral("dynamic")
+                                && staticAnimationStepIndex_ + 1 == step.index
+                                && step.index < int(steps.size())
+                             ? dynamicFrameFraction_ : 0.;
     if (cachedStaticPreviewTaskId_ == task.id
+        && cachedStaticPreviewFraction_ == fraction
         && cachedStaticPreviewStepIndex_ == step.index
         && cachedStaticPreviewScale_ == displayScale
         && !cachedStaticPreviewModel_.generalizedNodes().empty()) {
@@ -2364,13 +2378,18 @@ const gt::model::GuiModel* MainWindow::previewModelForStaticStep(
     const gt::analysis::FormFindingResult& baseFrame = step.formFindingResult;
     const bool amplify = displayScale != 1.0 && !baseFrame.solvedSubnodeCoords.empty();
     const std::unordered_map<int, gt::math::Vector3>* coordsPtr = &baseFrame.solvedSubnodeCoords;
+    if (fraction > 0.) {
+        gt::movie::interpolate(sourceModel->generalizedNodes(), *coordsPtr,
+                               steps[step.index].formFindingResult.solvedSubnodeCoords,
+                               fraction, amplifiedPreviewCoordsScratch_);
+        coordsPtr = &amplifiedPreviewCoordsScratch_;
+    }
     if (amplify) {
-        amplifiedPreviewCoordsScratch_.clear();
-        amplifiedPreviewCoordsScratch_.reserve(baseFrame.solvedSubnodeCoords.size());
-        for (const auto& entry : baseFrame.solvedSubnodeCoords) {
-            const QVector3D refq = subnodeCenter(*sourceModel, entry.first);
+        if (fraction == 0.) amplifiedPreviewCoordsScratch_ = *coordsPtr;
+        for (auto& [id, point] : amplifiedPreviewCoordsScratch_) {
+            const QVector3D refq = subnodeCenter(*sourceModel, id);
             const gt::math::Vector3 ref(refq.x(), refq.y(), refq.z());
-            amplifiedPreviewCoordsScratch_[entry.first] = ref + displayScale * (entry.second - ref);
+            point = ref + displayScale * (point - ref);
         }
         coordsPtr = &amplifiedPreviewCoordsScratch_;
     }
@@ -2386,6 +2405,7 @@ const gt::model::GuiModel* MainWindow::previewModelForStaticStep(
         if (cachedStaticPreviewModel_.applySolvedSubnodeCoords(*coordsPtr)) {
             cachedStaticPreviewModel_.applyElementForceValues(baseFrame.tables.modelElementIds,
                                                               baseFrame.elementForces);
+            cachedStaticPreviewFraction_ = fraction;
             cachedStaticPreviewStepIndex_ = step.index;
             return &cachedStaticPreviewModel_;
         }
@@ -2395,7 +2415,7 @@ const gt::model::GuiModel* MainWindow::previewModelForStaticStep(
     // 慢路径（缓存未命中/断索/分级加载）：需要完整放大结果帧，此时才做一次拷贝。
     gt::analysis::FormFindingResult amplifiedFrame;
     const gt::analysis::FormFindingResult* framePtr = &baseFrame;
-    if (amplify) {
+    if (amplify || fraction > 0.) {
         amplifiedFrame = baseFrame;
         amplifiedFrame.solvedSubnodeCoords = amplifiedPreviewCoordsScratch_;
         framePtr = &amplifiedFrame;
@@ -2415,7 +2435,7 @@ const gt::model::GuiModel* MainWindow::previewModelForStaticStep(
     // 自由拉开的直线。判据与求解器切断时机一致（tNext ≥ ruptureTime − 0.5dt）。
     if (task.typeKey == QStringLiteral("dynamic")
         && !task.dynamicOptions.cableRuptures.empty()) {
-        const double frameTime = step.loadFactor; // = dynStep.time（逐帧时间）
+        const double frameTime = gt::movie::timeAt(steps, step.index - 1, fraction);
         const double ruptureTimeStep = task.dynamicResult.timeStepUsed > 0.0
                                            ? task.dynamicResult.timeStepUsed
                                            : task.dynamicOptions.timeStep;
@@ -2428,6 +2448,7 @@ const gt::model::GuiModel* MainWindow::previewModelForStaticStep(
     }
     cachedStaticPreviewTaskId_ = task.id;
     cachedStaticPreviewStepIndex_ = step.index;
+    cachedStaticPreviewFraction_ = fraction;
     cachedStaticPreviewScale_ = displayScale;
     return &cachedStaticPreviewModel_;
 }
@@ -2556,8 +2577,9 @@ void MainWindow::updateDrivenAnimationUi() {
             if (task->typeKey == QStringLiteral("dynamic")) {
                 // 动力时程动画用时间标注（帧数意义不大）；step.loadFactor 存的是该帧时间。
                 labelText = QStringLiteral("t = %1 s / %2 s")
-                                .arg(step.loadFactor, 0, 'f', 3)
-                                .arg(task->dynamicOptions.totalTime, 0, 'f', 3);
+                                .arg(gt::movie::timeAt(task->staticResult.steps, stepIndex,
+                                                      dynamicFrameFraction_), 0, 'f', 3)
+                                .arg(task->staticResult.steps.back().loadFactor, 0, 'f', 3);
             } else {
                 labelText = QStringLiteral("Step %1/%2 | Load %3")
                                 .arg(step.index)
@@ -2616,6 +2638,9 @@ void MainWindow::updateViewportExportButtonsUi() {
         const gt::design::ParameterDesignTask* task = selectedParameterDesignTask();
         hasPreview = task != nullptr && designTaskHasRuntimeData(*task);
     }
+    if (!hasPreview && viewport_ && viewport_->renderSettings().studio() && viewport_->displayedModel()) {
+        hasPreview = !viewport_->displayedModel()->generalizedNodes().empty();
+    }
     const bool hasAnimationContext =
         viewportAnimationPanel_ != nullptr
         && viewportAnimationPanel_->isVisible()
@@ -2629,263 +2654,256 @@ void MainWindow::updateViewportExportButtonsUi() {
 }
 
 QImage MainWindow::captureViewportImageForExport(const SceneViewportWidget::DisplayStyle& style,
-                                                 const QSize& outputSize) {
-    if (viewport_ == nullptr) {
-        return QImage();
-    }
-
-    const SceneViewportWidget::DisplayStyle previousStyle = viewport_->displayStyle();
+                                                 const QSize& outputSize,
+                                                 const ViewportExportSettings* settings) {
+    if (!viewport_) return {};
+    const auto previousStyle = viewport_->displayStyle();
+    const auto previousRender = viewport_->renderSettings();
+    const auto previousCamera = viewport_->cameraState();
+    auto restore = qScopeGuard([&] {
+        viewport_->setCameraState(previousCamera);
+        viewport_->setDisplayStyle(previousStyle);
+        viewport_->setRenderSettings(previousRender);
+    });
     viewport_->setDisplayStyle(style);
-    viewport_->update();
-    viewport_->repaint();
-    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-
-    QSize targetSize = outputSize.isValid() ? outputSize : viewport_->size();
-    if (!targetSize.isValid() || targetSize.width() <= 0 || targetSize.height() <= 0) {
-        targetSize = viewport_->size();
+    const QSize target = (outputSize.isEmpty() ? viewport_->size() : outputSize)
+                             .boundedTo(QSize(7680, 4320));
+    if (target.isEmpty()) return {};
+    const bool quality = settings && settings->highQuality && previousRender.studio();
+    if (settings && previousRender.studio()) {
+        auto render = previousRender;
+        render.gradient = style.backgroundMode == SceneViewportWidget::BackgroundMode::DefaultGradient;
+        render.background = style.backgroundColor;
+        render.highQuality = quality;
+        render.transparentBackground = settings->transparent;
+        if (quality) render.shadowSize = 4096;
+        viewport_->setRenderSettings(render);
     }
-    targetSize.setWidth(std::clamp(targetSize.width(), 320, 7680));
-    targetSize.setHeight(std::clamp(targetSize.height(), 240, 4320));
-    // H.264 (YUV 4:2:0) 要求宽高为偶数，否则编码器拒绝媒体类型导致导出失败。
-    targetSize.setWidth(targetSize.width() & ~1);
-    targetSize.setHeight(targetSize.height() & ~1);
-
-    QImage source = viewport_->renderToImage(targetSize);
-    if (source.isNull()) {
-        source = viewport_->grabFramebuffer();
+    QPointF trackingOffset;
+    if (settings && settings->follow != 0 && viewport_->displayedModel()) {
+        QVector3D center;
+        int count = 0;
+        for (const auto& node : viewport_->displayedModel()->generalizedNodes()) {
+            if (settings->follow > 0 && node.id != settings->follow) continue;
+            for (const auto& sub : node.subnodes) {
+                if (!sub.active) continue;
+                center += sub.localCoord;
+                ++count;
+            }
+        }
+        if (count) {
+            const auto point = viewport_->layerProjectToScreen(center / float(count));
+            trackingOffset = QRectF(viewport_->rect()).center() + previousCamera.panOffset - point;
+        }
     }
-    viewport_->setDisplayStyle(previousStyle);
-    viewport_->update();
+    const auto renderAt = [&](const QSize& canvas) -> QImage {
+        if (!trackingOffset.isNull()) {
+            // Projection uses the shorter side of safeRectForCanvas (24 px inset);
+            // scaledPanOffsetForCanvas instead scales X and Y independently. Undo
+            // that mapping only for tracking, retaining the user's framing offset.
+            const auto safeSpan = [](const QSize& s) {
+                return double(std::max(1, std::min(s.width(), s.height()) - 2 * 24));
+            };
+            const double projectionRatio = safeSpan(canvas) / safeSpan(viewport_->size());
+            auto camera = previousCamera;
+            camera.panOffset += QPointF(trackingOffset.x() * projectionRatio * viewport_->width() / canvas.width(),
+                                        trackingOffset.y() * projectionRatio * viewport_->height() / canvas.height());
+            viewport_->setCameraState(camera);
+        }
+        auto image = viewport_->renderToImage(canvas);
+        // Do not silently return a different background/material pass after
+        // a failed high-resolution studio allocation. Retry at native size.
+        if (settings && (settings->transparent || quality) && !viewport_->studioRendered()) return {};
+        return image;
+    };
+    // UHD already uses multisampling and the high quality studio pass.
+    if (quality && target.width() <= 1920 && target.height() <= 1080) {
+        const auto large = renderAt(target * 2);
+        if (!large.isNull()) return large.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+    }
+    auto image = renderAt(target);
+    if (image.isNull() && !settings) { // preserve the legacy viewport capture fallback
+        viewport_->repaint();
+        image = viewport_->grabFramebuffer().scaled(target, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    return image;
+}
 
-    if (source.isNull()) {
-        return QImage();
+QImage MainWindow::renderMovieFrame(const ViewportExportSettings& settings, const QSize& size,
+                                    double progress) {
+    const auto* task = selectedAnalysisTask();
+    if (!task || !viewport_ || !viewportAnimationSlider_) return {};
+    const double simulation = viewportAnimationReverseEnabled() ? 1. - progress : progress;
+    const auto& steps = task->staticResult.steps;
+    if (task->typeKey == QStringLiteral("dynamic") && steps.size() > 1
+        && steps.back().loadFactor > steps.front().loadFactor) {
+        const auto frame = gt::movie::frameAt(steps, std::lerp(steps.front().loadFactor,
+                                                              steps.back().loadFactor, simulation));
+        displayDynamicFrame(frame.index + 1, frame.fraction);
+    } else {
+        viewportAnimationSlider_->setValue(qRound(std::lerp(double(viewportAnimationSlider_->minimum()),
+                                                            double(viewportAnimationSlider_->maximum()), simulation)));
     }
 
-    if (source.size() == targetSize) {
-        return source;
-    }
-
-    QImage target(targetSize, QImage::Format_ARGB32_Premultiplied);
-    target.fill(style.backgroundMode == SceneViewportWidget::BackgroundMode::SolidColor
-                    ? style.backgroundColor
-                    : QColor(12, 28, 40));
-    const QImage scaled = source.scaled(targetSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-    QPainter painter(&target);
-    painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-    painter.drawImage(QPoint((target.width() - scaled.width()) / 2,
-                             (target.height() - scaled.height()) / 2),
-                      scaled);
-    return target;
+    viewport_->setCameraState(settings.cameraAt(progress));
+    return captureViewportImageForExport(settings.displayStyle, size, &settings);
 }
 
 bool MainWindow::exportViewportAnimationMp4(const QString& filePath,
-                                            const SceneViewportWidget::DisplayStyle& style,
-                                            const QSize& outputSize,
-                                            int fps,
-                                            QString* errorMessage) {
-    auto restoreExportUiState = [this]() {
-        refreshViewportPreviewOnly();
-        updateDrivenAnimationUi();
-    };
-
-    if (viewport_ == nullptr || viewportAnimationSlider_ == nullptr) {
-        if (errorMessage != nullptr) {
-            *errorMessage = QCoreApplication::translate("CGCS", "视图区或动画控件不可用。");
-        }
-        return false;
-    }
-
+                                           const ViewportExportSettings& settings,
+                                           QString* errorMessage) {
+    if (!viewport_ || !viewportAnimationSlider_) return false;
     const int minimum = viewportAnimationSlider_->minimum();
     const int maximum = viewportAnimationSlider_->maximum();
-    if (maximum <= minimum) {
-        if (errorMessage != nullptr) {
-            *errorMessage = QCoreApplication::translate("CGCS", "当前结果只有一帧，不能导出 MP4。");
+    if (maximum <= minimum) return false;
+    const auto* task = selectedAnalysisTask();
+    if (!task) return false;
+    int count = maximum - minimum + 1;
+    const auto& steps = task->staticResult.steps;
+    if (task->typeKey == QStringLiteral("dynamic") && steps.size() > 1) {
+        const double duration = (steps.back().loadFactor - steps.front().loadFactor)
+                                / viewportAnimationSpeedMultiplier();
+        const double frames = duration * settings.fps;
+        if (!std::isfinite(frames) || frames > std::numeric_limits<int>::max() - 1.) {
+            if (errorMessage) *errorMessage = tr("动画过长，请提高播放速度或降低帧率。");
+            return false;
         }
+        if (duration > 0.) count = std::max(2, qRound(frames));
+    }
+
+    // Keep the previous file intact until the encoder has finalized all frames.
+    // Media Foundation requires an exclusive native handle. QTemporaryFile
+    // keeps its handle after close(), so use a fresh file in a private directory.
+    QTemporaryDir encoded(QFileInfo(filePath).absoluteDir().filePath(QStringLiteral(".cgcs-XXXXXX")));
+    if (!encoded.isValid()) {
+        if (errorMessage) *errorMessage = encoded.errorString();
         return false;
     }
-
-    stopDrivenAnimation();
-    const int previousValue = viewportAnimationSlider_->value();
-
-    // 动力时程：导出也按真实物理时间抽帧，使视频时间轴与屏幕播放一致。
-    // 每帧代表 timeStep*输出间隔 秒；真实帧时长 <33ms 时一个导出帧代表多步（抽帧），
-    // 帧率封顶 30fps，否则逐帧导出、帧率取真实帧率（<30fps）。非动力结果维持逐帧+对话框帧率。
-    int frameStep = 1;
-    int effectiveFps = fps;
-    {
-        const gt::analysis::AnalysisTask* task =
-            currentWorkspaceTab_ == AnalysisTab ? selectedAnalysisTask() : nullptr;
-        if (task != nullptr && task->typeKey == QStringLiteral("dynamic")) {
-            constexpr double kMaxFps = 30.0;
-            constexpr double kMinIntervalMs = 1000.0 / kMaxFps; // ≈33.3ms
-            const double speed = viewportAnimationSpeedMultiplier();
-            const double frameSeconds = task->dynamicOptions.timeStep
-                                        * std::max(1, task->dynamicOptions.outputEveryNSteps);
-            const double realFrameMs = frameSeconds > 0.0 ? frameSeconds * 1000.0 / speed : 350.0;
-            if (realFrameMs >= kMinIntervalMs) {
-                frameStep = 1;
-                effectiveFps =
-                    std::clamp(static_cast<int>(std::lround(1000.0 / realFrameMs)), 1, 30);
-            } else {
-                frameStep =
-                    std::max(1, static_cast<int>(std::lround(kMinIntervalMs / realFrameMs)));
-                effectiveFps = 30;
-            }
-        }
-    }
-
-    // 实际抽取的帧序号；末态始终落在 maximum，与屏幕播放停在末帧的行为一致。
-    QVector<int> sampleValues;
-    sampleValues.reserve((maximum - minimum) / frameStep + 2);
-    for (int value = minimum; value <= maximum; value += frameStep) {
-        sampleValues.push_back(value);
-    }
-    if (sampleValues.isEmpty() || sampleValues.back() != maximum) {
-        sampleValues.push_back(maximum);
-    }
-
-    QVector<QImage> frames;
-    frames.reserve(sampleValues.size());
-
-    QProgressDialog progress(QCoreApplication::translate("CGCS", "正在导出 MP4..."),
-                             QCoreApplication::translate("CGCS", "取消"),
-                             0,
-                             sampleValues.size(),
-                             this);
+    const auto temporaryPath = encoded.filePath(QStringLiteral("render.mp4"));
+    QProgressDialog progress(tr("正在导出 MP4…"), tr("取消"), 0, count, this);
     progress.setWindowModality(Qt::ApplicationModal);
+    progress.setAutoClose(false);
+    progress.setAutoReset(false);
     progress.setMinimumDuration(0);
-
-    for (int i = 0; i < sampleValues.size(); ++i) {
+    progress.show();
+    const auto provider = [&](int i) -> QImage {
         progress.setValue(i);
-        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+        const int taps = settings.motionBlur ? 4 : 1;
+        QImage result;
+        for (int sample = 0; sample < taps; ++sample) {
+            QCoreApplication::processEvents();
+            if (progress.wasCanceled()) return {};
+            // A centered 180-degree shutter. Endpoints hold their boundary pose.
+            const double offset = ((sample + .5) / taps - .5) * .5;
+            const double t = std::clamp((i + offset) / (count - 1), 0., 1.);
+            auto image = renderMovieFrame(settings, settings.outputSize, t);
+            if (image.isNull()) return {};
+            if (sample == 0) {
+                result = std::move(image).convertToFormat(QImage::Format_RGB32);
+            } else {
+                QPainter painter(&result);
+                painter.setOpacity(1. / (sample + 1));
+                painter.drawImage(0, 0, image);
+            }
+        }
+        return result;
+    };
+    const bool ok = gt::exporting::writeStreamToMp4(temporaryPath, count, settings.fps, provider, errorMessage);
+    if (progress.wasCanceled()) {
+        if (errorMessage) errorMessage->clear();
+        return false;
+    }
+    if (!ok) return false;
+    progress.setLabelText(tr("正在保存视频…"));
+    QFile source(temporaryPath);
+    QSaveFile output(filePath);
+    if (!source.open(QIODevice::ReadOnly) || !output.open(QIODevice::WriteOnly)) {
+        if (errorMessage) *errorMessage = source.isOpen() ? output.errorString() : source.errorString();
+        return false;
+    }
+    while (!source.atEnd()) {
+        QCoreApplication::processEvents();
         if (progress.wasCanceled()) {
-            viewportAnimationSlider_->setValue(previousValue);
-            restoreExportUiState();
-            if (errorMessage != nullptr) {
-                *errorMessage = QCoreApplication::translate("CGCS", "导出已取消。");
-            }
+            if (errorMessage) errorMessage->clear();
             return false;
         }
-
-        viewportAnimationSlider_->setValue(sampleValues[i]);
-        refreshViewportPreviewOnly();
-        QImage frame = captureViewportImageForExport(style, outputSize);
-        if (frame.isNull()) {
-            viewportAnimationSlider_->setValue(previousValue);
-            restoreExportUiState();
-            if (errorMessage != nullptr) {
-                *errorMessage = QCoreApplication::translate("CGCS", "无法捕获当前视图。");
-            }
+        const auto chunk = source.read(4 * 1024 * 1024);
+        if (chunk.isEmpty() || output.write(chunk) != chunk.size()) {
+            if (errorMessage) *errorMessage = chunk.isEmpty() ? source.errorString() : output.errorString();
             return false;
         }
-        QImage opaqueFrame(frame.size(), QImage::Format_RGB32);
-        opaqueFrame.fill(style.backgroundMode == SceneViewportWidget::BackgroundMode::SolidColor
-                             ? style.backgroundColor
-                             : QColor(36, 58, 80));
-        {
-            QPainter painter(&opaqueFrame);
-            painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
-            painter.drawImage(QPoint(0, 0), frame);
-        }
-        frames.push_back(opaqueFrame);
     }
-
-    progress.setValue(sampleValues.size());
-    viewportAnimationSlider_->setValue(previousValue);
-    restoreExportUiState();
-
-    // 跟随界面的播放方向：勾选“倒放”时，导出的视频也按倒序播放。
-    if (viewportAnimationReverseEnabled()) {
-        std::reverse(frames.begin(), frames.end());
+    if (!output.commit()) {
+        if (errorMessage) *errorMessage = output.errorString();
+        return false;
     }
-
-    return gt::exporting::writeFramesToMp4(filePath, frames, effectiveFps, errorMessage);
+    progress.setValue(count);
+    return true;
 }
+
 void MainWindow::handleExportContourImage() {
-    if (viewport_ == nullptr) {
+    if (!viewport_) return;
+    const bool playing = viewportAnimationTimer_ && viewportAnimationTimer_->isActive();
+    stopDrivenAnimation();
+    auto restore = qScopeGuard([&] { if (playing) handleDrivenAnimationPlayPause(); });
+    ViewportExportDialog dialog(*viewport_, false, [this](const auto& s, const QSize& size, double) {
+        return captureViewportImageForExport(s.displayStyle, size, &s);
+    }, this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    const auto settings = dialog.settings();
+    const auto filter = settings.transparent ? QStringLiteral("PNG Image (*.png)")
+                                            : QStringLiteral("PNG Image (*.png);;JPEG Image (*.jpg *.jpeg)");
+    QString path = QFileDialog::getSaveFileName(this, tr("导出图片"), QStringLiteral("CGCS.png"), filter);
+    if (path.trimmed().isEmpty()) return;
+    const bool jpeg = !settings.transparent && (path.endsWith(".jpg", Qt::CaseInsensitive)
+                                               || path.endsWith(".jpeg", Qt::CaseInsensitive));
+    if (!jpeg && !path.endsWith(".png", Qt::CaseInsensitive)) path += QStringLiteral(".png");
+    const auto image = captureViewportImageForExport(settings.displayStyle, settings.outputSize, &settings);
+    QSaveFile output(path);
+    if (image.isNull() || !output.open(QIODevice::WriteOnly)
+        || !image.save(&output, jpeg ? "JPEG" : "PNG", jpeg ? 96 : -1) || !output.commit()) {
+        QMessageBox::warning(this, tr("导出图片"), image.isNull() && settings.transparent
+            ? tr("当前视图无法生成透明背景。请检查显卡支持或降低分辨率。") : tr("图片导出失败。"));
         return;
     }
-    ViewportExportDialog dialog(
-        viewport_->displayStyle(),
-        false,
-        [this](const SceneViewportWidget::DisplayStyle& previewStyle, const QSize& previewSize) {
-            return captureViewportImageForExport(previewStyle, previewSize);
-        },
-        this);
-    if (dialog.exec() != QDialog::Accepted) {
-        return;
-    }
-    const ViewportExportSettings settings = dialog.settings(viewport_->size());
-    QString filePath = QFileDialog::getSaveFileName(this,
-                                                    QCoreApplication::translate("CGCS", "导出云图图片"),
-                                                    QStringLiteral("contour.png"),
-                                                    QStringLiteral("PNG Image (*.png);;JPEG Image (*.jpg *.jpeg)"));
-    if (filePath.trimmed().isEmpty()) {
-        return;
-    }
-    if (!filePath.endsWith(QStringLiteral(".png"), Qt::CaseInsensitive)
-        && !filePath.endsWith(QStringLiteral(".jpg"), Qt::CaseInsensitive)
-        && !filePath.endsWith(QStringLiteral(".jpeg"), Qt::CaseInsensitive)) {
-        filePath += QStringLiteral(".png");
-    }
-    const QImage image = captureViewportImageForExport(settings.displayStyle, settings.outputSize);
-    if (image.isNull() || !image.save(filePath)) {
-        QMessageBox::warning(this,
-                             QCoreApplication::translate("CGCS", "导出云图图片"),
-                             QCoreApplication::translate("CGCS", "图片导出失败。"));
-        return;
-    }
-    setStatusOverrideText(QCoreApplication::translate("CGCS", "已导出 MP4 动画: %1").arg(QFileInfo(filePath).fileName()));
+    setStatusOverrideText(tr("已导出图片 %1").arg(QFileInfo(path).fileName()));
 }
 
 void MainWindow::handleExportContourMp4() {
-    if (viewport_ == nullptr || viewportAnimationSlider_ == nullptr) {
+    if (!viewport_ || !viewportAnimationSlider_
+        || viewportAnimationSlider_->maximum() <= viewportAnimationSlider_->minimum()) return;
+    const auto* task = selectedAnalysisTask();
+    if (!task) return;
+    const bool dynamic = task->typeKey == QStringLiteral("dynamic");
+    const bool playing = viewportAnimationTimer_ && viewportAnimationTimer_->isActive();
+    const int previous = viewportAnimationSlider_->value();
+    const double fraction = dynamicFrameFraction_;
+    const auto camera = viewport_->cameraState();
+    stopDrivenAnimation();
+    auto restore = qScopeGuard([&] {
+        if (dynamic) displayDynamicFrame(previous, fraction);
+        else viewportAnimationSlider_->setValue(previous);
+        viewport_->setCameraState(camera);
+        if (playing) handleDrivenAnimationPlayPause();
+    });
+    const auto& steps = task->staticResult.steps;
+    const double duration = dynamic && steps.size() > 1
+        ? (steps.back().loadFactor - steps.front().loadFactor) / viewportAnimationSpeedMultiplier() : 0.;
+    ViewportExportDialog dialog(*viewport_, true, [this](const auto& s, const QSize& size, double t) {
+        return renderMovieFrame(s, size, t);
+    }, this, duration, viewportAnimationSlider_->maximum() - viewportAnimationSlider_->minimum() + 1);
+    if (dialog.exec() != QDialog::Accepted) return;
+    const auto settings = dialog.settings();
+    QString path = QFileDialog::getSaveFileName(this, tr("导出 MP4 动画"), QStringLiteral("CGCS.mp4"),
+                                                QStringLiteral("MP4 Video (*.mp4)"));
+    if (path.trimmed().isEmpty()) return;
+    if (!path.endsWith(".mp4", Qt::CaseInsensitive)) path += QStringLiteral(".mp4");
+    QString error;
+    if (!exportViewportAnimationMp4(path, settings, &error)) {
+        if (!error.isEmpty()) QMessageBox::warning(this, tr("导出 MP4 动画"), error);
         return;
     }
-    if (viewportAnimationSlider_->maximum() <= viewportAnimationSlider_->minimum()) {
-        QMessageBox::information(this,
-                                 QCoreApplication::translate("CGCS", "导出 MP4 动画"),
-                                 QCoreApplication::translate("CGCS", "当前结果没有多帧动画，请先选择静力分步或驱动模拟结果。"));
-        return;
-    }
-    const gt::analysis::AnalysisTask* selectedTask =
-        currentWorkspaceTab_ == AnalysisTab ? selectedAnalysisTask() : nullptr;
-    const bool realtimePaced =
-        selectedTask != nullptr && selectedTask->typeKey == QStringLiteral("dynamic");
-    ViewportExportDialog dialog(
-        viewport_->displayStyle(),
-        true,
-        [this](const SceneViewportWidget::DisplayStyle& previewStyle, const QSize& previewSize) {
-            return captureViewportImageForExport(previewStyle, previewSize);
-        },
-        this,
-        realtimePaced);
-    if (dialog.exec() != QDialog::Accepted) {
-        return;
-    }
-    const ViewportExportSettings settings = dialog.settings(viewport_->size());
-    QString filePath = QFileDialog::getSaveFileName(this,
-                                                    QCoreApplication::translate("CGCS", "导出 MP4 动画"),
-                                                    QStringLiteral("contour.mp4"),
-                                                    QStringLiteral("MP4 Video (*.mp4)"));
-    if (filePath.trimmed().isEmpty()) {
-        return;
-    }
-    if (!filePath.endsWith(QStringLiteral(".mp4"), Qt::CaseInsensitive)) {
-        filePath += QStringLiteral(".mp4");
-    }
-    QString errorMessage;
-    if (!exportViewportAnimationMp4(filePath,
-                                    settings.displayStyle,
-                                    settings.outputSize,
-                                    settings.fps,
-                                    &errorMessage)) {
-        QMessageBox::warning(this,
-                             QCoreApplication::translate("CGCS", "导出 MP4 动画"),
-                             errorMessage.isEmpty() ? QCoreApplication::translate("CGCS", "MP4 导出失败。") : errorMessage);
-        return;
-    }
-    setStatusOverrideText(QCoreApplication::translate("CGCS", "已导出 MP4 动画: %1").arg(QFileInfo(filePath).fileName()));
+    setStatusOverrideText(tr("已导出 MP4 动画 %1").arg(QFileInfo(path).fileName()));
 }
 
 void MainWindow::stopDrivenAnimation() {
@@ -2920,33 +2938,23 @@ void MainWindow::updateViewportAnimationTimerInterval() {
     if (viewportAnimationTimer_ == nullptr) {
         return;
     }
-    const double speed = viewportAnimationSpeedMultiplier();
-    double wantedMs = 350.0 / speed; // 非动力（驱动/静力分级）沿用固定基准帧间隔
-    dynamicAnimationFrameStep_ = 1;
-    dynamicPlaybackPhysicalMsPerFrame_ = 0.0; // 默认关闭墙钟驱动（非动力）
-    const gt::analysis::AnalysisTask* task =
-        currentWorkspaceTab_ == AnalysisTab ? selectedAnalysisTask() : nullptr;
-    if (task != nullptr && task->typeKey == QStringLiteral("dynamic")) {
-        // 动力时程：1x = 实际步长速度。每帧代表 dt*输出间隔 秒的物理时间。显示封顶 30fps；
-        // 实际推进帧数由墙钟驱动（见 advanceDrivenAnimationFrame），渲染慢时多跳帧保持实时时长。
-        constexpr double kMaxFps = 30.0;
-        constexpr double kMinIntervalMs = 1000.0 / kMaxFps; // ≈33.3ms
-        const double frameSeconds =
-            task->dynamicOptions.timeStep * std::max(1, task->dynamicOptions.outputEveryNSteps);
-        const double realFrameMs = frameSeconds > 0.0 ? frameSeconds * 1000.0 / speed : 350.0;
-        if (realFrameMs >= kMinIntervalMs) {
-            wantedMs = realFrameMs; // 每帧都显示得过来，逐帧播放
-            dynamicAnimationFrameStep_ = 1;
-        } else {
-            wantedMs = kMinIntervalMs; // 封顶 30fps
-            dynamicAnimationFrameStep_ =
-                std::max(1, static_cast<int>(std::lround(kMinIntervalMs / realFrameMs)));
-        }
-        // 每输出帧的物理毫秒（不含 speed；speed 在推进时乘）。>0 即启用墙钟驱动。
-        dynamicPlaybackPhysicalMsPerFrame_ = frameSeconds > 0.0 ? frameSeconds * 1000.0 : 0.0;
+    const auto* task = currentWorkspaceTab_ == AnalysisTab ? selectedAnalysisTask() : nullptr;
+    const bool dynamic = task && task->typeKey == QStringLiteral("dynamic");
+    viewportAnimationTimer_->setTimerType(dynamic ? Qt::PreciseTimer : Qt::CoarseTimer);
+    viewportAnimationTimer_->setInterval(dynamic ? 16 : std::clamp(
+        int(std::lround(350. / viewportAnimationSpeedMultiplier())), 5, 5000));
+}
+
+void MainWindow::displayDynamicFrame(int sliderValue, double fraction) {
+    if (!viewportAnimationSlider_) return;
+    {
+        QSignalBlocker blocker(viewportAnimationSlider_);
+        viewportAnimationSlider_->setValue(sliderValue);
+        staticAnimationStepIndex_ = viewportAnimationSlider_->value() - 1;
     }
-    const int interval = std::clamp(static_cast<int>(std::lround(wantedMs)), 5, 5000);
-    viewportAnimationTimer_->setInterval(interval);
+    dynamicFrameFraction_ = fraction;
+    refreshViewportPreviewOnly();
+    updateDrivenAnimationUi();
 }
 
 void MainWindow::handleDrivenAnimationStepChanged(int value) {
@@ -2967,7 +2975,9 @@ void MainWindow::handleDrivenAnimationStepChanged(int value) {
         drivenAnimationStepIndex_ = value - 1;
     } else if (gt::analysis::taskUsesStaticPostProcessing(task->typeKey)) {
         // 含 dynamic：动力时程逐帧也走静力动画载体，滑块/定时器须更新此索引才会换帧。
+        dynamicFrameFraction_ = 0.;
         staticAnimationStepIndex_ = value - 1;
+        if (dynamicPlaybackClock_.isValid()) dynamicPlaybackClock_.restart();
     }
 
     if (previewKind == QStringLiteral("driven_animation")
@@ -3050,7 +3060,7 @@ void MainWindow::handleDrivenAnimationPlayPause() {
         return;
     }
     if (viewportAnimationReverseEnabled()) {
-        if (viewportAnimationSlider_->value() <= minimum) {
+        if (viewportAnimationSlider_->value() <= minimum && dynamicFrameFraction_ == 0.) {
             viewportAnimationSlider_->setValue(maximum);
         }
     } else if (viewportAnimationSlider_->value() >= maximum) {
@@ -3058,7 +3068,6 @@ void MainWindow::handleDrivenAnimationPlayPause() {
     }
     updateViewportAnimationTimerInterval();
     dynamicPlaybackClock_.restart();      // 墙钟驱动起点
-    dynamicPlaybackResidualFrames_ = 0.0;
     viewportAnimationTimer_->start();
     if (viewport_ != nullptr) {
         viewport_->setAnimationPlaybackActive(true); // 播放期关闭线条抗锯齿提速
@@ -3078,37 +3087,24 @@ void MainWindow::advanceDrivenAnimationFrame() {
     }
     const bool reverse = viewportAnimationReverseEnabled();
     const int currentValue = viewportAnimationSlider_->value();
-    if (!reverse && currentValue >= maximum) {
-        viewportAnimationSlider_->setValue(maximum);
-        stopDrivenAnimation();
-        return;
-    }
-    if (reverse && currentValue <= minimum) {
-        viewportAnimationSlider_->setValue(minimum);
-        stopDrivenAnimation();
-        return;
-    }
-    // 推进帧数：动力时程按“墙钟实际流逝”推进物理帧，渲染慢时自动多跳帧以保持实时时长
-    // （修正“比实时慢”的慢动作）；非动力沿用固定抽帧步长。
-    int frameStep = std::max(1, dynamicAnimationFrameStep_);
-    if (dynamicPlaybackPhysicalMsPerFrame_ > 0.0 && dynamicPlaybackClock_.isValid()) {
-        const double elapsedMs = static_cast<double>(dynamicPlaybackClock_.restart());
-        const double speed = viewportAnimationSpeedMultiplier();
-        const double wantFrames =
-            dynamicPlaybackResidualFrames_ + elapsedMs * speed / dynamicPlaybackPhysicalMsPerFrame_;
-        int advance = static_cast<int>(std::floor(wantFrames));
-        if (advance < 1) {
-            advance = 1; // 每个 tick 至少前进一帧
+    const auto* task = currentWorkspaceTab_ == AnalysisTab ? selectedAnalysisTask() : nullptr;
+    if (task && task->typeKey == QStringLiteral("dynamic") && dynamicPlaybackClock_.isValid()
+        && maximum == int(task->staticResult.steps.size())) {
+        const auto& steps = task->staticResult.steps;
+        const double start = steps.front().loadFactor;
+        const double end = steps.back().loadFactor;
+        if (end > start) {
+            const double dt = dynamicPlaybackClock_.nsecsElapsed() * 1.e-9 * viewportAnimationSpeedMultiplier();
+            dynamicPlaybackClock_.restart();
+            const double now = gt::movie::timeAt(steps, currentValue - 1, dynamicFrameFraction_);
+            const double next = std::clamp(now + (reverse ? -dt : dt), start, end);
+            const auto frame = gt::movie::frameAt(steps, next);
+            displayDynamicFrame(frame.index + 1, frame.fraction);
+            if (reverse ? next <= start : next >= end) stopDrivenAnimation();
+            return;
         }
-        advance = std::min(advance, 600); // 限幅：长停顿（最小化等）后不一次跳太多
-        // 记录未消费的分数帧；限幅以免异常累积。
-        dynamicPlaybackResidualFrames_ = std::clamp(wantFrames - advance, 0.0, 4.0);
-        frameStep = advance;
     }
-    const int nextValue =
-        std::clamp(currentValue + (reverse ? -frameStep : frameStep), minimum, maximum);
+    const int nextValue = std::clamp(currentValue + (reverse ? -1 : 1), minimum, maximum);
     viewportAnimationSlider_->setValue(nextValue);
-    if ((!reverse && nextValue >= maximum) || (reverse && nextValue <= minimum)) {
-        stopDrivenAnimation();
-    }
+    if (reverse ? nextValue <= minimum : nextValue >= maximum) stopDrivenAnimation();
 }

@@ -731,6 +731,69 @@ gt::math::Matrix denseMatrixFromJson(const QJsonValue& value) {
     return matrix;
 }
 
+// Keep legacy projects byte-compatible when no visual override was requested.
+void writeAppearance(QJsonObject& object, const gt::rendering::AssetAppearance& a) {
+    if (a == gt::rendering::AssetAppearance{}) return;
+    QJsonObject style;
+    if (!a.material.isEmpty()) style.insert("material", a.material);
+    if (a.color.isValid()) style.insert("color", a.color.name(QColor::HexArgb));
+    if (a.diameter > 0.) style.insert("diameter", a.diameter);
+    if (a.metalness >= 0.) style.insert("metalness", a.metalness);
+    if (a.roughness >= 0.) style.insert("roughness", a.roughness);
+    object.insert("appearance", style);
+}
+
+gt::rendering::AssetAppearance readAppearance(const QJsonObject& object) {
+    gt::rendering::AssetAppearance a;
+    const auto style = object.value("appearance").toObject();
+    if (style.isEmpty()) return a;
+    a.material = ownedQString(style.value("material").toString()).trimmed().toLower();
+    if (style.contains("color")) a.color = QColor(style.value("color").toString());
+    a.diameter = std::clamp(style.value("diameter").toDouble(), 0., 1.e6);
+    const auto channel = [&](const QString& key) {
+        const double value = style.value(key).toDouble(-1.);
+        return value >= 0. ? std::min(1., value) : -1.;
+    };
+    a.metalness = channel("metalness");
+    a.roughness = channel("roughness");
+    return a;
+}
+
+void writeCollisionProxy(QJsonObject& object, const gt::model::CollisionProxy& proxy) {
+    using Shape = gt::model::CollisionProxy::Shape;
+    if (proxy.shape == Shape::Automatic) return;
+    QJsonObject settings;
+    if (proxy.shape == Shape::Sphere) {
+        settings.insert("shape", "sphere");
+        settings.insert("radius", proxy.radius);
+    } else if (proxy.shape == Shape::Box) {
+        settings.insert("shape", "box");
+        settings.insert("size", QJsonArray{proxy.boxSize[0], proxy.boxSize[1], proxy.boxSize[2]});
+    } else {
+        settings.insert("shape", "disabled");
+    }
+    object.insert("collisionProxy", settings);
+}
+
+gt::model::CollisionProxy readCollisionProxy(const QJsonObject& object) {
+    gt::model::CollisionProxy proxy;
+    using Shape = gt::model::CollisionProxy::Shape;
+    const auto settings = object.value("collisionProxy").toObject();
+    const auto shape = settings.value("shape").toString();
+    if (shape == "disabled") {
+        proxy.shape = Shape::Disabled;
+    } else if (shape == "sphere") {
+        proxy.shape = Shape::Sphere;
+        proxy.radius = std::clamp(settings.value("radius").toDouble(), 0., 1.e6);
+    } else if (shape == "box") {
+        proxy.shape = Shape::Box;
+        const auto size = settings.value("size").toArray();
+        for (int i = 0; i < 3 && i < size.size(); ++i)
+            proxy.boxSize[i] = std::clamp(size.at(i).toDouble(), 0., 1.e6);
+    }
+    return proxy;
+}
+
 QJsonObject serializeGuiModelObject(const gt::model::GuiModel& guiModel) {
     QJsonObject root;
 
@@ -738,6 +801,8 @@ QJsonObject serializeGuiModelObject(const gt::model::GuiModel& guiModel) {
     for (const auto& node : guiModel.generalizedNodes()) {
         QJsonObject nodeObject;
         nodeObject.insert(QStringLiteral("id"), node.id);
+        writeAppearance(nodeObject, node.appearance);
+        writeCollisionProxy(nodeObject, node.collision);
         nodeObject.insert(QStringLiteral("name"), node.name);
         nodeObject.insert(QStringLiteral("kind"), node.kind);
         nodeObject.insert(QStringLiteral("mass"), node.mass);
@@ -772,6 +837,7 @@ QJsonObject serializeGuiModelObject(const gt::model::GuiModel& guiModel) {
     for (const auto& element : guiModel.elements()) {
         QJsonObject elementObject;
         elementObject.insert(QStringLiteral("id"), element.id);
+        writeAppearance(elementObject, element.appearance);
         elementObject.insert(QStringLiteral("name"), element.name);
         elementObject.insert(QStringLiteral("family"), element.family);
         elementObject.insert(QStringLiteral("analysisType"), element.analysisType);
@@ -969,6 +1035,7 @@ QJsonObject serializeGuiModelObject(const gt::model::GuiModel& guiModel) {
     for (const auto& beamElement : guiModel.beamElements()) {
         QJsonObject beamObject;
         beamObject.insert(QStringLiteral("id"), beamElement.id);
+        writeAppearance(beamObject, beamElement.appearance);
         beamObject.insert(QStringLiteral("name"), beamElement.name);
         beamObject.insert(QStringLiteral("startSubnodeId"), beamElement.startSubnodeId);
         beamObject.insert(QStringLiteral("endSubnodeId"), beamElement.endSubnodeId);
@@ -1036,6 +1103,8 @@ bool deserializeGuiModelObject(const QJsonObject& root,
         const QJsonObject nodeObject = nodeValue.toObject();
         gt::model::GeneralizedNode node;
         node.id = nodeObject.value(QStringLiteral("id")).toInt();
+        node.appearance = readAppearance(nodeObject);
+        node.collision = readCollisionProxy(nodeObject);
         node.name = ownedQString(nodeObject.value(QStringLiteral("name")).toString());
         node.kind = ownedQString(nodeObject.value(QStringLiteral("kind")).toString());
         node.mass = static_cast<float>(nodeObject.value(QStringLiteral("mass")).toDouble());
@@ -1070,6 +1139,7 @@ bool deserializeGuiModelObject(const QJsonObject& root,
         const QJsonObject elementObject = elementValue.toObject();
         gt::model::Element element;
         element.id = elementObject.value(QStringLiteral("id")).toInt();
+        element.appearance = readAppearance(elementObject);
         element.name = ownedQString(elementObject.value(QStringLiteral("name")).toString());
         element.family = ownedQString(elementObject.value(QStringLiteral("family")).toString(QStringLiteral("line")));
         element.analysisType = elementObject.value(QStringLiteral("analysisType")).toInt(1);
@@ -1330,6 +1400,7 @@ bool deserializeGuiModelObject(const QJsonObject& root,
         const QJsonObject beamObject = beamValue.toObject();
         gt::model::BeamElement beamElement;
         beamElement.id = beamObject.value(QStringLiteral("id")).toInt();
+        beamElement.appearance = readAppearance(beamObject);
         beamElement.name = ownedQString(beamObject.value(QStringLiteral("name")).toString());
         beamElement.startSubnodeId = beamObject.value(QStringLiteral("startSubnodeId")).toInt();
         beamElement.endSubnodeId = beamObject.value(QStringLiteral("endSubnodeId")).toInt();

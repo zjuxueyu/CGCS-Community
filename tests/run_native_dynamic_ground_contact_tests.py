@@ -26,7 +26,10 @@ def main():
     parser.add_argument("--motor-ui", action="store_true", help="Run motor editor and persistence tests")
     parser.add_argument("--robot-ui", action="store_true", help="Run the native joint drive desktop workflow")
     parser.add_argument("--rigid-contact", action="store_true", help="Run rigid mesh contact tests and save the solved projects in the work directory")
+    parser.add_argument("--asset-appearance", action="store_true", help="Run appearance editor, project and collision proxy tests")
     parser.add_argument("--rigid-geometry", action="store_true", help="Run convex hull, closest feature and manifold geometry tests")
+    parser.add_argument("--studio", action="store_true", help="Run desktop OpenGL studio rendering tests")
+    parser.add_argument("--movie", action="store_true", help="Run playback time and rigid interpolation tests")
     args = parser.parse_args()
     build, work = args.build_dir.resolve(), args.work_dir.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -63,6 +66,15 @@ def main():
     if args.rigid_contact:
         source = root / "tests/RigidContactDynamicsTests.cpp"
         obj, exe = work / "rigid-contact-tests.obj", work / "rigid-contact-tests.exe"
+    if args.studio:
+        source = root / "tests/StudioRendererTests.cpp"
+        obj, exe = work / "studio-tests.obj", work / "studio-tests.exe"
+    if args.movie:
+        source = root / "tests/ViewportMovieTests.cpp"
+        obj, exe = work / "movie-tests.obj", work / "movie-tests.exe"
+    if args.asset_appearance:
+        source = root / "tests/AssetAppearanceTests.cpp"
+        obj, exe = work / "asset-appearance-tests.obj", work / "asset-appearance-tests.exe"
     if args.rigid_geometry:
         source = root / "tests/RigidContactGeometryTests.cpp"
         obj, exe = work / "rigid-geometry-tests.obj", work / "rigid-geometry-tests.exe"
@@ -87,7 +99,7 @@ def main():
     subprocess.run(["cmd.exe", "/d", "/c", str(script)], check=True)
     environment = os.environ.copy()
     environment["PATH"] = str(build) + os.pathsep + environment.get("PATH", "")
-    environment["QT_QPA_PLATFORM"] = "offscreen"
+    environment["QT_QPA_PLATFORM"] = "windows" if args.studio else "offscreen"
     environment.setdefault("QT_PLUGIN_PATH", str(args.qt_plugins))
     command = [str(exe)]
     if args.rigid_contact:

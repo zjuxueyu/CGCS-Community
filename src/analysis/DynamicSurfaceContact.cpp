@@ -123,6 +123,7 @@ DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalys
     if (o.excludeJointContacts)
         p->exclude.insert(t.jointBodyPairs.begin(),t.jointBodyPairs.end());
     std::set<int> solidSites;
+    int disabledCount=0;
     std::unordered_map<int,int> owners;
     for (const auto& body : t.bodyRecords) {
         for (int id:body.solverNodeIds) owners.emplace(id,body.nodeId);
@@ -139,19 +140,33 @@ DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalys
             }
             continue;
         }
+        // Excluded bodies must not silently regain contact through their
+        // anchor points. Explicit contact elements are kept separately.
+        solidSites.insert(body.solverNodeIds.begin(),body.solverNodeIds.end());
+        if (m->disabled) {
+            ++disabledCount;
+            continue;
+        }
         auto& solid=p->solids.emplace_back();
         solid.id=body.nodeId;
         solid.base=body.baseIndex;
         solid.solid=true;
-        if (body.solverType!=3 || !buildRigidContactShape(m->vertices,m->triangles,solid.shape))
+        if (body.solverType==3 && m->sphereRadius>0.) {
+            solid.shape.sphereCenter=solid.shape.boxCenter=m->sphereCenter;
+            solid.shape.sphereRadius=m->sphereRadius;
+            solid.shape.boxHalfExtent=Vec3::Constant(m->sphereRadius);
+            solid.shape.radius=m->sphereCenter.norm()+m->sphereRadius;
+            solid.shape.minThickness=2.*m->sphereRadius;
+        } else if (body.solverType!=3 || !buildRigidContactShape(m->vertices,m->triangles,solid.shape))
             throw std::invalid_argument(QStringLiteral("刚体 #%1 没有可用的三维碰撞体积，请检查网格和子节点。")
                                            .arg(body.nodeId).toStdString());
         if (solid.shape.convexified)
             warnings.push_back(QStringLiteral("刚体 #%1 含凹面，碰撞采用单一外凸包，孔洞和内腔会被填充。").arg(body.nodeId));
-        solidSites.insert(body.solverNodeIds.begin(),body.solverNodeIds.end());
         p->minLength=std::min(p->minLength,solid.shape.minThickness);
     }
-    if (p->solids.empty())
+    if (disabledCount>0)
+        warnings.push_back(QStringLiteral("已按对象设置排除 %1 个刚体的自动碰撞和外形接地。").arg(disabledCount));
+    if (p->solids.empty() && disabledCount==0)
         throw std::invalid_argument("已启用刚体接触，但模型中没有可参与动力分析的实体网格。请先将实体生成带子节点的结构刚体。");
     // An explicitly specified contact element takes precedence over the
     // automatic interaction of the same two owners (including adhesion).
@@ -167,7 +182,7 @@ DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalys
             ++retained;
             continue;
         }
-        p->plane=true;
+        p->plane=!p->solids.empty();
         p->z=g(i,2)+g(i,4);
         p->groundK=g(i,3);
         p->groundWidth=std::max(g(i,5),1.e-12);
@@ -183,6 +198,7 @@ DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalys
 double DynamicSurfaceContact::initialize(const SparseMatrix& mass,const SparseMatrix& projection,
         std::vector<QString>& warnings) {
     p->size=int(mass.rows());
+    if (p->solids.empty()) return 0.;
     p->projectSize=int(projection.rows());
     p->projected.compute(projection);
     p->factored=p->projected.info()==Eigen::Success;

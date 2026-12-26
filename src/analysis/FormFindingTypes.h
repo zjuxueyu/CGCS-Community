@@ -105,6 +105,9 @@ struct ContactMesh {
     int nodeId = 0;
     std::vector<gt::math::Vector3> vertices; // offsets from mean of active subnodes
     std::vector<std::array<int, 3>> triangles;
+    bool disabled = false;
+    gt::math::Vector3 sphereCenter = gt::math::Vector3::Zero();
+    double sphereRadius = 0.;
 };
 
 struct SolverTables {

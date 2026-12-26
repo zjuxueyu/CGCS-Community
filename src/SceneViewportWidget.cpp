@@ -1,3 +1,4 @@
+#include "rendering/StudioRenderer.h"
 #include "SceneViewportWidget.h"
 
 #include <array>
@@ -1506,6 +1507,7 @@ SceneViewportWidget::~SceneViewportWidget() {
     if (context() != nullptr) {
         makeCurrent();
     }
+    studio_.reset();
     destroySectionGpuResources();
     destroyGeometryLayerGpuResources();
     rigidBodyGpu_->destroy();
@@ -3240,6 +3242,8 @@ SceneViewportWidget::DisplayStyle SceneViewportWidget::displayStyle() const noex
 }
 
 void SceneViewportWidget::initializeGL() {
+    studioRendered_ = false;
+    studio_.reset();
     initializeOpenGLFunctions();
     // 诊断：把实际拿到的 GL 渲染器/版本写到 exe 目录下 gl_info.txt，便于判断是否退化到
     // 软件渲染（如 GDI Generic / llvmpipe / opengl32sw），从而解释固定管线渲染异常。
@@ -3896,6 +3900,7 @@ void SceneViewportWidget::wheelEvent(QWheelEvent* event) {
 }
 
 void SceneViewportWidget::paintGL() {
+    studioRendered_ = false;
     if (const CameraState camera = cameraState(); !(camera == lastPaintedCamera_)) {
         lastPaintedCamera_ = camera;
         emit cameraChanged();
@@ -3917,6 +3922,7 @@ void SceneViewportWidget::paintGL() {
     if (!modernRendered) {
         renderGeometryGL(canvasRect, safeRect, frame, projectedPoints);
     }
+    if (studioRendered_ && (renderSettings_.mode == gt::rendering::RenderMode::Presentation || renderSettings_.transparentBackground)) return;
 
     {
         QPainter painter(this);
@@ -4226,6 +4232,7 @@ void SceneViewportWidget::drawGalleryFocusBanner(QPainter& painter) {
 }
 
 QImage SceneViewportWidget::renderToImage(const QSize& imageSize) {
+    studioRendered_ = false;
     if (!imageSize.isValid() || imageSize.width() <= 0 || imageSize.height() <= 0) {
         return QImage();
     }
@@ -4285,7 +4292,7 @@ QImage SceneViewportWidget::renderToImage(const QSize& imageSize) {
     }
 
     QOpenGLPaintDevice device(imageSize);
-    {
+    if (!(studioRendered_ && (renderSettings_.mode == gt::rendering::RenderMode::Presentation || renderSettings_.transparentBackground))) {
         QPainter painter(&device);
         painter.setRenderHint(QPainter::Antialiasing, true);
         renderForegroundOverlay(painter, safeRect, frame, projectedPoints, overlayScale);
@@ -6525,16 +6532,268 @@ void SceneViewportWidget::drawSceneBatch(GLenum mode,
     }
 }
 
+void SceneViewportWidget::setRenderSettings(const gt::rendering::RenderSettings& settings) {
+    if (settings == renderSettings_) return;
+    if (renderSettings_.mode != settings.mode && geometryLayerGpu_) {
+        geometryLayerGpu_->uploadPending = true;
+    }
+    renderSettings_ = settings;
+    update();
+}
+
+bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeRect,
+                                      const ProjectionFrame& frame, const QPointF& pan) {
+    using namespace gt::rendering;
+    // Contour colors represent analysis values and must never be tone-mapped.
+    if (!renderSettings_.studio() || nodalScalarStyle_.enabled || elementScalarStyle_.enabled
+        || galleryCellIndex_ >= 0 || !canvas.isValid()) return false;
+
+    const float scale = frame.scale * zoomScale_;
+    if (!(scale > 0)) return false;
+    const float yaw = yawDeg_ * .01745329252f, pitch = pitchDeg_ * .01745329252f;
+    const float cy=std::cos(yaw), sy=std::sin(yaw), cp=std::cos(pitch), sp=std::sin(pitch);
+    const QVector3D right(cy,-sy,0), up(sy*sp,cy*sp,cp), forward(sy*cp,cy*cp,-sp);
+    const QPointF center = safeRect.center() + pan;
+    StudioView view;
+    view.eye = -forward;
+    view.center = frame.center;
+    view.width = float(canvas.width()) / scale;
+    view.depthRange = 2.f * std::max(1.f,frame.extent);
+    // Same orthographic projection as kSceneProjectGlsl. All annotations and picking
+    // remain in the engineering viewport's world coordinate system.
+    auto row = [&](int i, QVector3D v, float offset) {
+        view.camera.setRow(i,QVector4D(v,offset-QVector3D::dotProduct(v,frame.center)));
+    };
+    row(0,right*(2.f/view.width),float(2.*center.x()/canvas.width()-1.));
+    row(1,up*float(2.*scale/canvas.height()),float(1.-2.*center.y()/canvas.height()));
+    row(2,forward*(2.f/view.depthRange),0);
+    view.floor = renderSettings_.ground && !selectionOnlyActive()
+                 && (!groundPlaneDisplay_.enabled || displayOptions_.showGround);
+    view.floorZ = groundPlaneDisplay_.enabled ? float(groundPlaneDisplay_.z) : 0.f;
+
+    StudioMesh mesh;
+    const bool interactive = renderSettings_.mode == RenderMode::Realistic && !renderSettings_.transparentBackground;
+    const auto minSize = float(renderSettings_.minDiameter * canvas.height() / std::max(1,height())) / scale;
+    view.autoFloor = !groundPlaneDisplay_.enabled;
+    if (!studio_) studio_=std::make_unique<StudioRenderer>();
+    // Reuse the uploaded mesh and depth map on camera or lighting-only changes.
+    // Layers with independent editable geometry have their own invalidation rules.
+    const quint64 key = geometryLayerActive() ? 0 : qHashMulti(size_t(0),computeWireframeCacheSignature(),
+        displayOptions_.showEntities, interactive, minSize, renderSettings_.edgeRadius,
+        displayStyle_.membraneOpacity.value_or(1.),flashingOwnerIds_,flashingBeamElementIds_);
+    if (studio_->cached(key)) return studio_->draw(mesh,view,renderSettings_,key);
+    const auto world = [this](int id, QVector3D* p) {
+        const auto it = modelCache_.subnodeCoords.find(id);
+        if (it == modelCache_.subnodeCoords.end()) return false;
+        *p = it->second;
+        return true;
+    };
+    if (geometryLayerActive()) {
+        ensureGeometryLayerGpuCache();
+        if (geometryLayerGpu_) for (const auto& v : geometryLayerGpu_->opaque) {
+            const auto* p=v.position;
+            const auto* n=v.normal;
+            const QColor c=QColor::fromRgbF(v.color[0],v.color[1],v.color[2]);
+            mesh.indices.push_back(unsigned(mesh.vertices.size()));
+            mesh.vertices.push_back({{p[0],p[1],p[2]},{n[0],n[1],n[2]},StudioMaterial(c,.33f,.37f)});
+        }
+    }
+    if (displayOptions_.showEntities) {
+        struct Shaft { QVector3D end,axis; bool piston; };
+        std::unordered_map<int,Shaft> shafts;
+        for (const auto& c : guiModel_->constraints()) {
+            if (c.type == QStringLiteral("Prismatic") && c.subnodeIds.size() >= 4) {
+                const auto& ids=c.subnodeIds;
+                for (int side=0;side<2;++side) {
+                    const int endId=ids[side?3:0];
+                    const auto owner=modelCache_.subnodeOwners.find(endId);
+                    QVector3D end,guide;
+                    if (owner!=modelCache_.subnodeOwners.end() && world(endId,&end) &&
+                        world(ids[side?2:1],&guide) && (guide-end).lengthSquared()>1.e-12f) {
+                        shafts.emplace(owner->second,Shaft{end,(guide-end).normalized(),side==1});
+                    }
+                }
+            }
+        }
+        for (const auto& node : guiModel_->generalizedNodes()) {
+            if (!shouldRenderOwnerBySelection(node)) continue;
+            const auto& t = runtimeNodeTopology(node,guiModel_,true);
+            if (!t.hasRenderableEntity()) continue;
+            const auto shaft=shafts.find(node.id);
+            const bool slide=shaft!=shafts.end() && shaft->second.piston;
+            const bool box = t.vertices.size() == 8;
+            const QColor base = !displayStyle_.useDefaultRigidColor ? displayStyle_.rigidColor
+                : slide ? QColor("#c1cede") : box ? QColor("#ff8b14") : QColor("#126ee8");
+            StudioMaterial mat(base,slide?.85f:.34f,slide?.26f:.32f,node.appearance);
+            if (interactive) {
+                const QColor preview=previewColorForOwner(node.id);
+                if (preview.isValid()) mat=StudioMaterial(preview,.15f,.44f);
+                if (isOwnerSelected(node.id) || isOwnerHighlighted(node.id))
+                    mat=StudioMaterial(QColor("#ffdc53"),.15f,.42f);
+            }
+            auto valid = [&](int i){return i>=0 && size_t(i)<t.vertices.size();};
+            if (!t.hasSurface()) {
+                for (const auto& e:t.edges) if (valid(e[0]) && valid(e[1])) {
+                    const float d=node.appearance.diameter>0?float(node.appearance.diameter):minSize;
+                    mesh.tube(t.vertices[e[0]],t.vertices[e[1]],d,mat);
+                }
+                continue;
+            }
+            if (t.faces.size()==12 && mesh.roundedBox(t.vertices,float(renderSettings_.edgeRadius),mat)) continue;
+            // Only accent existing steps on a slender, coaxial prismatic shaft.
+            // Explicit finishes, arbitrary guide blocks and selection colors take precedence.
+            bool stepped=shaft!=shafts.end() && displayStyle_.useDefaultRigidColor
+                && node.appearance==AssetAppearance{} && t.vertices.size()>=48
+                && !(interactive && (isOwnerSelected(node.id) || isOwnerHighlighted(node.id)
+                                    || previewColorForOwner(node.id).isValid()));
+            float length=0, radius=0;
+            if (stepped) {
+                for (const auto& v:t.vertices) {
+                    const auto d=v-shaft->second.end;
+                    const float x=QVector3D::dotProduct(d,shaft->second.axis);
+                    length=std::max(length,x);
+                    radius=std::max(radius,(d-shaft->second.axis*x).length());
+                    if (x < -1.e-5f) {stepped=false;break;}
+                }
+                stepped=stepped && radius>0 && length>10*radius;
+            }
+            const StudioMaterial cap(QColor("#126ee8"),.32f,.28f);
+            const StudioMaterial collar(QColor("#cad9ed"),.77f,.29f);
+            const StudioMaterial seal(QColor("#293b55"),.53f,.38f);
+            for (size_t i=0;i<t.faces.size();++i) {
+                const auto& f=t.faces[i];
+                if (!valid(f[0]) || !valid(f[1]) || !valid(f[2])) continue;
+                const auto &a=t.vertices[f[0]], &b=t.vertices[f[1]], &c=t.vertices[f[2]];
+                auto finish=mat;
+                if (stepped) {
+                    const auto d=(a+b+c)/3.f-shaft->second.end;
+                    const float x=QVector3D::dotProduct(d,shaft->second.axis);
+                    const float r=(d-shaft->second.axis*x).length()/radius;
+                    if (x<1.44f*radius) finish=cap;
+                    else if (x<2.46f*radius || length-x<.8f*radius) finish=seal;
+                    else if (!slide && r>.785f) finish=collar;
+                }
+                if (i<t.cornerNormals.size()) {
+                    const auto& n=t.cornerNormals[i];
+                    mesh.triangle(a,b,c,n[0],n[1],n[2],finish);
+                } else {
+                    const auto n=QVector3D::normal(a,b,c);
+                    mesh.triangle(a,b,c,n,n,n,finish);
+                }
+            }
+        }
+    }
+    std::vector<GpuSectionVertex> vertices;
+    std::vector<unsigned> indices;
+    auto section = [&](const QVector3D& a,const QVector3D& b,const auto& e,SectionRenderMaterial type,
+                       const QVector3D& y, QColor color,bool highlight) {
+        const bool cable=type==SectionRenderMaterial::Cable;
+        StudioMaterial mat(color,cable?.14f:.58f,cable?.46f:.33f,e.appearance);
+        if (interactive && highlight) mat=StudioMaterial(QColor("#ffdc53"),.15f,.42f);
+        const double physical=sectionDisplayDiameter(e.sectionParameters,e.area);
+        const double visible=e.appearance.diameter>0?e.appearance.diameter:std::max(physical,double(minSize));
+        if (!(visible>0)) return;
+        vertices.clear();
+        indices.clear();
+        if (physical>0) appendSectionSegmentGpuMesh(a,b,e.sectionParameters,e.area,color,type,
+                                                  y,nullptr,0.,false,&vertices,&indices);
+        if (indices.empty()) {
+            mesh.tube(a,b,float(visible),mat);
+            return;
+        }
+        const float ratio=float(visible/physical);
+        const unsigned base=unsigned(mesh.vertices.size());
+        for (const auto& v:vertices)
+            mesh.vertices.push_back({v.basePosition+v.sectionOffset*ratio,v.normal,mat});
+        for (unsigned index:indices) mesh.indices.push_back(base+index);
+    };
+    std::vector<SurfaceTriangle> surfaces;
+    std::vector<StudioMaterial> materials;
+    std::unordered_set<quint64> hardEdges;
+    for (const auto& e:guiModel_->elements()) {
+        if (!shouldRenderElementBySelection(e)) continue;
+        const bool selected=interactive && (isElementSelected(e.id) || isElementHighlighted(e.id));
+        if (gt::model::isMembraneElement(e)) {
+            if (!displayOptions_.showMembranes || displayStyle_.membraneOpacity==0. || e.subnodeIds.size()!=3) continue;
+            SurfaceTriangle tri;
+            bool ok=true;
+            for (int k=0;k<3;++k) {
+                tri.nodes[k]=e.subnodeIds[k];
+                ok=world(tri.nodes[k],&tri.points[k]) && ok;
+            }
+            if (!ok) continue;
+            tri.material=qHashMulti(size_t(0),e.analysisType,e.stiffness,e.thickness,e.poissonRatio,
+                e.membraneMaterialModel,e.membraneE1,e.membraneE2,e.membraneG12,e.membraneNu12,e.membraneMaterialAngle);
+            surfaces.push_back(tri);
+            materials.emplace_back(membraneFabricColor(e,1.f,selected,false),.03f,.72f,e.appearance);
+            continue;
+        }
+        if (!gt::model::isLineElement(e) && !gt::model::isContactElement(e)) continue;
+        const bool cable=gt::model::isCableRole(e.role);
+        QColor color = cable ? (displayStyle_.useDefaultCableColor ? QColor("#16f5df") : displayStyle_.cableColor)
+                             : (displayStyle_.useDefaultRodColor ? QColor("#829fcb") : displayStyle_.rodColor);
+        if (interactive && groupPreviewStyle_.elementColors.count(e.id)) color=colorForElement(e);
+        for (const auto& edge:elementEdgePairs(e)) {
+            hardEdges.insert(surfaceEdgeKey(edge.first,edge.second));
+            QVector3D a,b;
+            if (world(edge.first,&a) && world(edge.second,&b))
+                section(a,b,e,cable?SectionRenderMaterial::Cable:SectionRenderMaterial::Rod,{},color,selected);
+        }
+    }
+    const auto normals=smoothSurfaceNormals(surfaces,hardEdges);
+    for (size_t i=0;i<surfaces.size();++i) {
+        const auto& p=surfaces[i].points;
+        const auto& n=normals[i];
+        mesh.triangle(p[0],p[1],p[2],n[0],n[1],n[2],materials[i]);
+    }
+    for (const auto& beam:guiModel_->beamElements()) {
+        if (!beam.enabled || !shouldRenderBeamElementBySelection(beam)) continue;
+        QVector3D a,b;
+        if (!world(beam.startSubnodeId,&a) || !world(beam.endSubnodeId,&b)) continue;
+        const auto& y=beam.localYHint;
+        const auto color=interactive && previewColorForBeamElement(beam.id).isValid()
+            ? previewColorForBeamElement(beam.id) : displayStyle_.beamColor;
+        section(a,b,beam,SectionRenderMaterial::Beam,{float(y(0)),float(y(1)),float(y(2))},
+                color,isBeamElementSelected(beam.id)||isBeamElementFlashing(beam.id));
+    }
+    for (const auto& e:guiModel_->superElements()) {
+        if (!e.enabled || !shouldRenderSuperElementBySelection(e)) continue;
+        const StudioMaterial mat(superElementVisualColor(),.25f,.45f);
+        for (const auto& edge:superElementEdgePairs(e)) {
+            QVector3D a,b;
+            if (world(edge.first,&a) && world(edge.second,&b)) mesh.tube(a,b,minSize,mat);
+        }
+    }
+    return studio_->draw(mesh,view,renderSettings_,key);
+}
+
+
 bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
                                               const QRectF& safeRect,
-                                              const ProjectionFrame& frame,
+                                              const ProjectionFrame& projection,
                                               const std::vector<ProjectedSubnode>& projectedPoints) {
-    if (sceneBatchShaderProgram_ == nullptr || guiModel_ == nullptr || !frame.hasGeometry) {
+    if (sceneBatchShaderProgram_ == nullptr || guiModel_ == nullptr || !projection.hasGeometry) {
         return false;
     }
     ensureModelCache();
     sceneRenderCanvasSize_ = canvasRect.size();
     const QPointF effectivePanOffset = scaledPanOffsetForCanvas(canvasRect);
+
+    ProjectionFrame frame=projection;
+    // The anchor fixes framing for playback. A robot can leave its initial
+    // bounds even while perfectly centered by a following camera. Enlarge
+    // only the Z range, preserving pixel placement for picking and overlays.
+    if (renderSettings_.studio() && projectionAnchorModel_ && projectionAnchorModel_!=guiModel_) {
+        float reach2=0.f;
+        for (const auto& node:guiModel_->generalizedNodes()) {
+            for (const auto& v:node.meshVertices) reach2=std::max(reach2,(v-frame.center).lengthSquared());
+            for (const auto& v:node.subnodes) reach2=std::max(reach2,(v.localCoord-frame.center).lengthSquared());
+        }
+        frame.extent=std::max(frame.extent,1.15f*std::sqrt(reach2));
+    }
+    const bool wireMode = renderSettings_.mode == gt::rendering::RenderMode::Wireframe;
+    studioRendered_ = renderStudio(canvasRect, safeRect, frame, effectivePanOffset);
+    if (studioRendered_ && (renderSettings_.mode == gt::rendering::RenderMode::Presentation || renderSettings_.transparentBackground)) return true;
 
     glEnable(GL_DEPTH_TEST);
     glDepthFunc(GL_LEQUAL);
@@ -6590,7 +6849,7 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
     const bool largeElementSelection = selectedElementIds_.size() > 300;
 
     // —— 1) 棋盘格地面 ——
-    if (!selectionOnlyActive() && displayOptions_.showGround && groundPlaneDisplay_.enabled) {
+    if (!studioRendered_ && !selectionOnlyActive() && displayOptions_.showGround && groundPlaneDisplay_.enabled) {
         const double groundZ = groundPlaneDisplay_.z;
         const double cx = static_cast<double>(frame.center.x());
         const double cy = static_cast<double>(frame.center.y());
@@ -6659,22 +6918,24 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
     }
 
     // —— 1b) 几何工作区的工作平面网格（最底层）——
-    if (geometryLayerActive()) {
+    if (!studioRendered_ && geometryLayerActive()) {
         renderGeometryLayerGridGL(safeRect, frame, effectivePanOffset);
     }
 
     // —— 2) 广义节点实体（表面 + 高亮线框 + 基础线框）——
-    if (displayOptions_.showEntities) {
+    if (!studioRendered_ && displayOptions_.showEntities) {
         // 世界坐标下的视线方向（指向场景内），选中刚体的外轮廓按它求。
         const QVector3D viewDirection = applyInverseViewRotation(QVector3D(0.0f, 1.0f, 0.0f), QVector3D(0.0f, 0.0f, 0.0f));
         // 未选中的刚体一次性进缓存（缩放/旋转只改 uniform）；下面只逐帧画选中/悬停的。
-        ensureRigidBodyCache();
-        drawRigidBodyCache(safeRect, frame, effectivePanOffset);
+        if (!wireMode) {
+            ensureRigidBodyCache();
+            drawRigidBodyCache(safeRect, frame, effectivePanOffset);
+        }
         for (const auto& node : guiModel_->generalizedNodes()) {
-            if (!shouldRenderOwnerBySelection(node) || rigidBodyCachedOwner(node.id)) {
+            if (!shouldRenderOwnerBySelection(node) || (!wireMode && rigidBodyCachedOwner(node.id))) {
                 continue;
             }
-            const RuntimeNodeTopology& topology = runtimeNodeTopology(node, guiModel_, displayOptions_.showSolidEdges);
+            const RuntimeNodeTopology& topology = runtimeNodeTopology(node, guiModel_, wireMode || displayOptions_.showSolidEdges);
             if (!topology.hasRenderableEntity()) {
                 continue;
             }
@@ -6682,7 +6943,7 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
             const QColor previewOwnerColor = previewColorForOwner(node.id);
             const bool useRenderableGeometry = displayOptions_.showSolidEdges || !node.geometryLink.isEmpty();
 
-            if (topology.hasSurface()) {
+            if (!wireMode && topology.hasSurface()) {
                 // 选中/悬停不改表面颜色，只靠下面的棱线发光表示。
                 const QColor baseFillColor = rigidSurfaceFill(displayStyle_, displayOptions_.showActualSections,
                                                               previewOwnerColor, useRenderableGeometry);
@@ -6752,7 +7013,8 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
             if (highlightedOwner) {
                 glowEdges = selectionGlowEdges(topology, viewDirection);
             }
-            const std::vector<std::array<int, 2>>& lineEdges = highlightedOwner ? glowEdges : topology.edges;
+            if (wireMode && topology.edges.empty() && glowEdges.empty()) glowEdges = edgesFromFaces(topology.faces);
+            const auto& lineEdges = (highlightedOwner || (wireMode && topology.edges.empty())) ? glowEdges : topology.edges;
 
             if (highlightedOwner && !glowEdges.empty()) {
                 std::vector<SceneBatchVertex> glow;
@@ -6826,7 +7088,7 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
     }
 
     // —— 4) 膜（平铺半透明，逐像素织物光照）——
-    if (displayOptions_.showMembranes && displayStyle_.membraneOpacity != 0.0 && !displayOptions_.showActualSections) {
+    if (!wireMode && !studioRendered_ && displayOptions_.showMembranes && displayStyle_.membraneOpacity != 0.0 && !displayOptions_.showActualSections) {
         std::vector<SceneLitVertex> membrane;
         for (const auto& element : guiModel_->elements()) {
             if (!shouldRenderElementBySelection(element)) {
@@ -6872,10 +7134,10 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
     }
 
     // —— 5) 实际截面（复用已有 GPU 截面渲染路径）——
-    renderActualSectionsGL(safeRect, frame, projectedPointMap, effectivePanOffset);
+    if (!wireMode && !studioRendered_) renderActualSectionsGL(safeRect, frame, projectedPointMap, effectivePanOffset);
 
     // —— 6) 膜（实际截面模式：不透明布面，逐像素织物光照）——
-    if (displayOptions_.showMembranes && displayStyle_.membraneOpacity != 0.0 && displayOptions_.showActualSections) {
+    if (!wireMode && !studioRendered_ && displayOptions_.showMembranes && displayStyle_.membraneOpacity != 0.0 && displayOptions_.showActualSections) {
         const quint64 signature = computeWireframeCacheSignature();
         bool upload = !membraneSurfaceValid_ || membraneSurfaceSignature_ != signature;
         if (upload) {
@@ -7011,8 +7273,10 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
     }
 
     // —— 9) 线单元主线框：VBO 缓存（几何/颜色与相机无关，签名不变时跨帧复用，旋转/缩放/平移零重建）——
-    ensureWireframeCache();
-    drawWireframeCache(safeRect, frame, effectivePanOffset);
+    if (!studioRendered_) {
+        ensureWireframeCache();
+        drawWireframeCache(safeRect, frame, effectivePanOffset);
+    }
 
     // —— 10) 选中/高亮单元的强调线 + 芯线 ——
     for (const auto& [widthKey, bucket] : emphasisByWidth) {
@@ -7027,7 +7291,7 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
     }
 
     // —— 11) 超级单元 ——
-    {
+    if (!studioRendered_) {
         for (const auto& superElement : guiModel_->superElements()) {
             if (!superElement.enabled || !shouldRenderSuperElementBySelection(superElement)) {
                 continue;
@@ -7054,7 +7318,7 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
     }
 
     // —— 12) 梁单元 ——
-    {
+    if (!studioRendered_) {
         ensureBeamLineCache();
         drawBeamLineCache(safeRect, frame, effectivePanOffset);
     }
@@ -15213,13 +15477,17 @@ void SceneViewportWidget::renderGeometryLayerGL(const QRectF& canvasRect,
     glEnable(GL_CULL_FACE);
     glFrontFace(GL_CCW);
     glCullFace(GL_BACK);
-    drawSceneLitBatch(safeRect, frame, effectivePanOffset, 0.0f, gpu.opaque, 0.18f, 0.55f,
-                      gpu.opaqueBuffer.isCreated() ? &gpu.opaqueBuffer : nullptr, upload);
+    if (!studioRendered_ && renderSettings_.mode != gt::rendering::RenderMode::Wireframe) {
+        drawSceneLitBatch(safeRect, frame, effectivePanOffset, 0.0f, gpu.opaque, 0.18f, 0.55f,
+                          gpu.opaqueBuffer.isCreated() ? &gpu.opaqueBuffer : nullptr, upload);
+    }
     glDisable(GL_CULL_FACE);
     // 2) 半透明轮廓面（不写深度）。
     glDepthMask(GL_FALSE);
-    drawSceneLitBatch(safeRect, frame, effectivePanOffset, 0.0f, gpu.translucent, 0.0f, 0.8f,
-                      gpu.translucentBuffer.isCreated() ? &gpu.translucentBuffer : nullptr, upload);
+    if (renderSettings_.mode != gt::rendering::RenderMode::Wireframe) {
+        drawSceneLitBatch(safeRect, frame, effectivePanOffset, 0.0f, gpu.translucent, 0.0f, 0.8f,
+                          gpu.translucentBuffer.isCreated() ? &gpu.translucentBuffer : nullptr, upload);
+    }
     glDisable(GL_POLYGON_OFFSET_FILL);
     // 3) 棱线（被前面的实体遮住的部分不画）。选中实体沿视线的外轮廓随视角变，逐帧求：它的光晕接在
     //    缓存的光晕组后面、芯线最后画，所有光晕都压在线条下面。
