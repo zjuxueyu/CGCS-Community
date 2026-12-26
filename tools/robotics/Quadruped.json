@@ -1,0 +1,18 @@
+{
+  "model": "Quadruped.urdf",
+  "floating": true,
+  "profile": "go2",
+  "dt": 0.001,
+  "duration": 2.5,
+  "friction": 0.7,
+  "closedLoop": true,
+  "selfCollision": true,
+  "contactIterations": 100,
+  "impulseTolerance": 0.000001,
+  "recoveryDamping": 1.8,
+  "parameters": [
+    10,
+    0.15,
+    0.25
+  ]
+}

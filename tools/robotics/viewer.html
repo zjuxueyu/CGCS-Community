@@ -23,12 +23,16 @@ p{color:#a8bbc9;font-size:13px}#warning{color:#f6bc80}
 const data=__PAYLOAD__;
 const $=id=>document.getElementById(id), L=(a,b)=>data.en?b:a, f=data.frames,m=data.metrics,last=f.length-1;
 document.documentElement.lang=data.en?"en":"zh";
-$("title").textContent=L("机器人动力学","Robot dynamics")+"　/　"+({hopper:L("弹簧单腿","Spring leg"),go2:"Go2",flip:"Go2 · Flip",pendulum:L("双摆","Double pendulum")}[data.profile]||L("自定义模型","Custom model"));
+$("title").textContent=L("机器人动力学","Robot dynamics")+"　/　"+({hopper:L("弹簧单腿","Spring leg"),go2:L("四足起跳","Quadruped jump"),flip:L("四足后空翻","Quadruped backflip"),pendulum:L("双摆","Double pendulum")}[data.profile]||L("自定义模型","Custom model"));
 let stats=[[L("质心最大升高","Peak COM rise"),m.peakRise,"m"],[L("最长腾空","Flight"),m.flight,"s"],[L("驱动绝对功","Absolute work"),m.absWork,"J"],[L("驱动峰值功率","Peak drive power"),m.maxPower,"W"]];
-if(data.profile==="flip") stats[2]=[L("俯仰累计圈数","Pitch turns"),m.pitchTurns,""];
+if(data.profile==="flip") {
+  stats[2]=[L("俯仰累计圈数","Pitch turns"),m.pitchTurns,""];
+  stats[3]=[L("腾空俯仰圈数","Airborne turns"),m.airPitchTurns,""];
+}
 for(let [label,value,unit] of stats){let a=document.createElement("article"),b=document.createElement("b");a.textContent=label;b.textContent=value.toFixed(unit==="m"||unit==="s"?3:1)+" "+unit;a.append(b);$("metrics").append(a)}
 $("note").textContent=L("曲线为质心高度，金色区间表示对地接触。拖动旋转，滚轮缩放。显示碰撞几何与刚体连线。","Center of mass height. Gold marks ground contact. Drag to orbit, scroll to zoom. Collision shapes and body links.");
-if(["go2","hopper","flip"].includes(data.profile)&&(!m.landing||m.finalVelocityNorm>.5||m.finalTilt>.25||data.profile==="flip"&&Math.abs(m.pitchTurns+1)>.08||m.nonFootContactTime>0||m.finalRise<-.07))$("warning").textContent=L("未通过落地稳定性检查","Landing check failed");
+if((m.flight>.01 || ["go2","hopper","flip"].includes(data.profile))&&(!m.stableLanding||data.profile==="flip"&&Math.abs(m.pitchTurns+1)>.08))$("warning").textContent=L("未通过动作或落地稳定性检查","Motion or landing check failed");
+if(m.contactIterationLimitSteps>0)$("warning").textContent+="　"+L("接触迭代触顶步数 ","Contact limit hits ")+m.contactIterationLimitSteps;
 if(data.history.length)$("history").textContent=L("优化目标值　","Objective   ")+data.history.map(r=>r.score.toFixed(4)).join(" → ");
 $("seek").max=last;$("home").textContent=L("复位视角","Reset view");
 let az=-1.12,el=.28,zoom=1,index=0,playing=true,t0=0;
