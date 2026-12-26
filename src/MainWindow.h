@@ -1400,6 +1400,7 @@ private:
     bool sectionOptimizationRunning_ = false;
     QString sectionOptimizationStatusText_;
     QJsonObject structuralOptimizationState_;
+    QJsonObject robotDynamicsState_;
     QPointer<QDialog> structuralOptimizationWindow_;
     bool windowDragActive_ = false;
     QPoint windowDragOffset_;

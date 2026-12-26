@@ -3167,6 +3167,20 @@ MainWindow::MainWindow(QWidget* parent)
       guiModel_() {
     guiModel_.clear();
     buildUi();
+    auto *robotAction = new QAction(this);
+    robotAction->setObjectName(QStringLiteral("openRobotDynamics"));
+    robotAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+R")));
+    addAction(robotAction);
+    connect(robotAction, &QAction::triggered, this, [this] {
+        gt::ui::showRobotWorkbench(this, robotDynamicsState_, [this](const QJsonObject &state) {
+            if (state == robotDynamicsState_) return;
+            robotDynamicsState_ = state;
+            // An independent robot scenario does not invalidate structural solutions.
+            projectDirty_ = true;
+            invalidateAiToolCache(QStringLiteral("robot_dynamics"));
+            updateProjectFileLabel();
+        });
+    });
     registerAiTools();
     applyViewportDisplayStyleSettings();
     ensureParameterWorkflow();
@@ -4136,7 +4150,7 @@ QWidget* MainWindow::createToolboxToolCard(QWidget* parent,
             return;
         }
         if (toolId == QStringLiteral("analysis.robots")) {
-            gt::ui::showRobotWorkbench(this);
+            findChild<QAction *>(QStringLiteral("openRobotDynamics"))->trigger();
             return;
         }
         if (toolId == QStringLiteral("analysis.driven_dynamic")) {
@@ -9254,6 +9268,8 @@ void MainWindow::finishBackgroundModelOpen(const std::shared_ptr<BackgroundModel
         }
         return;
     }
+    if (!robotDynamicsState_.isEmpty() && guiModel_.generalizedNodes().empty())
+        findChild<QAction *>(QStringLiteral("openRobotDynamics"))->trigger();
     const QString title = gt::io::ModelFileReader::importTitle(job->kind);
     if (!title.isEmpty()) {
         QString report = buildModelDiagnosticSummary(guiModel_, QCoreApplication::translate("CGCS", "模型导入完成：%1").arg(fileName));
@@ -9344,6 +9360,7 @@ void MainWindow::exchangeProjectWorkspace(gt::io::ProjectWorkspace& workspace) {
     std::swap(analysisTaskState_, workspace.analysisTaskState);
     std::swap(constructionSimulationState_, workspace.constructionSimulationState);
     std::swap(structuralOptimizationState_, workspace.structuralOptimizationState);
+    std::swap(robotDynamicsState_, workspace.robotDynamicsState);
 }
 
 bool MainWindow::installProjectWorkspace(gt::io::ProjectWorkspace& workspace,
@@ -12153,6 +12170,7 @@ bool MainWindow::saveProjectToPath(const QString& filePath) {
         workspace.analysisTaskState = analysisTaskState_;
         workspace.constructionSimulationState = constructionSimulationState_;
         workspace.structuralOptimizationState = currentStructuralOptimizationState();
+        workspace.robotDynamicsState = robotDynamicsState_;
         saveOk = gt::io::ProjectFileService::saveProjectWorkspace(filePath, workspace, &errorMessage);
     } catch (const std::bad_alloc&) {
         errorMessage = QStringLiteral("Not enough memory to save the project. Try clearing large analysis/design results and save again.");

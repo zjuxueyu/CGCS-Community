@@ -60,12 +60,13 @@ def files(crt):
         tree(root / name, name)
     for name in ("CGCS-English.cmd", "START.html", "README.md", "BUILDING.md", "LICENSE.md", "THIRD_PARTY_NOTICES.md",
                  "docs/README.en.md", "docs/CONTRIBUTING.md", "docs/SECURITY.md",
-                 "docs/QUICKSTART.md", "docs/SOURCE.md", "docs/ROBOTICS.md"):
+                 "docs/QUICKSTART.md", "docs/SOURCE.md", "docs/ROBOTICS.md", "CGCS-Robots.cmd"):
         add(root / name, name)
     tree(reader, "tools/import-reader")
-    for name in ("viewer.html", "lever.urdf", "Jump.cgcs"):
+    for name in ("viewer.html", "lever.urdf", "Jump.cgcs", "Motor-cable.cgcs", "Biped.urdf", "Biped.json",
+                 "Humanoid.urdf", "Humanoid.json", "Quadruped.urdf", "Quadruped.json", "QuadrupedFlip.json"):
         add(binary / "tools/robotics" / name, "tools/robotics/" + name)
-    for key in ("platforms/qwindows.dll", "Qt6Core.dll", "casadi.dll", "TKernel.dll", "licenses/oneMKL/license.rtf",
+    for key in ("platforms/qwindows.dll", "Qt6Core.dll", "Qt6Xml.dll", "casadi.dll", "TKernel.dll", "licenses/oneMKL/license.rtf",
                 "tools/import-reader/cgcs_document_reader.exe", "examples/01-Robot.cgcs"):
         if key not in inventory:
             raise FileNotFoundError(key)
@@ -108,6 +109,12 @@ def make(dist, crt):
         subprocess.run([str(app / "cgcs.exe"), "--verify-examples"], cwd=app, env=env, check=True, timeout=90)
         subprocess.run([str(app / "cgcs.exe"), "--lang=en", "--verify-examples"],
                        cwd=app, env=env, check=True, timeout=90)
+        subprocess.run([str(app / "cgcs.exe"), "--robot-dynamics",
+                        str(app / "tools/robotics/QuadrupedFlip.json"), str(stage / "robot")],
+                       cwd=stage, env=env, check=True, timeout=120)
+        metrics = json.loads((stage / "robot/result.json").read_text(encoding="utf8"))["metrics"]
+        if not metrics["stableLanding"] or abs(metrics["pitchTurns"] + 1) > .02:
+            raise RuntimeError("Bundled quadruped did not complete the flip and land")
         sample = stage / "test.docx"
         with zipfile.ZipFile(sample, "w") as z:
             z.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>CGCS</w:t></w:r></w:p></w:body></w:document>')

@@ -8,6 +8,7 @@ import argparse
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 
@@ -22,6 +23,8 @@ def main():
                         default=Path(os.environ.get("QT_ROOT_DIR", ".")) / "plugins")
     parser.add_argument("--robot", action="store_true", help="Run rigid-body and servo regression tests")
     parser.add_argument("--motor", action="store_true", help="Run joint motor integration tests")
+    parser.add_argument("--motor-ui", action="store_true", help="Run motor editor and persistence tests")
+    parser.add_argument("--robot-ui", action="store_true", help="Run a complete robot workbench project")
     args = parser.parse_args()
     build, work = args.build_dir.resolve(), args.work_dir.resolve()
     work.mkdir(parents=True, exist_ok=True)
@@ -44,6 +47,14 @@ def main():
     if args.motor:
         source = root / "tests/JointMotorTests.cpp"
         obj, exe = work / "joint-motor-tests.obj", work / "joint-motor-tests.exe"
+    if args.motor_ui:
+        source = root / "tests/JointMotorUiTests.cpp"
+        obj, exe = work / "motor-ui-tests.obj", work / "motor-ui-tests.exe"
+    if args.robot_ui:
+        source = root / "tests/RobotUiTests.cpp"
+        obj, exe = work / "robot-ui-tests.obj", work / "robot-ui-tests.exe"
+    if args.robot_ui or args.robot:
+        shutil.copytree(build / "tools/robotics", work / "tools/robotics", dirs_exist_ok=True)
     compile_response, link_response = work / "compile.rsp", work / "link.rsp"
     flags = "\n".join(setting(compile_start, key) for key in ("DEFINES", "FLAGS", "INCLUDES"))
     compile_response.write_text(flags + "\n" + subprocess.list2cmdline(

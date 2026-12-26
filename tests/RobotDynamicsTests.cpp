@@ -180,18 +180,20 @@ int main(int argc, char **argv) {
             gt::ui::showRobotWorkbench(&parent);
             auto *dialog = parent.findChild<QDialog *>();
             check(dialog, "missing workbench");
-            auto *mode = dialog->findChild<QComboBox *>();
-            auto *iterations = dialog->findChild<QSpinBox *>();
-            check(mode && mode->count() == 6 && iterations, "missing robot controls");
-            check(mode->currentData() == "cables" && iterations->maximum() == 12, "native defaults");
+            auto *mode = dialog->findChild<QComboBox *>("robotMode");
+            auto *iterations = dialog->findChild<QSpinBox *>("robotIterations");
+            check(mode && mode->count() >= 8 && iterations, "missing robot controls");
+            check(mode->currentData() == "biped", "biped template unavailable");
+            mode->setCurrentIndex(mode->findData("cables"));
+            check(mode->currentData() == "cables" && iterations->maximum() == 12, "cable options");
             for (int i = 0; i < mode->count(); ++i) {
                 mode->setCurrentIndex(i);
-                auto *editor = dialog->findChild<QPlainTextEdit *>();
+                auto *editor = dialog->findChild<QPlainTextEdit *>("robotAdvanced");
                 check(editor && QJsonDocument::fromJson(editor->toPlainText().toUtf8()).isObject(),
                       "invalid control parameters");
             }
+            std::cout << "Robot workbench: " << mode->count() << " modes" << std::endl;
             dialog->close();
-            std::cout << "Robot workbench: 6 modes" << std::endl;
         } else {
             QCoreApplication app(argc, argv);
             solveFile(app.arguments().at(1), app.arguments().value(2));

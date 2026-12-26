@@ -4,6 +4,7 @@
 #include <QMessageBox>
 #include <QApplication>
 #include <QShortcut>
+#include <QAction>
 #include "CommunityStart.h"
 #include "model/MembraneMesher.h"
 #ifdef GT_HAS_MKL_PARDISO
@@ -11391,7 +11392,9 @@ int main(int argc, char* argv[]) {
         const auto path = cgcs::community::welcome(&window,true);
         if (!path.isEmpty()) QProcess::startDetached(QCoreApplication::applicationFilePath(), QStringList{gt::ui::isEnglish() ? QStringLiteral("--lang=en") : QStringLiteral("--lang=zh"), path});
     });
-    if (args.size() == 1 || args.at(1) == QStringLiteral("--welcome")) {
+    if (args.value(1) == QStringLiteral("--robots")) {
+        window.findChild<QAction *>(QStringLiteral("openRobotDynamics"))->trigger();
+    } else if (args.size() == 1 || args.at(1) == QStringLiteral("--welcome")) {
         const auto path = cgcs::community::welcome(&window,args.size() > 1);
         if (!path.isEmpty()) window.openModelFileInBackground(path);
     } else if (args.size() >= 2) {

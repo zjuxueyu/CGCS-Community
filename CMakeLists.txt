@@ -15,7 +15,7 @@ set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets Network)
+find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets Network Xml)
 find_package(fcl CONFIG REQUIRED)
 set(GT_VCPKG_RUNTIME_DLLS)
 # GeometryWorkbench uses the solid kernel even outside IGES import.
@@ -670,6 +670,8 @@ add_executable(general_tensegrity_native
     src/dialogs/DrivenResponseCurveDialog.cpp
     src/dialogs/DrivenResponseCurveDialog.h
     src/dialogs/RobotWorkbench.cpp
+    src/dialogs/RobotModelEditor.cpp
+    src/dialogs/RobotResultsView.cpp
     src/dialogs/RobotWorkbench.h
     src/dialogs/DynamicAnalysisTaskDialog.cpp
     src/dialogs/DynamicAnalysisTaskDialog.h
@@ -842,6 +844,7 @@ target_link_libraries(general_tensegrity_native PRIVATE
     Qt6::OpenGL
     Qt6::OpenGLWidgets
     Qt6::Network
+    Qt6::Xml
     fcl
     gt_math_backend
     Spectra::Spectra
@@ -878,7 +881,8 @@ add_custom_command(TARGET general_tensegrity_native POST_BUILD
     VERBATIM)
 
 # Data for the built-in CGCS robot workbench.
-set(CGCS_ROBOT_FILES viewer.html lever.urdf Jump.cgcs)
+set(CGCS_ROBOT_FILES viewer.html lever.urdf Jump.cgcs Motor-cable.cgcs Biped.urdf Biped.json
+    Humanoid.urdf Humanoid.json Quadruped.urdf Quadruped.json QuadrupedFlip.json)
 list(TRANSFORM CGCS_ROBOT_FILES PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/tools/robotics/")
 add_custom_target(cgcs_robot_files
     COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:general_tensegrity_native>/tools/robotics"
