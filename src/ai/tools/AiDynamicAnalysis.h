@@ -51,7 +51,7 @@ inline QJsonObject baseSchema() {
                     "plane":{"type":"string","enum":["XY","XZ","YX","YZ","ZX","ZY"],"description":"有序世界坐标轴，默认 XY。两轴顺序决定侧向。"},
                     "side":{"type":"integer","enum":[1,-1],"description":"按 A 指向 B 的左侧 1（默认）或右侧 -1"}
                 }}},
-            "rigidBodyContact":{"type":"boolean","description":"自动刚体碰撞，按每体的碰撞外形检测（默认凸包），显式接触单元优先。需有效网格、转动自由度、质量和惯量。"},
+            "rigidBodyContact":{"type":"boolean","description":"自动刚体碰撞。检查各刚体的碰撞外形（默认凸包、包围盒、球体或禁用）。凹槽与有间隙的组件需避免凸包误穿。同对刚体的显式接触优先。"},
             "rigidNodeContact":{"type":"boolean","description":"附加刚体表面对独立结构单节点的接触，杆梁只检测端点，需要 rigidBodyContact=true"},
             "excludeJointContacts":{"type":"boolean","description":"默认排除通过运动副直接相连的刚体对"},
             "contactStiffness":{"type":"number","minimum":1e-6,"maximum":1e15,"description":"刚体之间及刚体与结构节点接触刚度 N/m，须为正。地面和显式接触单元沿用建模参数。"},

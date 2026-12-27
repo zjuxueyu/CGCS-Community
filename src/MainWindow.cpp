@@ -4620,8 +4620,9 @@ QWidget* MainWindow::buildModellingToolbarPage() {
     contactFaces->setProperty("modelContactTool", true);
     contactFaces->setAccessibleName(contactTitle);
     connect(contactFaces, &QToolButton::clicked, this, [this, contactTitle] {
+        closeViewportPickTools();
         auto draft = guiModel_;
-        if (!gt::ui::editModelContacts(this, draft, analysisTaskState_)) return;
+        if (!gt::ui::editModelContacts(this, draft, analysisTaskState_, viewport_)) return;
         if (!confirmAndPrepareModellingMutation(contactTitle)) return;
         guiModel_ = std::move(draft);
         markProjectDirty();

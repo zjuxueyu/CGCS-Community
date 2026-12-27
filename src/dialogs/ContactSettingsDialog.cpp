@@ -135,8 +135,8 @@ void ContactSettingsButton::edit() {
     form->addRow(textFor("法向刚度 (N/m)", "Normal stiffness (N/m)"), stiffness);
     form->addRow(textFor("法向阻尼比", "Normal damping ratio"), damping);
     auto* hint = new QLabel(textFor(
-        "刚体需有效网格、转动自由度、质量和惯量。每个刚体按单一凸包检测，显式接触单元优先。接地时使用刚体表面和建模地面参数。",
-        "Rigid bodies need a mesh, rotational DOFs, mass and inertia. Each uses a convex hull. Explicit contact elements take priority. Ground properties come from the model."), bodies);
+        "在“结构 → 接触面 → 碰撞体”选取刚体及外形。显式接触优先，地面参数沿用模型设置。",
+        "Choose bodies and shapes under Structure → Contacts → Bodies. Explicit contacts take priority. Ground properties come from the model."), bodies);
     hint->setWordWrap(true);
     form->addRow(hint);
     box->addWidget(bodies);

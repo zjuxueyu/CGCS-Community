@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QWidget>
 #include <functional>
 #include <memory>
@@ -20,6 +21,10 @@ public:
     void setPlane(const QString& plane);
     void isolateSelected();
     QPointF trianglePosition(int bodyId, int triangle) const;
+    void focusContact(const QJsonObject& row, bool animate = true);
+    void focusFace(int bodyId, int triangle, bool animate = true);
+    void resetOverview(bool animate = true);
+    bool contactContains(const QJsonObject& row, int bodyId, int triangle) const;
 
 protected:
     void paintEvent(QPaintEvent*) override;

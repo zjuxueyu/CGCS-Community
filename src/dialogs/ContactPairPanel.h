@@ -1,0 +1,44 @@
+#pragma once
+
+#include <QJsonObject>
+#include <QWidget>
+
+class ContactFaceView;
+class QCheckBox;
+class QLineEdit;
+class QListWidget;
+class QPushButton;
+class QLabel;
+class QTableWidget;
+namespace gt::model { class GuiModel; }
+
+namespace gt::ui {
+
+// The parameter table owns the editable draft. This page presents the same
+// rows spatially; there is no second set of contact parameters to reconcile.
+class ContactPairPanel final : public QWidget {
+public:
+    ContactPairPanel(const model::GuiModel& model, QTableWidget* table, QPushButton* add,
+                     QPushButton* replace, QPushButton* remove, QWidget* parent);
+    void reload(bool animate = true);
+private:
+    void select(int index, bool animate);
+    void focus(int index);
+    const model::GuiModel& model_;
+    QTableWidget* table_;
+    QListWidget* list_;
+    ContactFaceView* view_;
+    QPushButton *replace_, *remove_, *locate_;
+    QLabel *title_, *empty_, *dampingLabel_;
+    QWidget* form_;
+    QLineEdit *stiffness_, *friction_, *damping_;
+    QList<QJsonObject> rows_;
+};
+
+const QStringList& profileColumns();
+QJsonObject contactRow(const QTableWidget* table, int index, const QStringList& keys,
+                        int* invalidColumn = nullptr);
+bool applyCollisionBodies(model::GuiModel& model, QPushButton* button);
+QPushButton* collisionBodiesButton(const model::GuiModel& draft, QCheckBox* automatic, QWidget* owner);
+
+} // namespace gt::ui

@@ -2,6 +2,7 @@
 // CGCS_GUIDE_DRAWINGS points to the two IGES drawings. CGCS_LAB_DIR is an existing
 // output directory. To reproduce the Fig. 4 sweeps, set CGCS_T to 80, 200 or 290 N,
 // CGCS_H to 325, 510 or 665 mm, CGCS_TIME=1.55, CGCS_DT=0.00002, CGCS_SAVE=0.0005.
+// CGCS_DROP_AUTOMATIC=1 replaces the hammer profile with a sphere and slider hull.
 // The fixture is stored as ordinary solids, constraints and model contact pairs.
 // Only analysis.run_task performs the integration. CGCS_REPLAY opens a saved result.
 #include "MainWindow.h"
@@ -233,7 +234,23 @@ gt::analysis::AnalysisTask assemble(GuiModel& m) {
     for(int i=0;i<4;++i) {
         auto c=profiles[i].toObject();c["dampingRatio"]=param("CGCS_RD",.12);profiles[i]=c;
     }
-    profiles.append(Obj{{"rail",2},{"roller",hammer},{"rollerSite",site(hammer,4)},{"plane","YZ"},
+    if (qEnvironmentVariableIsSet("CGCS_DROP_AUTOMATIC")) {
+        // The automatic sphere is centred at the body's rest AABB centre.
+        // Set its bottom at the physical striker tip, not at the guide sleeves.
+        auto* node=m.findGeneralizedNodeMutable(hammer);
+        double bottom=1.e9,upper=-1.e9;
+        for (const auto& v:node->meshVertices) {
+            bottom=std::min(bottom,double(v.z()));upper=std::max(upper,double(v.z()));
+        }
+        node->collision.shape=CollisionProxy::Shape::Sphere;
+        node->collision.radius=std::round((upper-bottom)*.5e6)*1.e-6;
+        m.findGeneralizedNodeMutable(2)->collision.shape=CollisionProxy::Shape::Automatic;
+        o.contactStiffness=param("CGCS_K",3.e6);
+        o.contactDampingRatio=param("CGCS_D",.534);
+        o.frictionMu=0.;
+        contact["rigidBodyContact"]=true;
+        task.name+=" · 自动碰撞";
+    } else profiles.append(Obj{{"rail",2},{"roller",hammer},{"rollerSite",site(hammer,4)},{"plane","YZ"},
             {"points",Arr{Arr{cy-.039,top},Arr{cy+.035,top}}},{"side",1},{"radius",r},
             {"stiffness",param("CGCS_K",3.e6)},{"dampingRatio",param("CGCS_D",.534)},{"mu",0.}});
     contact["profileContacts"]=profiles;
@@ -279,7 +296,8 @@ void test() {
     check(win.loadProjectFromPath(input,&error),"open project");
     check(call(win,"model.list_springs")["total"]==2,"two compression springs");
     const auto contacts=call(win,"model.read_contacts",{{"pointLimit",4}});
-    check(contacts["profileCount"]==5 && contacts["pulleyCount"]==1,"reopened pairs and route");
+    const int count=qEnvironmentVariableIsSet("CGCS_DROP_AUTOMATIC")?4:5;
+    check(contacts["profileCount"]==count && contacts["pulleyCount"]==1,"reopened pairs and route");
     check(!tool(win,"model.set_contacts",{{"pulleys",Arr{Obj{{"elementId",1},{"radius",.5}}}}}).ok,
           "rejected oversized pulley");
     QElapsedTimer t;t.start();

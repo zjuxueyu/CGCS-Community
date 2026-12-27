@@ -4,6 +4,13 @@
 #include "dialogs/ContactSettingsDialog.h"
 #include "dialogs/DrivenSimulationTaskDialog.h"
 #include "dialogs/ModelContactDialog.h"
+#include "dialogs/ContactFaceView.h"
+#include "io/ProjectFileService.h"
+#include "model/ContactPairPick.h"
+#include "ui/UiScale.h"
+#include <QListWidget>
+#include <QLineEdit>
+#include <QDir>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -34,6 +41,19 @@ void ok() {
 }
 int main(int argc,char** argv) {
     QApplication app(argc,argv);
+    app.setStyle("Fusion");
+    struct Hidden : QObject {
+        bool eventFilter(QObject* o,QEvent* e) override {
+            if (e->type()==QEvent::Polish && o->isWidgetType() && static_cast<QWidget*>(o)->isWindow())
+                static_cast<QWidget*>(o)->setAttribute(Qt::WA_DontShowOnScreen);
+            return false;
+        }
+    } hidden;
+    app.installEventFilter(&hidden);
+    auto& ui=gt::ui::UiScale::instance();
+    ui.initialize();
+    ui.applyApplicationFont();
+    app.setStyleSheet(ui.globalStyleSheet());
     QTimer::singleShot(10000,[] {
         if (auto* m=qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
             std::cerr << m->text().toStdString() << std::endl;
@@ -136,6 +156,111 @@ int main(int argc,char** argv) {
     check(edit(),"clear inherited pulley");
     check(model.modelContactOptions().contains("pulleys") &&
           gt::analysis::resolvedModelContactOptions(model)["pulleys"].toArray().isEmpty(),"explicit pulley clearing");
+    using Shape=gt::model::CollisionProxy::Shape;
+    QString error;
+    const auto flat=gt::model::contactFromPick(model,rail,2,wheel,0,{},&error);
+    check(flat.contains("facePair") && error.isEmpty(),"two planar clicks");
+    check(gt::model::contactFromPick(model,rail,2,rail,0,{},&error).empty() &&
+          !error.isEmpty(),"reject same body");
+    model.findGeneralizedNodeMutable(rail)->collision.shape=Shape::Sphere;
+    for (bool commit:{false,true}) {
+        QTimer::singleShot(0,[commit] {
+            QTimer::singleShot(0,[] {
+                auto* list=widget<QListWidget>("contactBodyList");
+                check(list->count()==2,"two collision candidates");
+                list->item(1)->setCheckState(Qt::Unchecked);
+                ok();
+            });
+            widget<QPushButton>("contactBodyFilter")->click();
+            if (commit) ok();
+            else qobject_cast<QDialog*>(QApplication::activeModalWidget())->reject();
+        });
+        check(edit()==commit,"collision proxy draft transaction");
+        check(model.findGeneralizedNode(rail)->collision.shape==Shape::Sphere &&
+              model.findGeneralizedNode(wheel)->collision.shape==(commit?Shape::Disabled:Shape::Automatic),
+              "preserve custom proxy and cancel");
+    }
+
+    QTimer::singleShot(0,[] {
+        QTimer::singleShot(0,[] {
+            auto* list=widget<QListWidget>("contactBodyList");
+            list->setCurrentRow(1);
+            widget<QComboBox>("contactProxyShape")->setCurrentIndex(2);
+            widget<QDoubleSpinBox>("contactProxyR")->setValue(29.5);
+            check(list->item(1)->checkState()==Qt::Checked,"setting an explicit shape enables its proxy");
+            ok();
+        });
+        widget<QPushButton>("contactBodyFilter")->click();
+        ok();
+    });
+    check(edit(),"proxy radius edit");
+    check(model.findGeneralizedNode(wheel)->collision.shape==Shape::Sphere &&
+          std::abs(model.findGeneralizedNode(wheel)->collision.radius-.0295)<1.e-14,"mm proxy sphere");
+    const auto sample=qEnvironmentVariable("CGCS_CONTACT_SAMPLE");
+    if (!sample.isEmpty()) {
+        gt::io::ProjectWorkspace ws;
+        check(gt::io::ProjectFileService::loadProjectWorkspace(sample,ws,&error),"load drop");
+        const auto source=ws.modellingModel.modelContactOptions();
+        const auto rows=source["profileContacts"].toArray();
+        check(rows.size()==5,"drop contact count");
+        for(int i=0;i<4;++i) {
+            const auto row=rows.at(i).toObject();
+            const auto picks=row["pick"].toObject();
+            const auto picked=gt::model::contactFromPick(ws.modellingModel,row["roller"].toInt(),
+                picks["slave"].toInt(),row["rail"].toInt(),picks["master"].toInt(),row,&error);
+            check(picked==row,"reverse pick order, exact CAD geometry");
+        }
+        auto save=[&](QString name){
+            if (argc>1) {
+                auto dir=QDir(QString::fromLocal8Bit(argv[1]));
+                dir.mkpath(".");
+                check(QApplication::activeModalWidget()->grab().save(dir.filePath(name)),"save screenshot");
+            }
+        };
+        QTimer::singleShot(80,[&]{
+            auto* list=widget<QListWidget>("contactPairList");
+            check(list->count()==5 && list->isVisible(), "contact list visible");
+            check(!widget<QTableWidget>("drivenProfileTable")->isVisible(),"parameters in separate tab");
+            save("Browser.png");
+            QTimer::singleShot(40,[&] {
+                auto* bodies=widget<QListWidget>("contactBodyList");
+                bodies->item(1)->setCheckState(Qt::Checked);
+                bodies->setCurrentRow(5);
+                widget<QComboBox>("contactProxyShape")->setCurrentIndex(2);
+                widget<QDoubleSpinBox>("contactProxyR")->setValue(29.5);
+                save("Bodies.png");
+                qobject_cast<QDialog*>(QApplication::activeModalWidget())->reject();
+            });
+            widget<QPushButton>("contactBodyFilter")->click();
+            auto* view=static_cast<ContactFaceView*>(widget<QWidget>("contactFaceView"));
+            const auto row=rows[2].toObject();
+            view->onFacePicked(row["roller"].toInt(),row["pick"].toObject()["slave"].toInt());
+            check(list->currentRow()==2,"preview click selects contact");
+            widget<QPushButton>("contactOverview")->click();
+            QTimer::singleShot(550,[&,list]{
+                save("Overview.png");
+                list->setCurrentRow(4);
+                QTimer::singleShot(550,[&,list] {
+                    save("Impact.png");
+                    auto* edit=widget<QLineEdit>("pairFriction");
+                    edit->setText("0.067");
+                    emit edit->textEdited(edit->text());
+                    list->setCurrentRow(1);
+                    QTimer::singleShot(550,[&]{
+                        save("Roller.png");
+                        ok();
+                    });
+                });
+            });
+        });
+        check(gt::ui::editModelContacts(nullptr,ws.modellingModel,ws.analysisTaskState),"edit preview parameter");
+        auto actual=ws.modellingModel.modelContactOptions()["profileContacts"].toArray();
+        auto modified=rows.at(4).toObject();
+        modified["mu"]=.067;
+        check(actual[4].toObject()==modified,"edit selected contact only");
+        actual[4]=rows[4];
+        check(actual==rows,"other contacts unchanged");
+    }
     std::cout << "PASS model contact dialog" << std::endl;
     return 0;
 }

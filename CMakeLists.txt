@@ -727,6 +727,9 @@ add_executable(general_tensegrity_native
     src/dialogs/RollerGuideDialog.cpp
     src/dialogs/ContactFaceView.cpp
     src/dialogs/ContactFaceDialog.cpp
+    src/model/ContactPairPick.cpp
+    src/dialogs/ContactPairPanel.cpp
+    src/dialogs/ViewportContactPicker.cpp
     src/dialogs/DrivenSimulationTaskDialog.cpp
     src/dialogs/DrivenSimulationTaskDialog.h
     src/dialogs/DrivenResponseCurveDialog.cpp
