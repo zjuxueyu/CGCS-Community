@@ -26,6 +26,7 @@ inline QJsonObject schema() {
           "slaveMesh":{"type":"string","description":"原样保留读取的从面网格标识"}
         }},
         "existingPair":{"type":"integer","minimum":1,"description":"当前同一组已有接触序号，从 1 开始。仅保留原几何并调整力学参数，不与 pick 同传"},
+        "contactMethod":{"type":"string","enum":["penalty","augmented_lagrangian"],"description":"法向接触方法，penalty 罚函数法（默认）或 augmented_lagrangian 增广拉格朗日法。每对独立设置。"},
         "mu":{"type":"number","minimum":0,"maximum":10,"description":"接触摩擦系数"},
         "stiffness":{"type":"number","minimum":1e-6,"maximum":1e15,"description":"法向刚度 N/m"},
         "dampingRatio":{"type":"number","minimum":0,"maximum":5,"description":"动力法向阻尼比。有阻尼时选择 surface"}
@@ -45,6 +46,7 @@ inline QJsonObject editableRow(const QJsonObject& full, int index) {
     QJsonObject row;
     for (auto key:{"masterBody","slaveBody","stiffness","mu","dampingRatio"})
         if (full.contains(key)) row[key]=full[key];
+    row["contactMethod"]=full.value("contactMethod").toString("penalty");
     const auto src=compact.value("pick").toObject();
     if (src["master"].toInt(-1)>=0 && src["slave"].toInt(-1)>=0) {
         QJsonObject pick;
@@ -100,7 +102,7 @@ inline QJsonArray resolve(const model::GuiModel& model,const QJsonValue& request
             for (auto id:{"masterBody","slaveBody"})
                 if (row.contains(id) && row[id]!=saved.value(id))
                     throw std::invalid_argument("existingPair 不能更换主从刚体。请重新选面。");
-            for (auto key:{"stiffness","mu","dampingRatio"})
+            for (auto key:{"stiffness","mu","dampingRatio","contactMethod"})
                 if(row.contains(key)) saved[key]=row[key];
             result.append(saved);
         } else {

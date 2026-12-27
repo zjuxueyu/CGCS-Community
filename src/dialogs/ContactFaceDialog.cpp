@@ -31,6 +31,23 @@ void configureContactModes(QComboBox* box, const QJsonObject& previous) {
                        "自动模式保留平面对，含曲面的接触按三维有限面处理。");
 }
 
+QComboBox* contactMethodBox(QWidget* parent, const QJsonObject& row) {
+    const bool en=isEnglish();
+    auto* box=new QComboBox(parent);
+    box->addItem(en?"Penalty":"罚函数法","penalty");
+    box->addItem(en?"Augmented Lagrangian":"增广拉格朗日法","augmented_lagrangian");
+    box->setCurrentIndex(box->findData(row.value("contactMethod").toString("penalty")));
+    box->setToolTip(en ? "The augmented Lagrangian method updates the normal multiplier to reduce penetration."
+                       : "增广拉格朗日法通过更新法向接触乘子减小穿透。");
+    return box;
+}
+
+void storeContactMethod(QJsonObject& row, const QComboBox* box) {
+    // Keep legacy default pairs unchanged on an open-and-accept round trip.
+    if (row.contains("contactMethod") || box->currentData().toString()!="penalty")
+        row["contactMethod"]=box->currentData().toString();
+}
+
 QString contactSurfaceLabel(const QJsonObject& row) {
     const bool en=isEnglish();
     if (row.contains("facePair")) return en?"Plane pair":"平面对";
@@ -127,6 +144,9 @@ QJsonObject pickContactFaces(QWidget* owner,const model::GuiModel& model,const Q
     isolate->setObjectName("contactIsolate");
     tools->addWidget(isolate);
     auto* form=new QFormLayout;
+    auto* method=contactMethodBox(side,previous);
+    method->setObjectName("faceContactMethod");
+    form->addRow(en?"Method":"接触方法",method);
     auto numeric=[&](QString label,double value,double lo,double hi,int digits) {
         auto* box=new QDoubleSpinBox;
         box->setDecimals(digits);box->setRange(lo,hi);box->setValue(value);
@@ -255,6 +275,8 @@ QJsonObject pickContactFaces(QWidget* owner,const model::GuiModel& model,const Q
     });
     QObject::connect(ok,&QDialogButtonBox::rejected,&d,&QDialog::reject);
     localizeWidgetTree(&d);refresh();
-    return d.exec()==QDialog::Accepted ? result:QJsonObject{};
+    if (d.exec()!=QDialog::Accepted) return {};
+    storeContactMethod(result,method);
+    return result;
 }
 }

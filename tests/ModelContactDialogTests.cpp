@@ -89,7 +89,7 @@ int main(int argc,char** argv) {
         widget<QPushButton>("importTaskContacts")->click();
         check(!widget<QCheckBox>("preservePulleyStrain")->isChecked(),"migration retains unstressed length");
         auto* table=widget<QTableWidget>("drivenSurfaceTable");
-        check(table->rowCount()==1 && table->columnCount()==6 && table->item(0,5)->text().toDouble()==.47,
+        check(table->rowCount()==1 && table->columnCount()==7 && table->item(0,5)->text().toDouble()==.47,
               "imported surface parameters");
         check(!(table->item(0,0)->flags()&Qt::ItemIsEditable) &&
               !(table->item(0,2)->flags()&Qt::ItemIsEditable),"pair identity is read only");
@@ -113,6 +113,11 @@ int main(int argc,char** argv) {
     QTimer::singleShot(0,[] {
         auto* table=widget<QTableWidget>("drivenSurfaceTable");
         check(table->rowCount()==1,"reopen model");
+        auto* method=widget<QComboBox>("pairContactMethod");
+        auto* column=qobject_cast<QComboBox*>(table->cellWidget(0,6));
+        check(column && method->currentData().toString()=="penalty","legacy default contact method");
+        method->setCurrentIndex(method->findData("augmented_lagrangian"));
+        check(column->currentData().toString()=="augmented_lagrangian","preview and method column agree");
         table->item(0,5)->setText("0.53");
         table->item(0,3)->setText("3000000");
         ok();
@@ -120,6 +125,7 @@ int main(int argc,char** argv) {
     check(edit(),"mutate existing pair");
     options=model.modelContactOptions();
     const auto pair=options["surfaceContacts"].toArray().first().toObject();
+    check(pair["contactMethod"]=="augmented_lagrangian","contact method stored on the model");
     check(pair["dampingRatio"].toDouble()==.53 && pair["stiffness"].toDouble()==3.e6,"edited values");
     QTimer::singleShot(0,[]{ok();});
     check(!edit(),"unchanged settings");
@@ -128,6 +134,8 @@ int main(int argc,char** argv) {
             auto* mode=widget<QComboBox>("contactPairType");
             check(mode->count()==3 && mode->currentData().toInt()==int(gt::model::ContactPickMode::Surface),
                   "unlinked surface mode");
+            check(widget<QComboBox>("faceContactMethod")->currentData().toString()=="augmented_lagrangian",
+                  "unlinked faces keep their contact method");
             widget<QDoubleSpinBox>("faceMu")->setValue(.12);
             ok();
         });
@@ -151,7 +159,16 @@ int main(int argc,char** argv) {
     check(edit(),"reselect imported pair on two real bodies");
     const auto relinked=model.modelContactOptions()["surfaceContacts"].toArray().first().toObject();
     check(relinked.contains("pick") && relinked["surfacePair"]==pair["surfacePair"] &&
-          relinked["dampingRatio"]==.53 && relinked["mu"]==.12,"reselection retains parameters");
+          relinked["dampingRatio"]==.53 && relinked["mu"]==.12 &&
+          relinked["contactMethod"]=="augmented_lagrangian","reselection retains parameters");
+    QTimer::singleShot(0,[] {
+        auto* box=qobject_cast<QComboBox*>(widget<QTableWidget>("drivenSurfaceTable")->cellWidget(0,6));
+        check(box && box->currentData().toString()=="augmented_lagrangian","method restored on reopen");
+        box->setCurrentIndex(box->findData("penalty"));
+        ok();
+    });
+    check(edit() && model.modelContactOptions()["surfaceContacts"].toArray().first().toObject()["contactMethod"]=="penalty",
+          "restore penalty method from table");
     QWidget owner;
     QCheckBox ground,steps;
     QDoubleSpinBox friction;

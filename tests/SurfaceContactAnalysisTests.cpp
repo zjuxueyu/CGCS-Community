@@ -2,6 +2,8 @@
 // Use picked native bodies and the public services. The reference is the
 // one-dimensional penalty law of a sphere on the interior of a flat plate.
 #include "analysis/AnalysisTaskTypes.h"
+#include "analysis/CasadiEquilibriumSystemBuilder.h"
+#include "analysis/ContactRateProjection.h"
 #include "analysis/DrivenContact.h"
 #include "analysis/DrivenSimulationService.h"
 #include "analysis/DynamicAnalysisService.h"
@@ -112,6 +114,10 @@ void validation() {
     reject(row,"self contact accepted");
     row=s.row; row["masterBody"]=s.base+s.ball+1;
     reject(row,"missing body accepted");
+    row=s.row; row["contactMethod"]="augmented_lagrange";
+    reject(row,"unknown contact method accepted");
+    row=s.row; row["contactMethod"]=false;
+    reject(row,"non-string contact method accepted");
     row=s.row; row["dampingRatio"]=5.1;
     reject(row,"invalid damping accepted");
     row=s.row; row["points"]=A{A{0.,0.},A{1.,0.}};
@@ -176,6 +182,71 @@ void equilibrium(bool loaded) {
     std::cout<<(loaded?"static":"form")<<" "<<normal<<" N\n";
 }
 
+void obliqueImpactProjection() {
+    // Two supporting planes with correlated normal responses. Testing only
+    // for non-closing speeds would terminate after one sweep and add energy.
+    const Eigen::Vector2d n(1.,0.),m(.8,.6);
+    Eigen::VectorXd incoming(2);
+    incoming<<-1.,-1./3.;
+    // A second facet with a marginally stricter bound must unload the first.
+    std::vector<contact_rate::Mode> duplicate{{n,n,1.},{n,n,1.000001}};
+    Eigen::VectorXd v=incoming,a=Eigen::VectorXd::Zero(2);
+    contact_rate::project(duplicate,.001,v,a);
+    near(duplicate.front().impulse,0.,1.e-12,"redundant witness must release");
+    near(n.dot(v),1.000001,1.e-10,"active bound on duplicate witnesses");
+    for(double target:{1.,0.}) {
+        std::vector<contact_rate::Mode> modes{{n,n,target},{m,m,target}};
+        Eigen::VectorXd velocity=incoming,acceleration=1000.*incoming;
+        contact_rate::project(modes,.001,velocity,acceleration);
+        near(n.dot(velocity),target,2.e-9,"first complementary outgoing velocity");
+        near(m.dot(velocity),target,2.e-9,"second complementary outgoing velocity");
+        if(target>0.) near(velocity.squaredNorm(),incoming.squaredNorm(),5.e-9,"elastic corner energy");
+        else near(acceleration.norm(),0.,3.e-6,"supported acceleration");
+    }
+}
+
+void augmentedEquilibrium() {
+    Scene s;
+    s.hold(s.ball,false);
+    s.row["contactMethod"]="augmented_lagrangian";
+    QString error;
+    check(gt::model::setModelContactOptions(s.model,options(s.row),&error),"set augmented contact");
+    auto form=defaultStaticOptions();
+    form.solverAlgorithm="damped_newton";
+    form.autoResidualTolerance=false;
+    form.residualTolerance=1.e-8;
+    form.stepTolerance=1.e-12;
+    const double target=1.5*force;
+    const int group=s.model.addLoadGroup("vertical");
+    check(s.model.addPointLoad("weight",s.center,group,{0,0,float(-target)})>0,"apply weight");
+    form.activeLoadGroupIds.push_back(group);
+    const auto result=FormFindingService::run(s.model,form);
+    check(result.exitFlag>0,"augmented contact equilibrium");
+    near(result.solvedSubnodeCoords.at(s.center).z(),radius,1.e-6,"augmented penetration");
+    near(s.reaction(makeRuntimeResultFrame(result).frameForces),target,.005,"augmented reaction");
+    const auto& tables=result.tables;
+    const auto stored=tables.surfaceContacts.at(0).toObject()["_al"].toArray();
+    check(!stored.isEmpty() && !s.model.modelContactOptions()["surfaceContacts"].toArray().at(0)
+               .toObject().contains("_al"),"multipliers belong only to the equilibrium state");
+    auto settings=options(s.row);
+    setDrivenContactReference(settings,tables,result.solution);
+    check(settings["surfaceContacts"].toArray().at(0).toObject()["_al"].toArray()==stored,
+          "initial multiplier transfer");
+    const auto system=CasadiEquilibriumSystemBuilder::build(tables);
+    const auto index=std::find_if(tables.bodyRecords.begin(),tables.bodyRecords.end(),
+                                  [&](const BodyRecord& b){return b.nodeId==s.ball;});
+    check(index!=tables.bodyRecords.end(),"missing sphere in contact equilibrium");
+    const int z=index->baseIndex+2;
+    auto plus=result.solution, minus=result.solution;
+    plus[z]+=1.e-7;
+    minus[z]-=1.e-7;
+    const auto slope=(system.residualFunction(plus)[z]-system.residualFunction(minus)[z])/2.e-7;
+    near(system.jacobianFunction(result.solution)(z,z),slope,.1,"augmented contact tangent");
+    plus[z]+=.01;
+    near(s.reaction(surfaceReactions(tables,plus)),0.,1.e-8,"release after separation");
+    std::cout<<"augmented contact "<<target<<" N, gap "<<result.solvedSubnodeCoords.at(s.center).z()-radius<<" m\n";
+}
+
 void drive(bool timed,bool taskOnly=false) {
     Scene s;
     const int support=s.hold(s.ball,true);
@@ -197,6 +268,46 @@ void drive(bool timed,bool taskOnly=false) {
     near(s.reaction(last.formFindingResult.frameForces),2.*force-shift,.005,"final drive reaction");
     if (timed) near(last.time,.002,1.e-10,"time axis");
     std::cout<<(timed?"timed":"quasistatic")<<" "<<r.completedStepCount<<" frames\n";
+}
+
+void augmentedDrop(double ratio) {
+    Scene s;
+    s.row["contactMethod"]="augmented_lagrangian";
+    s.row["dampingRatio"]=ratio;
+    QString error;
+    check(gt::model::setModelContactOptions(s.model,options(s.row),&error),"set augmented surface");
+    DynamicAnalysisOptions d;
+    d.startFromCurrentState=true;
+    d.analysisType="impact";
+    d.timeStep=.001;
+    d.totalTime=.006;
+    d.outputEveryNSteps=1;
+    d.autoContactTimeStep=true;
+    const auto t=buildDynamicTables(s.model,{},d);
+    const auto it=std::find_if(t.bodyRecords.begin(),t.bodyRecords.end(),
+                                 [&](const BodyRecord& b){return b.nodeId==s.ball;});
+    check(it!=t.bodyRecords.end(),"augmented drop sphere");
+    const auto system=CasadiEquilibriumSystemBuilder::build(t);
+    const int z=it->baseIndex+2;
+    d.initialCondition.rawDisplacement=gt::math::Vector::Zero(system.dofNumber);
+    d.initialCondition.rawDisplacement[z]=compression+.0015;
+    d.initialCondition.rawVelocity=gt::math::Vector::Zero(system.dofNumber);
+    d.initialCondition.rawVelocity[z]=-1.;
+    auto r=DynamicAnalysisService::analyze(t,{},d);
+    check(r.completed && r.steps.size()==7 && r.contactSubsteps==1,"augmented drop history");
+    const double expected=std::exp(-std::acos(-1.)*ratio/std::sqrt(1.-ratio*ratio));
+    bool contact=false;
+    for(const auto& step:r.steps) {
+        check(step.displacement[z]>=radius-1.01e-6,"unilateral gap tolerance");
+        for(const auto& force:step.frameForces) if(force.kind==FrameForce::Kind::Surface) {
+            check(force.normal>=0.,"no tensile impulse");
+            contact|=force.normal>0.;
+        }
+        check(step.kineticEnergy<=.50001,"impact must not generate kinetic energy");
+    }
+    check(contact,"augmented contact reaction");
+    near(r.steps.back().velocity[z],expected,1.e-5,"augmented rebound velocity");
+    std::cout<<"augmented drop ratio="<<ratio<<" rebound="<<r.steps.back().velocity[z]<<std::endl;
 }
 
 void dynamic(bool automatic,bool taskOnly=false) {
@@ -232,6 +343,10 @@ int main(int argc,char** argv) {
         validation();
         equilibrium(false);
         equilibrium(true);
+        obliqueImpactProjection();
+        augmentedEquilibrium();
+        augmentedDrop(0.);
+        augmentedDrop(.35);
         drive(false);
         drive(true);
         dynamic(false);

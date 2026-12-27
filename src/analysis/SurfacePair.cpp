@@ -195,14 +195,43 @@ double Pair::impactFraction(const M& r0,const V& t0,const M& r1,const V& t1) con
 }
 plane_contact::Response Pair::evaluate(const plane_contact::Affine& map,
         const std::optional<plane_contact::Affine>& previous,const V& originA,const V& originB,
-        const V& motion,double stiffness,double mu,double width,bool tangent) const {
+        const V& motion,double stiffness,double mu,double width,bool tangent,
+        const AugmentedPoints* multipliers,Projection* projection) const {
     const M R=map.rightCols<3>();
     const V t=originB+map.col(0)-R*originA;
     plane_contact::Response result;
-    const double margin=tangent?1.e-5*(strip?strip->radius:ballRadius):0.;
+    const double radius=strip?strip->radius:ballRadius;
+    // At first touch take the closing one-sided tangent. CAD roundoff
+    // can otherwise make a prestressed equilibrium jump through the guide.
+    const double onset=tangent ? std::max(1.e-5*radius,multipliers ? augmentedGapTolerance : 0.) : 0.;
+    double margin=onset;
+    std::vector<bool> used;
+    if(multipliers) {
+        used.resize(multipliers->size());
+        // A positive multiplier may support a slightly open witness.
+        for(const auto& point:*multipliers) margin=std::max(margin,point.lambda/stiffness);
+    }
     for(const auto& e:contacts(R,t,margin)) {
         const V n=e.n;
-        const double k=e.weight*stiffness,N=k*std::max(0.,-e.gap);
+        const double k=e.weight*stiffness;
+        double N=k*std::max(0.,-e.gap);
+        if(multipliers) {
+            const V a=R.transpose()*(e.a-t);
+            const double reach=std::max({8.*augmentedGapTolerance,4.*margin,.25*(radius>0.?radius:.01)});
+            const double lambda=matchAugmentedPoint(*multipliers,used,a,e.b,reach);
+            // Derivative of w * ([lambda - k g]_+^2 - lambda^2) / (2 k).
+            // Friction, virtual work and the consistent tangent use the same N.
+            const double next=std::max(0.,lambda-stiffness*e.gap);
+            if(projection) {
+                projection->error=std::max(projection->error,std::abs(next-lambda)/stiffness);
+                if(next>0.) {
+                    projection->points.push_back({a,e.b,next});
+                    if(lambda>0.) projection->anchors.push_back({a,e.b,lambda});
+                }
+            }
+            if(lambda<stiffness*(e.gap-onset)) continue;
+            N=e.weight*next;
+        }
         const V arm=R.transpose()*(e.a+e.radius*n-t)-originA;
         const Derivative D=material(arm);
         const Derivative dn=e.dn*e.tangent*e.tangent.transpose()*D;
@@ -235,6 +264,9 @@ plane_contact::Response Pair::evaluate(const plane_contact::Affine& map,
         for(int j=0;j<3;++j)
             result.jac.middleRows<3>(3+3*j).noalias()+=mu*N*s*dir*offsetD.row(j);
     }
+    if(multipliers && projection)
+        for(size_t i=0;i<used.size();++i)
+            if(!used[i]) projection->error=std::max(projection->error,(*multipliers)[i].lambda/stiffness);
     return result;
 }
 } // namespace gt::analysis::surface3d

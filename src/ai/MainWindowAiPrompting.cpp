@@ -615,7 +615,7 @@ QStringList MainWindow::aiGuidePacksForRequest(const QString& userMessage,
         appendUnique(&packs, QStringLiteral("modelling"));
     if (containsAnyText(normalized, {"接触单元","点接触","吸附","排斥"}))
         appendUnique(&packs, QStringLiteral("line_elements"));
-    if (jointDriveRequest || containsAnyText(normalized, {"碰撞","接触","摩擦","contact_settings","collision","面面接触","surfaceContacts","滑轮","落锤","多稳态","双稳态","支座位移"})) {
+    if (jointDriveRequest || containsAnyText(normalized, {"碰撞","接触","摩擦","contact_settings","collision","面面接触","surfaceContacts","接触方法","增广拉格朗日","罚函数","contactMethod","augmented_lagrangian","滑轮","落锤","多稳态","双稳态","支座位移"})) {
         appendUnique(&packs, QStringLiteral("joint_drives"));
     }
     if (drivenRequest) {
@@ -1126,6 +1126,7 @@ QJsonObject MainWindow::buildAiRequestPayload(const QString& userMessage,
             "通过模板建立结构时，必须根据结构类型、跨度、曲率、层高/矢高、荷载复杂度和常用工程经验确定合理网格尺寸与划分数，并说明假设；不要机械套用固定默认网格。\n"
             "按秒的关节、索长驱动用 analysis__read_drives 核对设置，已有轴结果用 post__read_drive_results。驱动模拟及其动力效应 dynamicDrive 用 analysis__get_driven_task 查设置。"
             "驱动模拟的“自动细分”对应 dynamicDrive.autoContactTimeStep，默认开启。关闭后仍计算接触力，输出间隔按外层时间步计。"
+            "切换面接触方法先用 model.read_contacts，逐对修改 surfaceContacts 的 contactMethod，罚函数法为 penalty，增广拉格朗日法为 augmented_lagrangian，再用 model.set_contacts 回写整组。"
             "工具调用方式：只能通过函数调用（tools）操作 CGCS，不要在正文里输出 JSON 工具指令。函数名把指南中工具名的点号写成双下划线，例如指南里的 model.create_line_elements 对应函数 model__create_line_elements。"
             "每次回复可以同时发起多个参数互不依赖的函数调用（例如互不相关的查询、基于已知 id 的多组荷载/支座创建、收尾的视图适配）；需要用到前序调用返回的 id 或数值的调用，必须等结果返回后在下一轮发起。"
             "调用按顺序执行，某个调用失败后同批其后的调用不会执行，其结果会注明“未执行”，修正后需要重新发起。发起函数调用时正文可用一句中文说明当前步骤。\n"
@@ -1164,6 +1165,7 @@ QJsonObject MainWindow::buildAiRequestPayload(const QString& userMessage,
                       "除非用户明确要求，或任务无法用当前概念流程完成，否则不要切换概念工作流。"
                       "按秒的关节、索长驱动用 analysis.read_drives 核对设置，已有轴结果用 post.read_drive_results。驱动模拟及其动力效应 dynamicDrive 用 analysis.get_driven_task 查设置。"
                       "驱动模拟的“自动细分”对应 dynamicDrive.autoContactTimeStep，默认开启。关闭后仍计算接触力，输出间隔按外层时间步计。"
+                      "切换面接触方法先用 model.read_contacts，逐对修改 surfaceContacts 的 contactMethod，罚函数法为 penalty，增广拉格朗日法为 augmented_lagrangian，再用 model.set_contacts 回写整组。"
                       "建模请求需要先规划几何，按需创建节点/单元/荷载/约束，适配视图，然后给出简洁完成报告。"
                       "通过模板建立结构时，必须根据结构类型、跨度、曲率、层高/矢高、荷载复杂度和常用工程经验确定合理网格尺寸与划分数，并在 thinking 中说明假设；不要机械套用固定默认网格。"
                       "只能通过工具操作 CGCS。需要软件操作时，只返回一个 JSON 对象: "

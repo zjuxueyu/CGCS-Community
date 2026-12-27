@@ -73,6 +73,37 @@ void geometry() {
     q[8]=-.011;
     q[6]=.025;
     near(reaction().normal,200.);
+    // Legacy facePair admits co-oriented faces and mixed input winding.
+    // Both must generate unilateral witnesses in the spatial AL operator.
+    for(bool mixed:{false,true}) {
+        auto augmented=pairRow();
+        augmented["contactMethod"]="augmented_lagrangian";
+        if(mixed) {
+            auto face=augmented["facePair"].toObject();
+            auto slave=face["slave"].toArray();
+            const QJsonValue p=slave.at(4);
+            slave[4]=slave.at(5);
+            slave[5]=p;
+            face["slave"]=slave;
+            augmented["facePair"]=face;
+        }
+        check(valid(augmented));
+        auto t=planes(augmented);
+        CasadiEquilibriumSystem sys;
+        sys.residualFunction=[](const Vector& x){return Vector::Zero(x.size());};
+        sys.jacobianFunction=[](const Vector& x){return Matrix::Zero(x.size(),x.size());};
+        const auto update=addDrivenContact(sys,t);
+        near(surfaceReactions(t,q).at(0).normal,200.);
+        check(update && update(q,t));
+        Vector touch=q;
+        touch[8]=-.01;
+        check(!update(touch,t));
+        near(surfaceReactions(t,touch).at(0).normal,200.);
+        near(sys.residualFunction(touch)[8],-200.);
+        touch[8]=0.;
+        check(update(touch,t));
+        near(surfaceReactions(t,touch).at(0).normal,0.);
+    }
     // Half the slave is over the outer edge; the remaining material should
     // supply exactly half the nominal force, independently of triangulation.
     q[6]=.15;
@@ -118,6 +149,32 @@ void geometry() {
     check(valid(cylinder));
     const auto picked=planes(cylinder);
     near(surfaceReactions(picked,Vector::Zero(12)).at(0).normal,200.);
+
+    // Traverse several matching radii in small accepted increments. The
+    // opening gap is within tolerance, so lambda must not change, but the
+    // witness must move with the cylinder to avoid losing the contact.
+    cylinder["contactMethod"]="augmented_lagrangian";
+    auto accepted=planes(cylinder);
+    auto apply=[&](const Vector& q) {
+        CasadiEquilibriumSystem system;
+        system.residualFunction=[](const Vector& x){return Vector::Zero(x.size());};
+        system.jacobianFunction=[](const Vector& x){return Matrix::Zero(x.size(),x.size());};
+        const auto update=addDrivenContact(system,accepted);
+        return update(q,accepted);
+    };
+    Vector slide=Vector::Zero(12);
+    check(apply(slide));
+    slide[7]=.001+.2e-6;
+    for(int step=0;step<32;++step) {
+        auto next=planes(cylinder);
+        O settings{{"surfaceContacts",next.surfaceContacts}};
+        setDrivenContactReference(settings,accepted,slide);
+        next.surfaceContacts=settings["surfaceContacts"].toArray();
+        accepted=std::move(next);
+        slide[6]+=.0005;
+        check(!apply(slide));
+        near(surfaceReactions(accepted,slide).at(0).normal,200.-k*.2e-6);
+    }
     slave["center"]=A{.04,.009};
     cylinder["surfacePair"]=O{{"master",master},{"slave",slave}};
     check(!valid(cylinder));

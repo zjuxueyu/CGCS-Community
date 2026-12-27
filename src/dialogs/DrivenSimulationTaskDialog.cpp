@@ -959,8 +959,8 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
         const auto fields = isPair ? surfaceKeys : cableKeys;
         table->setColumnCount(fields.size());
         const QStringList headers = isPair
-            ? (en ? QStringList{"Master body","Slave body","Type","K (N/m)","Friction μ","Damping ratio"}
-                  : QStringList{"主刚体","从刚体","接触类型","刚度 (N/m)","摩擦系数 μ","法向阻尼比"})
+            ? (en ? QStringList{"Master body","Slave body","Type","K (N/m)","Friction μ","Damping ratio","Method"}
+                  : QStringList{"主刚体","从刚体","接触类型","刚度 (N/m)","摩擦系数 μ","法向阻尼比","接触方法"})
             : (en ? QStringList{"Cable ID","Plane","R (m)","Side"}
                   : QStringList{"连续索单元","平面","半径 (m)","方向"});
         table->setHorizontalHeaderLabels(headers);
@@ -970,6 +970,7 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
         }
         table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         table->horizontalHeader()->setMinimumSectionSize(gt::ui::dp(75));
+        if (isPair) table->horizontalHeader()->setSectionResizeMode(fields.indexOf("contactMethod"),QHeaderView::ResizeToContents);
         table->verticalHeader()->setDefaultSectionSize(gt::ui::dp(34));
         auto append = [table, fields, en, isPair](const QJsonObject& row, int position=-1) {
             const int i = position<0 ? table->rowCount() : position;
@@ -977,6 +978,10 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
             for (int j=0; j<fields.size(); ++j) {
                 const auto key = fields[j];
                 const auto value = row.value(key);
+                if (key=="contactMethod") {
+                    table->setCellWidget(i,j,gt::ui::contactMethodBox(table,row));
+                    continue;
+                }
                 if (!isPair && (key=="plane" || key=="side")) {
                     auto* box = new QComboBox(table);
                     if (key == "plane") {
@@ -1050,7 +1055,7 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
                 } else if(table->rowCount()) {
                     const int ref=std::max(0,table->currentRow());
                     const auto existing=gt::ui::contactRow(table,ref,gt::ui::surfaceColumns());
-                    for(const auto* key:{"stiffness","mu"})
+                    for(const auto* key:{"stiffness","mu","contactMethod"})
                         if(existing.contains(key)) current[key]=existing.value(key);
                 }
                 auto insert=[=](QJsonObject row) {

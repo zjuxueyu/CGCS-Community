@@ -74,6 +74,7 @@ QJsonObject contactFromPick(const GuiModel& model, int firstBody, int firstTri,
         else mode=ContactPickMode::Auto;
     }
     const auto keepDefaults = [&](QJsonObject row) {
+        if (previous.contains("contactMethod")) row["contactMethod"]=previous.value("contactMethod");
         if (previous.contains("surfacePair") || previous.contains("facePair")) {
             for (const auto key : {"stiffness","mu"})
                 if (!previous.contains(key)) row.remove(key);

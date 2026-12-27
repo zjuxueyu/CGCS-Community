@@ -1,4 +1,5 @@
 #include "analysis/DynamicSurfaceContact.h"
+#include "analysis/AugmentedContact.h"
 #include "analysis/DynamicLoadScale.h"
 #include "analysis/FrameReactions.h"
 #include "analysis/CableTrajectoryDerivative.h"
@@ -319,6 +320,19 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     const bool fromModel=modelSettings.contains("surfaceContacts");
     auto settings=mergeModelContactOptions(modelSettings,supplied.robotDynamics);
     if(path && !fromModel && !inputTables.surfaceContacts.isEmpty()) settings["surfaceContacts"]=inputTables.surfaceContacts;
+    // The model owns geometry. The initial equilibrium owns its preload.
+    auto initialPairs=settings.value("surfaceContacts").toArray();
+    for(int i=0;i<initialPairs.size() && i<inputTables.surfaceContacts.size();++i) {
+        const auto source=inputTables.surfaceContacts.at(i).toObject();
+        if(!source.contains("_al")) continue;
+        auto row=initialPairs.at(i).toObject();
+        if(usesAugmentedContact(row) && row.value("masterBody")==source.value("masterBody")
+           && row.value("slaveBody")==source.value("slaveBody")) {
+            row["_al"]=source.value("_al");
+            initialPairs[i]=row;
+            settings["surfaceContacts"]=initialPairs;
+        }
+    }
     settings.remove("rigidBodyContact"); // stored on DynamicAnalysisOptions, not a mass override
     // Task-only pulleys must not discard other elements' default sheaves.
     if (!modelSettings.contains("pulleys") && settings.contains("pulleys") && !inputTables.pulleys.isEmpty()) {
@@ -345,7 +359,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     if (fromModel || automatic || !patches.toArray().empty()) {
         int index=0;
         for (const auto& patch:patches.toArray()) {
-            if (patch.toObject().contains("facePair")) {
+            if (patch.toObject().contains("facePair") && !usesAugmentedContact(patch.toObject())) {
                 incremental.append(patch);
                 pairIndices.push_back(index);
             } else hasDynamicPairs=true;
@@ -2824,6 +2838,21 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 return residual;
             };
 
+            if(surfaces) surfaces->beginPiece();
+            // Alternate primal equilibrium and the projected normal multiplier
+            // update. Line searches and failed pieces never advance history.
+            int augmentation=0;
+            auto updateMultipliers=[&]() {
+                if(!surfaces || !surfaces->augment()) return false;
+                if(++augmentation>24) {
+                    pieceFailureNote=QStringLiteral("增广拉格朗日接触未达到间隙容差，请检查支座是否强制穿透。");
+                    return false;
+                }
+                factorized=false;
+                previousResidualNorm=std::numeric_limits<double>::infinity();
+                backtrackingArmed=false;
+                return true;
+            };
             for (int iter = 0; iter < options.maxNewtonIterations; ++iter) {
                 const Vector residual =
                     assembleStepResidual(x, &aNext, &vNext, &frictionJacobianBlock,
@@ -2840,7 +2869,13 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 }
                 previousResidualNorm = residualNorm;
                 if (residualNorm <= pieceConvTol && compatible(residual)) {
-                    converged = true;
+                    if(updateMultipliers()) {
+                        stepNewtonIters+=iter;
+                        newtonIters=0;
+                        iter=-1;
+                        continue;
+                    }
+                    converged = augmentation<=24;
                     newtonIters = iter;
                     break;
                 }
@@ -3078,7 +3113,13 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                         break;
                     }
                     if (residualNorm <= pieceConvTol && compatible(updated)) {
-                        converged = true;
+                        if(updateMultipliers()) {
+                            stepNewtonIters+=newtonIters;
+                            newtonIters=0;
+                            iter=-1;
+                            continue;
+                        }
+                        converged = augmentation<=24;
                         break;
                     }
                 }
@@ -3129,13 +3170,26 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             accel = a0 * (qFinal - qPrev) - a2 * vPrev - a3 * aPrev;
             velocity = vPrev + a6 * aPrev + a7 * accel;
             if (groundFriction.commit) groundFriction.commit(x,qPrev,vPrev,aPrev,frictionStepParams);
-            if (surfaces) surfaces->force(x,velocity,piece.h,0.,nullptr,true);
+            const bool hardContact=surfaces && surfaces->hasAugmentedPairs();
+            if (surfaces && !hardContact) surfaces->force(x,velocity,piece.h,0.,nullptr,true);
             if (idealCount || timedConstraints) {
                 // A position-only Newmark solve can oscillate in the normal
                 // velocity and acceleration. Recover the instantaneous
                 // constrained rates and reactions before advancing or saving.
                 projectVelocity(piece.tEnd);
-                recomputeAccelerationAtEvent(piece.tEnd);
+            }
+            // Record the same normal damping force that the instantaneous
+            // acceleration solve uses after enforcing driven velocities.
+            if(hardContact) surfaces->force(x,velocity,piece.h,0.,nullptr,true);
+            if(idealCount || timedConstraints) recomputeAccelerationAtEvent(piece.tEnd);
+            // Position constraints alone do not determine the jump in normal
+            // velocity at a hard impact. Use the same constrained mass metric
+            // as for a prescribed velocity impulse, at the accepted pose.
+            if(surfaces && surfaces->hasClosingImpact(vPrev)) {
+                SparseMatrix projection=constrainedMassMatrix(currentJacobian(x),kinematicRows,
+                    movingMass ? massSystem.sparseMassMatrixFunction(qFinal) : mass);
+                fixJointGauge(projection);
+                surfaces->resolveImpact(projection,vPrev,velocity,accel);
             }
             // Integrate viscous power on every accepted substep irrespective
             // of output stride. Velocity jumps at events do no viscous work.

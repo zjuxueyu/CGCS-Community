@@ -73,6 +73,7 @@ struct Patch {
     std::shared_ptr<const plane_contact::Pair> faces;
     std::shared_ptr<const surface3d::Pair> surface;
     std::optional<plane_contact::Affine> lastMap;
+    std::optional<AugmentedPoints> multipliers;
 };
 
 // A driven step gets a fresh equilibrium table but reuses the same local
@@ -88,8 +89,9 @@ std::vector<Patch> patches(const SolverTables& tables) {
     thread_local std::vector<CachedPair> cache;
     cache.resize(tables.surfaceContacts.size());
     for(const auto& entry:tables.surfaceContacts) {
-        const auto s=entry.toObject();
+        const auto s=asSpatialContact(entry.toObject());
         Patch p;
+        if(usesAugmentedContact(s)) p.multipliers=readAugmentedPoints(s);
         p.slave=s["slaveBody"].toInt();p.master=s["masterBody"].toInt();
         p.index=int(result.size());
         const auto& a=bodyAt(tables,p.slave);
@@ -135,7 +137,7 @@ Eigen::Matrix3d bodyRotation(const V& x,int start) {
             Eigen::AngleAxisd(x[start+5],V3::UnitZ())).toRotationMatrix();
 }
 
-Response evaluate(const Patch& p,const V& x,bool tangent) {
+Response evaluate(const Patch& p,const V& x,bool tangent,surface3d::Projection* projection=nullptr) {
     std::vector<double> q(12);
     for(int j=0;j<6;++j) {
         q[j]=x[p.first+j];q[j+6]=x[p.second+j];
@@ -144,7 +146,8 @@ Response evaluate(const Patch& p,const V& x,bool tangent) {
     const auto map=affine(std::vector<DM>{DM(q)});
     const Eigen::Map<const plane_contact::Affine> transform(map[0].ptr());
     const auto local=p.surface?
-        p.surface->evaluate(transform,p.lastMap,p.source,p.ref,p.step,p.k,p.mu,p.slipWidth,tangent):
+        p.surface->evaluate(transform,p.lastMap,p.source,p.ref,p.step,p.k,p.mu,p.slipWidth,tangent,
+                            p.multipliers ? &*p.multipliers : nullptr,projection):
         p.faces->evaluate(transform,p.lastMap,p.k,p.mu,p.slipWidth,tangent);
     const Eigen::Map<const LocalMatrix> J(map[1].ptr());
     Response out;
@@ -191,7 +194,8 @@ void validateDrivenContactOptions(const Obj& options) {
         const auto s=entry.toObject();
         for(auto it=s.begin();it!=s.end();++it)
             require(QStringList{"slaveBody","masterBody","mu","stiffness","facePair","surfacePair","pick",
-                                "dampingRatio"}.contains(it.key()),"未知面接触字段。");
+                                "dampingRatio","contactMethod"}.contains(it.key()),"未知面接触字段。");
+        (void)usesAugmentedContact(s);
         const auto a=s["slaveBody"].toInt(),b=s["masterBody"].toInt();
         require(a>0 && b>0 && a!=b,"主面和从面必须属于不同的有效刚体。");
         require(!s.contains("pick") || s["pick"].isObject(),"pick 必须为几何面引用。");
@@ -215,6 +219,11 @@ void setDrivenContactReference(Obj& options,const SolverTables& tables,const V& 
     Array contacts;
     for(const auto& raw:options.value("surfaceContacts").toArray()) {
         auto s=raw.toObject();
+        if(usesAugmentedContact(s) && contacts.size()<tables.surfaceContacts.size()) {
+            const auto previous=tables.surfaceContacts.at(contacts.size()).toObject();
+            if(previous["slaveBody"]==s.value("slaveBody") && previous["masterBody"]==s.value("masterBody")
+               && previous.contains("_al")) s["_al"]=previous.value("_al");
+        }
         const auto& a=bodyAt(tables,s.value("slaveBody").toInt());
         const auto& b=bodyAt(tables,s.value("masterBody").toInt());
         require(x.size()>=std::max(a.baseIndex,b.baseIndex)+6,"面接触刚体状态无效。");
@@ -235,8 +244,8 @@ void setDrivenContactReference(Obj& options,const SolverTables& tables,const V& 
     if(!contacts.empty()) options["surfaceContacts"]=contacts;
 }
 
-void addDrivenContact(CasadiEquilibriumSystem& system,const SolverTables& tables) {
-    if(tables.surfaceContacts.empty()) return;
+ContactAugmentation addDrivenContact(CasadiEquilibriumSystem& system,const SolverTables& tables) {
+    if(tables.surfaceContacts.empty()) return {};
     const auto contacts=std::make_shared<std::vector<Patch>>(patches(tables));
     system.residualFunction=[contacts,base=system.residualFunction](const V& x) {
         V residual=base(x);
@@ -258,6 +267,29 @@ void addDrivenContact(CasadiEquilibriumSystem& system,const SolverTables& tables
             addTangent(*contacts,x,[&](int i,int j,double v){J.coeffRef(i,j)+=v;});
             J.makeCompressed();return J;
         };
+    if(std::none_of(contacts->begin(),contacts->end(),[](const Patch& p){return p.multipliers.has_value();}))
+        return {};
+    return [contacts](const V& x,SolverTables& accepted) {
+        std::vector<surface3d::Projection> updates(contacts->size());
+        double error=0.;
+        for(const auto& p:*contacts) if(p.multipliers) {
+            auto& update=updates[p.index];
+            evaluate(p,x,false,&update);
+            error=std::max(error,update.error);
+        }
+        // At convergence keep the multiplier that produced the reaction,
+        // but advect its anchors. Otherwise accumulated travel over several
+        // accepted increments can exceed the local witness matching radius.
+        const bool repeat=error>augmentedGapTolerance;
+        for(auto& p:*contacts) if(p.multipliers) {
+            auto& update=updates[p.index];
+            *p.multipliers=repeat ? std::move(update.points) : std::move(update.anchors);
+            auto row=accepted.surfaceContacts.at(p.index).toObject();
+            row["_al"]=writeAugmentedPoints(*p.multipliers);
+            accepted.surfaceContacts.replace(p.index,row);
+        }
+        return repeat;
+    };
 }
 
 std::vector<FrameForce> surfaceReactions(const SolverTables& tables,const V& q) {

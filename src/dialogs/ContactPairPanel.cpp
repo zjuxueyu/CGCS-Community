@@ -25,7 +25,7 @@
 namespace gt::ui {
 
 const QStringList& surfaceColumns() {
-    static const QStringList keys{"masterBody","slaveBody","type","stiffness","mu","dampingRatio"};
+    static const QStringList keys{"masterBody","slaveBody","type","stiffness","mu","dampingRatio","contactMethod"};
     return keys;
 }
 
@@ -39,6 +39,10 @@ QJsonObject contactRow(const QTableWidget* table, int i, const QStringList& keys
         if (key=="masterBody" || key=="slaveBody" || key=="type" ||
             (key=="dampingRatio" && row.contains("facePair"))) continue;
         if (auto* combo=qobject_cast<QComboBox*>(table->cellWidget(i,j))) {
+            if (key=="contactMethod") {
+                storeContactMethod(row,combo);
+                continue;
+            }
             if (!row.empty() && !row.contains(key) && combo->currentText()==combo->property("initialValue").toString())
                 continue;
             if (key=="plane") row[key]=combo->currentText();
@@ -145,6 +149,14 @@ ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* t
         });
         return box;
     };
+    method_=contactMethodBox(form_,{});
+    method_->setObjectName("pairContactMethod");
+    props->addRow(en?"Method":"接触方法",method_);
+    connect(method_,&QComboBox::currentIndexChanged,this,[this](int index) {
+        const int col=surfaceColumns().indexOf("contactMethod");
+        if (auto* box=qobject_cast<QComboBox*>(table_->cellWidget(list_->currentRow(),col)))
+            box->setCurrentIndex(index);
+    });
     stiffness_=field("pairStiffness",3);
     friction_=field("pairFriction",4);
     damping_=field("pairDamping",5);
@@ -237,6 +249,10 @@ void ContactPairPanel::select(int i, bool animate) {
     locate_->setEnabled(valid);
     form_->setVisible(valid);
     if (valid) {
+        const QSignalBlocker block(method_);
+        const int col=surfaceColumns().indexOf("contactMethod");
+        if (auto* box=qobject_cast<QComboBox*>(table_->cellWidget(i,col)))
+            method_->setCurrentIndex(box->currentIndex());
         stiffness_->setText(table_->item(i,3)->text());
         friction_->setText(table_->item(i,4)->text());
         damping_->setText(flat ? QString() : table_->item(i,5)->text());

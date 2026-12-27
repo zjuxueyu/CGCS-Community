@@ -6,7 +6,7 @@
 namespace gt::analysis {
 
 // A run-local set of contact patches. The structural solver owns the state,
-// Newton iteration and acceptance. No position or velocity projection here.
+// Newton iteration and acceptance. Only AL impacts project constrained rates.
 class DynamicSurfaceContact {
 public:
     DynamicSurfaceContact(SolverTables& tables, const DynamicAnalysisOptions& options,
@@ -17,6 +17,14 @@ public:
     gt::math::Vector force(const gt::math::Vector& x, const gt::math::Vector& v,
                            double h, double velocitySlope, gt::math::SparseMatrix* tangent = nullptr,
                            bool commit = false);
+    // Each Newmark piece is a transaction. Only force(...,commit=true)
+    // publishes multiplier/slip history to the next accepted piece.
+    void beginPiece();
+    bool augment();
+    bool hasAugmentedPairs() const;
+    bool hasClosingImpact(const math::Vector& previousVelocity) const;
+    void resolveImpact(const math::SparseMatrix& projection, const math::Vector& previousVelocity,
+                       math::Vector& velocity, math::Vector& acceleration);
     const std::vector<FrameForce>& lastReactions() const;
     double impactFraction(const gt::math::Vector& start,const gt::math::Vector& end) const;
     bool needsSubdivision(const gt::math::Vector& v, double h) const;

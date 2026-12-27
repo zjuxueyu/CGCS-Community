@@ -198,6 +198,12 @@
 
 用 `model.read_contacts` 读取结构页的全部面接触和滑轮，调用 `model.set_contacts` 更新。找形、静力、驱动与动力共用模型定义。`surfaceContacts` 和 `pulleys` 分别整组替换，传 `[]` 主动清空，省略保留。模型已定义的数组优先于各任务的同名数组，包括空数组。未在模型定义时，支座驱动可用 `analysis.get_driven_task` 读取该任务的 `contactOptions`，用 `analysis.update_driven_task` 写入完整的 `contactOptions`，传 `{}` 清空本任务的接触与滑轮。使用面接触或滑轮时，分段滑索摩擦 `frictionMode` 设为 `disabled`。
 
+每个 `surfaceContacts` 条目的 `contactMethod` 独立设置。旧工程缺省使用 `penalty`（罚函数法）。选择 `augmented_lagrangian`（增广拉格朗日法）时，求解器会更新法向乘子以减小穿透。两种方法的 `stiffness` 单位均为 N/m。切换时先读全组，仅替换目标行的 `contactMethod`，保留其余选面信息和参数，再整组写回。切换方法保留用户指定的时间步和自动细分开关。
+
+- 增广法用 `stiffness` 作为初始增广系数，按法向间隙更新非负乘子。自动细分时只由罚函数接触贡献接触弹簧周期，仍需为冲击和结构振动设置足够小的步长。每对可单独选法，刚性导轨和可压缩的冲击垫可以分别选择。
+- 增广法的法向间隙目标为 1 μm。硬接触初撞采用阻尼比对应的等效恢复系数，并用约束质量矩阵校正法向速度。曲面持续接触按当前法向作局部近似。自动凸包碰撞和地面接触沿用原算法。
+- 增广法的目标是减小几何穿透。与试验对照时分别检查位移、回弹和能量。冲击反力峰值与时间步和采样间隔有关，不能凭穿透减小断言力更准确。
+
 ## 从图纸装配和点选接触面
 
 `geometry.create_roller_guide` 根据两份 IGES 图纸生成通用面面接触装配。`upperFile` 对应 1010 移动件，`lowerFile` 对应 1215 固定件。写入新工程 `path` 后再用 `project.open` 打开。默认 `downward=true`，从上向下加载，Z 位移为负。两个支座的 `fixedDofs` 和 `driveDofs` 按 X、Y、Z、Rx、Ry、Rz 排列，true 表示约束，驱动端 Z 必须约束。可选 `bistable`、`points`（设计行程 mm 与力 N、能量 J 或轮心高度 mm）、`input`（force、energy、center）、`mu`、`contactK`、`stepCount`、`autoContacts`、`initialTravelMm`（起始行程，默认 0）。
@@ -209,7 +215,7 @@
 例如，模型已有对应的刚体、索和支座，且当前没有需保留的其他接触对或滑轮时，可使用以下调用。编号以当前工程查询为准。
 
 ```json
-[{"tool":"model.set_contacts","parameters":{"surfaceContacts":[{"masterBody":1,"slaveBody":2,"pick":{"master":28,"slave":15,"mode":"surface"},"stiffness":10000000,"mu":0.018,"dampingRatio":0.12}],"pulleys":[{"elementId":1,"radius":0.012,"side":1,"plane":"ZY"}]}},{"tool":"analysis.create_driven_task","parameters":{"driverMode":"support","stepCount":101,"returnToStart":true,"drivenSupportRanges":[{"constraintId":2,"displacement":[0,0,0.14]}]}}]
+[{"tool":"model.set_contacts","parameters":{"surfaceContacts":[{"masterBody":1,"slaveBody":2,"pick":{"master":28,"slave":15,"mode":"surface"},"contactMethod":"augmented_lagrangian","stiffness":10000000,"mu":0.018,"dampingRatio":0.12}],"pulleys":[{"elementId":1,"radius":0.012,"side":1,"plane":"ZY"}]}},{"tool":"analysis.create_driven_task","parameters":{"driverMode":"support","stepCount":101,"returnToStart":true,"drivenSupportRanges":[{"constraintId":2,"displacement":[0,0,0.14]}]}}]
 ```
 
 滑轮 `pulleys` 关联 A–C–B 或 D–A–C–B–E 连续索。C 为轮心，五点索的 D–A 和 B–E 是直线段，全索共用一份原长和 EA。滑轮的 `radius` 为有效半径，单位 m。`side` 相对 A→B 定向，A、C、B 必须在同一指定平面。`plane` 为有序平面 XY、YZ、ZX、YX、ZY 或 XZ，默认 XY。

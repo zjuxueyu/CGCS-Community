@@ -1945,7 +1945,7 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
         baseSettings.contactOptions=options.contactOptions;
         baseSettings.resolvedContactOptions=true;
     }
-    const SolverTables baseTables = FormFindingModelBuilder::build(baseModel,baseSettings);
+    SolverTables baseTables = FormFindingModelBuilder::build(baseModel,baseSettings);
     if (lineDriven && (baseTables.elementTable.rows() <= 0 || baseTables.lineElementIds.empty())) {
         throw std::runtime_error("Driven simulation base model is missing line-element mapping data.");
     }
@@ -2566,6 +2566,9 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
                     && stepOptions.initialGuess.size()>0)
                     setDrivenContactReference(stepOptions.contactOptions,baseTables,stepOptions.initialGuess);
                 stepResult=FormFindingService::run(workingModel,stepOptions);
+                // Reuse only accepted multiplier history, never a failed trial.
+                if(stepResult.exitFlag>0 && !stepResult.tables.surfaceContacts.empty())
+                    baseTables.surfaceContacts=stepResult.tables.surfaceContacts;
                 if(stepResult.exitFlag<=0 || sub==substeps) break;
                 stepOptions.initialGuess=stepResult.solution;
             }

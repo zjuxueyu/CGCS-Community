@@ -5,6 +5,7 @@
 
 class ContactFaceView;
 class QCheckBox;
+class QComboBox;
 class QLineEdit;
 class QListWidget;
 class QPushButton;
@@ -31,6 +32,7 @@ private:
     QPushButton *replace_, *remove_, *locate_;
     QLabel *title_, *empty_, *dampingLabel_;
     QWidget* form_;
+    QComboBox* method_;
     QLineEdit *stiffness_, *friction_, *damping_;
     QList<QJsonObject> rows_;
 };

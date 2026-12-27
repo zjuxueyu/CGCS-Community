@@ -160,11 +160,45 @@ void verifyMechanism() {
     int cable = model.addElement("pulley", nodes, 1, "Cable", 1000., .27);
     check(cable > 0, "three-site cable");
     const Obj pair{{"masterBody",base},{"slaveBody",slider},{"stiffness",1.e7},{"mu",.1},{"dampingRatio",.2},
+                   {"contactMethod","augmented_lagrangian"},
                    {"pick",Obj{{"master",faceAt(base)},{"slave",faceAt(slider)},{"mode","surface"}}}};
     const Obj pulley{{"elementId",cable},{"radius",.012},{"side",1}};
     Obj input{{"analysisType","impact"},{"startFromCurrentState",true},{"timeStep",.001},{"totalTime",.01},
               {"velocityImpacts",Arr{Obj{{"nodeId",slider},{"speed",.1},{"direction",Arr{1,0,0}}}}},
               {"surfaceContacts",Arr{pair}},{"pulleys",Arr{pulley}}};
+    // Use the model tools on selected geometry, then edit the same pair by reference.
+    {
+        QTemporaryDir dir;
+        const auto file=dir.filePath("methods.cgcs");
+        gt::io::ProjectWorkspace ws;
+        ws.modellingModel=model;
+        QString error;
+        check(gt::io::ProjectFileService::saveProjectWorkspace(file,ws,&error),"save model for AI contact edits");
+        MainWindow window;
+        check(window.loadProjectFromPath(file,&error),"open model for AI contact edits");
+        auto& tools=window.*member(Registry{});
+        auto apply=[&](const Obj& row){
+            return tools.execute({"model.set_contacts",{{"surfaceContacts",Arr{row}}}});
+        };
+        const auto get=[&]{
+            return tools.execute({"model.read_contacts",{}}).data["surfaceContacts"].toArray().first().toObject();
+        };
+        check(apply(pair).ok,"AI creates an augmented model pair");
+        const auto before=get();
+        check(before["contactMethod"]=="augmented_lagrangian" && before.contains("pick"),
+              "AI reads selected geometry with method");
+        check(!apply({{"existingPair",1},{"contactMethod","invalid"}}).ok && get()==before,
+              "AI rejects invalid model contact method atomically");
+        auto expected=before;
+        expected["contactMethod"]="penalty";
+        check(apply({{"existingPair",1},{"contactMethod","penalty"}}).ok && get()==expected,
+              "AI restores penalty without changing selected faces");
+        check(apply(before).ok && (window.*member(Save{}))(file),"save model with restored augmented pair");
+        gt::io::ProjectWorkspace reloaded;
+        check(gt::io::ProjectFileService::loadProjectWorkspace(file,reloaded,&error) &&
+              reloaded.modellingModel.modelContactOptions()["surfaceContacts"].toArray().first().toObject()["contactMethod"]=="augmented_lagrangian",
+              "model contact method survives project reload");
+    }
     auto task = gt::analysis::makeDynamicTask(7,"custom");
     check(gt::ai::dynamic::configure(input,model,nullptr,task).isEmpty() && !task.dynamicOptions.rigidBodyContact,
           "picked faces do not enable unrelated automatic collisions");
@@ -178,6 +212,7 @@ void verifyMechanism() {
     const auto saved = task.dynamicOptions.robotDynamics;
     check(row["masterBody"]==base && row["slaveBody"]==slider && !row.contains("surfacePair") &&
           row["pick"].toObject()["mode"]=="surface" && row["dampingRatio"]==.2 &&
+          row["contactMethod"]=="augmented_lagrangian" &&
           saved["surfaceContacts"].toArray().first().toObject().contains("surfacePair"),
           "return editable picks without tessellation data");
     check(gt::ai::drives::configure({{"taskId",7},{"surfaceContacts",rows}},model,{},task,true).isEmpty() &&
@@ -185,6 +220,7 @@ void verifyMechanism() {
     for(const auto& invalid:std::vector<Obj>{
         Obj{{"masterBody",base},{"slaveBody",slider}},
         Obj{{"existingPair",0}},Obj{{"existingPair",2}},
+        Obj{{"existingPair",1},{"contactMethod",true}},Obj{{"existingPair",1},{"contactMethod","other"}},
         Obj{{"existingPair",1},{"masterBody",slider}},
         Obj{{"existingPair",1},{"pick",pair["pick"]}},
         Obj{{"existingPair",1},{"surfacePair",Obj{}}},
@@ -249,6 +285,8 @@ void verifySupportSurfaces(const QString& path) {
     auto patch=contact;
     auto edited=pairs;
     auto firstRow=pairs.first().toObject();
+    check(firstRow["contactMethod"]=="penalty","legacy pair reports default method");
+    firstRow["contactMethod"]="augmented_lagrangian";
     firstRow["mu"]=.043;
     edited[0]=firstRow;
     patch["surfaceContacts"]=edited;
@@ -289,6 +327,14 @@ void verifySupportSurfaces(const QString& path) {
     expected["autoContactTimeStep"]=true;
     check(change({{"autoContactTimeStep",true}}).ok && get().data["dynamicDrive"]==expected,
           "restore automatic contact substeps independently of inertia");
+    check(update(patch).ok && (window.*member(Save{}))(path),"save mixed contact methods on a drive");
+    gt::io::ProjectWorkspace reopened;
+    check(gt::io::ProjectFileService::loadProjectWorkspace(path,reopened,&error),"reload mixed contact methods");
+    const auto saved=reopened.analysisTaskState.tasks.first().drivenOptions.contactOptions["surfaceContacts"].toArray();
+    check(saved.size()==4 && saved.first().toObject()["contactMethod"]=="augmented_lagrangian" &&
+          saved.last().toObject()["contactMethod"]=="penalty" &&
+          saved.first().toObject()["surfacePair"]==task.drivenOptions.contactOptions["surfaceContacts"].toArray().first().toObject()["surfacePair"],
+          "save and reopen keep contact geometry and per-pair methods");
 }
 
 void verifyTimedDrive(const QString& path) {
@@ -360,6 +406,8 @@ void verifyTools(MainWindow& window, const QString& path) {
     check(window.loadProjectFromPath(path, &error), "load contact project");
     const auto packs = (window.*member(Route{}))("打开刚体碰撞和静动摩擦", {});
     check(packs.contains("joint_drives") && packs.contains("static_analysis"), "contact help routing");
+    check((window.*member(Route{}))("把第二对切换成增广拉格朗日法",{}).contains("joint_drives"),
+          "route method-only requests to contact guidance");
     auto& registry = window.*member(Registry{});
     auto call = [&](const QString& name, const Obj& args, bool success = true) {
         const auto reply = registry.execute({name, args});

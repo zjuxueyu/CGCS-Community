@@ -1,4 +1,6 @@
 #include "analysis/DynamicSurfaceContact.h"
+#include "analysis/AugmentedContact.h"
+#include "analysis/ContactRateProjection.h"
 #include "analysis/RigidContactGeometry.h"
 #include "analysis/ContactLaw.h"
 #include "analysis/SurfacePair.h"
@@ -40,7 +42,7 @@ casadi::Function buildKernel(const DynamicAnalysisOptions& o, bool explicitPair=
     // node) are eliminated on scatter. The two tractions act at the SAME
     // spatial point so their resultant force and moment cancel exactly.
     const SX q=SX::sym("q",12), b=SX::sym("velocity_intercept",12);
-    const SX p=SX::sym("point_data",explicitPair ? 25 : 18);
+    const SX p=SX::sym("point_data",explicitPair ? 28 : 18);
     const SX a=q(Slice(0,3)), master=q(Slice(6,9));
     const SX ra=q(Slice(3,6)), rb=q(Slice(9,12));
     const SX k=p(10), width=p(11);
@@ -74,9 +76,20 @@ casadi::Function buildKernel(const DynamicAnalysisOptions& o, bool explicitPair=
     const SX u=depth/width;
     const SX compression=SX::if_else(depth<width,.5*depth*u,depth-.5*width);
     const SX weight=SX::if_else(depth<width,u,SX(1.));
-    const SX energy=.5*k*compression*compression;
-    const SX elastic=k*compression*weight;
-    const SX trial=elastic-p(12)*weight*weight*SX::dot(v,n);
+    SX energy=.5*k*compression*compression;
+    SX elastic=k*compression*weight;
+    SX dampingWeight=weight;
+    if(explicitPair) {
+        // The inequality g>=0 uses a projected multiplier, kept constant
+        // for the entire Newton solve, including all line search evaluations.
+        // Differentiate the augmented potential in the same local AD graph.
+        const SX lambda=p(25),rho=p(26),augmented=p(27);
+        const SX projected=SX::fmax(0.,lambda-rho*gap);
+        energy=SX::if_else(augmented,(projected*projected-lambda*lambda)/(2.*rho),energy);
+        elastic=SX::if_else(augmented,projected,elastic);
+        dampingWeight=SX::if_else(augmented,SX::fmin(1.,projected/(k*width)),weight);
+    }
+    const SX trial=elastic-p(12)*dampingWeight*dampingWeight*SX::dot(v,n);
     const SX total=SX::if_else(trial>0.,trial,SX(0.));
     const SX mu=explicitPair ? SX(p(20)) : SX(o.frictionMu);
     const SX staticMu=explicitPair ? SX(p(21)) : SX(o.staticFrictionMu>0. ? o.staticFrictionMu : o.frictionMu);
@@ -113,6 +126,9 @@ struct SurfacePatch {
     double lengthScale,stiffness,dampingRatio,mu,staticMu;
     std::shared_ptr<const surface3d::Pair> surface;
     Vec3 originA=Vec3::Zero(),originB=Vec3::Zero();
+    bool augmented=false;
+    AugmentedPoints accepted,iterate,trial;
+    double rho=0., error=0., massScale=0.;
     std::pair<Eigen::Matrix3d,Vec3> relative(const RigidContactPose& a,const RigidContactPose& b) const {
         const Eigen::Matrix3d R=b.rotation.transpose()*a.rotation;
         return {R,originB+b.rotation.transpose()*(a.center-b.center)-R*originA};
@@ -191,8 +207,12 @@ SurfacePatch readSurface(const QJsonObject& data,int index,const SolverTables& t
     auto surface=std::make_shared<surface3d::Pair>(pair);
     master.shape.radius=surfaceBound(pair["master"].toObject(),masterOrigin);
     slave.shape.radius=surfaceBound(pair["slave"].toObject(),slaveOrigin);
-    return {index,std::move(slave),std::move(master),lengthScale,k,ratio,mu,staticMu,
-            std::move(surface),slaveOrigin,masterOrigin};
+    SurfacePatch result{index,std::move(slave),std::move(master),lengthScale,k,ratio,mu,staticMu,
+                        std::move(surface),slaveOrigin,masterOrigin};
+    result.augmented=usesAugmentedContact(data);
+    if(result.augmented) result.iterate=result.accepted=readAugmentedPoints(data);
+    result.rho=k;
+    return result;
 }
 
 struct Anchor {
@@ -215,7 +235,10 @@ struct DynamicSurfaceContact::Impl {
     double z=0., groundK=0., groundWidth=0., groundRatio=0.;
     double minLength=std::numeric_limits<double>::infinity();
     double maxDepth=0., maxNormal=0.;
-    int maxPoints=0;
+    struct Impact { Vector normal; double restitution, force, h; int pairIndex; bool persistent; };
+    std::vector<Impact> impacts;
+    int maxPoints=0, augmentedPairs=0, augmentations=0, impactEvents=0;
+    double maxAugmentedDepth=0.;
     int size=0, projectSize=0;
     SparseLUSolver projected;
     Vector inverseDiagonal;
@@ -249,7 +272,7 @@ DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalys
     }
     int index=0;
     for (const auto& value:contacts.toArray()) {
-        const auto row=value.toObject();
+        const auto row=asSpatialContact(value.toObject());
         const int pairIndex=index++;
         p->exclude.insert(ordered(row["slaveBody"].toInt(),row["masterBody"].toInt()));
         if (row.contains("facePair")) {
@@ -257,6 +280,7 @@ DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalys
             continue;
         }
         const auto& patch=p->pairs.emplace_back(readSurface(row,pairIndex,t,o));
+        if(patch.augmented) ++p->augmentedPairs;
         p->minLength=std::min(p->minLength,2.*patch.lengthScale);
     }
     if (!p->pairs.empty()) {
@@ -370,8 +394,14 @@ double DynamicSurfaceContact::initialize(const SparseMatrix& mass,const SparseMa
     const double stiffness=std::max(p->groundK,p->o.contactStiffness);
     const double scale=p->solids.size()>1 || !p->nodes.empty() ? 8. : 4.;
     double rate2=scale*stiffness*worst*std::pow(std::max({1.,p->o.contactDampingRatio,p->groundRatio}),2);
-    for (const auto& patch:p->pairs)
-        rate2+=patch.stiffness*(bound(patch.slave)+bound(patch.master))*std::pow(std::max(1.,patch.dampingRatio),2);
+    // Numerical augmentation is a constraint iteration parameter, not
+    // a physical spring. Only penalty patches contribute oscillator periods.
+    for(auto& patch:p->pairs) {
+        const double mobility=bound(patch.slave)+bound(patch.master);
+        if(patch.augmented) {
+            if(mobility>1.e-10) patch.massScale=1./mobility;
+        } else rate2+=patch.stiffness*mobility*std::pow(std::max(1.,patch.dampingRatio),2);
+    }
     if (!(rate2>0.)) return 0.;
     return 2.*std::numbers::pi/(std::max(4,p->o.contactStepsPerPeriod)*std::sqrt(rate2));
 }
@@ -448,6 +478,30 @@ double DynamicSurfaceContact::impactFraction(const Vector& start,const Vector& e
     return first;
 }
 
+void DynamicSurfaceContact::beginPiece() {
+    if(!p->augmentedPairs) return;
+    for(auto& patch:p->pairs) if(patch.augmented) {
+        patch.iterate=patch.accepted;
+        patch.rho=patch.stiffness;
+        patch.error=0.;
+    }
+}
+
+// Called only on a converged primal state. A retry starts afresh from
+// accepted multipliers. Increase the local augmentation when inertia
+// dominates the user's initial scale at short time steps.
+bool DynamicSurfaceContact::augment() {
+    if(!p->augmentedPairs) return false;
+    bool repeat=false;
+    for(auto& patch:p->pairs) if(patch.augmented && patch.error>augmentedGapTolerance) {
+        patch.iterate=patch.trial;
+        patch.rho=std::min(1.e15,8.*patch.rho);
+        repeat=true;
+    }
+    if(repeat) ++p->augmentations;
+    return repeat;
+}
+
 Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,double slope,
                                    SparseMatrix* tangent,bool commit) {
     for (auto& b:p->solids) b.update(x);
@@ -458,13 +512,15 @@ Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,dou
     std::vector<bool> used(p->history.size());
     int nActive=0;
     const bool record=commit || h==0.;
+    if(commit) p->impacts.clear();
     if (record) p->reactions.clear();
     const auto process=[&](const Object& a,const Object* b,const SurfaceContact& pair,
-                           const SurfacePatch* patch=nullptr,const surface3d::Sample* sample=nullptr) {
+                           const SurfacePatch* patch=nullptr,const surface3d::Sample* sample=nullptr,double lambda=0.,bool persistent=false) {
         const auto& o=p->o;
         const Vec3 n=pair.normal;
         const double gap=n.dot(pair.pointA-pair.pointB);
-        if (gap>=0.) return;
+        const bool augmented=patch && patch->augmented;
+        if (augmented ? lambda<=patch->rho*gap : gap>=0.) return;
         const int pairIndex=patch ? patch->index : -1;
         const double k=patch ? patch->stiffness : (b ? o.contactStiffness : p->groundK);
         const double width=patch ? std::clamp(2.e-5*patch->lengthScale,1.e-10,1.e-5)
@@ -473,7 +529,7 @@ Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,dou
         const Vec3 point=b && a.solid ? Vec3(0.5*(pair.pointA+pair.pointB)) : pair.pointA;
         std::array<int,12> indices;
         indices.fill(-1);
-        std::vector<double> q(12), intercept(12), params(patch ? 25 : 18);
+        std::vector<double> q(12), intercept(12), params(patch ? 28 : 18);
         Vector dir=Vector::Zero(p->size);
         const auto bind=[&](const Object& obj,int start,int offset,double sign)->Vec3 {
             const Vec3 arm=point-obj.pose.center;
@@ -529,6 +585,9 @@ Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,dou
             params[19]=sample->dn;
             params[20]=patch->mu;
             params[21]=patch->staticMu;
+            params[25]=lambda*sample->weight;
+            params[26]=patch->rho*sample->weight;
+            params[27]=augmented ? 1. : 0.;
         }
         const auto& kernel=patch ? p->surfaceKernel : p->kernel;
         const auto out=kernel(std::vector<DM>{DM(q),DM(intercept),DM(params)});
@@ -555,6 +614,14 @@ Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,dou
         if (commit) {
             const double normal=double(out[3]);
             p->maxDepth=std::max(p->maxDepth,-gap);
+            if(augmented) {
+                p->maxAugmentedDepth=std::max(p->maxAugmentedDepth,-gap);
+                if(normal>0.) {
+                    // Equivalent restitution of a damped normal half cycle.
+                    const double e=ratio>=1. ? 0. : std::exp(-std::numbers::pi*ratio/std::sqrt(1.-ratio*ratio));
+                    p->impacts.push_back({dir,e,normal,h,pairIndex,persistent});
+                }
+            }
             p->maxNormal=std::max(p->maxNormal,normal);
             if (normal>0.) {
                 ++nActive;
@@ -576,8 +643,38 @@ Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,dou
         const auto world=[&](const Vec3& pt)->Vec3 {
             return b.pose.center+b.pose.rotation*(pt-patch.originB);
         };
-        for (const auto& e:patch.surface->contacts(R,t))
-            process(a,&b,{world(e.a),world(e.b),b.pose.rotation*e.n},&patch,&e);
+        double margin=0.;
+        std::vector<bool> used,previousUsed;
+        if(patch.augmented) {
+            // At short steps the inertial tangent scales as M/h². Keep the
+            // augmentation commensurate so multiplier recovery does not lag
+            // the normal acceleration by hundreds of integration steps.
+            constexpr double inertiaFraction=.05;
+            if(h>0.) patch.rho=std::max(patch.rho,std::min(1.e15,inertiaFraction*patch.massScale/(h*h)));
+            patch.error=0.;
+            patch.trial.clear();
+            used.resize(patch.iterate.size());
+            if(commit) previousUsed.resize(patch.accepted.size());
+            for(const auto& pt:patch.iterate) margin=std::max(margin,pt.lambda/patch.rho);
+        }
+        for (const auto& e:patch.surface->contacts(R,t,margin)) {
+            double lambda=0.;
+            bool persistent=false;
+            if(patch.augmented) {
+                const Vec3 anchor=R.transpose()*(e.a-t);
+                const double reach=std::max({8.*augmentedGapTolerance,4.*margin,.25*patch.lengthScale});
+                lambda=matchAugmentedPoint(patch.iterate,used,anchor,e.b,reach);
+                const double projected=std::max(0.,lambda-patch.rho*e.gap);
+                patch.error=std::max(patch.error,std::abs(projected-lambda)/patch.rho);
+                if(projected>0.) {
+                    patch.trial.push_back({anchor,e.b,projected});
+                    if(commit)
+                        persistent=matchAugmentedPoint(patch.accepted,previousUsed,anchor,e.b,reach)>0.;
+                }
+            }
+            process(a,&b,{world(e.a),world(e.b),b.pose.rotation*e.n},&patch,&e,lambda,persistent);
+        }
+        if(commit && patch.augmented) patch.accepted=patch.trial;
     }
     for (std::size_t i=0;i<p->solids.size();++i) {
         const auto& a=p->solids[i];
@@ -607,7 +704,82 @@ Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,dou
     return force;
 }
 
+bool DynamicSurfaceContact::hasAugmentedPairs() const { return p->augmentedPairs>0; }
+
+bool DynamicSurfaceContact::hasClosingImpact(const Vector& previous) const {
+    for(const auto& impact:p->impacts)
+        if(impact.persistent || impact.normal.dot(previous)<=1.e-6) return true;
+    return false;
+}
+
+// A newly active rigid constraint cannot carry an impulsive acceleration
+// into the next Newmark predictor. Project the rates in the instantaneous
+// constrained mass metric; this preserves all bilateral velocity constraints.
+// The quadrature witnesses on a planar patch can be linearly dependent.
+// Sequential sweeps avoid inverting a singular contact-space matrix.
+void DynamicSurfaceContact::resolveImpact(const SparseMatrix& projection,const Vector& previous,
+                                         Vector& velocity,Vector& acceleration) {
+    SparseLUSolver solver;
+    solver.compute(projection);
+    bool regularized=false;
+    const auto useGauge=[&]() {
+        regularized=true;
+        // Redundant bilateral rows can leave the reactions nonunique. Use
+        // the same multiplier regularization as the global KKT solve and
+        // verify each direction against the unregularized equations below.
+        SparseMatrix gauged=projection;
+        for(int i=p->size;i<gauged.rows();++i) gauged.coeffRef(i,i)-=1.e-12;
+        gauged.makeCompressed();
+        solver.compute(gauged);
+        if(solver.info()!=Eigen::Success)
+            throw std::runtime_error("增广接触冲击投影失败，请检查质量和冗余约束。");
+    };
+    if(solver.info()!=Eigen::Success) useGauge();
+    std::vector<contact_rate::Mode> modes;
+    for(const auto& impact:p->impacts) {
+        const double closing=-impact.normal.dot(previous);
+        if(!impact.persistent && closing< -1.e-6) continue;
+        Vector rhs=Vector::Zero(projection.rows());
+        rhs.head(p->size)=impact.normal;
+        Vector solution=solver.solve(rhs);
+        const auto valid=[&]() {
+            return solver.info()==Eigen::Success && solution.allFinite() &&
+                   (projection*solution-rhs).lpNorm<Eigen::Infinity>()<=1.e-7*std::max(1.,rhs.norm());
+        };
+        if(!valid() && !regularized) {
+            // A small nonzero pivot may pass factorization and still yield
+            // an invalid solve. Retry with the gauge and recheck the true KKT.
+            useGauge();
+            solution=solver.solve(rhs);
+        }
+        if(!valid())
+            throw std::runtime_error("增广接触冲击速度投影未收敛。");
+        const double mobility=impact.normal.dot(solution.head(p->size));
+        if(mobility<=1.e-12) continue;
+        // Replace the trial normal force in the velocity update with a
+        // compression-only impulse. Keep the non-contact acceleration.
+        const Vector contribution=impact.force*solution.head(p->size);
+        const double gamma=p->o.integrator==DynamicIntegrator::HHTAlpha
+            ? .5-std::clamp(p->o.hhtAlpha,-1./3.,0.) : p->o.newmarkGamma;
+        velocity.noalias()-=(gamma*impact.h)*contribution;
+        acceleration-=contribution;
+        const double speed=impact.persistent ? 0. : std::max(0.,closing)*impact.restitution;
+        modes.push_back({impact.normal,solution.head(p->size)/mobility,speed});
+        // Restitution supplies the separating rate. Do not carry the impulse
+        // as a static pressure on an opening face.
+        if(speed>1.e-6)
+            for(auto& patch:p->pairs) if(patch.index==impact.pairIndex) patch.accepted.clear();
+    }
+    if(modes.empty()) return;
+    if(std::any_of(p->impacts.begin(),p->impacts.end(),[](const auto& i){return !i.persistent;}))
+        ++p->impactEvents;
+    contact_rate::project(modes,p->impacts.front().h,velocity,acceleration);
+}
+
 void DynamicSurfaceContact::summarize(std::vector<QString>& warnings) const {
+    if(p->augmentedPairs)
+        warnings.push_back(QStringLiteral("增广拉格朗日面接触 %1 对，乘子更新 %2 次，已接受步最大嵌入 %3 mm，冲击投影 %4 次。")
+            .arg(p->augmentedPairs).arg(p->augmentations).arg(1000.*p->maxAugmentedDepth,0,'g',6).arg(p->impactEvents));
     warnings.push_back(QStringLiteral("实体接触：最多同时受压 %1 点，单点峰值法向力 %2 N，最大嵌入 %3 mm。")
                        .arg(p->maxPoints).arg(p->maxNormal,0,'g',6).arg(1000.*p->maxDepth,0,'g',6));
 }

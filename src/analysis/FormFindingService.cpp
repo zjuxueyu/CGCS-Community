@@ -1,6 +1,8 @@
 #include "model/AxialSpring.h"
 #include "analysis/JointReactionGauge.h"
 #include "analysis/FormFindingService.h"
+#include "analysis/DrivenContact.h"
+#include <utility>
 #include "analysis/PulleyCableTables.h"
 
 #include "analysis/MembraneMaterial.h"
@@ -970,7 +972,12 @@ SingleSolveResult runSingleFormFindingSolve(const gt::model::GuiModel& guiModel,
     SingleSolveResult single;
     single.result.tables = std::move(tables);
     auto stageStart = std::chrono::steady_clock::now();
+    // Attach the contact operator exactly once, retaining its multiplier
+    // update alongside the residual/tangent so AL iterations reuse the AD graph.
+    auto surfaces=std::exchange(single.result.tables.surfaceContacts,QJsonArray{});
     single.system = gt::analysis::CasadiEquilibriumSystemBuilder::build(single.result.tables);
+    single.result.tables.surfaceContacts=std::move(surfaces);
+    const auto augment=gt::analysis::addDrivenContact(single.system,single.result.tables);
     emitStage(options, QStringLiteral("build_casadi_system"), stageStart);
 
     gt::analysis::FormFindingOptions solveOptions =
@@ -1124,12 +1131,29 @@ SingleSolveResult runSingleFormFindingSolve(const gt::model::GuiModel& guiModel,
         };
 
     stageStart = std::chrono::steady_clock::now();
-    const gt::analysis::LevenbergMarquardtResult solveResult =
-        gt::analysis::LevenbergMarquardtSolver::solve(scaledResidualFunction,
-                                                      scaledJacobianFunction,
-                                                      initialGuess,
-                                                      solveOptions,
-                                                      scaledSparseJacobianFunction);
+    auto solve=[&](const Vector& guess) {
+        return gt::analysis::LevenbergMarquardtSolver::solve(scaledResidualFunction,
+                                                             scaledJacobianFunction,
+                                                             guess,
+                                                             solveOptions,
+                                                             scaledSparseJacobianFunction);
+    };
+    auto solveResult=solve(initialGuess);
+    if(augment) {
+        gt::analysis::LevenbergMarquardtOutput combined;
+        constexpr int maxAugmentations=24;
+        for(int pass=0;;++pass) {
+            appendSolveHistory(&combined,solveResult.output,pass,0.);
+            if(solveResult.exitFlag<=0 || !augment(solveResult.x,single.result.tables)) break;
+            if(pass>=maxAugmentations)
+                throw std::runtime_error("增广拉格朗日接触未达到间隙容差，请检查支座是否强制两面穿透，或增大接触刚度。");
+            solveResult=solve(solveResult.x);
+        }
+        combined.algorithm=solveResult.output.algorithm;
+        combined.convergedAtPrecisionLimit=solveResult.output.convergedAtPrecisionLimit;
+        combined.precisionLimitResidualRatio=solveResult.output.precisionLimitResidualRatio;
+        solveResult.output=std::move(combined);
+    }
     emitStage(options, QStringLiteral("solve"), stageStart);
 
     single.result.solution = solveResult.x;

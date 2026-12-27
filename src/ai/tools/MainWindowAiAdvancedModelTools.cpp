@@ -1148,7 +1148,7 @@ void MainWindow::registerAiAdvancedModelTools() {
             return gt::ai::ToolResult{true,"模型接触",contactSummary(guiModel_)};
         });
     aiToolRegistry_.registerTool(
-        {"model.set_contacts","设置结构级面接触。按字段替换整组，保留未传字段。surfaceContacts 传 [] 清空。先查 analysis.contact_faces，pick.master 和 slave 为三角形编号，mode 默认 auto。有法向阻尼时用 surface。编辑时保留其他行，可用 existingPair 引用原几何。修改滑轮默认保持初应变。",
+        {"model.set_contacts","设置结构级面接触。按字段替换整组，保留未传字段。surfaceContacts 传 [] 清空。先查 analysis.contact_faces，pick.master 和 slave 为三角形编号，mode 默认 auto。有法向阻尼时用 surface。contactMethod 可选 penalty（默认）或 augmented_lagrangian。编辑时保留其他行，可用 existingPair 引用原几何。修改滑轮默认保持初应变。",
          gt::ai::surfaces::addSchema(gt::ai::toolSchema(R"JSON({"type":"object","additionalProperties":false,"properties":{
           "preserveStrain":{"type":"boolean"},"rigidBodyContact":{"type":"boolean","description":"动力中启用自动刚体碰撞"},
           "pulleys":{"type":"array","items":{"type":"object","required":["elementId","radius"],"properties":{
