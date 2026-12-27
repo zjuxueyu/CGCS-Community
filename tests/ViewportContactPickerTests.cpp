@@ -32,6 +32,7 @@ namespace {
 using View=SceneViewportWidget;
 using Model=gt::model::GuiModel;
 using Obj=QJsonObject;
+using Mode=gt::model::ContactPickMode;
 QString shots;
 int checks=0;
 void check(bool ok,const char* step) {
@@ -84,6 +85,67 @@ Obj pick(View& view,const Model& model,Action action,const Obj& previous={}) {
     check(!view.findChild<QWidget*>("viewportContactOverlay"),"overlay removed");
     check(!view.findChild<QWidget*>("viewportContactBar"),"bar removed");
     return result;
+}
+
+void surfaceGeometry() {
+    Model model;
+    const int base=model.addCuboidNode("base",{0,0,0},.6,.6,.02,1.);
+    const int ball=model.addSphereNode("ball",{.02f,0,.07f},.06,12,24,1.);
+    const int wheel=model.addCylinderNode("wheel",{-.14f,0,.01f},.04,.09,32,1.);
+    const auto* sphere=model.findGeneralizedNode(ball);
+    const auto* cylinder=model.findGeneralizedNode(wheel);
+    QString error;
+    const auto pair=gt::model::contactFromPick(model,ball,8,base,2,{{"dampingRatio",.19}},&error);
+    const auto faces=pair["surfacePair"].toObject();
+    const auto s=faces["slave"].toObject();
+    check(error.isEmpty() && pair["rail"]==base && pair["roller"]==ball,"ball automatically assigned as slave");
+    check(faces["master"].toObject()["kind"]=="plane" && s["kind"]=="sphere","sphere on plane");
+    check(std::abs(s["radius"].toDouble()-.06)<1.e-7 && s["triangles"].toArray().size()==3*sphere->meshFaces.size(),
+          "whole sphere, physical radius");
+    check(pair["rollerSite"]==sphere->subnodes.front().id && pair["dampingRatio"]==.19,"nearest active site and damping");
+    const auto rim=int(cylinder->meshFaces.size())-1;
+    const auto band=gt::model::contactFromPick(model,base,2,wheel,rim,pair,&error);
+    const auto cy=band["surfacePair"].toObject()["slave"].toObject();
+    check(cy["kind"]=="cylinder" && std::abs(cy["radius"].toDouble()-.04)<1.e-7,"finite cylinder");
+    check(cy["triangles"].toArray().size()==3*64 && cy["axis"].toArray()[2].toDouble()>.99999,"end caps excluded");
+    check(std::abs(cy["range"].toArray()[0].toDouble()-.01)<1.e-7 &&
+          std::abs(cy["range"].toArray()[1].toDouble()-.10)<1.e-7 && band["dampingRatio"]==.19,
+          "cylinder range and reselected damping");
+    const auto rev=gt::model::surfaceFromFaces(model,base,2,wheel,rim,1.e7,.1,true);
+    const auto front=faces["master"].toObject()["triangles"].toArray();
+    const auto back=rev["surfacePair"].toObject()["master"].toObject()["triangles"].toArray();
+    check(front.size()==6 && front.at(1)==back.at(2) && front.at(2)==back.at(1),"surface normal reversal");
+    check(gt::model::contactFromPick(model,base,2,wheel,0,{},&error).contains("facePair"),
+          "cap click retains flat contact");
+    // Removing a thin angular strip must leave a finite mesh. Do not
+    // restore a complete primitive by fitting its remaining samples.
+    auto* cut=model.findGeneralizedNodeMutable(wheel);
+    cut->kind="MeshSolid";
+    cut->meshFaces.resize(cut->meshFaces.size()-2);
+    const auto sector=gt::model::surfaceFromFaces(model,base,2,wheel,rim-2,1.e7,0.);
+    const auto partial=sector["surfacePair"].toObject()["slave"].toObject();
+    check(partial["kind"]!="cylinder" && partial["kind"]!="sphere","cut band is not a complete roller");
+    const int coarse=model.addCylinderNode("coarse",{0,0,.01f},.04,.08,8,1.);
+    const auto coarseBand=gt::model::surfaceFromFaces(model,base,2,coarse,16,1.e7,0.);
+    const auto fitted=coarseBand["surfacePair"].toObject()["slave"].toObject();
+    check(fitted["kind"]=="cylinder" && fitted["triangles"].toArray().size()==48,"coarse native roller");
+    const int low=model.addSphereNode("low",{0,0,.15f},.06,2,4,1.);
+    const auto lowBall=gt::model::surfaceFromFaces(model,base,2,low,3,1.e7,0.);
+    check(lowBall["surfacePair"].toObject()["slave"].toObject()["kind"]=="sphere","coarse native ball");
+    // Concave, non-developable strip with a sharp lip. Welding a split
+    // seam must not cross either this lip or an explicit CAD group.
+    auto* mesh=model.findGeneralizedNodeMutable(base);
+    mesh->kind="MeshSolid";
+    mesh->meshVertices={{-1,0,.25f},{-1,1,.22f},{0,0,0},{0,1,.01f},
+                        {0,0,0},{0,1,.01f},{1,0,.22f},{1,1,.25f},{1,0,1},{1,1,1}};
+    mesh->meshFaces={{0,2,1},{1,2,3},{4,6,5},{5,6,7},{6,8,7},{7,8,9}};
+    const auto strip=gt::model::contactHighlight(*mesh,0);
+    check(strip==QJsonArray{0,1,2,3},"welded smooth strip stops at sharp edge");
+    const auto curved=gt::model::surfaceFromFaces(model,base,1,ball,5,1.e6,0.);
+    const auto master=curved["surfacePair"].toObject()["master"].toObject();
+    check(master["kind"]=="mesh" && master["triangles"].toArray().size()==12,"preserve concavity");
+    mesh->meshFaceGroups={1,1,2,2,3,3};
+    check(gt::model::contactHighlight(*mesh,0)==QJsonArray{0,1},"CAD group splits smooth strip");
 }
 
 void boxes(View& view,Model& model,QPushButton& protectedAction) {
@@ -162,6 +224,14 @@ void boxes(View& view,Model& model,QPushButton& protectedAction) {
     check(result.contains("facePair") && result["rail"]==a && result["roller"]==b,"plane pair on second click");
     check(result["mu"]==.17 && result["stiffness"]==2.5e6,"retain parameter draft");
     check(gt::model::checkFaceReferences(model,{{"profileContacts",QJsonArray{result}}}).isEmpty(),"saved references");
+    const auto surface=pick(view,model,[&] {
+        auto* mode=find<QComboBox>(view,"viewportContactMode");
+        check(mode->currentData().toInt()==int(Mode::Auto),"automatic on creation");
+        mode->setCurrentIndex(mode->findData(int(Mode::Surface)));
+        click(&view,face(a,-.1f));
+        click(&view,face(b,.1f));
+    });
+    check(surface.contains("surfacePair") && !surface.contains("facePair"),"explicit 3D override on two planes");
     check(pick(view,model,[&]{find<QToolButton>(view,"viewportContactCancel")->click();}).isEmpty(),"cancel button");
     check(pick(view,model,[&]{view.hide();}).isEmpty(),"hidden viewport cancels");
     view.show();
@@ -220,6 +290,11 @@ void guide(View& view,gt::io::ProjectWorkspace& workspace,const QString& path) {
         auto expected=value.toObject();
         if (!expected.contains("pick") || expected.contains("facePair")) continue;
         const auto old=expected["pick"].toObject();
+        Obj parameters;
+        for (const auto k:{"mu","stiffness","dampingRatio"}) if (expected.contains(k)) parameters[k]=expected.value(k);
+        const auto legacy=expected.contains("surfacePair") ? gt::model::contactFromFaces(model,
+            expected["rail"].toInt(),old["master"].toInt(),expected["roller"].toInt(),old["slave"].toInt(),
+            "ZY",false,expected["stiffness"].toDouble(1.e7),expected["mu"].toDouble()) : expected;
         for (bool reversed:{false,true}) {
             const auto result=pick(view,model,[&] {
                 auto* list=find<QComboBox>(view,"viewportContactFeature");
@@ -246,10 +321,24 @@ void guide(View& view,gt::io::ProjectWorkspace& workspace,const QString& path) {
                 }
                 if (tested==1) shot(view,"04-roller-first.png");
                 select(!reversed);
-            },expected);
-            check(!result.isEmpty(),"resolved named surfaces");
-            for (const auto k:{"rail","roller","rollerSite","plane","side","radius","points","mu","stiffness","dampingRatio"})
+            },parameters);
+            check(result.contains("surfacePair"),"default 3D contact for named surfaces");
+            for (const auto k:{"rail","roller","rollerSite","mu","stiffness","dampingRatio"})
                 check(result.value(k)==expected.value(k),k);
+            const auto pair=result["surfacePair"].toObject();
+            const auto rail=pair["master"].toObject(), wheel=pair["slave"].toObject();
+            check(rail["kind"]=="extrusion" && wheel["kind"]=="cylinder","automatic guide ordering");
+            for (auto k:{"points","plane","side"}) check(rail.value(k)==legacy.value(k),k);
+            check(wheel["radius"]==legacy["radius"],"exact named radius");
+            const auto* body=model.findGeneralizedNode(result["roller"].toInt());
+            const auto named=gt::model::namedContactFace(*body,old["slave"].toInt());
+            check(wheel["center"]==named["center"],"exact CAD wheel centre");
+            for (const auto& side:{rail,wheel}) {
+                const auto range=side["range"].toArray();
+                check(range.size()==2 && range[1].toDouble()>range[0].toDouble(),"physical width");
+                const auto coords=side["triangles"].toArray();
+                check(coords.size()>=3 && coords.size()%3==0 && coords.first().toArray().size()==3,"world-space triangles");
+            }
             check(gt::model::checkFaceReferences(model,{{"profileContacts",QJsonArray{result}}}).isEmpty(),
                   "sample references");
             ++tested;
@@ -295,6 +384,7 @@ int main(int argc,char** argv) {
         }
     } hidden;
     app.installEventFilter(&hidden);
+    surfaceGeometry();
     boxes(view,model,other);
     draftFlow(view,model);
     const auto path=qEnvironmentVariable("CGCS_CONTACT_SAMPLE");

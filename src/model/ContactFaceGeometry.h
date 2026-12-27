@@ -2,6 +2,7 @@
 
 #include <QJsonObject>
 #include <QString>
+#include <vector>
 
 namespace gt::model {
 struct GeneralizedNode;
@@ -15,6 +16,10 @@ QJsonObject contactMesh(const GeneralizedNode& body);
 // and outer radius. Non-extruded faces can still be highlighted.
 QJsonObject contactFace(const GeneralizedNode& body, int triangle, const QString& plane,
                         QString* error = nullptr);
+
+// A connected CAD face, or a smooth patch bounded by sharp/open edges.
+std::vector<int> contactSurfaceGroups(const GeneralizedNode& body);
+QJsonArray contactSurfaceTriangles(const GeneralizedNode& body, int triangle);
 
 // Restrict a contact pair to the connected coplanar region. When reversed
 // is true, swap triangle vertices 1 and 2 for an outward-oriented surface.

@@ -141,6 +141,7 @@ void test() {
     const auto root=dir.isEmpty()?temp.path():dir;
     gt::io::ProjectWorkspace workspace;
     auto settings=gt::geometry::guideDefaults(bi);
+    settings["contactMode"]="analytic"; // also exercise legacy profile pagination
     const auto drawings=qEnvironmentVariable("CGCS_GUIDE_DRAWINGS");
     const bool useCAD=!drawings.isEmpty()||!cad.isEmpty();
     settings["upperFile"]=drawings+"/1010加工_上部.igs";
@@ -232,7 +233,7 @@ void test() {
             auto row=rows.at(i).toObject();
             for(auto k:{"points","radius","rollerSite","side"}) row.remove(k);
             auto pick=row["pick"].toObject();
-            row["pick"]=Obj{{"master",pick["master"]},{"slave",pick["slave"]}};
+            row["pick"]=Obj{{"master",pick["master"]},{"slave",pick["slave"]},{"mode","analytic"}};
             rows[i]=row;
         }
         settings["profileContacts"]=rows;

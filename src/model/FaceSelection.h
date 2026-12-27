@@ -10,5 +10,8 @@ QJsonObject selectedContactFace(const GeneralizedNode& body, int triangle,
 QJsonObject contactFromFaces(const GuiModel& m, int master, int first, int slave, int second,
                              const QString& plane, bool planar, double stiffness, double mu,
                              bool reverse=false);
+// Finite surfaces in initial world coordinates. No section plane is needed.
+QJsonObject surfaceFromFaces(const GuiModel& m, int master, int first, int slave, int second,
+                             double stiffness, double mu, bool reverse=false);
 QString checkFaceReferences(const GuiModel& m, const QJsonObject& options);
 }

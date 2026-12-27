@@ -7,6 +7,7 @@
 #include "dialogs/ModelContactDialog.h"
 #include "analysis/ModelContactOptions.h"
 #include "model/FaceSelection.h"
+#include "model/ContactPairPick.h"
 #include <iostream>
 #include <QApplication>
 #include <QTimer>
@@ -55,6 +56,11 @@ inline void exercise(gt::io::ProjectWorkspace& ws,const QString& drawings,const 
         for(int i=0;i<4;++i) {
             QTimer::singleShot(50,[&,i]{
                 auto* d=QApplication::activeModalWidget();
+                // This regression intentionally exercises the original
+                // two-dimensional analytic profile formulation.
+                auto* mode=get<QComboBox>(d,"contactPairType");
+                verify(mode->currentData().toInt()==int(gt::model::ContactPickMode::Auto),"default automatic");
+                mode->setCurrentIndex(mode->findData(int(gt::model::ContactPickMode::Analytic)));
                 auto* filter=get<QComboBox>(d,"contactPart");
                 auto* features=get<QComboBox>(d,"contactFeature");
                 auto* view=static_cast<ContactFaceView*>(get<QWidget>(d,"contactFaceView"));

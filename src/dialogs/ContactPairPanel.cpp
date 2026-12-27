@@ -1,5 +1,6 @@
 #include "dialogs/ContactPairPanel.h"
 #include "dialogs/ContactFaceView.h"
+#include "dialogs/ContactFaceDialog.h"
 #include "model/GuiModel.h"
 #include "ui/ChineseLocalization.h"
 #include "ui/UiLanguage.h"
@@ -32,7 +33,7 @@ QJsonObject contactRow(const QTableWidget* table, int i, const QStringList& keys
     if (invalidColumn) *invalidColumn=-1;
     QJsonObject row=table->item(i,0)->data(Qt::UserRole+1).toJsonObject();
     for (int j=0; j<keys.size(); ++j) {
-        if((row.contains("pick") || row.contains("facePair")) && j!=6 && j!=7 &&
+        if((row.contains("pick") || row.contains("facePair") || row.contains("surfacePair")) && j!=6 && j!=7 &&
            (j!=9 || row.contains("facePair"))) continue;
         const auto& key = keys[j];
         if (key == "points") row[key] = table->cellWidget(i,j)->property("points").toJsonArray();
@@ -94,7 +95,7 @@ QString bodyLabel(const model::GuiModel& model, const QJsonObject& row, bool sec
             }
         }
     }
-    if (second && !row.contains("facePair") && !row.contains("center")) {
+    if (second && !row.contains("facePair") && !row.contains("surfacePair") && !row.contains("center")) {
         const auto* site=model.findSubnode(row["rollerSite"].toInt());
         if (site && !site->name.isEmpty()) name=site->name;
     }
@@ -103,7 +104,7 @@ QString bodyLabel(const model::GuiModel& model, const QJsonObject& row, bool sec
 }
 
 ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* table, QPushButton* add,
-                                   QPushButton* replace, QPushButton* remove, QWidget* parent)
+                                   QPushButton* replace, QPushButton* remove, QPushButton* advanced, QWidget* parent)
     : QWidget(parent), model_(model), table_(table), replace_(replace), remove_(remove) {
     const bool en=isEnglish();
     setObjectName("contactBrowser");
@@ -173,11 +174,15 @@ ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* t
     title_->setTextFormat(Qt::PlainText);
     auto font=title_->font();font.setBold(true);title_->setFont(font);
     bar->addWidget(title_,1);
+    auto* options=new QPushButton(advanced->text());
+    options->setObjectName("contactPairOptions");
+    options->setToolTip(advanced->toolTip());
+    connect(options,&QPushButton::clicked,advanced,&QPushButton::click);
     locate_=new QPushButton(en?"Focus":"定位");
     locate_->setObjectName("focusContactPair");
     auto* all=new QPushButton(en?"Fit all":"全景");
     all->setObjectName("contactOverview");
-    for (auto* b : {locate_,all}) {
+    for (auto* b : {options,locate_,all}) {
         b->setAutoDefault(false);
         bar->addWidget(b);
     }
@@ -248,7 +253,7 @@ void ContactPairPanel::select(int i, bool animate) {
         damping_->setText(flat ? QString() : table_->item(i,9)->text());
         damping_->setVisible(!flat);
         dampingLabel_->setVisible(!flat);
-        const auto kind=flat ? (en?QString("Plane pair"):QString("平面接触")) :
+        const auto kind=row.contains("surfacePair") ? contactSurfaceLabel(row) : flat ? (en?QString("Plane pair"):QString("平面接触")) :
             (en?QString("Profile"):QString("轮廓接触")) + QString("   ·   %1   R %2 mm")
                     .arg(row["plane"].toString("XY")).arg(row["radius"].toDouble()*1000.,0,'g',6);
         title_->setText(QString("%1    %2").arg(i+1,2,10,QLatin1Char('0')).arg(kind));

@@ -206,9 +206,18 @@
 
 ## 从图纸装配和点选接触面
 
-用 geometry.create_roller_guide 从 upperFile（1010 移动件）、lowerFile（1215 固定件）两份 IGES 生成新工程 path，再用 project.open 打开。默认 downward=true，从上向下加载，Z 位移为负。两个支座的 fixedDofs 和 driveDofs 按 X、Y、Z、Rx、Ry、Rz 排列，true 表示约束，驱动端 Z 必须约束。可选 bistable、points（行程 mm 与力 N、能量 J 或轮心高度 mm）、input（force、energy、center）、mu、contactK、stepCount、autoContacts、initialTravelMm（起始行程，默认 0）。
+用 geometry.create_roller_guide 从 upperFile（1010 移动件）、lowerFile（1215 固定件）两份 IGES 生成新工程 path，再用 project.open 打开。默认 downward=true，从上向下加载，Z 位移为负。两个支座的 fixedDofs 和 driveDofs 按 X、Y、Z、Rx、Ry、Rz 排列，true 表示约束，驱动端 Z 必须约束。可选 bistable、points（行程 mm 与力 N、能量 J 或轮心高度 mm）、input（force、energy、center）、mu、contactK、stepCount、autoContacts、contactMode（默认 surface，复现旧轮廓时设 analytic）、initialTravelMm（起始行程，默认 0）。
 
-对现有模型先用 analysis.contact_faces 获取 bodyId 和工作面的 triangle（从 0 开始），也可用 bodyId、triangle、plane 查询单面。用 model.set_contacts 设置 profileContacts。每行给 rail、roller、plane、stiffness、mu 和 pick 对象，pick.master 是主刚体的三角形编号，pick.slave 是从刚体的三角形编号。pick.planar 为 true 时选有限平面对，默认使用导轨与滚轮。pick.reverse 反转主面法线。使用模型中的实际编号，选择几何面时省略 points、radius 和 rollerSite。profileContacts 整组替换时应同时保留其他接触对。改动网格后必须重新核对所选面。
+对现有模型先用 analysis.contact_faces 获取 bodyId 和工作面的 triangle（从 0 开始），也可用 bodyId、triangle、plane 查询单面。用 model.set_contacts 设置 profileContacts。每行给 rail、roller、plane、stiffness、mu 和 pick 对象，pick.master 是主刚体的三角形编号，pick.slave 是从刚体的三角形编号。pick.mode 默认 auto，自动判断主从面。要用三维面面接触时指定 surface，有限平面面积积分用 planar，复现旧滚轮轮廓用 analytic。有阻尼的平面撞击选 surface。旧 pick.planar 为 true 对应 planar。pick.reverse 反转主面法线。使用模型中的实际编号，选择几何面时省略 points、radius 和 rollerSite。profileContacts 整组替换时应同时保留其他接触对。改动网格后必须重新核对所选面。
+
+三维面接触的操作顺序
+
+1. 用 analysis.contact_faces 读取刚体，再给出 bodyId 和 triangle 查询某个面。省略 plane 时返回 kind、triangleCount 及可识别的半径、轴线或有效宽度。三角形编号从 0 开始。
+2. 用 model.read_contacts 读取已有接触。model.set_contacts 的 profileContacts 整组替换，保留旧行，新增行示例如下。编号须取自当前模型。返回的 surfacePair 摘要不含网格坐标，保留 pick 即可从原网格重建。解析轮廓的分页 points 必须读全再提交。
+```json
+{"rail":1,"roller":2,"pick":{"master":28,"slave":15,"mode":"surface"},"stiffness":10000000,"mu":0.018,"dampingRatio":0.12}
+```
+3. 复查两面的种类、方向及范围，检查旧网格引用。刚度单位 N/m，按整个接触对计算，阻尼比仅对时间积分生效。显式接触独立于自动凸包开关，不能重复添加同一对面。用 analysis.run_task 运行。结果接触力作用在从体上，contact:从体ID:主体ID:行号 对应世界分量，末尾加 :normal 为法向力之和，行号从 0 开始。
 
 导轨装配生成两个独立压簧与两个沿轴向运动的压盘。cableEA 以 N 输入，springKA、springKB 以 N/m 输入，0 表示由串联设计刚度 stiffness 和钢索柔度按左右等分反算。endMass 和 springMass 分别为单端压盘含螺杆、单只压簧的质量，单位 kg。弹簧为被动单元，请用支座或关节驱动端点。
 

@@ -260,6 +260,54 @@ QJsonObject contactMesh(const GeneralizedNode& body) {
     return {{"vertices",points},{"triangles",triangles}};
 }
 
+std::vector<int> contactSurfaceGroups(const GeneralizedNode& body) {
+    if (!valid(body)) return {};
+    const Mesh mesh(body, {0,1,2});
+    const auto& group = body.meshFaceGroups;
+    const bool grouped = group.size() == body.meshFaces.size();
+    // A group is a CAD face, not a material. With a plain triangle soup
+    // the dihedral angle separates a smooth strip from its end faces.
+    const auto joined = [&](int i,int j) {
+        if (grouped && (group[i]>=0 || group[j]>=0)) return group[j] == group[i];
+        if (body.kind == "Sphere") return true;
+        if (body.kind == "Cylinder") {
+            // The native primitive has two axial vertices followed by its
+            // rim pairs. Respect the designed band even at low display LOD.
+            const auto band=[&](int f) {
+                const auto& face=body.meshFaces[f];
+                return face[0]>=2 && face[1]>=2 && face[2]>=2;
+            };
+            return band(i)==band(j);
+        }
+        return mesh.normals[i].dot(mesh.normals[j]) > .819152044; // 35 degrees
+    };
+    std::vector<int> result(body.meshFaces.size(),-1), queue;
+    for (int seed=0; seed<int(result.size()); ++seed) {
+        if (result[seed]>=0 || mesh.normals[seed].isZero(0.)) continue;
+        result[seed]=seed;
+        queue.clear();
+        queue.push_back(seed);
+        for (size_t k=0; k<queue.size(); ++k) {
+            const int i=queue[k];
+            for (int j : mesh.neighbors[i]) if (j>=0 && result[j]<0 && joined(i,j)) {
+                result[j]=seed;
+                queue.push_back(j);
+            }
+        }
+    }
+    return result;
+}
+
+QJsonArray contactSurfaceTriangles(const GeneralizedNode& body, int triangle) {
+    if (triangle < 0 || triangle >= int(body.meshFaces.size())) return {};
+    const auto groups=contactSurfaceGroups(body);
+    if (groups.empty() || groups[triangle]<0) return {};
+    QJsonArray result;
+    for (int i=0; i<int(groups.size()); ++i)
+        if (groups[i]==groups[triangle]) result.append(i);
+    return result;
+}
+
 QJsonObject contactPlanarFace(const GeneralizedNode& body, int triangle, QString* error) {
     if (error) error->clear();
     if (triangle < 0 || triangle >= int(body.meshFaces.size()) || !valid(body)) {

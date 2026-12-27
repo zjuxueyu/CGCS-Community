@@ -482,8 +482,8 @@ struct History {
                 QString en=label;
                 en.replace("地面","Ground");
                 if(profile>=0) {
-                    label+=QString(" · 轮廓 %1").arg(profile+1);
-                    en+=QString(" · Profile %1").arg(profile+1);
+                    label+=QString(" · 接触对 %1").arg(profile+1);
+                    en+=QString(" · Pair %1").arg(profile+1);
                 }
                 if(hammer>0 && a==hammer && b==carriage && profile>=0) {
                     // The kernel stores the force on the hammer. Expose the

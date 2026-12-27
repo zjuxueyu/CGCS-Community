@@ -317,8 +317,11 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     DynamicAnalysisResult result;
     const auto& modelSettings=inputTables.modelContactOptions;
     const bool fromModel=modelSettings.contains("profileContacts");
-    const bool legacyTracks=path && !fromModel && !inputTables.profileContacts.isEmpty();
+    const bool hasSurface=std::any_of(inputTables.profileContacts.constBegin(),inputTables.profileContacts.constEnd(),
+        [](const QJsonValue& row){return row.toObject().contains("surfacePair");});
+    const bool legacyTracks=path && !fromModel && !inputTables.profileContacts.isEmpty() && !hasSurface;
     auto settings=mergeModelContactOptions(modelSettings,supplied.robotDynamics);
+    if(path && !fromModel && hasSurface) settings["profileContacts"]=inputTables.profileContacts;
     if (legacyTracks) settings.remove("profileContacts"); // already in the incremental operator
     settings.remove("rigidBodyContact"); // stored on DynamicAnalysisOptions, not a mass override
     // Task-only pulleys must not discard other elements' default sheaves.
@@ -345,7 +348,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     bool rollers=false;
     if (legacyTracks) {
         incremental=inputTables.profileContacts; // legacy displacement-drive tracks
-    } else if (fromModel || automatic) {
+    } else if (fromModel || automatic || !patches.toArray().empty()) {
         int index=0;
         for (const auto& patch:patches.toArray()) {
             if (patch.toObject().contains("facePair")) {
@@ -2573,7 +2576,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     };
     bool angularSubstepWarned = false;
     bool travelWarning = false;
-    int travelSplits = 0;
+    int travelSplits = 0, impactSplits = 0;
     for (int step = 1; step <= totalSteps; ++step) {
         const double tNext = static_cast<double>(step) * dt;
         const bool predictAfterVelocityImpulse = velocityImpulseAppliedOnPreviousFrame;
@@ -3106,6 +3109,26 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 break;
             }
 
+            // Check the converged path before committing any friction, impact
+            // or material history. Retry from the last accepted state at TOI.
+            if(surfaces && piece.depth<kMaxDynamicStepBisections) {
+                const double toi=surfaces->impactFraction(xStart,x);
+                if(toi>1.e-5 && toi<1.-1.e-5) {
+                    // Limit successive TOI refinement by the same smallest
+                    // substep as Newton bisection. Newmark differences lose
+                    // precision if an event leaves a vanishing time sliver.
+                    const double floor=std::ldexp(dt,-kMaxDynamicStepBisections);
+                    if(piece.h>=2.*floor) {
+                        const double tail=std::clamp(piece.h*(1.-toi),floor,piece.h-floor);
+                        x=xStart;
+                        ++impactSplits;
+                        pendingPieces.push_back({piece.tEnd,tail,piece.depth+1});
+                        pendingPieces.push_back({piece.tEnd-tail,piece.h-tail,piece.depth+1});
+                        continue;
+                    }
+                }
+            }
+
             // 提交本段状态（已收敛）。
             const Vector qFinal = x.head(dofNumber);
             if (!pulleys.empty()) checkPulleys(qFinal);
@@ -3311,6 +3334,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     }
 
     if (surfaces) surfaces->summarize(result.warnings);
+    if (impactSplits)
+        result.warnings.push_back(QStringLiteral("连续碰撞检测在首次接触附近细分 %1 次，输出时刻不变。").arg(impactSplits));
     if (travelSplits)
         result.warnings.push_back(QStringLiteral("已按实体厚度与相对运动速度额外细分 %1 次，输出时刻不变。").arg(travelSplits));
     result.completed = !aborted && result.completedSteps == totalSteps;

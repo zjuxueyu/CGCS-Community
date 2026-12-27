@@ -1,4 +1,5 @@
 #include "dialogs/ViewportContactPicker.h"
+#include "dialogs/ContactFaceDialog.h"
 
 #include "SceneViewportWidget.h"
 #include "model/ContactPairPick.h"
@@ -73,7 +74,7 @@ class Picker final : public QObject {
     QFrame* bar_=nullptr;
     QLabel *step_=nullptr, *hint_=nullptr;
     QToolButton* reset_=nullptr;
-    QComboBox* named_=nullptr;
+    QComboBox *named_=nullptr, *mode_=nullptr;
     const bool en_=isEnglish();
     std::vector<ProjectedBody> meshes_;
     quint64 revision_=0;
@@ -136,6 +137,10 @@ class Picker final : public QObject {
         step_=new QLabel(bar_);
         step_->setObjectName("viewportContactStep");
         row->addWidget(step_,1);
+        mode_=new QComboBox(bar_);
+        mode_->setObjectName("viewportContactMode");
+        configureContactModes(mode_,previous_);
+        row->addWidget(mode_);
         named_=new QComboBox(bar_);
         named_->setObjectName("viewportContactFeature");
         named_->addItem(en_ ? "Named faces…" : "工作面…");
@@ -327,7 +332,8 @@ class Picker final : public QObject {
             return;
         }
         QString error;
-        const auto pair=model::contactFromPick(model_,first_.body,first_.triangle,h.body,h.triangle,previous_,&error);
+        const auto pair=model::contactFromPick(model_,first_.body,first_.triangle,h.body,h.triangle,previous_,&error,
+                                               model::ContactPickMode(mode_->currentData().toInt()));
         if (!pair.isEmpty()) finish(pair);
         else hint(error.isEmpty() ? (en_?"Choose another face.":"请重新选择第二个面。") : error,true);
     }
@@ -408,7 +414,7 @@ class Picker final : public QObject {
         if (k==QEvent::KeyPress) {
             auto* key=static_cast<QKeyEvent*>(event);
             if (key->key()==Qt::Key_Escape) { finish(); return true; }
-            if (QApplication::activePopupWidget() && within(o,named_)) return false;
+            if (QApplication::activePopupWidget() && within(o,bar_)) return false;
             if (key->key()==Qt::Key_Backspace) reset();
             if ((key->key()==Qt::Key_Tab || key->key()==Qt::Key_Backtab) && hits_.size()>1) {
                 const int n=int(hits_.size());
@@ -417,7 +423,7 @@ class Picker final : public QObject {
             }
             return true;
         }
-        if (k==QEvent::KeyRelease) return !within(o,named_);
+        if (k==QEvent::KeyRelease) return !within(o,bar_);
         if (k==QEvent::DragEnter || k==QEvent::DragMove || k==QEvent::Drop || k==QEvent::ContextMenu) {
             event->ignore(); return true;
         }

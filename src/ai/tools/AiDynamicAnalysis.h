@@ -4,6 +4,8 @@
 #include "AiDrives.h"
 #include "analysis/AnalysisTaskTypes.h"
 #include "analysis/MechanismSettings.h"
+#include "model/ContactPairPick.h"
+#include "model/FaceSelection.h"
 
 #include <QJsonArray>
 #include <QSet>
@@ -32,8 +34,9 @@ inline QJsonObject baseSchema() {
             "dampingRatio":{"type":"number","description":"小数，如 0.02 表示 2%"},
             "dampingModel":{"type":"string","enum":["rayleigh","stiffness"]},
             "considerGroundContact":{"type":"boolean"},
-            "profileContacts":{"type":"array","description":"滚子与随体轮廓接触，数组整组替换。非空自动启用刚体碰撞。长度用 m。","items":{
-                "type":"object","required":["rail","roller","radius","points"],"additionalProperties":false,"properties":{
+            "profileContacts":{"type":"array","description":"按两面编号 pick 或完整轮廓设置指定接触。整组替换，优先通过 model.set_contacts 建立。长度用 m。","items":{
+                "type":"object","required":["rail","roller"],"additionalProperties":false,"properties":{
+                    "pick":{"type":"object","required":["master","slave"],"properties":{"master":{"type":"integer"},"slave":{"type":"integer"},"mode":{"type":"string","enum":["auto","surface","planar","analytic"]},"reverse":{"type":"boolean"},"surface":{"type":"boolean"},"planar":{"type":"boolean"}}},
                     "rail":{"type":"integer","description":"轨道刚体 ID"},"roller":{"type":"integer","description":"滚子刚体 ID"},
                     "rollerSite":{"type":"integer","minimum":1,"description":"滚子刚体上作为滚心的有效子节点 ID，和 center 至少提供一项"},
                     "center":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"},"description":"初始全局滚心 [x,y,z]，优先于 rollerSite 坐标"},
@@ -145,13 +148,24 @@ inline QString configureContact(const QJsonObject& p, const model::GuiModel& mod
             if (p[key].isArray() && p[key].toArray().isEmpty()) next.remove(key);
             else next[key] = p[key];
         }
+        if(p.contains("profileContacts") && !p["profileContacts"].toArray().isEmpty()) {
+            auto rows=next["profileContacts"].toArray();
+            bool legacy=true;
+            try {
+                for(int i=0;i<rows.size();++i) {
+                    auto row=rows[i].toObject();
+                    if(row.contains("pick")) {
+                        legacy=false;
+                        rows[i]=gt::model::resolveContactPick(model,row);
+                    }
+                }
+            } catch(const std::exception& e) {return QString::fromUtf8(e.what());}
+            next["profileContacts"]=rows;
+            if(const auto issue=gt::model::checkFaceReferences(model,next); !issue.isEmpty()) return issue;
+            if(legacy && !p.contains("rigidBodyContact")) o.rigidBodyContact=true;
+        }
         if (const auto error = analysis::validateMechanismSettings(next, &model, o.considerCableFriction); !error.isEmpty())
             return error;
-        if (!p["profileContacts"].toArray().isEmpty()) {
-            if (p.contains("rigidBodyContact") && !p["rigidBodyContact"].toBool())
-                return QStringLiteral("启用轮廓接触时不能关闭 rigidBodyContact。");
-            o.rigidBodyContact = true;
-        }
         o.robotDynamics = std::move(next);
     }
     o.rigidBodyContact = p["rigidBodyContact"].toBool(o.rigidBodyContact);

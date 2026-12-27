@@ -814,10 +814,10 @@ QString DrivenSimulationTaskDialog::contactError(const QJsonObject& options, con
         const auto row = raw.toObject();
         const int rail = row["rail"].toInt(), roller = row["roller"].toInt(), site = row["rollerSite"].toInt();
         if (!model->findGeneralizedNode(rail) || !model->findGeneralizedNode(roller))
-            return gt::ui::isEnglish() ? "Unknown track or roller body." : "找不到轨道或滚轮所在刚体。";
+            return gt::ui::isEnglish() ? "Unknown contact body." : "找不到接触面所在刚体。";
         if (row.contains("rollerSite") && model->ownerNodeIdForSubnode(site) != roller)
             return (gt::ui::isEnglish() ? QString("Site #%1 does not belong to body #%2.") :
-                                         QString("轮心子节点 #%1 不属于滚轮刚体 #%2。")).arg(site).arg(roller);
+                                         QString("参考子节点 #%1 不属于从刚体 #%2。")).arg(site).arg(roller);
     }
     for (const auto& raw : options["pulleys"].toArray()) {
         const int id = raw.toObject()["elementId"].toInt();
@@ -860,7 +860,7 @@ void DrivenSimulationTaskDialog::syncContactOptions() {
     contactButton_->setToolTip(managed
         ? (gt::ui::isEnglish() ? QString("Edit in Structure > Contacts") : QString("在结构页的接触面中编辑"))
         : (gt::ui::isEnglish() ? QString("%1 profiles, %2 pulleys") :
-                                                     QString("%1 处轮廓接触，%2 个滑轮")).arg(contacts).arg(pulleys));
+                                                     QString("%1 组接触对，%2 个滑轮")).arg(contacts).arg(pulleys));
 }
 
 namespace {
@@ -960,8 +960,8 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
                   : QStringList{"连续索单元","平面","半径 (m)","方向"});
         table->setHorizontalHeaderLabels(headers);
         if (profile) {
-            table->horizontalHeaderItem(9)->setToolTip(en ? "Normal damping for roller contacts. Leave blank for the task default."
-                                                        : "滚轮接触的法向阻尼比，留空沿用动力任务设置。");
+            table->horizontalHeaderItem(9)->setToolTip(en ? "Normal damping for surface and profile contacts. Leave blank for the task default."
+                                                        : "曲面和轮廓接触的法向阻尼比，留空沿用动力任务设置。");
             table->horizontalHeaderItem(2)->setToolTip(en ? "Site ID or explicit centre x,y,z in metres"
                                                         : "轮心子节点编号，或以逗号分隔的轮心坐标 x,y,z（m）");
         }
@@ -970,7 +970,8 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
         table->verticalHeader()->setDefaultSectionSize(gt::ui::dp(34));
         auto append = [table, fields, en](const QJsonObject& row, int position=-1) {
             const int i = position<0 ? table->rowCount() : position;
-            const bool paired=row.contains("facePair"),linked=paired || row.contains("pick");
+            const bool paired=row.contains("facePair"),surface=row.contains("surfacePair");
+            const bool linked=paired || surface || row.contains("pick");
             table->insertRow(i);
             for (int j=0; j<fields.size(); ++j) {
                 const auto key = fields[j];
@@ -983,6 +984,7 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
                     };
                     setPoints(value.toArray());
                     if(paired) edit->setText(en?"Planes":"平面对");
+                    if(surface) edit->setText(en?"Surfaces":"通用曲面");
                     if(linked) {
                         edit->setEnabled(false);
                         edit->setToolTip(en?"Use Review faces to edit":"通过「查看 / 重选」修改关联面");
@@ -1049,7 +1051,7 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
                     }
                     box->setProperty("initialValue",box->currentText());
                     if(linked) box->setEnabled(false);
-                    if(paired) box->hide();
+                    if(paired || surface) { box->clear(); box->addItem("—"); }
                     table->setCellWidget(i,j,box);
                 } else {
                     auto* item = new QTableWidgetItem(value.isDouble() ? QString::number(value.toDouble(),'g',10) : QString());
@@ -1070,7 +1072,7 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
                     if(linked && key!="stiffness" && key!="mu" && key!="dampingRatio") {
                         item->setFlags(item->flags() & ~Qt::ItemIsEditable);
                         item->setToolTip(en?"Linked to a picked face":"已关联几何面");
-                        if(paired && key=="radius") item->setText("—");
+                        if((paired || surface) && key=="radius") item->setText("—");
                     }
                     table->setItem(i,j,item);
                 }
@@ -1103,7 +1105,7 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
             pick->setObjectName("newContactPair"); edit->setObjectName("editContactPair");
             pick->setEnabled(contactModel);edit->setEnabled(contactModel);
             if (contactModel) {
-                overview=new gt::ui::ContactPairPanel(*contactModel,table,pick,edit,remove,tabs);
+                overview=new gt::ui::ContactPairPanel(*contactModel,table,pick,edit,remove,advanced,tabs);
                 tabs->insertTab(0,overview,en?"Contact pairs":"接触对");
             } else { pick->hide();edit->hide(); }
             auto* unlink=new QPushButton(en?"Detach":"转为手动",page);
@@ -1114,7 +1116,7 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
                 int i=table->currentRow();
                 auto* item=i>=0?table->item(i,0):nullptr;
                 auto row=item?item->data(Qt::UserRole+1).toJsonObject():QJsonObject{};
-                unlink->setEnabled(row.contains("pick") && !row.contains("center") && !row.contains("facePair"));
+                unlink->setEnabled(row.contains("pick") && !row.contains("center") && !row.contains("facePair") && !row.contains("surfacePair"));
             };
             QObject::connect(table,&QTableWidget::currentCellChanged,table,canDetach);
             canDetach();
@@ -1122,7 +1124,7 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
                 int i=table->currentRow();
                 if(i<0) return;
                 auto row=table->item(i,0)->data(Qt::UserRole+1).toJsonObject();
-                if(!row.contains("pick") || row.contains("facePair") || row.contains("center")) return;
+                if(!row.contains("pick") || row.contains("facePair") || row.contains("surfacePair") || row.contains("center")) return;
                 row.remove("pick");
                 auto k=table->item(i,6)->text(),mu=table->item(i,7)->text(),damping=table->item(i,9)->text();
                 table->removeRow(i);append(row,i);
@@ -1146,7 +1148,8 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
                         double num=table->item(ref,j)->text().toDouble(&ok);
                         if(ok) current[j==6?"stiffness":"mu"]=num;
                     }
-                    current["plane"]=static_cast<QComboBox*>(table->cellWidget(ref,3))->currentText();
+                    const auto plane=static_cast<QComboBox*>(table->cellWidget(ref,3))->currentText();
+                    if (plane!="—") current["plane"]=plane;
                 }
                 auto insert=[=](QJsonObject row) {
                     if(row.isEmpty()) return;

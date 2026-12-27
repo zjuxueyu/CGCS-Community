@@ -2,6 +2,7 @@
 #include "analysis/RigidContactGeometry.h"
 #include "analysis/ContactLaw.h"
 #include "analysis/ProfileContactGeometry.h"
+#include "analysis/SurfacePair.h"
 #include "analysis/MechanismPlane.h"
 #include <QJsonArray>
 #include <QJsonObject>
@@ -110,12 +111,18 @@ struct Object {
 
 struct Profile {
     int index;
-    ProfileContactGeometry curve;
+    std::shared_ptr<const ProfileContactGeometry> curve;
     Object roller, rail;
     Vec3 center; // initial local offset from the roller reference point
     double radius, stiffness, dampingRatio, mu, staticMu;
     std::array<int,3> plane;
     std::vector<ProfileContactHit> accepted;
+    std::shared_ptr<const surface3d::Pair> surface;
+    Vec3 originA=Vec3::Zero(),originB=Vec3::Zero();
+    std::pair<Eigen::Matrix3d,Vec3> relative(const RigidContactPose& a,const RigidContactPose& b) const {
+        const Eigen::Matrix3d R=b.rotation.transpose()*a.rotation;
+        return {R,originB+b.rotation.transpose()*(a.center-b.center)-R*originA};
+    }
 };
 
 Profile readProfile(const QJsonObject& data, int index, const SolverTables& tables,
@@ -154,7 +161,9 @@ Profile readProfile(const QJsonObject& data, int index, const SolverTables& tabl
     auto rail=body(data["rail"].toInt(),railOrigin);
     auto roller=body(data["roller"].toInt(),rollerOrigin,&center);
     if (rail.id==roller.id) fail("rail and roller must be different bodies");
-    const double radius=number(data["radius"]);
+    const auto pair=data["surfacePair"].toObject();
+    const double radius=data.contains("surfacePair")?pair["slave"].toObject()["radius"].toDouble(.01):
+        number(data["radius"]);
     const int side=data.contains("side") ? data["side"].toInt() : 1;
     const double k=data.contains("stiffness") ? number(data["stiffness"]) : options.contactStiffness;
     const double ratio=data.contains("dampingRatio") ? number(data["dampingRatio"]) : options.contactDampingRatio;
@@ -173,6 +182,20 @@ Profile readProfile(const QJsonObject& data, int index, const SolverTables& tabl
     }
     const Vec3 offset=center-rollerOrigin;
     roller.shape.radius=offset.norm()+radius;
+    if(data.contains("surfacePair")) {
+        const auto bound=[](const QJsonObject& face,const Vec3& origin){
+            double r=0.;
+            for(const auto& xyz:face["triangles"].toArray())
+                r=std::max(r,(plane_contact::coordinates(xyz)-origin).norm());
+            if(face.value("center").isArray()) r=std::max(r,(plane_contact::coordinates(face["center"])-origin).norm()+
+                                                          face["radius"].toDouble());
+            return r;
+        };
+        rail.shape.radius=bound(pair["master"].toObject(),railOrigin);
+        roller.shape.radius=bound(pair["slave"].toObject(),rollerOrigin);
+        return {index,nullptr,std::move(roller),std::move(rail),offset,radius,k,ratio,mu,staticMu,plane,{},
+                std::make_shared<surface3d::Pair>(pair),rollerOrigin,railOrigin};
+    }
     const auto samples=data["points"].toArray();
     std::vector<Eigen::Vector2d> points;
     points.reserve(samples.size());
@@ -185,7 +208,7 @@ Profile readProfile(const QJsonObject& data, int index, const SolverTables& tabl
     // The profile extends along the rail's third local axis. Include the initial
     // out-of-plane arm when bounding its rotational contribution to mobility.
     rail.shape.radius=std::hypot(rail.shape.radius,center[plane[2]]-railOrigin[plane[2]]);
-    return {index,ProfileContactGeometry(points,side),std::move(roller),std::move(rail),offset,
+    return {index,std::make_shared<ProfileContactGeometry>(points,side),std::move(roller),std::move(rail),offset,
             radius,k,ratio,mu,staticMu,plane,{}};
 }
 
@@ -252,7 +275,9 @@ DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalys
     }
     if (!p->profiles.empty()) {
         p->profileKernel=buildKernel(o,true);
-        warnings.push_back(QStringLiteral("启用 %1 个随体平面轮廓接触，已排除同对刚体的自动凸包碰撞。").arg(p->profiles.size()));
+        const auto count=std::count_if(p->profiles.begin(),p->profiles.end(),[](const Profile& s){return bool(s.surface);});
+        warnings.push_back(QStringLiteral("启用 %1 个通用面面接触、%2 个随体平面轮廓接触，已排除同对刚体的自动凸包碰撞。")
+            .arg(count).arg(p->profiles.size()-count));
     }
     // Model-defined profiles work even when automatic collision is off.
     if (!o.rigidBodyContact) return;
@@ -384,6 +409,60 @@ const std::vector<FrameForce>& DynamicSurfaceContact::lastReactions() const {
     return p->reactions;
 }
 
+double DynamicSurfaceContact::impactFraction(const Vector& start,const Vector& end) const {
+    auto pose=[](const Object& object,const Vector& x){
+        Object tmp;
+        tmp.base=object.base;tmp.solid=true;tmp.update(x);
+        return tmp.pose;
+    };
+    double first=1.;
+    for(const auto& pair:p->profiles) if(pair.surface) {
+        const auto [r0,t0]=pair.relative(pose(pair.roller,start),pose(pair.rail,start));
+        const auto [r1,t1]=pair.relative(pose(pair.roller,end),pose(pair.rail,end));
+        const double f=pair.surface->impactFraction(r0,t0,r1,t1);
+        // A resolved small step already includes the pressure of the closing
+        // face. Splitting it again at its trial TOI would recursively chase
+        // the change in the trajectory caused by that same pressure.
+        const double travel=((r1-r0)*pair.originA+t1-t0).norm()
+                            +(r1-r0).norm()*pair.roller.shape.radius;
+        if(f<first) {
+            if(travel<=.1*pair.radius && !pair.surface->contacts(r1,t1).empty()) continue;
+            first=f;
+        } else if(f==1. && travel>.1*pair.radius && first>.5) {
+            // A sweep starting at the preceding impact returns no NEW
+            // event. Resolve fast inward motion before the slave can pass
+            // right through the master in the remaining part of the step.
+            for(const auto& hit:pair.surface->contacts(r0,t0,1.e-9)) {
+                const Vec3 endPoint=r1*(r0.transpose()*(hit.a-t0))+t1;
+                if(hit.n.dot(endPoint-hit.a)<-.05*pair.radius) {first=.5;break;}
+            }
+        }
+    }
+    for(std::size_t i=0;i<p->solids.size();++i) {
+        const auto& a=p->solids[i];
+        for(std::size_t j=i+1;j<p->solids.size();++j) {
+            const auto& b=p->solids[j];
+            if(p->exclude.contains(ordered(a.id,b.id))) continue;
+            const auto a0=pose(a,start),a1=pose(a,end),b0=pose(b,start),b1=pose(b,end);
+            const double f=surface3d::rigidImpactFraction(a.shape,a0,a1,b.shape,b0,b1);
+            const double travel=((a1.center-a0.center)-(b1.center-b0.center)).norm()+
+                (a1.rotation-a0.rotation).norm()*a.shape.radius+(b1.rotation-b0.rotation).norm()*b.shape.radius;
+            const double scale=std::max(1.e-9,std::min(a.shape.minThickness,b.shape.minThickness));
+            if(f<first) {
+                if(travel<=.1*scale && !rigidSurfaceContacts(a.shape,a1,b.shape,b1,0.).empty()) continue;
+                first=f;
+            } else if(f==1. && travel>.1*scale && first>.5) {
+                for(const auto& hit:rigidSurfaceContacts(a.shape,a0,b.shape,b0,1.e-9)) {
+                    const Vec3 da=a1.center+a1.rotation*(a0.rotation.transpose()*(hit.pointA-a0.center))-hit.pointA;
+                    const Vec3 db=b1.center+b1.rotation*(b0.rotation.transpose()*(hit.pointB-b0.center))-hit.pointB;
+                    if(hit.normal.dot(da-db)<-.05*scale) {first=.5;break;}
+                }
+            }
+        }
+    }
+    return first;
+}
+
 Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,double slope,
                                    SparseMatrix* tangent,bool commit) {
     for (auto& b:p->solids) b.update(x);
@@ -396,7 +475,7 @@ Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,dou
     const bool record=commit || h==0.;
     if (record) p->reactions.clear();
     const auto process=[&](const Object& a,const Object* b,const SurfaceContact& pair,
-                           const Profile* profile=nullptr, double dn=0.) {
+                           const Profile* profile=nullptr, double dn=0.,const surface3d::Sample* sample=nullptr) {
         const auto& o=p->o;
         const Vec3 n=pair.normal;
         const double gap=n.dot(pair.pointA-pair.pointB);
@@ -449,21 +528,28 @@ Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,dou
         params[9]=gap; params[10]=k; params[11]=width; params[12]=c;
         params[13]=h; params[14]=slope;
         if (profile) {
-            const Vec3 center=a.pose.center+a.pose.rotation*profile->center;
+            const Vec3 center=sample ? Vec3(pair.pointA+sample->radius*n) :
+                Vec3(a.pose.center+a.pose.rotation*profile->center);
+            const Vec3 localCenter=sample?Vec3(a.pose.rotation.transpose()*(center-a.pose.center)):profile->center;
+            if(sample) {
+                params[10]*=sample->weight;
+                params[12]*=sample->weight;
+            }
             const Vec3 relative=b->pose.rotation.transpose()*(center-b->pose.center);
             const Vec3 localNormal=b->pose.rotation.transpose()*n;
             for (int i=0;i<3;++i) {
-                params[i]=profile->center[i];
+                params[i]=localCenter[i];
                 params[3+i]=relative[i];
                 params[6+i]=localNormal[i];
             }
-            params[18]=profile->radius;
+            params[18]=sample?sample->radius:profile->radius;
             params[19]=dn;
             params[20]=profile->mu;
             params[21]=profile->staticMu;
             const auto& plane=profile->plane;
             params[22+plane[0]]=-localNormal[plane[1]];
             params[22+plane[1]]= localNormal[plane[0]];
+            if(sample) for(int i=0;i<3;++i) params[22+i]=sample->tangent[i];
         }
         const auto& kernel=profile ? p->profileKernel : p->kernel;
         const auto out=kernel(std::vector<DM>{DM(q),DM(intercept),DM(params)});
@@ -507,11 +593,20 @@ Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,dou
         auto& b=profile.rail;
         a.update(x);
         b.update(x);
+        if(profile.surface) {
+            const auto [R,t]=profile.relative(a.pose,b.pose);
+            const auto world=[&](const Vec3& pt)->Vec3 {
+                return b.pose.center+b.pose.rotation*(pt-profile.originB);
+            };
+            for(const auto& e:profile.surface->contacts(R,t))
+                process(a,&b,{world(e.a),world(e.b),b.pose.rotation*e.n},&profile,e.dn,&e);
+            continue;
+        }
         const Vec3 center=a.pose.center+a.pose.rotation*profile.center;
         const Vec3 local=b.pose.rotation.transpose()*(center-b.pose.center);
         const int first=profile.plane[0], second=profile.plane[1];
         const Eigen::Vector2d uv(local[first],local[second]);
-        auto hits=profile.curve.continuingContacts(uv,profile.radius,profile.accepted);
+        auto hits=profile.curve->continuingContacts(uv,profile.radius,profile.accepted);
         for (const auto& hit:hits) {
             Vec3 normal=Vec3::Zero(), localPoint=local;
             normal[first]=hit.normal.x();

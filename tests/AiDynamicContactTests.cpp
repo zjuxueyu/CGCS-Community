@@ -273,6 +273,8 @@ void verifyTimedDrive(const QString& path) {
     invalid["frictionMode"]="enabled";
     check(!tools.execute({"analysis.create_driven_task",invalid}).ok,"reject dynamic cable slip");
     const auto created=tools.execute({"analysis.create_driven_task",args});
+    if(!created.ok || created.data["dynamicDrive"]!=timing) std::cerr
+        << created.message.toStdString()<<" "<<QJsonDocument(created.data).toJson(QJsonDocument::Compact).left(1500).toStdString()<<std::endl;
     check(created.ok && created.data["dynamicDrive"]==timing,"create timed support task");
     const Obj query{{"taskId",created.data["taskId"]}};
     const auto solved=tools.execute({"analysis.run_task",query});

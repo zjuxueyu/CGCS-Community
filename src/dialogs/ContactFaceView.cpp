@@ -1,6 +1,7 @@
 #include "dialogs/ContactFaceView.h"
 
 #include "model/ContactFaceGeometry.h"
+#include "model/FaceSelection.h"
 #include "model/GuiModel.h"
 #include "rendering/CompoundMesh.h"
 #include "rendering/AxialSpringGeometry.h"
@@ -185,14 +186,22 @@ struct ContactFaceView::Scene {
         if(showMembers) appendMembers(model);
         projected.resize(vertices.size());
         colors.resize(faces.size());
-        groupFacets();
+        for (int i=0; i<int(faces.size()); ++i) patch.push_back(i);
         // Named working faces can span a curved rail or a complete roller.
         // Use the same membership on hover that the dialog uses on click.
         int named = int(faces.size());
         for (const auto& body : model.generalizedNodes()) {
             if (!faceIds.contains(body.id)) continue;
             const auto& lookup = faceIds.at(body.id);
+            const auto groups = gt::model::contactSurfaceGroups(body);
+            for (int j=0; j<int(groups.size()); ++j)
+                if (groups[j]>=0 && lookup[j]>=0 && lookup[groups[j]]>=0)
+                    patch[lookup[j]]=lookup[groups[j]];
+            QString hash;
             for (const auto& part : body.meshParts) {
+                if (!part.toObject().contains("contactFaces")) continue;
+                if (hash.isEmpty()) hash=gt::model::faceGeometryKey(body);
+                if (part.toObject()["referenceMesh"]!=hash) continue;
                 for (const auto& surface : part.toObject()["contactFaces"].toArray()) {
                     for (const auto& t : surface.toObject()["triangles"].toArray()) {
                         const int j = t.toInt(-1);
@@ -257,33 +266,6 @@ struct ContactFaceView::Scene {
         }
     }
 
-    // Join adjacent, nearly coplanar triangles for inexpensive hover feedback.
-    // A click still reports the exact triangle to the full surface recognizer.
-    void groupFacets() {
-        std::unordered_map<std::uint64_t,int> edges;
-        edges.reserve(2 * faces.size());
-        auto root = [&](int i) {
-            while (patch[i] != i) {
-                patch[i] = patch[patch[i]];
-                i = patch[i];
-            }
-            return i;
-        };
-        for (int i = 0; i < int(faces.size()); ++i) {
-            patch.push_back(i);
-            const auto& f = faces[i];
-            for (int j = 0; j < 3; ++j) {
-                int a = f.vertex[j], b = f.vertex[(j+1)%3];
-                if (a > b) std::swap(a,b);
-                const auto key = (std::uint64_t(a) << 32) | std::uint32_t(b);
-                const auto [it, fresh] = edges.emplace(key, i);
-                if (!fresh && Vec::dotProduct(f.normal, faces[it->second].normal) > .99998f)
-                    patch[root(i)] = root(it->second);
-            }
-        }
-        for (int& p : patch) p = root(p);
-    }
-
     int faceId(int body, int triangle) const {
         const auto it = faceIds.find(body);
         return it == faceIds.end() || triangle < 0 || triangle >= int(it->second.size())
@@ -321,6 +303,8 @@ struct ContactFaceView::Scene {
     Focus identify(const QJsonObject& row) const {
         Focus result;
         const auto pick = row.value("pick").toObject(), pair = row.value("facePair").toObject();
+        const auto surface = row.value("surfacePair").toObject();
+        const auto master = surface.value("master").toObject(), slave = surface.value("slave").toObject();
         const int rail = row.value("rail").toInt(), roller = row.value("roller").toInt();
         auto vec = [](const QJsonArray& a) {
             return Vec(float(a.at(0).toDouble()),float(a.at(1).toDouble()),float(a.at(2).toDouble()));
@@ -331,7 +315,8 @@ struct ContactFaceView::Scene {
             int& seed = result.seeds[i];
             seed = faceId(body,pick.value(i ? "second" : "first").toInt(-1));
             if (seed < 0) seed = faceId(body,pick.value(key).toInt(-1));
-            const auto corners = pair.value(key).toArray();
+            const auto corners = surface.isEmpty() ? pair.value(key).toArray()
+                : surface.value(key).toObject().value("triangles").toArray();
             if (seed < 0 && corners.size() >= 3)
                 seed = nearestFace(body,(vec(corners[0].toArray())+vec(corners[1].toArray())+
                                          vec(corners[2].toArray()))/3.f);
@@ -339,18 +324,24 @@ struct ContactFaceView::Scene {
         const auto seed = result.seeds[0] >= 0 ? result.seeds[0] : result.seeds[1];
         result.rotation = seed < 0 ? camera : faceOrientation(camera,faces[seed].normal);
         if (row.contains("facePair")) return result;
-        const auto centre = row.value("center").toArray();
+        // A finite extrusion and its parallel roller retain the same
+        // section overlay as an explicitly selected analytical profile.
+        if (!surface.isEmpty() && (master["kind"]!="extrusion" || slave["kind"]!="cylinder")) return result;
+        const auto& track = surface.isEmpty() ? row : master;
+        const auto& wheel = surface.isEmpty() ? row : slave;
+        const auto centre = wheel.value("center").toArray();
         const auto site = sites.find(row.value("rollerSite").toInt());
         if (centre.size()==3) result.centre = vec(centre);
         else if (site != sites.end()) result.centre = site->second;
         else return result;
-        result.radius = float(row.value("radius").toDouble());
+        result.radius = float(wheel.value("radius").toDouble());
         if (!(result.radius > 0.) || !std::isfinite(result.radius)) return result;
         std::array<int,3> axes;
-        try { axes = gt::analysis::mechanismAxes(row.value("plane")); }
+        try { axes = gt::analysis::mechanismAxes(track.value("plane")); }
         catch (const std::invalid_argument&) { return result; }
         const auto [u,v,w] = axes;
-        for (const auto& raw : row.value("points").toArray()) {
+        if (!surface.isEmpty() && std::abs(wheel["axis"].toArray().at(w).toDouble())<.99999) return result;
+        for (const auto& raw : track.value("points").toArray()) {
             const auto xy = raw.toArray();
             if (xy.size()!=2 || !xy[0].isDouble() || !xy[1].isDouble()) continue;
             Vec p = result.centre;
@@ -374,7 +365,7 @@ struct ContactFaceView::Scene {
         if (result.seeds[0] < 0) result.seeds[0] = nearestFace(rail,result.foot);
         if (result.seeds[1] < 0) result.seeds[1] = nearestFace(roller,
             result.centre + (result.foot-result.centre).normalized()*result.radius);
-        const auto plane = row.value("plane").toString("XY").toUpper();
+        const auto plane = track.value("plane").toString("XY").toUpper();
         const auto base = orientation(plane);
         Vec offset;
         offset[w] = result.centre[w]-overview.origin[w];

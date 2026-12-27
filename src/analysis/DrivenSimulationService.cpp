@@ -2478,10 +2478,12 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
                                                        u.at(stepIndex)-u.at(stepIndex-1);
                         motion+=(id==roller?delta:-delta)*supportUnitDirections.at(i);
                     }
-                    if (stepIndex>0 && !p.contains("facePair")) {
+                    const double span=p.contains("surfacePair")?
+                        p["surfacePair"].toObject()["slave"].toObject()["radius"].toDouble():p["radius"].toDouble();
+                    if (stepIndex>0 && span>0.) {
                         // Keep Newton trials on the same working face even when the
                         // requested output increment exceeds the roller radius.
-                        const double count=std::ceil(motion.norm()/(.2*p.value("radius").toDouble()));
+                        const double count=std::ceil(motion.norm()/(.2*span));
                         if(count>1024) throw std::invalid_argument("支座位移步长过大，请增加单程步数。");
                         substeps=std::max(substeps,int(count));
                     }

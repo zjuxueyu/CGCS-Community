@@ -697,7 +697,7 @@ ToolResult read(const QJsonObject& p, const model::GuiModel& m, const AnalysisTa
                         tension.append(raw);
                 for (auto raw : o.robotDynamics.value("profileContacts").toArray()) {
                     if (!include()) continue;
-                    auto obj = raw.toObject();
+                    auto obj = gt::model::compactContact(raw.toObject());
                     pagePoints(obj, "points");
                     profiles.append(obj);
                 }

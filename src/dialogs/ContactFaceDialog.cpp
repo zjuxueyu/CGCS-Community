@@ -1,6 +1,8 @@
 #include "dialogs/ContactFaceDialog.h"
 #include "dialogs/ContactFaceView.h"
 #include "model/FaceSelection.h"
+#include "model/ContactPairPick.h"
+#include <stdexcept>
 #include "ui/UiLanguage.h"
 #include "ui/ChineseLocalization.h"
 #include "ui/UiScale.h"
@@ -16,6 +18,35 @@
 #include <QVBoxLayout>
 
 namespace gt::ui {
+void configureContactModes(QComboBox* box, const QJsonObject& previous) {
+    using Mode = model::ContactPickMode;
+    const bool en=isEnglish();
+    box->addItem(en?"Automatic":"自动",int(Mode::Auto));
+    box->addItem(en?"3D surfaces":"通用曲面",int(Mode::Surface));
+    box->addItem(en?"Analytic profile":"解析轮廓",int(Mode::Analytic));
+    box->addItem(en?"Plane pair":"平面对",int(Mode::Planar));
+    const Mode mode=previous.contains("surfacePair")?Mode::Surface:
+                    previous.contains("facePair")?Mode::Planar:
+                    previous.contains("points")?Mode::Analytic:Mode::Auto;
+    box->setCurrentIndex(box->findData(int(mode)));
+    box->setToolTip(en?"Automatic keeps plane pairs and uses finite 3D surfaces for all curved contacts.":
+                       "自动模式保留平面对，含曲面的接触按三维有限面处理。");
+}
+
+QString contactSurfaceLabel(const QJsonObject& row) {
+    const bool en=isEnglish();
+    const auto pair=row["surfacePair"].toObject();
+    const auto name=[&](const char* key) {
+        const auto kind=pair[key].toObject()["kind"].toString();
+        if (kind=="sphere") return en?"Sphere":"球面";
+        if (kind=="cylinder") return en?"Cylinder":"圆柱面";
+        if (kind=="plane") return en?"Plane":"平面";
+        if (kind=="extrusion") return en?"Extrusion":"挤出曲面";
+        return en?"Mesh":"网格曲面";
+    };
+    return (en?QString("3D   ·   %1 / %2"):QString("通用曲面   ·   %1 / %2")).arg(name("master"),name("slave"));
+}
+
 QJsonObject pickContactFaces(QWidget* owner,const model::GuiModel& model,const QJsonObject& previous) {
     const bool en=isEnglish();
     QDialog d(owner);
@@ -69,8 +100,7 @@ QJsonObject pickContactFaces(QWidget* owner,const model::GuiModel& model,const Q
     tools->setContentsMargins(dp(6),0,0,0);
     auto* kind=new QComboBox;
     kind->setObjectName("contactPairType");
-    kind->addItems(en?QStringList{"Rail and roller","Plane to plane"}:QStringList{"导轨与滚轮","平面与平面"});
-    kind->setCurrentIndex(previous.contains("facePair")?1:0);
+    configureContactModes(kind,previous);
     tools->addWidget(kind);
     auto* plane=new QComboBox;
     plane->setObjectName("contactPlane");
@@ -97,6 +127,7 @@ QJsonObject pickContactFaces(QWidget* owner,const model::GuiModel& model,const Q
     }
     buttons[0]->setChecked(true);
     auto* reverse=new QCheckBox(en?"Reverse normal":"反向法线");
+    reverse->setObjectName("contactReverse");
     reverse->setChecked(old["reverse"].toBool());
     tools->addWidget(reverse);
     auto* isolate=new QCheckBox(en?"Show selected faces only":"只显示选中的面");
@@ -130,10 +161,14 @@ QJsonObject pickContactFaces(QWidget* owner,const model::GuiModel& model,const Q
         }
     });
     auto refresh=[&] {
-        bool planar=kind->currentIndex()==1;
-        plane->setEnabled(!planar);
-        buttons[0]->setText(planar?(en?"1   Master plane":"1   主平面"):(en?"1   Rail face":"1   导轨工作面"));
-        buttons[1]->setText(planar?(en?"2   Slave plane":"2   从平面"):(en?"2   Roller face":"2   滚轮外圆面"));
+        using Mode=model::ContactPickMode;
+        const auto mode=Mode(kind->currentData().toInt());
+        const bool planar=mode==Mode::Planar, analytic=mode==Mode::Analytic;
+        a->setRowVisible(plane,analytic);
+        buttons[0]->setText(planar?(en?"1   Master plane":"1   主平面"):
+                             analytic?(en?"1   Rail face":"1   导轨工作面"):(en?"1   First face":"1   第一个面"));
+        buttons[1]->setText(planar?(en?"2   Slave plane":"2   从平面"):
+                             analytic?(en?"2   Roller face":"2   滚轮外圆面"):(en?"2   Second face":"2   第二个面"));
         ok->button(QDialogButtonBox::Ok)->setEnabled(false);
         summary->clear();
         isolate->setEnabled(indices[0]>=0 || indices[1]>=0);
@@ -145,25 +180,41 @@ QJsonObject pickContactFaces(QWidget* owner,const model::GuiModel& model,const Q
             for(int i:{0,1}) {
                 auto* node=model.findGeneralizedNode(bodies[i]);
                 if(!node || indices[i]<0) continue;
-                auto f=model::selectedContactFace(*node,indices[i],plane->currentText(),planar);
-                view->setHighlight(i,node->id,f["triangles"].toArray());
+                const auto f=analytic||planar ? model::selectedContactFace(*node,indices[i],plane->currentText(),planar)
+                                               : QJsonObject{};
+                const auto ids=analytic||planar ? f["triangles"].toArray() : model::contactHighlight(*node,indices[i]);
+                if (ids.isEmpty()) throw std::invalid_argument("请重新选择有效的刚体表面。");
+                view->setHighlight(i,node->id,ids);
                 auto info=QString("#%1  %2\n").arg(node->id).arg(node->name);
-                if(planar) info+=(en?QString("%1 triangles"):QString("%1 个三角面")).arg(f["triangles"].toArray().size());
+                if(!analytic) info+=(en?QString("%1 triangles"):QString("%1 个三角面")).arg(ids.size());
                 else if(i) info+=QString("R  %1 mm").arg(1000*f["radius"].toDouble(),0,'g',7);
                 else info+=(en?QString("%1 points"):QString("%1 个轮廓点")).arg(f["points"].toArray().size());
                 details[i]->setText(info);
-                if(!planar && (!i && f["points"].toArray().size()<2))
+                if(analytic && !i && f["points"].toArray().size()<2)
                     throw std::invalid_argument("请选导轨的工作侧面，或切换工作平面。");
             }
             if(isolate->isChecked()) view->isolateSelected();
             if(indices[0]<0 || indices[1]<0) return;
-            result=model::contactFromFaces(model,bodies[0],indices[0],bodies[1],indices[1],
-                        plane->currentText(),planar,k->value(),mu->value(),reverse->isChecked());
+            if (analytic || planar) {
+                result=model::contactFromFaces(model,bodies[0],indices[0],bodies[1],indices[1],
+                            plane->currentText(),planar,k->value(),mu->value(),reverse->isChecked());
+                if (analytic && previous["dampingRatio"].isDouble()) result["dampingRatio"]=previous["dampingRatio"];
+            } else {
+                auto options=previous;
+                options["stiffness"]=k->value();
+                options["mu"]=mu->value();
+                options["plane"]=plane->currentText();
+                options["pick"]=QJsonObject{{"reverse",reverse->isChecked()}};
+                QString error;
+                result=model::contactFromPick(model,bodies[0],indices[0],bodies[1],indices[1],options,&error,mode);
+                if (result.isEmpty()) throw std::invalid_argument(error.toStdString());
+            }
             summary->setStyleSheet("color: #55cfa2");
-            summary->setText(planar?(en?"Plane pair ready":"已选定两个平面"):
-                (en?QString("Centre #%1   ·   Side %2"):QString("轮心 #%1   ·   方向 %2"))
+            if (result.contains("surfacePair")) summary->setText(contactSurfaceLabel(result));
+            else if (result.contains("facePair")) summary->setText(en?"Plane pair ready":"已选定两个平面");
+            else if (result.contains("center")) summary->setText(en?"Fitted cylinder centre":"已使用圆柱面拟合轮心");
+            else summary->setText((en?QString("Centre #%1   ·   Side %2"):QString("轮心 #%1   ·   方向 %2"))
                 .arg(result["rollerSite"].toInt()).arg(result["side"].toInt()));
-            if(result.contains("center")) summary->setText(en?"Fitted cylinder centre":"已使用圆柱面拟合轮心");
             ok->button(QDialogButtonBox::Ok)->setEnabled(true);
         } catch(const std::exception& e) {
             summary->setStyleSheet("color: #de8846");summary->setText(QString::fromUtf8(e.what()));
@@ -189,7 +240,7 @@ QJsonObject pickContactFaces(QWidget* owner,const model::GuiModel& model,const Q
         faces->setCurrentIndex(0);
     });
     QObject::connect(kind,&QComboBox::currentIndexChanged,&d,[&]{
-        isolate->setChecked(false);indices[0]=indices[1]=-1;buttons[0]->setChecked(true);refresh();
+        isolate->setChecked(false);refresh();
     });
     QObject::connect(front,&QPushButton::clicked,&d,[&]{view->setPlane(plane->currentText());});
     QObject::connect(home,&QPushButton::clicked,&d,[&]{isolate->setChecked(false);filter->setCurrentIndex(0);view->setPlane({});});

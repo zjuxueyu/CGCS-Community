@@ -54,11 +54,14 @@ int main(int argc,char** argv) {
     ui.initialize();
     ui.applyApplicationFont();
     app.setStyleSheet(ui.globalStyleSheet());
-    QTimer::singleShot(10000,[] {
+    QTimer watchdog;
+    watchdog.setSingleShot(true);
+    QObject::connect(&watchdog,&QTimer::timeout,[] {
         if (auto* m=qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
             std::cerr << m->text().toStdString() << std::endl;
         check(false,"unexpected blocking modal");
     });
+    watchdog.start(30000);
     gt::model::GuiModel model;
     const int rail=model.addCuboidNode("rail",{0,0,0},.2,.01,.02,1.);
     const int wheel=model.addCuboidNode("wheel",{0,.01f,0},.02,.02,.02,1.);
@@ -196,10 +199,61 @@ int main(int argc,char** argv) {
     check(edit(),"proxy radius edit");
     check(model.findGeneralizedNode(wheel)->collision.shape==Shape::Sphere &&
           std::abs(model.findGeneralizedNode(wheel)->collision.radius-.0295)<1.e-14,"mm proxy sphere");
+    {
+        using Mode=gt::model::ContactPickMode;
+        auto demo=model;
+        const int ball=demo.addSphereNode("ball",{0,0,.03f},.02,12,24,1.);
+        const auto editDemo=[&] { return gt::ui::editModelContacts(nullptr,demo,{}); };
+        const auto current=[&] { return demo.modelContactOptions()["profileContacts"].toArray().first().toObject(); };
+        QTimer::singleShot(0,[&] {
+            QTimer::singleShot(0,[&] {
+                auto* mode=widget<QComboBox>("contactPairType");
+                check(mode->currentData().toInt()==int(Mode::Auto),"automatic surface recognition");
+                auto* view=static_cast<ContactFaceView*>(widget<QWidget>("contactFaceView"));
+                view->onFacePicked(rail,2);
+                view->onFacePicked(ball,8);
+                ok();
+            });
+            widget<QPushButton>("newContactPair")->click();
+            check(widget<QListWidget>("contactPairList")->count()==1,"one selected surface pair");
+            auto* damping=widget<QLineEdit>("pairDamping");
+            check(damping->isVisible() && damping->isEnabled(),"surface damping visible");
+            damping->setText("0.32");
+            emit damping->textEdited(damping->text());
+            ok();
+        });
+        check(editDemo(),"create 3D contact via real picker");
+        const auto original=current();
+        check(original["surfacePair"].toObject()["slave"].toObject()["kind"]=="sphere" &&
+              original["dampingRatio"]==.32 && !original.contains("points"),"no phantom analytic fields");
+        QTimer::singleShot(0,[&] {
+            auto* preview=static_cast<ContactFaceView*>(widget<QWidget>("contactFaceView"));
+            check(preview->contactContains(original,ball,72),"whole selected sphere highlighted in preview");
+            QTimer::singleShot(0,[&] {
+                auto* mode=widget<QComboBox>("contactPairType");
+                check(mode->currentData().toInt()==int(Mode::Surface),"reopen in explicit 3D mode");
+                widget<QCheckBox>("contactReverse")->setChecked(true);
+                widget<QDoubleSpinBox>("faceMu")->setValue(.26);
+                ok();
+            });
+            widget<QPushButton>("contactPairOptions")->click();
+            ok();
+        });
+        check(editDemo(),"edit finite surface and reverse normal");
+        const auto updated=current();
+        check(updated["pick"].toObject()["reverse"].toBool() && updated["mu"]==.26 &&
+              updated["dampingRatio"]==.32,"3D edit preserves damping");
+        QTimer::singleShot(0,[]{ok();});
+        check(!editDemo() && current()==updated,"unchanged surface round trip");
+    }
     const auto sample=qEnvironmentVariable("CGCS_CONTACT_SAMPLE");
     if (!sample.isEmpty()) {
         gt::io::ProjectWorkspace ws;
+        // Large saved histories can take longer to load than the watchdog
+        // budget for UI events. Time only the modal interactions.
+        watchdog.stop();
         check(gt::io::ProjectFileService::loadProjectWorkspace(sample,ws,&error),"load drop");
+        watchdog.start(30000);
         const auto source=ws.modellingModel.modelContactOptions();
         const auto rows=source["profileContacts"].toArray();
         check(rows.size()==5,"drop contact count");
@@ -260,6 +314,30 @@ int main(int argc,char** argv) {
         check(actual[4].toObject()==modified,"edit selected contact only");
         actual[4]=rows[4];
         check(actual==rows,"other contacts unchanged");
+        if (!rows.at(0).toObject().contains("surfacePair")) {
+            QTimer::singleShot(80,[&] {
+                widget<QListWidget>("contactPairList")->setCurrentRow(0);
+                QTimer::singleShot(60,[&] {
+                    using Mode=gt::model::ContactPickMode;
+                    auto* mode=widget<QComboBox>("contactPairType");
+                    check(mode->currentData().toInt()==int(Mode::Analytic),"old profile remains analytical on reopen");
+                    mode->setCurrentIndex(mode->findData(int(Mode::Surface)));
+                    save("SurfaceOptions.png");
+                    ok();
+                });
+                widget<QPushButton>("contactPairOptions")->click();
+                QTimer::singleShot(520,[&] {
+                    save("SurfacePair.png");
+                    ok();
+                });
+            });
+            check(gt::ui::editModelContacts(nullptr,ws.modellingModel,ws.analysisTaskState),"convert analytical to 3D");
+            const auto first=ws.modellingModel.modelContactOptions()["profileContacts"].toArray().first().toObject();
+            const auto old=rows[0].toObject();
+            check(!first.contains("points") &&
+                  first["surfacePair"].toObject()["master"].toObject()["points"]==old["points"] &&
+                  first["dampingRatio"]==old["dampingRatio"],"analytic points and damping preserved");
+        }
     }
     std::cout << "PASS model contact dialog" << std::endl;
     return 0;

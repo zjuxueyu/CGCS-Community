@@ -11,6 +11,7 @@
 #include "model/MembraneDirectionFieldService.h"
 #include "model/RealJointBuilder.h"
 #include "model/FaceSelection.h"
+#include "model/ContactPairPick.h"
 #include "geometry/RollerGuide.h"
 #include "io/ProjectFileService.h"
 #include <QFileInfo>
@@ -158,9 +159,10 @@ QJsonObject drivenTaskData(const gt::analysis::AnalysisTask &task, int pointOffs
     if (!profiles.isEmpty()) {
         bool more = false;
         for (int i = 0; i < profiles.size(); ++i) {
-            auto spec = profiles[i].toObject();
+            auto spec = gt::model::compactContact(profiles[i].toObject());
+            profiles[i]=spec;
             const auto points = spec.value("points").toArray();
-            if (points.size() > pointLimit || pointOffset > 0) {
+            if (!points.isEmpty() && (points.size() > pointLimit || pointOffset > 0)) {
                 QJsonArray page;
                 for (int k = pointOffset; k < points.size() && page.size() < pointLimit; ++k)
                     page.append(points.at(k));
@@ -316,7 +318,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
             "upperMass":{"type":"number"},"lowerMass":{"type":"number"},"pulleyMm":{"type":"number"},"rollerMm":{"type":"number"},
             "input":{"type":"string","enum":["force","energy","center"]},"interpolation":{"type":"string","enum":["linear","pchip","spline"]},
             "points":{"type":"array","items":{"type":"array","items":{"type":"number"}}},"returnToStart":{"type":"boolean"},
-            "autoContacts":{"type":"boolean"},"initialTravelMm":{"type":"number","minimum":0},"fixedDofs":{"type":"array","items":{"type":"boolean"}},
+            "autoContacts":{"type":"boolean"},"contactMode":{"type":"string","enum":["surface","analytic"],"description":"默认通用曲面，analytic 复现旧滚轮轮廓"},"initialTravelMm":{"type":"number","minimum":0},"fixedDofs":{"type":"array","items":{"type":"boolean"}},
             "driveDofs":{"type":"array","items":{"type":"boolean"}}
          }})JSON")},
         [](const QJsonObject& p)->gt::ai::ToolResult {
@@ -342,7 +344,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
             }
         });
     aiToolRegistry_.registerTool(
-        {"analysis.contact_faces","查询模型中的命名面和三角面数。给出 bodyId、triangle 可识别任意导轨、滚轮或平面。triangle 从 0 开始。",
+        {"analysis.contact_faces","查询模型中的命名面和三角面数。给出 bodyId、triangle 默认识别通用面、平面、圆柱、球或挤出面。传 plane 可查询旧解析轮廓。triangle 从 0 开始。",
          gt::ai::toolSchema(R"JSON({"type":"object","properties":{"bodyId":{"type":"integer"},"triangle":{"type":"integer"},"plane":{"type":"string"},"planar":{"type":"boolean"}}})JSON")},
         [this](const QJsonObject& p)->gt::ai::ToolResult {
             auto* m=analysisBaselineModel();
@@ -361,8 +363,11 @@ void MainWindow::registerAiAnalysisCreationTools() {
                     }
                     QJsonObject body{{"bodyId",b.id},{"name",b.name},{"triangleCount",int(b.meshFaces.size())},{"faces",surfaces}};
                     if(p.contains("triangle") && p.contains("bodyId")) {
-                        auto f=gt::model::selectedContactFace(b,p["triangle"].toInt(-1),p["plane"].toString("ZY"),p["planar"].toBool());
-                        f["pointCount"]=f.take("points").toArray().size();f.remove("triangles");body["selected"]=f;
+                        const int id=p["triangle"].toInt(-1);
+                        if(p.contains("plane") || p["planar"].toBool()) {
+                            auto f=gt::model::selectedContactFace(b,id,p["plane"].toString("ZY"),p["planar"].toBool());
+                            f["pointCount"]=f.take("points").toArray().size();f.remove("triangles");body["selected"]=f;
+                        } else body["selected"]=gt::model::surfaceDescription(b,id);
                     }
                     bodies.append(body);
                 }
@@ -389,11 +394,11 @@ void MainWindow::registerAiAnalysisCreationTools() {
             }},
             "contactOptions":{"type":"object","description":"Support mode. Replace the full profiles and pulleys. Use {} to clear. SI units. Incompatible with cable slip friction.","properties":{
                 "profileContacts":{"type":"array","items":{"type":"object","required":["rail","roller","stiffness"],"properties":{
-                    "pick":{"type":"object","description":"Use triangle ids from analysis.contact_faces instead of rollerSite, radius and points.","properties":{"master":{"type":"integer"},"slave":{"type":"integer"},"planar":{"type":"boolean"},"reverse":{"type":"boolean"}}},
+                    "pick":{"type":"object","description":"Use triangle ids from analysis.contact_faces instead of rollerSite, radius and points.","properties":{"master":{"type":"integer"},"slave":{"type":"integer"},"mode":{"type":"string","enum":["auto","surface","analytic","planar"]},"surface":{"type":"boolean"},"planar":{"type":"boolean"},"reverse":{"type":"boolean"}}},
                     "center":{"type":"array","items":{"type":"number"}},
                     "rail":{"type":"integer","description":"Track body id"},"roller":{"type":"integer","description":"Roller body id"},"rollerSite":{"type":"integer","description":"Roller centre subnode id"},
                     "plane":{"type":"string","enum":["XY","XZ","YX","YZ","ZX","ZY"]},"radius":{"type":"number"},"side":{"type":"integer","description":"1 for left of the directed profile, -1 for right"},
-                    "stiffness":{"type":"number","description":"Normal stiffness in N/m"},"mu":{"type":"number"},
+                    "stiffness":{"type":"number","description":"Normal stiffness in N/m"},"mu":{"type":"number"},"dampingRatio":{"type":"number"},
                     "points":{"type":"array","description":"Ordered initial world coordinates in the specified plane (m)","items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}}
                 }}},
                 "pulleys":{"type":"array","items":{"type":"object","required":["elementId","radius"],"properties":{
@@ -535,23 +540,19 @@ void MainWindow::registerAiAnalysisCreationTools() {
             }
         }
         auto contact = parameters.value("contactOptions").toObject();
-        if(changes.contains("contactOptions") && contact["profileContacts"].isArray()) {
-            auto rows=contact["profileContacts"].toArray();
+        if(changes.contains("contactOptions") && contact.value("profileContacts").isArray()) {
+            auto rows=contact.value("profileContacts").toArray();
             for(int i=0;i<rows.size();++i) {
                 const auto p=rows[i].toObject();
                 if(!p.contains("pick") || p.contains("pointCount") || p.contains("pointOffset")) continue;
-                const auto pick=p["pick"].toObject();
                 try {
-                    rows[i]=gt::model::contactFromFaces(*model,p["rail"].toInt(),pick["master"].toInt(-1),
-                        p["roller"].toInt(),pick["slave"].toInt(-1),p["plane"].toString("ZY"),
-                        pick["planar"].toBool(p.contains("facePair")),p["stiffness"].toDouble(),
-                        p["mu"].toDouble(),pick["reverse"].toBool());
+                    rows[i]=gt::model::resolveContactPick(*model,p);
                 } catch(const std::exception& e) { return invalid(QString::fromUtf8(e.what())); }
             }
             contact["profileContacts"]=rows;
         }
         if (driverMode == "support") {
-            for (const auto& value : contact["profileContacts"].toArray()) {
+            for (const auto& value : contact.value("profileContacts").toArray()) {
                 const auto profile = value.toObject();
                 if (profile.contains("pointCount") || profile.contains("pointOffset"))
                     return invalid("Provide the complete points array without pagination fields. Omit contactOptions to keep the existing data.");
@@ -565,7 +566,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
         if (timing.value("enabled").toBool() && frictionEnabled)
             return invalid("Set frictionMode=disabled when dynamicDrive.enabled is true.");
         if (driverMode == "support" && frictionEnabled &&
-            (!contact["profileContacts"].toArray().isEmpty() || !contact["pulleys"].toArray().isEmpty()))
+            (!contact.value("profileContacts").toArray().isEmpty() || !contact.value("pulleys").toArray().isEmpty()))
             return invalid("Set frictionMode=disabled for profiles and pulleys. Set mu per roller contact.");
         if (driverMode == "joint" && frictionEnabled)
             return invalid("The quasi-static joint solver does not support cable slip friction.");

@@ -5,6 +5,7 @@
 #include "model/ModelContact.h"
 #include "model/LineElementLength.h"
 #include "model/FaceSelection.h"
+#include "model/ContactPairPick.h"
 
 #include "ai/AiToolHelpers.h"
 #include "analysis/SectionOptimizationService.h"
@@ -1134,7 +1135,8 @@ void MainWindow::registerAiAdvancedModelTools() {
         auto rows=data.value("profileContacts").toArray();
         bool more=false;
         for(int i=0;i<rows.size();++i) {
-            auto row=rows.at(i).toObject();
+            auto row=gt::model::compactContact(rows.at(i).toObject());
+            rows[i]=row;
             const auto points=row.value("points").toArray();
             if(!points.isEmpty() && (points.size()>limit || offset)) {
                 QJsonArray preview;
@@ -1160,14 +1162,14 @@ void MainWindow::registerAiAdvancedModelTools() {
                 std::clamp(p.value("pointOffset").toInt(),0,10000000),std::clamp(p.value("pointLimit").toInt(24),1,2000))};
         });
     aiToolRegistry_.registerTool(
-        {"model.set_contacts","设置结构级接触。按字段替换整组，保留未传字段。profileContacts 传 [] 清除旧任务接触。选择面索引先查 analysis.contact_faces。修改滑轮默认保持初应变，迁移旧任务时可选保留原长。",
+        {"model.set_contacts","设置结构级接触。按字段替换整组，保留未传字段。profileContacts 传 [] 清除旧任务接触。先查 analysis.contact_faces，pick.master 和 slave 为三角形编号，mode 默认 auto，surface 强制通用面面，analytic 使用旧轮廓。修改滑轮默认保持初应变，迁移旧任务时可选保留原长。",
          gt::ai::toolSchema(R"JSON({"type":"object","additionalProperties":false,"properties":{
           "preserveStrain":{"type":"boolean"},"rigidBodyContact":{"type":"boolean","description":"动力中启用自动凸包接触"},
           "profileContacts":{"type":"array","items":{"type":"object","required":["rail","roller"],"properties":{
            "rail":{"type":"integer"},"roller":{"type":"integer"},"rollerSite":{"type":"integer"},"plane":{"type":"string"},
            "center":{"type":"array","items":{"type":"number"}},"radius":{"type":"number"},"side":{"type":"integer"},
            "points":{"type":"array","items":{"type":"array","items":{"type":"number"}}},
-           "pick":{"type":"object","properties":{"master":{"type":"integer"},"slave":{"type":"integer"},"reverse":{"type":"boolean"},"planar":{"type":"boolean"}}},
+           "pick":{"type":"object","properties":{"master":{"type":"integer"},"slave":{"type":"integer"},"mode":{"type":"string","enum":["auto","surface","analytic","planar"]},"surface":{"type":"boolean"},"reverse":{"type":"boolean"},"planar":{"type":"boolean"}}},
            "stiffness":{"type":"number"},"mu":{"type":"number"},"dampingRatio":{"type":"number"}}}},
           "pulleys":{"type":"array","items":{"type":"object","required":["elementId","radius"],"properties":{
            "elementId":{"type":"integer"},"radius":{"type":"number"},"side":{"type":"integer"},"plane":{"type":"string"}}}}
@@ -1188,14 +1190,8 @@ void MainWindow::registerAiAdvancedModelTools() {
                     if(row.contains("pointCount") || row.contains("pointOffset"))
                         return invalid("不可保存分页预览。请提交完整记录或仅提供 pick 选面编号。");
                     if(!row.contains("pick")) continue;
-                    const auto pick=row.value("pick").toObject();
                     try {
-                        auto spec=gt::model::contactFromFaces(guiModel_,row["rail"].toInt(),pick["master"].toInt(-1),
-                            row["roller"].toInt(),pick["slave"].toInt(-1),row["plane"].toString("ZY"),
-                            pick["planar"].toBool(row.contains("facePair")),row["stiffness"].toDouble(1.e5),
-                            row["mu"].toDouble(),pick["reverse"].toBool());
-                        if(row.contains("dampingRatio")) spec["dampingRatio"]=row["dampingRatio"];
-                        rows[i]=spec;
+                        rows[i]=gt::model::resolveContactPick(guiModel_,row);
                     } catch(const std::exception& ex) {return invalid(QString::fromUtf8(ex.what()));}
                 }
                 opts["profileContacts"]=rows;

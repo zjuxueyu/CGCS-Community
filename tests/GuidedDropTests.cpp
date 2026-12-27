@@ -164,6 +164,7 @@ gt::analysis::AnalysisTask assemble(GuiModel& m) {
     const double tension=param("CGCS_T",200.);
     const double height=.001*param("CGCS_H",510.);
     auto cfg=gt::geometry::guideDefaults(true);
+    cfg["contactMode"]="analytic"; // legacy reference for the surface-contact comparison
     const auto drawings=qEnvironmentVariable("CGCS_GUIDE_DRAWINGS");
     cfg["upperFile"]=drawings+"/1010加工_上部.igs";
     cfg["lowerFile"]=drawings+"/1215下半部分结构.igs";

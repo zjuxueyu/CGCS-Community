@@ -18,6 +18,7 @@ public:
                            double h, double velocitySlope, gt::math::SparseMatrix* tangent = nullptr,
                            bool commit = false);
     const std::vector<FrameForce>& lastReactions() const;
+    double impactFraction(const gt::math::Vector& start,const gt::math::Vector& end) const;
     bool needsSubdivision(const gt::math::Vector& v, double h) const;
     void summarize(std::vector<QString>& warnings) const;
 private:

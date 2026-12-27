@@ -19,7 +19,7 @@ namespace gt::ui {
 class ContactPairPanel final : public QWidget {
 public:
     ContactPairPanel(const model::GuiModel& model, QTableWidget* table, QPushButton* add,
-                     QPushButton* replace, QPushButton* remove, QWidget* parent);
+                     QPushButton* replace, QPushButton* remove, QPushButton* advanced, QWidget* parent);
     void reload(bool animate = true);
 private:
     void select(int index, bool animate);

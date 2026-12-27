@@ -476,6 +476,8 @@ add_executable(general_tensegrity_native
     src/dialogs/JointDriveDialog.h
     src/analysis/JointDriveTasks.cpp
     src/analysis/JointDriveTasks.h
+    src/analysis/SurfaceGeometry.cpp
+    src/analysis/SurfacePair.cpp
     src/analysis/DrivenContact.cpp
     src/analysis/DrivenContact.h
     src/analysis/ForceDisplacement.h
@@ -727,6 +729,7 @@ add_executable(general_tensegrity_native
     src/dialogs/RollerGuideDialog.cpp
     src/dialogs/ContactFaceView.cpp
     src/dialogs/ContactFaceDialog.cpp
+    src/model/SurfaceSelection.cpp
     src/model/ContactPairPick.cpp
     src/dialogs/ContactPairPanel.cpp
     src/dialogs/ViewportContactPicker.cpp

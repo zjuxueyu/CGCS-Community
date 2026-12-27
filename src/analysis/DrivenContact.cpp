@@ -1,4 +1,5 @@
 #include "analysis/DrivenContact.h"
+#include "analysis/SurfacePair.h"
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
 #include "analysis/MechanismPlane.h"
 #include "analysis/PlanePairContact.h"
@@ -108,13 +109,14 @@ V3 rollerArm(const Obj& spec,const BodyRecord& body) {
 struct Patch {
     int first,second,roller,rail,index;
     std::array<int,3> axes;
-    V3 arm,ref;
+    V3 arm,ref,source,step=V3::Zero();
     V2 motion=V2::Zero(),previous=V2::Zero();
     bool hasPrevious=false;
     double k,radius,mu,slipWidth;
     std::shared_ptr<const ProfileContactGeometry> curve;
     std::vector<ProfileContactHit> accepted;
     std::shared_ptr<const plane_contact::Pair> faces;
+    std::shared_ptr<const surface3d::Pair> surface;
     std::optional<plane_contact::Affine> lastMap;
 };
 
@@ -127,6 +129,7 @@ struct CachedTrack {
     Obj facePair;
     V3 originA=V3::Zero(),originB=V3::Zero();
     std::shared_ptr<const plane_contact::Pair> faces;
+    std::shared_ptr<const surface3d::Pair> surface;
 };
 std::vector<Patch> patches(const SolverTables& tables) {
     std::vector<Patch> result;
@@ -145,15 +148,18 @@ std::vector<Patch> patches(const SolverTables& tables) {
         p.k=s["stiffness"].toDouble(1.e5);p.mu=s["mu"].toDouble();p.radius=s["radius"].toDouble();
         p.slipWidth=s.value("_slipWidth").toDouble(std::max(1.e-10,1.e-5*p.radius));
         auto& track=cache[p.index];
-        if(s.contains("facePair")) {
-            const auto pair=s["facePair"].toObject();
+        if(s.contains("facePair") || s.contains("surfacePair")) {
+            const bool surface=s.contains("surfacePair");
+            const auto pair=s[surface?"surfacePair":"facePair"].toObject();
             const V3 originA=origin(a);
-            if(!track.faces || track.facePair!=pair || track.originA!=originA || track.originB!=p.ref) {
+            if((surface?!track.surface:!track.faces) || track.facePair!=pair || track.originA!=originA || track.originB!=p.ref) {
                 track={};
-                track.faces=std::make_shared<plane_contact::Pair>(pair,p.ref,originA);
+                if(surface) track.surface=std::make_shared<surface3d::Pair>(pair);
+                else track.faces=std::make_shared<plane_contact::Pair>(pair,p.ref,originA);
                 track.facePair=pair;track.originA=originA;track.originB=p.ref;
             }
-            p.faces=track.faces;
+            p.faces=track.faces;p.surface=track.surface;p.source=originA;
+            if(s.contains("_motion")) p.step=plane_contact::coordinates(s["_motion"]);
             p.slipWidth=std::max(1.e-12,s.value("_slipWidth").toDouble(1.e-7));
             const auto saved=s["_previousMap"].toArray();
             if(saved.size()==12) {
@@ -200,11 +206,13 @@ Response evaluate(const Patch& p,const V& x,bool tangent) {
     for(int j=0;j<6;++j) {
         q[j]=x[p.first+j];q[j+6]=x[p.second+j];
     }
-    if(p.faces) {
+    if(p.faces || p.surface) {
         static thread_local const auto affine=affineKernel();
         const auto map=affine(std::vector<DM>{DM(q)});
-        const auto local=p.faces->evaluate(Eigen::Map<const plane_contact::Affine>(map[0].ptr()),
-                                           p.lastMap,p.k,p.mu,p.slipWidth,tangent);
+        const Eigen::Map<const plane_contact::Affine> transform(map[0].ptr());
+        const auto local=p.surface?
+            p.surface->evaluate(transform,p.lastMap,p.source,p.ref,p.step,p.k,p.mu,p.slipWidth,tangent):
+            p.faces->evaluate(transform,p.lastMap,p.k,p.mu,p.slipWidth,tangent);
         const Eigen::Map<const LocalMatrix> J(map[1].ptr());
         Response out;
         out.residual=J.transpose()*local.residual;
@@ -299,7 +307,7 @@ void validateDrivenContactOptions(const Obj& options) {
         mechanismAxes(s.value("plane"));
         for(auto it=s.begin();it!=s.end();++it)
             require(QStringList{"roller","rail","rollerSite","plane","points","radius","side","mu","stiffness",
-                                "center","facePair","pick","dampingRatio"}.contains(it.key()),
+                                "center","facePair","surfacePair","pick","dampingRatio"}.contains(it.key()),
                     "未知轮廓字段。");
         const auto a=s["roller"].toInt(),b=s["rail"].toInt();
         const int side=s.contains("side")?s["side"].toInt():1;
@@ -311,7 +319,10 @@ void validateDrivenContactOptions(const Obj& options) {
                 (!s.contains("mu") || s["mu"].toDouble(-1.)>=0.) && (side==1 || side==-1),
                 "请检查轮廓两侧的刚体、滚轮子节点、工作面方向及接触参数。");
         if(s.contains("center")) (void)plane_contact::coordinates(s["center"]);
-        if(s.contains("facePair")) {
+        if(s.contains("surfacePair")) {
+            require(!s.contains("facePair") && !s.contains("points"),"接触对只能指定一种面几何。");
+            (void)surface3d::Pair(s["surfacePair"].toObject());
+        } else if(s.contains("facePair")) {
             require(ratio==0.,"面面接触不支持法向阻尼比，请使用滚轮轮廓接触或删除 dampingRatio。");
             (void)plane_contact::Pair(s["facePair"].toObject(),V3::Zero(),V3::Zero());
         } else {
@@ -332,7 +343,7 @@ void setDrivenContactReference(Obj& options,const SolverTables& tables,const V& 
         const auto axes=mechanismAxes(s.value("plane"));
         const V3 arm=rollerArm(s,a);
         if(options.contains("_slipWidth")) s["_slipWidth"]=options.value("_slipWidth");
-        if(s.contains("facePair")) {
+        if(s.contains("facePair") || s.contains("surfacePair")) {
             const Eigen::Matrix3d back=railRotation(x,b.baseIndex).transpose();
             plane_contact::Affine map;
             map.col(0)=back*(x.segment<3>(a.baseIndex)-x.segment<3>(b.baseIndex));
@@ -340,6 +351,10 @@ void setDrivenContactReference(Obj& options,const SolverTables& tables,const V& 
             Array saved;
             for(int j=0;j<12;++j) saved.append(map.data()[j]);
             s["_previousMap"]=saved;
+            if(s.contains("_increment")) {
+                const V3 delta=back*plane_contact::coordinates(s["_increment"]);
+                s["_motion"]=Array{delta[0],delta[1],delta[2]};
+            }
             tracks.append(s);
             continue;
         }

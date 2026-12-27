@@ -1,5 +1,6 @@
 #include "dialogs/RollerGuideDialog.h"
 #include "model/ModelContact.h"
+#include "model/ContactPairPick.h"
 #include "dialogs/ContactFaceView.h"
 #include "dialogs/ContactFaceDialog.h"
 #include "geometry/RollerGuide.h"
@@ -135,7 +136,13 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
     auto* back=new QCheckBox(en?"Return stroke":"往返加载");
     back->setChecked(true);setup->addWidget(back);
     auto* automatic=new QCheckBox(en?"Match four working surfaces":"匹配四组滚轮接触");
-    automatic->setChecked(true);setup->addWidget(automatic);setup->addStretch();
+    automatic->setChecked(true);setup->addWidget(automatic);
+    auto* method=new QComboBox;
+    method->setObjectName("guideContactMode");
+    method->addItem(en?"Surface contact":"通用曲面","surface");
+    method->addItem(en?"Analytic profile":"解析轮廓","analytic");
+    setup->addWidget(method);setup->addStretch();
+    QObject::connect(automatic,&QCheckBox::toggled,method,&QComboBox::setEnabled);
     auto* reset=new QPushButton(en?"Load example values":"载入当前类型示例值");
     profile->addWidget(reset);
     auto preset=[&]{
@@ -189,8 +196,10 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
         for(int i:{0,1}) {
             int id=r[i?"roller":"rail"].toInt();
             const auto* node=workspace.modellingModel.findGeneralizedNode(id);
-            const auto f=model::selectedContactFace(*node,pick[i?"slave":"master"].toInt(),r["plane"].toString(),r.contains("facePair"));
-            view->setHighlight(i,id,f["triangles"].toArray());
+            const int index=pick[i?"slave":"master"].toInt();
+            if(r.contains("surfacePair")) view->setHighlight(i,id,model::contactHighlight(*node,index));
+            else view->setHighlight(i,id,model::selectedContactFace(*node,index,r["plane"].toString(),
+                                                       r.contains("facePair"))["triangles"].toArray());
         }
     };
     QObject::connect(pairs,&QComboBox::currentIndexChanged,&d,highlight);
@@ -214,6 +223,7 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
     for(auto* w:edits) QObject::connect(w,&QDoubleSpinBox::valueChanged,&d,dirty);
     for(auto* w:{type,interp,direction}) QObject::connect(w,&QComboBox::currentIndexChanged,&d,dirty);
     for(auto* w:{upper,lower}) QObject::connect(w,&QLineEdit::textChanged,&d,dirty);
+    QObject::connect(method,&QComboBox::currentIndexChanged,&d,dirty);
     for(auto* w:{back,automatic}) QObject::connect(w,&QCheckBox::toggled,&d,dirty);
     QObject::connect(data,&QPlainTextEdit::textChanged,&d,dirty);
     QObject::connect(preview,&QPushButton::clicked,&d,[&] {
@@ -241,6 +251,7 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
             }
             def["points"]=values;
             def["autoContacts"]=automatic->isChecked();
+            def["contactMode"]=method->currentData().toString();
             auto task=geometry::buildGuide(workspace.modellingModel,def);
             const auto& c=workspace.modellingModel.modelContactOptions();
             task.drivenOptions.returnToStart=back->isChecked();

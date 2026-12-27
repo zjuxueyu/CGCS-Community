@@ -1,6 +1,7 @@
 #pragma once
 
 #include "analysis/ProfileContactGeometry.h"
+#include "analysis/DrivenContact.h"
 #include "analysis/PulleyCable.h"
 #include "analysis/MechanismPlane.h"
 #include "model/GuiModel.h"
@@ -32,11 +33,15 @@ inline QString validateMechanismSettings(const QJsonObject& settings, const mode
         for (const auto& entry:settings[key].toArray()) {
             const auto prefix=QStringLiteral("%1[%2] ").arg(key).arg(index++);
             const auto spec=entry.toObject();
-            for (const auto& name:spec.keys())
+            const bool pair=profile && (spec.contains("surfacePair") || spec.contains("facePair"));
+            if (pair) {
+                try { validateDrivenContactOptions({{"profileContacts",QJsonArray{spec}}}); }
+                catch(const std::exception& e) {return prefix+QString::fromUtf8(e.what());}
+            } else for (const auto& name:spec.keys())
                 if (!fields.contains(name)) return prefix+QStringLiteral("未知字段 %1。").arg(name);
             const double radius=spec["radius"].toDouble();
             const int side=spec.contains("side") ? spec["side"].toInt() : 1;
-            if (!(radius>0.) || !std::isfinite(radius) || (side!=1 && side!=-1))
+            if (!pair && (!(radius>0.) || !std::isfinite(radius) || (side!=1 && side!=-1)))
                 return prefix+"radius 必须为正，side 取 1 或 -1。";
             try {
                 const auto axes=mechanismAxes(spec.value("plane"));
@@ -67,6 +72,7 @@ inline QString validateMechanismSettings(const QJsonObject& settings, const mode
                     if (!range("mu",0.,10.) || !range("dampingRatio",0.,5.) ||
                         !range("stiffness",1.e-6,1.e15))
                         return prefix+"mu 范围 0 至 10，dampingRatio 范围 0 至 5，stiffness 范围 1e-6 至 1e15 N/m。";
+                    if (pair) continue;
                     std::vector<Eigen::Vector2d> points;
                     for (const auto& point:spec["points"].toArray()) {
                         if (!vector(point,2)) return prefix+"points 应为按 plane 轴序给出的 [u,v] 数组。";
