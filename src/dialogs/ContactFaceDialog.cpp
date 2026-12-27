@@ -6,13 +6,19 @@
 #include "ui/UiLanguage.h"
 #include "ui/ChineseLocalization.h"
 #include "ui/UiScale.h"
+#include "ui/UiHelpers.h"
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
-#include <QFormLayout>
+#include <QGridLayout>
+#include <QGroupBox>
+#include <QLocale>
+#include <QScreen>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QLabel>
 #include <QPushButton>
 #include <QVBoxLayout>
@@ -68,7 +74,8 @@ QJsonObject pickContactFaces(QWidget* owner,const model::GuiModel& model,const Q
     QDialog d(owner);
     d.setObjectName("contactPickDialog");
     d.setWindowTitle(en?"Select contact faces":"点选接触面");
-    d.resize(dp(1020),dp(650));
+    const auto available=d.screen()->availableGeometry().size();
+    d.resize(QSize(dp(1090),dp(640)).boundedTo(available-QSize(dp(32),dp(72))));
     auto* layout=new QVBoxLayout(&d);
     auto* main=new QHBoxLayout;
     auto* left=new QVBoxLayout;
@@ -98,6 +105,10 @@ QJsonObject pickContactFaces(QWidget* owner,const model::GuiModel& model,const Q
             }
         }
     }
+    for (auto* list:{filter,faces}) {
+        list->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        list->setMinimumContentsLength(5);
+    }
     top->addWidget(filter,1);
     if(faces->count()>1) top->addWidget(faces,1); else { faces->setParent(&d);faces->hide(); }
     auto* front=new QPushButton(en?"Front":"正视");
@@ -106,18 +117,50 @@ QJsonObject pickContactFaces(QWidget* owner,const model::GuiModel& model,const Q
     left->addLayout(top);
     auto* view=new ContactFaceView(model);
     left->addWidget(view,1);
-    left->addWidget(new QLabel(en?"Click a face   ·   Drag to rotate   ·   Shift + drag to pan   ·   Wheel to zoom":
-        "单击选面    拖动旋转    Shift + 拖动平移    滚轮缩放"));
+    auto* hint=new QLabel(en?"Click a face   ·   Drag to rotate   ·   Shift + drag to pan   ·   Wheel to zoom":
+        "单击选面    拖动旋转    Shift + 拖动平移    滚轮缩放");
+    hint->setWordWrap(true);
+    left->addWidget(hint);
     main->addLayout(left,1);
 
+    auto* scroll=new QScrollArea(&d);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     auto* side=new QWidget;
-    side->setFixedWidth(dp(278));
+    side->setObjectName("contactFaceOptions");
+    scroll->setStyleSheet("QScrollArea {background:transparent; border:none;}"
+                          "QWidget#contactFaceOptions {background:#1e242b;}"
+                          "QGroupBox {background:#1a2129; border:1px solid #35424e; border-radius:5px; margin-top:8px;}"
+                          "QGroupBox::title {color:#d5e8f9; subcontrol-origin:margin; left:10px; padding:0 4px;}");
     auto* tools=new QVBoxLayout(side);
-    tools->setContentsMargins(dp(6),0,0,0);
-    auto* kind=new QComboBox;
+    tools->setContentsMargins(0,0,dp(4),0);
+    tools->setSpacing(dp(10));
+    tools->setSizeConstraint(QLayout::SetMinimumSize);
+    const int labelWidth=qMax(dp(en?125:94),
+        d.fontMetrics().horizontalAdvance(en?"1   Master plane":"1   第一个面")+dp(24));
+    auto section=[&](const QString& title) {
+        auto* pane=new QGroupBox(title,side);
+        auto* grid=new QGridLayout(pane);
+        grid->setContentsMargins(dp(10),dp(17),dp(10),dp(10));
+        grid->setHorizontalSpacing(dp(10));
+        grid->setVerticalSpacing(dp(7));
+        grid->setColumnMinimumWidth(0,labelWidth);
+        grid->setColumnStretch(1,1);
+        tools->addWidget(pane);
+        return grid;
+    };
+    auto field=[](QGridLayout* grid,int row,const QString& text,QWidget* control) {
+        auto* caption=new QLabel(text);
+        caption->setBuddy(control);
+        grid->addWidget(caption,row,0);
+        grid->addWidget(control,row,1);
+    };
+    auto* general=section(en?"General":"通用参数");
+    auto* kind=new SmartComboBox;
     kind->setObjectName("contactPairType");
     configureContactModes(kind,previous);
-    tools->addWidget(kind);
+    field(general,2,en?"Type":"接触类型",kind);
     const auto old=previous["pick"].toObject();
     const bool unlinked=old.isEmpty() && (previous.contains("surfacePair") || previous.contains("facePair"));
     int bodies[]={previous["masterBody"].toInt(),previous["slaveBody"].toInt()};
@@ -129,40 +172,66 @@ QJsonObject pickContactFaces(QWidget* owner,const model::GuiModel& model,const Q
         auto* b=buttons[i]=new QPushButton;
         b->setObjectName(i?"pickSlave":"pickMaster");
         b->setAutoDefault(false);b->setCheckable(true);
-        b->setStyleSheet(QString("QPushButton { border-left: 4px solid %1; padding: 8px; }"
+        b->setStyleSheet(QString("QPushButton { border-left: 4px solid %1; padding: 4px; }"
             "QPushButton:checked { background-color: #285287; color: white; }").arg(i?"#ff902e":"#13ddca"));
-        group->addButton(b,i);tools->addWidget(b);
+        group->addButton(b,i);
+        general->addWidget(b,i,0);
         auto* label=details[i]=new QLabel;
-        label->setWordWrap(true);label->setMinimumHeight(dp(45));tools->addWidget(label);
+        label->setTextFormat(Qt::PlainText);
+        label->setWordWrap(true);
+        label->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
+        label->setMinimumHeight(2*d.fontMetrics().lineSpacing()+dp(2));
+        general->addWidget(label,i,1);
     }
     buttons[0]->setChecked(true);
     auto* reverse=new QCheckBox(en?"Reverse normal":"反向法线");
     reverse->setObjectName("contactReverse");
     reverse->setChecked(old["reverse"].toBool());
-    tools->addWidget(reverse);
+    general->addWidget(reverse,3,0);
     auto* isolate=new QCheckBox(en?"Show selected faces only":"只显示选中的面");
     isolate->setObjectName("contactIsolate");
-    tools->addWidget(isolate);
-    auto* form=new QFormLayout;
-    auto* method=contactMethodBox(side,previous);
-    method->setObjectName("faceContactMethod");
-    form->addRow(en?"Method":"接触方法",method);
-    auto numeric=[&](QString label,double value,double lo,double hi,int digits) {
-        auto* box=new QDoubleSpinBox;
+    general->addWidget(isolate,3,1);
+    auto numeric=[&](const char* name,double value,double lo,double hi,int digits) {
+        auto* box=new SmartDoubleSpinBox(side);
+        box->setObjectName(name);
+        auto locale=box->locale();
+        locale.setNumberOptions(locale.numberOptions()|QLocale::OmitGroupSeparator);
+        box->setLocale(locale);
+        box->setStepType(QAbstractSpinBox::DefaultStepType);
         box->setDecimals(digits);box->setRange(lo,hi);box->setValue(value);
-        box->setKeyboardTracking(false);form->addRow(label,box);
+        box->setAlignment(Qt::AlignRight);
         return box;
     };
-    auto* k=numeric(en?"K (N/m)":"刚度 (N/m)",previous["stiffness"].toDouble(1.e7),1.e-6,1.e15,6);
-    auto* mu=numeric(en?"Friction":"摩擦系数 μ",previous["mu"].toDouble(),0.,10.,8);
+    auto* mu=numeric("faceMu",previous["mu"].toDouble(),0.,10.,8);
     mu->setSingleStep(.01);
-    tools->addLayout(form);tools->addStretch();
-    k->setObjectName("faceStiffness");mu->setObjectName("faceMu");
+    field(general,4,en?"Friction μ":"摩擦系数 μ",mu);
+
+    auto* statics=section(en?"Static contact":"静力接触");
+    auto* method=contactMethodBox(side,previous);
+    method->setObjectName("faceContactMethod");
+    auto* k=numeric("faceStiffness",previous["stiffness"].toDouble(1.e7),1.e-6,1.e15,6);
+    const auto scope=en ? QStringLiteral("Used for static and quasi-static analysis and initial equilibrium. Dynamics uses this method only when set to inherit the pair settings.")
+                        : QStringLiteral("用于静力、拟静力和初始平衡。动力分析仅在沿用接触对设置时使用此方法。");
+    method->setToolTip(scope);
+    k->setToolTip(scope);
+    field(statics,0,en?"Method":"求解方法",method);
+    field(statics,1,en?"Stiffness (N/m)":"刚度 (N/m)",k);
+    // Reserve the same field width in both sections, including room for
+    // editing fractional stiffness at the largest supported magnitude.
+    const int valueWidth=qMax(method->sizeHint().width(),
+        k->fontMetrics().horizontalAdvance(k->locale().toString(k->maximum(),'f',k->decimals()))+dp(46));
+    for (auto* grid:{general,statics}) grid->setColumnMinimumWidth(1,valueWidth);
     auto* summary=new QLabel;
     summary->setObjectName("pickedContactSummary");
-    summary->setWordWrap(true);summary->setMinimumHeight(dp(65));
+    summary->setWordWrap(true);
+    summary->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
     tools->addWidget(summary);
-    main->addWidget(side);layout->addLayout(main,1);
+    tools->addStretch();
+    scroll->setWidget(side);
+    scroll->viewport()->setAutoFillBackground(false);
+    side->setAutoFillBackground(false);
+    scroll->setFixedWidth(tools->minimumSize().width()+scroll->verticalScrollBar()->sizeHint().width()+dp(4));
+    main->addWidget(scroll);layout->addLayout(main,1);
     auto* ok=new QDialogButtonBox(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
     layout->addWidget(ok);
     QJsonObject result;

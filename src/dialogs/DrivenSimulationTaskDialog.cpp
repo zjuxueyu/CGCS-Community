@@ -30,6 +30,7 @@
 #include <QLocale>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScreen>
 #include <QSet>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -885,7 +886,10 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
     QDialog dialog(owner);
     dialog.setObjectName(draft ? "modelContactDialog" : "taskContactDialog");
     dialog.setWindowTitle(en ? "Contact faces and pulleys" : "接触面与滑轮");
-    dialog.resize(gt::ui::dp(1090), gt::ui::dp(650));
+    const auto dp=[](int px) {return gt::ui::dp(px);};
+    const auto available=dialog.screen()->availableGeometry().size();
+    dialog.resize(QSize(dp(1100),dp(660)).boundedTo(available-QSize(dp(32),dp(72))));
+    dialog.setSizeGripEnabled(true);
     // End the modal event loop before passing control to the main viewport.
     // The dialog and all its draft widgets stay alive until OK or Cancel.
     constexpr int pickInViewport = 21;
@@ -895,7 +899,10 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
     QWidget *surfacePage = nullptr, *cablePage = nullptr;
     auto* layout = new QVBoxLayout(&dialog);
     QCheckBox* automatic = nullptr;
-    QCheckBox* unified = nullptr;
+    layout->setContentsMargins(dp(12),dp(10),dp(12),dp(10));
+    layout->setSpacing(dp(9));
+    QComboBox* dynamicMethod = nullptr;
+    QLabel* restitutionLabel = nullptr;
     QLineEdit* restitution = nullptr;
     QCheckBox* strain = nullptr;
     QComboBox* sources = nullptr;
@@ -905,16 +912,12 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
     bool changedSurfaces = false;
     bool changedPulleys = false;
     if (draft && tasks) {
-        auto* row = new QHBoxLayout;
-        automatic = new QCheckBox(en ? "Automatic rigid-body collisions (dynamics)" : "动力自动检测刚体碰撞", &dialog);
+        automatic = new QCheckBox(en ? "Auto-detect rigid collisions" : "自动检测刚体碰撞", &dialog);
         automatic->setObjectName("modelRigidBodyContact");
         automatic->setChecked(data.value("rigidBodyContact").toBool());
         automatic->setToolTip(en ? "Use rigid collision shapes in addition to the pairs below."
                                  : "除下方指定的接触对外，还按刚体碰撞外形自动检测。");
-        row->addWidget(automatic);
         bodyFilter = gt::ui::collisionBodiesButton(*draft,automatic,&dialog);
-        row->addWidget(bodyFilter);
-        row->addStretch();
         sources = new QComboBox(&dialog);
         sources->setObjectName("contactTaskSource");
         QJsonArray defaults;
@@ -935,44 +938,70 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
             if (!defaults.isEmpty()) entry["pulleys"]=gt::analysis::mergedPulleyRows(entry.value("pulleys").toArray(),defaults);
             sources->addItem(QString("#%1  %2").arg(task.id).arg(task.name), entry);
         }
-        row->addWidget(sources);
+        sources->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        sources->setMinimumContentsLength(12);
+        sources->setMaximumWidth(dp(300));
         extract = new QPushButton(en ? "Load from task" : "从任务提取", &dialog);
         extract->setObjectName("importTaskContacts");
         extract->setToolTip(en ? "Replace this draft with settings from the selected task"
                                : "用所选任务的接触与滑轮替换当前草稿，确定后保存");
-        row->addWidget(extract);
+        extract->setAutoDefault(false);
         sources->setVisible(sources->count()>0);
         extract->setVisible(sources->count()>0);
-        layout->addLayout(row);
-        auto* methodRow = new QHBoxLayout;
-        unified = new QCheckBox(en ? "Unified dynamic contact (friction cone)" : "动力统一接触（摩擦锥）", &dialog);
-        unified->setObjectName("modelUnifiedContact");
-        unified->setChecked(data.value("unifiedContact").toBool());
-        unified->setToolTip(en
-            ? "Applies to enabled face pairs, rigid collisions and ground contact in dynamics and drives with inertia. "
-              "Static and quasi-static analyses keep each pair's method."
-            : "动力与考虑动力效应的驱动使用统一算法处理已启用的面接触、刚体碰撞和地面接触。静力和拟静力仍使用各对的接触方法。");
-        methodRow->addWidget(unified);
-        methodRow->addSpacing(gt::ui::dp(12));
-        auto* label = new QLabel(en ? "Restitution" : "冲击恢复系数", &dialog);
-        restitution = new QLineEdit(&dialog);
+
+        // A model-wide policy, distinct from the settings of the selected pair.
+        auto* strip=new QFrame(&dialog);
+        strip->setObjectName("dynamicContactBar");
+        strip->setStyleSheet("QFrame#dynamicContactBar {background:#1a2129; border:1px solid #303b47; border-radius:5px;}");
+        auto* policy=new QHBoxLayout(strip);
+        policy->setContentsMargins(dp(12),dp(9),dp(10),dp(9));
+        policy->setSpacing(dp(9));
+        auto* heading=new QLabel(en ? "Dynamic contact" : "动力接触", strip);
+        auto bold=heading->font();
+        bold.setBold(true);
+        heading->setFont(bold);
+        policy->addWidget(heading);
+        dynamicMethod = new QComboBox(strip);
+        dynamicMethod->setObjectName("modelDynamicContactMethod");
+        dynamicMethod->addItem(en ? "Use static settings" : "沿用静力设置",false);
+        dynamicMethod->addItem(en ? "Unified (friction cone)" : "统一接触（摩擦锥）",true);
+        dynamicMethod->setCurrentIndex(data.value("unifiedContact").toBool()?1:0);
+        dynamicMethod->setMinimumWidth(dp(186));
+        dynamicMethod->setMinimumHeight(dp(32));
+        dynamicMethod->setStyleSheet("QComboBox#modelDynamicContactMethod {background-color:#22364c;"
+                                     "color:#e4f1ff; border:1px solid #4775a3; border-radius:4px;}");
+        dynamicMethod->setToolTip(en
+            ? "Applies to dynamics and drives with inertia across the model. Static equilibrium always uses each pair’s method."
+            : "适用于全模型的动力分析和考虑动力效应的驱动。初始静平衡始终使用各接触对的静力设置。");
+        heading->setBuddy(dynamicMethod);
+        policy->addWidget(dynamicMethod);
+        restitutionLabel = new QLabel(en ? "Restitution" : "恢复系数", strip);
+        restitution = new QLineEdit(strip);
         restitution->setObjectName("modelContactRestitution");
-        restitution->setMaximumWidth(gt::ui::dp(160));
+        restitution->setMinimumWidth(dp(114));
+        restitution->setMaximumWidth(dp(164));
         restitution->setClearButtonEnabled(true);
         restitution->setPlaceholderText(en ? "Auto (damping)" : "自动（按阻尼比）");
         restitution->setToolTip(en ? "0 to 1. Clear to derive from the damping ratio."
                                    : "取值 0 到 1。清空后按阻尼比换算。");
         if (data.contains("contactRestitution"))
             restitution->setText(QString::number(data.value("contactRestitution").toDouble(),'g',15));
-        label->setBuddy(restitution);
-        methodRow->addWidget(label);
-        methodRow->addWidget(restitution);
-        methodRow->addStretch();
-        layout->addLayout(methodRow);
-        label->setVisible(unified->isChecked());
-        restitution->setVisible(unified->isChecked());
-        QObject::connect(unified,&QCheckBox::toggled,label,&QWidget::setVisible);
-        QObject::connect(unified,&QCheckBox::toggled,restitution,&QWidget::setVisible);
+        restitution->setMinimumHeight(dp(32));
+        restitutionLabel->setBuddy(restitution);
+        policy->addSpacing(dp(6));
+        policy->addWidget(restitutionLabel);
+        policy->addWidget(restitution,1);
+        policy->addStretch(2);
+        auto* divider=new QFrame(strip);
+        divider->setFixedWidth(1);
+        divider->setStyleSheet("background:#35424e;");
+        policy->addWidget(divider);
+        policy->addSpacing(dp(5));
+        automatic->setFont(bold);
+        policy->addWidget(automatic);
+        bodyFilter->setMinimumHeight(dp(30));
+        policy->addWidget(bodyFilter);
+        layout->addWidget(strip);
         QObject::connect(extract, &QPushButton::clicked, &dialog, [&] {
             imported = true;
             automatic->setChecked(sources->currentData().toJsonObject()["rigidBodyContact"].toBool());
@@ -980,7 +1009,16 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
         });
     }
     auto* tabs = new QTabWidget(&dialog);
+    tabs->setObjectName("contactTabs");
     layout->addWidget(tabs, 1);
+    // Apply the same state to existing cells and newly picked/imported faces.
+    const auto setDampingCell=[](QTableWidgetItem* item,const QTableWidgetItem* header) {
+        const bool overridden=header->data(Qt::UserRole).toBool();
+        item->setFlags(item->flags().setFlag(Qt::ItemIsEditable,!overridden)
+                                    .setFlag(Qt::ItemIsEnabled,!overridden));
+        item->setData(Qt::ForegroundRole,overridden ? QVariant(QColor("#8092a8")) : QVariant());
+        item->setToolTip(header->toolTip());
+    };
     const auto& surfaceKeys=gt::ui::surfaceColumns();
     const QStringList cableKeys{"elementId","plane","radius","side"};
     auto makePage = [&](bool isPair) {
@@ -989,8 +1027,10 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
         const auto paramsTitle = contactModel ? (en?"Parameter table":"参数表") : (en?"Contact pairs":"接触对");
         tabs->addTab(page, isPair ? paramsTitle : (en ? "Pulleys" : "有限半径滑轮"));
         auto* panel = new QVBoxLayout(page);
+        panel->setContentsMargins(dp(10),dp(10),dp(10),dp(10));
         auto* table = new QTableWidget(page);
         table->setObjectName(isPair ? "drivenSurfaceTable" : "drivenPulleyTable");
+        table->verticalHeader()->setStyleSheet("QHeaderView {background-color:#1c2229;}");
         table->setSelectionMode(QAbstractItemView::SingleSelection);
         table->setSelectionBehavior(QAbstractItemView::SelectRows);
         table->setAlternatingRowColors(true);
@@ -1008,9 +1048,21 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
         }
         table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         table->horizontalHeader()->setMinimumSectionSize(gt::ui::dp(75));
-        if (isPair) table->horizontalHeader()->setSectionResizeMode(fields.indexOf("contactMethod"),QHeaderView::ResizeToContents);
+        if (isPair) {
+            // Keep the storage order stable for the shared draft and the picker.
+            auto* header=table->horizontalHeader();
+            header->moveSection(header->visualIndex(3),fields.size()-1);
+            header->setSectionResizeMode(fields.indexOf("contactMethod"),QHeaderView::ResizeToContents);
+            header->setSectionResizeMode(2,QHeaderView::ResizeToContents);
+            header->setSectionResizeMode(0,QHeaderView::ResizeToContents);
+            header->setSectionResizeMode(1,QHeaderView::ResizeToContents);
+            header->setMinimumSectionSize(dp(70));
+            table->horizontalHeaderItem(6)->setText(en?"Static method":"静力方法");
+            table->horizontalHeaderItem(3)->setText(en?"Static K (N/m)":"静力刚度 (N/m)");
+            table->horizontalHeaderItem(6)->setToolTip(en?"Also used for initial equilibrium":"找形、静力、拟静力和初始平衡均使用此方法。");
+        }
         table->verticalHeader()->setDefaultSectionSize(gt::ui::dp(34));
-        auto append = [table, fields, en, isPair](const QJsonObject& row, int position=-1) {
+        auto append = [table, fields, en, isPair, setDampingCell](const QJsonObject& row, int position=-1) {
             const int i = position<0 ? table->rowCount() : position;
             table->insertRow(i);
             for (int j=0; j<fields.size(); ++j) {
@@ -1034,17 +1086,20 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
                     continue;
                 }
                 auto* item = new QTableWidgetItem(value.isDouble() ? QString::number(value.toDouble(),'g',10) : QString());
+                item->setTextAlignment(isPair && j<3 ? Qt::AlignCenter : Qt::AlignRight|Qt::AlignVCenter);
                 if (value.isDouble()) item->setData(Qt::UserRole, value.toDouble());
                 if (!j) item->setData(Qt::UserRole+1,row);
                 if (isPair && j<3) {
                     item->setFlags(item->flags() & ~Qt::ItemIsEditable);
                     if (key=="type") item->setText(gt::ui::contactSurfaceLabel(row));
-                    item->setToolTip(en?"Use face options to change this pair":"请通过选面选项修改接触对");
+                    item->setToolTip(en?"Use face options to change this pair":"请通过「接触面设置」修改接触对");
                 }
                 if (key=="dampingRatio" && row.contains("facePair")) {
                     item->setFlags(item->flags() & ~Qt::ItemIsEditable);
                     item->setText("—");
                     item->setToolTip(en?"Use 3D surfaces for normal damping":"需要法向阻尼时请选用通用曲面");
+                } else if (key=="dampingRatio") {
+                    setDampingCell(item,table->horizontalHeaderItem(j));
                 }
                 table->setItem(i,j,item);
             }
@@ -1068,7 +1123,7 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
             add->setEnabled(contactModel!=nullptr);
             auto* pick=new QPushButton(en?"+ Add":"＋ 新增",page);
             auto* edit=new QPushButton(en?"Reselect":"重新选面",page);
-            auto* advanced=new QPushButton(en?"Face options…":"选面选项…",page);
+            auto* advanced=new QPushButton(en?"Face settings…":"接触面设置…",page);
             advanced->setObjectName("advancedContactPair");
             advanced->setToolTip(en?"Select faces, contact type and normal direction":"选择接触面、接触类型和法向");
             advanced->setEnabled(contactModel);
@@ -1124,6 +1179,9 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
         } else if(contactModel) {
             auto* list=new QComboBox(page);
             list->setObjectName("pulleyCablePicker");
+            list->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+            list->setMinimumContentsLength(15);
+            list->setMaximumWidth(dp(350));
             for(const auto& e:contactModel->elements()) {
                 if(!gt::model::isLineElement(e) || !gt::model::isCableRole(e.role) || (e.subnodeIds.size()!=3 && e.subnodeIds.size()!=5)) continue;
                 auto section=e.sectionParameters;
@@ -1133,7 +1191,7 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
             }
             auto* fromCable=new QPushButton(en?"Use cable":"选用连续索",page);
             fromCable->setEnabled(list->count()>0);
-            actions->addWidget(list);actions->addWidget(fromCable);
+            actions->addWidget(list,1);actions->addWidget(fromCable);
             QObject::connect(fromCable,&QPushButton::clicked,table,[table,list,append]{
                 auto row=list->currentData().toJsonObject();
                 for(int i=0;i<table->rowCount();++i) if(table->item(i,0)->text().toInt()==row["elementId"].toInt()) {
@@ -1160,8 +1218,8 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
         }
         actions->addStretch();
         if (!isPair)
-            actions->addWidget(new QLabel(en ? "Cable A–centre–B. +1 wraps to the left of A→B." :
-                                             "连续索按 A–轮心–B 排列，方向 +1 沿 A→B 左侧绕行。"));
+            table->horizontalHeaderItem(3)->setToolTip(en ? "Cable A–centre–B. +1 wraps to the left of A→B." :
+                                                            "连续索按 A–轮心–B 排列，方向 +1 沿 A→B 左侧绕行。");
         panel->addLayout(actions);
         if (!isPair) QObject::connect(add, &QPushButton::clicked, table, [append, table] {
             append({});
@@ -1188,17 +1246,49 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
             overview->reload();
         });
     }
+    auto* footer=new QHBoxLayout;
+    footer->setSpacing(dp(8));
+    if (extract) {
+        footer->addWidget(sources,1);
+        footer->addWidget(extract);
+    }
     if (draft) {
-        strain = new QCheckBox(en ? "Preserve cable strain on pulley changes" : "修改滑轮时保持索应变", &dialog);
+        strain = new QCheckBox(en ? "Preserve cable strain" : "保持索初应变", &dialog);
         strain->setObjectName("preservePulleyStrain");
         strain->setChecked(true);
-        strain->setToolTip(en ? "Clear to retain the original stress-free length." : "取消勾选后保留原无应力长度。");
-        layout->addWidget(strain);
+        strain->setToolTip(en ? "Clear to retain the original stress-free length." : "修改滑轮时保持索初应变。取消勾选后保留原无应力长度。");
+        footer->addWidget(strain);
         strain->setVisible(false);
         QObject::connect(tabs, &QTabWidget::currentChanged, strain, [strain,tabs,cablePage](int){ strain->setVisible(tabs->currentWidget()==cablePage); });
     }
+    if (dynamicMethod) {
+        const auto syncPolicy=[=] {
+            const bool unified=dynamicMethod->currentData().toBool();
+            restitutionLabel->setVisible(unified);
+            restitution->setVisible(unified);
+            const bool overridden=unified && !restitution->text().trimmed().isEmpty();
+            if(overview) overview->setDynamicPolicy(unified,overridden);
+            auto* header=surfaces->horizontalHeaderItem(5);
+            if(header->data(Qt::UserRole).toBool()==overridden) return;
+            header->setData(Qt::UserRole,overridden);
+            header->setText(overridden ? (en?"Damping (off)":"阻尼比（停用）") : (en?"Damping ratio":"法向阻尼比"));
+            header->setToolTip(overridden ?
+                (en?"Overridden by the model restitution. Clear it to use damping again.":"已指定全局恢复系数，清空后恢复按阻尼比换算。") :
+                (en?"Leave blank for the dynamics default.":"留空沿用动力任务中的法向阻尼比。"));
+            for(int i=0;i<surfaces->rowCount();++i) {
+                auto* item=surfaces->item(i,5);
+                if(!item || surfaces->item(i,0)->data(Qt::UserRole+1).toJsonObject().contains("facePair")) continue;
+                setDampingCell(item,header);
+            }
+        };
+        syncPolicy();
+        QObject::connect(dynamicMethod,&QComboBox::currentIndexChanged,tabs,syncPolicy);
+        QObject::connect(restitution,&QLineEdit::textChanged,tabs,syncPolicy);
+    }
+    footer->addStretch();
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    layout->addWidget(buttons);
+    footer->addWidget(buttons);
+    layout->addLayout(footer);
     QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&] {
         QJsonObject updated;
@@ -1211,6 +1301,14 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
                 if (invalidColumn>=0) {
                     tabs->setCurrentWidget(table==surfaces ? surfacePage : cablePage);
                     table->setCurrentCell(i,invalidColumn);
+                    if (!(table->currentItem()->flags() & Qt::ItemIsEnabled) && restitution) {
+                        QMessageBox::warning(&dialog,dialog.windowTitle(),
+                            en ? "Clear restitution to correct the invalid damping ratio for this pair."
+                               : "该接触对的阻尼比无效，请清空恢复系数后修正。");
+                        restitution->setFocus();
+                        restitution->selectAll();
+                        return;
+                    }
                     table->editItem(table->currentItem());
                     return;
                 }
@@ -1229,13 +1327,13 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
             }
             if (automatic->isChecked() || data.contains("rigidBodyContact") || imported)
                 updated["rigidBodyContact"] = automatic->isChecked();
-            if (unified->isChecked() || data.contains("unifiedContact"))
-                updated["unifiedContact"] = unified->isChecked();
+            if (dynamicMethod->currentData().toBool() || data.contains("unifiedContact"))
+                updated["unifiedContact"] = dynamicMethod->currentData().toBool();
             // Hiding this setting or opening an existing model must not discard
             // its optional override or quantize the saved double.
             const auto original = data.value("contactRestitution");
             const auto input = restitution->text().trimmed();
-            if (!unified->isChecked() || (original.isDouble() && input==QString::number(original.toDouble(),'g',15))) {
+            if (!dynamicMethod->currentData().toBool() || (original.isDouble() && input==QString::number(original.toDouble(),'g',15))) {
                 if (original.isDouble()) updated["contactRestitution"]=original;
             } else if (!input.isEmpty()) {
                 bool ok=false;

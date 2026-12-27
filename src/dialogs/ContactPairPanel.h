@@ -22,6 +22,7 @@ public:
     ContactPairPanel(const model::GuiModel& model, QTableWidget* table, QPushButton* add,
                      QPushButton* replace, QPushButton* remove, QPushButton* advanced, QWidget* parent);
     void reload(bool animate = true);
+    void setDynamicPolicy(bool unified, bool overridden);
 private:
     void select(int index, bool animate);
     void focus(int index);
@@ -30,7 +31,7 @@ private:
     QListWidget* list_;
     ContactFaceView* view_;
     QPushButton *replace_, *remove_, *locate_;
-    QLabel *title_, *empty_, *dampingLabel_;
+    QLabel *currentPair_, *title_, *empty_, *dampingLabel_, *staticScope_;
     QWidget* form_;
     QComboBox* method_;
     QLineEdit *stiffness_, *friction_, *damping_;

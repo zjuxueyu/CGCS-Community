@@ -10,7 +10,10 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
-#include <QFormLayout>
+#include <QGridLayout>
+#include <QPainter>
+#include <QStyledItemDelegate>
+#include <QStyle>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -94,6 +97,51 @@ QString bodyLabel(const model::GuiModel& model, const QJsonObject& row, bool sec
     }
     return QString("#%1 %2").arg(id).arg(name).trimmed();
 }
+// Give each face its own line, even when part names contain separators.
+// Retain the standard list selection, focus and keyboard behavior.
+class PairDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index) const override {
+        const QString master=index.data(Qt::UserRole).toString();
+        if(master.isEmpty()) return QStyledItemDelegate::paint(painter,option,index);
+        QStyleOptionViewItem opt(option);
+        initStyleOption(&opt,index);
+        opt.text.clear();
+        opt.widget->style()->drawControl(QStyle::CE_ItemViewItem,&opt,painter,opt.widget);
+        painter->save();
+        const QRect r=option.rect;
+        const bool selected=opt.state & QStyle::State_Selected;
+        painter->setPen(selected ? QColor("#8fc4ff") : QColor("#8c9fb4"));
+        painter->drawText(QRect(r.left()+dp(5),r.top(),dp(30),r.height()),Qt::AlignCenter,
+                          QString("%1").arg(index.row()+1,2,10,QLatin1Char('0')));
+        painter->setRenderHint(QPainter::Antialiasing);
+        const int line=opt.fontMetrics.height()+dp(2);
+        const int start=r.left()+dp(51);
+        for(int j=0;j<2;++j) {
+            const auto text=j ? index.data(Qt::UserRole+1).toString() : master;
+            const int y=r.top()+r.height()/2+(j?0:-line);
+            painter->setPen(Qt::NoPen);
+            painter->setBrush(QColor(j?"#ff9d4a":"#43cdbc"));
+            painter->drawEllipse(QPoint(r.left()+dp(40),y+line/2),dp(3),dp(3));
+            painter->setPen(selected ? QColor("#f0f6ff") : QColor("#c8d4e0"));
+            const QRect textRect(start,y,std::max(0,r.right()-start-dp(7)),line);
+            painter->drawText(textRect,Qt::AlignLeft|Qt::AlignVCenter,
+                              opt.fontMetrics.elidedText(text,Qt::ElideMiddle,textRect.width()));
+        }
+        painter->restore();
+    }
+};
+
+QLabel* sectionLabel(const QString& text) {
+    auto* label=new QLabel(text);
+    auto font=label->font();
+    font.setBold(true);
+    label->setFont(font);
+    label->setStyleSheet("color:#e2ecf5;");
+    return label;
+}
+
 }
 
 ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* table, QPushButton* add,
@@ -114,8 +162,14 @@ ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* t
     column->setSpacing(dp(9));
     auto* actions=new QHBoxLayout;
     actions->setSpacing(dp(6));
+    currentPair_=sectionLabel({});
+    currentPair_->setObjectName("selectedContactPair");
+    currentPair_->setStyleSheet("color:#88c6ff;");
+    actions->addWidget(currentPair_);
+    actions->addStretch();
     for (auto* b : {add,replace,remove}) {
         b->setAutoDefault(false);
+        b->setMinimumWidth(dp(58));
         actions->addWidget(b);
     }
     add->setStyleSheet("QPushButton {background:#2866ce;color:white;border:1px solid #3876e5;}"
@@ -126,23 +180,39 @@ ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* t
     list_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     list_->setTextElideMode(Qt::ElideRight);
     list_->setSpacing(0);
+    list_->setMinimumHeight(dp(80));
+    list_->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    list_->setItemDelegate(new PairDelegate(list_));
     list_->setStyleSheet("QListWidget::item {border-left:3px solid transparent;padding-left:6px;}"
                          "QListWidget::item:hover {background:#27333e;color:#eef6ff;}"
                          "QListWidget::item:selected {border-left:3px solid #5ca6ff;background:#233853;color:#f1f7ff;}");
-    column->addWidget(list_,1);
+
     empty_=new QLabel(en?"Add a pair to select two faces":"点击「新增」，在绘图区依次选两个面");
     empty_->setAlignment(Qt::AlignCenter);
     empty_->setWordWrap(true);
     empty_->setStyleSheet("color:#91a4bd;");
-    column->addWidget(empty_,1);
+
     form_=new QWidget;
-    auto* props=new QFormLayout(form_);
-    props->setContentsMargins(0,dp(3),0,0);
-    props->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    auto* props=new QGridLayout(form_);
+    form_->setObjectName("pairSettings");
+    form_->setAttribute(Qt::WA_StyledBackground);
+    form_->setStyleSheet("QWidget#pairSettings {background:#1a2129; border:1px solid #303b47; border-radius:5px;}"
+                         "QLabel:disabled {color:#8092a8;}");
+    props->setContentsMargins(dp(11),dp(10),dp(11),dp(10));
+    props->setVerticalSpacing(dp(7));
+    props->setHorizontalSpacing(dp(10));
+    props->setColumnStretch(1,1);
+    props->setColumnMinimumWidth(0,qMax(dp(88),fontMetrics().horizontalAdvance(en?"Stiffness (N/m)":"阻尼比（停用）")));
+    const auto row=[props](int i,QLabel* label,QWidget* input) {
+        label->setBuddy(input);
+        props->addWidget(label,i,0);
+        props->addWidget(input,i,1);
+    };
     const auto field=[this,en](const char* object,int col) {
         auto* box=new QLineEdit;
         box->setObjectName(object);
         box->setPlaceholderText(en?"Default":"默认");
+        box->setMinimumHeight(dp(30));
         box->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
         connect(box,&QLineEdit::textEdited,this,[this,col](const QString& text) {
             if (auto* item=table_->item(list_->currentRow(),col)) item->setText(text);
@@ -151,7 +221,8 @@ ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* t
     };
     method_=contactMethodBox(form_,{});
     method_->setObjectName("pairContactMethod");
-    props->addRow(en?"Method":"接触方法",method_);
+    method_->setMinimumHeight(dp(30));
+
     connect(method_,&QComboBox::currentIndexChanged,this,[this](int index) {
         const int col=surfaceColumns().indexOf("contactMethod");
         if (auto* box=qobject_cast<QComboBox*>(table_->cellWidget(list_->currentRow(),col)))
@@ -160,15 +231,35 @@ ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* t
     stiffness_=field("pairStiffness",3);
     friction_=field("pairFriction",4);
     damping_=field("pairDamping",5);
-    props->addRow(en?"Stiffness (N/m)":"刚度 (N/m)",stiffness_);
-    props->addRow(en?"Friction μ":"摩擦系数 μ",friction_);
+    row(0,new QLabel(en?"Friction μ":"摩擦系数 μ"),friction_);
     dampingLabel_=new QLabel(en?"Damping ratio":"法向阻尼比");
-    props->addRow(dampingLabel_,damping_);
+    row(1,dampingLabel_,damping_);
+    auto* divider=new QFrame;
+    divider->setFixedHeight(1);
+    divider->setStyleSheet("background:#35424e;");
+    props->addWidget(divider,2,0,1,2);
+    auto* heading=new QHBoxLayout;
+    heading->addWidget(sectionLabel(en?"Static contact":"静力接触"));
+    heading->addStretch();
+    staticScope_=new QLabel;
+    staticScope_->setObjectName("staticContactScope");
+    staticScope_->setStyleSheet("color:#99abbe;");
+    staticScope_->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+    staticScope_->setMinimumWidth(fontMetrics().horizontalAdvance(en?"Includes initial equilibrium":"含初始平衡"));
+    heading->addWidget(staticScope_);
+    props->addLayout(heading,3,0,1,2);
+    row(4,new QLabel(en?"Method":"求解方法"),method_);
+    row(5,new QLabel(en?"Stiffness (N/m)":"刚度 (N/m)"),stiffness_);
+    stiffness_->setToolTip(en?"Penalty stiffness or initial augmentation parameter":"罚函数刚度或初始增广系数。");
+    setDynamicPolicy(model.modelContactOptions().value("unifiedContact").toBool(),false);
     column->addWidget(form_);
+    column->addWidget(list_,1);
+    column->addWidget(empty_,1);
     split->addWidget(left);
     auto* right=new QWidget;
     auto* canvas=new QVBoxLayout(right);
     canvas->setContentsMargins(0,0,0,0);
+    canvas->setSpacing(column->spacing());
     auto* bar=new QHBoxLayout;
     title_=new QLabel;
     title_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
@@ -193,7 +284,7 @@ ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* t
                            "点击面定位 · 拖动旋转 · 滚轮缩放");
     canvas->addWidget(view_,1);
     split->addWidget(right);
-    split->setSizes({dp(320),dp(720)});
+    split->setSizes({dp(348),dp(720)});
     split->setStretchFactor(0,0);
     split->setStretchFactor(1,1);
     connect(all,&QPushButton::clicked,this,[this]{view_->resetOverview();});
@@ -216,6 +307,23 @@ ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* t
     reload(false);
 }
 
+void ContactPairPanel::setDynamicPolicy(bool unified,bool overridden) {
+    const bool en=isEnglish();
+    staticScope_->setText(unified ? (en?"Includes initial equilibrium":"含初始平衡")
+                                  : (en?"Also used in dynamics":"动力沿用"));
+    staticScope_->setToolTip(en?"Each pair keeps its own method for form finding, static and quasi-static analysis.":
+                                   "找形、静力、拟静力和初始平衡使用各接触对的静力设置。");
+    damping_->setEnabled(!overridden);
+    dampingLabel_->setEnabled(!overridden);
+    dampingLabel_->setText(overridden ? (en?"Damping (off)":"阻尼比（停用）") :
+                                       (en?"Damping ratio":"法向阻尼比"));
+    const QString hint=overridden ?
+        (en?"Clear the model restitution to use this damping ratio.":"已指定全局恢复系数，清空后恢复按此阻尼比换算。") :
+        (en?"Dynamic contact only. Leave blank for the task default.":"仅供动力接触使用，留空沿用任务的默认阻尼比。");
+    damping_->setToolTip(hint);
+    dampingLabel_->setToolTip(hint);
+}
+
 void ContactPairPanel::reload(bool animate) {
     const bool en=isEnglish();
     const QSignalBlocker block(list_);
@@ -224,12 +332,16 @@ void ContactPairPanel::reload(bool animate) {
     for (int i=0;i<table_->rowCount();++i) {
         const auto row=contactRow(table_,i,surfaceColumns());
         rows_.push_back(row);
+        const QString master=row.empty()?QString():bodyLabel(model_,row,false);
+        const QString slave=row.empty()?QString():bodyLabel(model_,row,true);
         const auto name=row.empty() ? (en ? QString("Incomplete · Edit in table") : QString("请在参数表补全"))
-            : bodyLabel(model_,row,false)+"   ·   "+bodyLabel(model_,row,true);
+            : master+"   ·   "+slave;
         const auto label=QString("%1    %2").arg(i+1,2,10,QLatin1Char('0')).arg(name);
         auto* item=new QListWidgetItem(label,list_);
         item->setToolTip(label);
-        item->setSizeHint(QSize(0,std::max(dp(40),list_->fontMetrics().height()+dp(16))));
+        item->setData(Qt::UserRole,master);
+        item->setData(Qt::UserRole+1,slave);
+        item->setSizeHint(QSize(0,std::max(dp(48),2*list_->fontMetrics().height()+dp(12))));
     }
     const int index=rows_.empty() ? -1 : std::clamp(table_->currentRow(),0,int(rows_.size())-1);
     list_->setCurrentRow(index);
@@ -243,6 +355,8 @@ void ContactPairPanel::select(int i, bool animate) {
     const bool exists=i>=0 && i<rows_.size();
     const auto row=exists ? rows_[i] : QJsonObject{};
     const bool valid=!row.empty(), flat=row.contains("facePair");
+    currentPair_->setText(exists ? QString(en?"Pair %1":"接触对 %1").arg(i+1,2,10,QLatin1Char('0'))
+                                  : QString(en?"Contact pairs":"接触对"));
     if (exists) table_->setCurrentCell(i,0);
     replace_->setEnabled(exists);
     remove_->setEnabled(exists);
@@ -258,9 +372,9 @@ void ContactPairPanel::select(int i, bool animate) {
         damping_->setText(flat ? QString() : table_->item(i,5)->text());
         damping_->setVisible(!flat);
         dampingLabel_->setVisible(!flat);
-        const auto kind=contactSurfaceLabel(row);
-        title_->setText(QString("%1    %2").arg(i+1,2,10,QLatin1Char('0')).arg(kind));
+        title_->setText(contactSurfaceLabel(row));
     } else title_->setText(en?"Model":"模型全景");
+    title_->setToolTip(title_->text());
     view_->focusContact(row,animate);
 }
 
@@ -319,7 +433,7 @@ private:
         const bool warn=automatic_->isChecked() && n<2;
         const bool en=isEnglish();
         const QString title=warn ? (en?"Choose bodies":"选择碰撞体") : (en?"Bodies":"碰撞体");
-        setText(QString("%1  %2 / %3…").arg(title).arg(n).arg(bodies_.size()));
+        setText(QString("%1  %2 / %3").arg(title).arg(n).arg(bodies_.size()));
         setToolTip(warn ? (en?"Select at least two bodies for body-to-body collisions":"刚体之间的自动碰撞至少需选两个刚体")
                         : (en?"Select bodies and collision shapes":"选择参与自动碰撞的刚体及外形"));
         setStyleSheet(warn?"QPushButton{color:#f6ba76;border-color:#bf884c;}":"");

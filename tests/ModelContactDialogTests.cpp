@@ -9,6 +9,7 @@
 #include "model/ContactPairPick.h"
 #include "model/FaceSelection.h"
 #include "ui/UiScale.h"
+#include <QLabel>
 #include <QListWidget>
 #include <QLineEdit>
 #include <QDir>
@@ -20,6 +21,8 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTableWidget>
+#include <QTabWidget>
+#include <QHeaderView>
 #include <QTimer>
 #include <cstdlib>
 #include <iostream>
@@ -83,10 +86,10 @@ int main(int argc,char** argv) {
     tasks.tasks.push_back(support);
     const auto edit=[&] { return gt::ui::editModelContacts(nullptr,model,tasks); };
     QTimer::singleShot(0,[] {
-        auto* unified=widget<QCheckBox>("modelUnifiedContact");
+        auto* unified=widget<QComboBox>("modelDynamicContactMethod");
         auto* e=widget<QLineEdit>("modelContactRestitution");
-        check(!unified->isChecked() && !e->isVisible(),"legacy models keep unified contact off");
-        unified->click();
+        check(!unified->currentData().toBool() && !e->isVisible(),"legacy models keep unified contact off");
+        unified->setCurrentIndex(1);
         check(e->isVisible() && e->text().isEmpty(),"show optional restitution on demand");
         e->setText("0.25");
         auto* source=widget<QComboBox>("contactTaskSource");
@@ -119,7 +122,7 @@ int main(int argc,char** argv) {
           !options.contains("unifiedContact") && !options.contains("contactRestitution"),
           "only contact keys imported, old projects keep absent defaults");
     QTimer::singleShot(0,[] {
-        widget<QCheckBox>("modelUnifiedContact")->click();
+        widget<QComboBox>("modelDynamicContactMethod")->setCurrentIndex(1);
         auto* e=widget<QLineEdit>("modelContactRestitution");
         e->setText("1.05");
         bool warned=false;
@@ -140,14 +143,27 @@ int main(int argc,char** argv) {
           "switch global policy without changing surface geometry");
     QTimer::singleShot(0,[] {
         auto* table=widget<QTableWidget>("drivenSurfaceTable");
-        check(table->rowCount()==1 && widget<QCheckBox>("modelUnifiedContact")->isChecked() &&
+        check(table->rowCount()==1 && widget<QComboBox>("modelDynamicContactMethod")->currentData().toBool() &&
               widget<QLineEdit>("modelContactRestitution")->text().toDouble()==.2,"reopen model");
         auto* method=widget<QComboBox>("pairContactMethod");
         auto* column=qobject_cast<QComboBox*>(table->cellWidget(0,6));
+        const auto* mode=widget<QComboBox>("modelDynamicContactMethod");
+        const auto* list=widget<QListWidget>("contactPairList");
+        const auto* k=widget<QLineEdit>("pairStiffness");
+        const auto y=[](const QWidget* w){return w->mapTo(w->window(),QPoint()).y();};
+        check(y(mode)<y(method) && y(k)+k->height()<=y(list),"global and pair controls above scrolling list");
         check(column && method->currentData().toString()=="penalty","legacy default contact method");
         method->setCurrentIndex(method->findData("augmented_lagrangian"));
         check(column->currentData().toString()=="augmented_lagrangian","preview and method column agree");
+        auto* damping=widget<QLineEdit>("pairDamping");
+        check(!damping->isEnabled() && !(table->item(0,5)->flags()&Qt::ItemIsEditable),
+              "fixed restitution takes precedence in both editors");
+        auto* e=widget<QLineEdit>("modelContactRestitution");
+        e->clear();
+        check(damping->isEnabled() && (table->item(0,5)->flags()&Qt::ItemIsEditable),
+              "automatic restitution re-enables per-pair damping");
         table->item(0,5)->setText("0.53");
+        e->setText("0.2");
         table->item(0,3)->setText("3000000");
         ok();
     });
@@ -157,13 +173,14 @@ int main(int argc,char** argv) {
     check(pair["contactMethod"]=="augmented_lagrangian" && options["unifiedContact"]==true &&
           options["contactRestitution"]==.2,"per-pair settings remain editable with unified dynamics");
     QTimer::singleShot(0,[] {
-        widget<QCheckBox>("modelUnifiedContact")->click();
+        widget<QComboBox>("modelDynamicContactMethod")->setCurrentIndex(0);
+        check(widget<QLineEdit>("pairDamping")->isEnabled(),"damping restored in legacy mode");
         ok();
     });
     check(edit() && model.modelContactOptions()["unifiedContact"]==false &&
           model.modelContactOptions()["contactRestitution"]==.2,"retain override when temporarily disabled");
     QTimer::singleShot(0,[] {
-        widget<QCheckBox>("modelUnifiedContact")->click();
+        widget<QComboBox>("modelDynamicContactMethod")->setCurrentIndex(1);
         auto* e=widget<QLineEdit>("modelContactRestitution");
         check(e->text().toDouble()==.2,"recover disabled override");
         e->clear();
@@ -383,6 +400,39 @@ int main(int argc,char** argv) {
             check(list->count()==5 && list->isVisible(), "contact list visible");
             check(!widget<QTableWidget>("drivenSurfaceTable")->isVisible(),"parameters in separate tab");
             save("Browser.png");
+            auto* d=QApplication::activeModalWidget();
+            auto* tabs=widget<QTabWidget>("contactTabs");
+            auto* method=widget<QComboBox>("modelDynamicContactMethod");
+            auto* e=widget<QLineEdit>("modelContactRestitution");
+            const auto oldSize=d->size();
+            check(widget<QLabel>("selectedContactPair")->text().endsWith("01"),"current pair in form heading");
+            const auto originalMode=method->currentIndex();
+            const auto previousE=e->text();
+            method->setCurrentIndex(1);
+            e->setText("0.3");
+            const auto* damping=widget<QLineEdit>("pairDamping");
+            check(!damping->isEnabled() && widget<QComboBox>("pairContactMethod")->isEnabled(),
+                  "only damping is bypassed");
+            save("Unified.png");
+            tabs->setCurrentIndex(1);
+            auto* table=widget<QTableWidget>("drivenSurfaceTable");
+            check(table->horizontalHeader()->visualIndex(6)<table->horizontalHeader()->visualIndex(3),
+                  "static method and stiffness grouped");
+            save("Table.png");
+            method->setCurrentIndex(0);
+            check(!e->isVisible() && damping->isEnabled(),"per-pair mode restores damping");
+            tabs->setCurrentIndex(0);
+            d->resize(gt::ui::dp(840),gt::ui::dp(560));
+            save("Compact.png");
+            method->setCurrentIndex(1);
+            check(e->isVisible() && !damping->isEnabled() && e->text()=="0.3","switch retains the override");
+            save("CompactUnified.png");
+            d->resize(oldSize);
+            method->setCurrentIndex(originalMode);
+            e->setText(previousE);
+            tabs->setCurrentIndex(2);
+            save("Pulleys.png");
+            tabs->setCurrentIndex(0);
             QTimer::singleShot(40,[&] {
                 auto* bodies=widget<QListWidget>("contactBodyList");
                 bodies->item(1)->setCheckState(Qt::Checked);
@@ -396,7 +446,8 @@ int main(int argc,char** argv) {
             auto* view=static_cast<ContactFaceView*>(widget<QWidget>("contactFaceView"));
             const auto row=rows[2].toObject();
             view->onFacePicked(row["slaveBody"].toInt(),row["pick"].toObject()["slave"].toInt());
-            check(list->currentRow()==2,"preview click selects contact");
+            check(list->currentRow()==2 && widget<QLabel>("selectedContactPair")->text().endsWith("03"),
+                  "preview click selects contact and updates the form heading");
             widget<QPushButton>("contactOverview")->click();
             QTimer::singleShot(550,[&,list]{
                 save("Overview.png");

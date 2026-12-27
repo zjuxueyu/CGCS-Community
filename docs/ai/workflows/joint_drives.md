@@ -123,14 +123,14 @@
 
 ## 面面接触与滑轮索
 
-动力统一接触（摩擦锥）由结构页控制，旧工程默认关闭。先调用 `model.read_contacts`，只用 `model.set_contacts` 的顶层字段切换。下例对已有接触启用统一算法，指定冲击恢复系数为 0.25，保留原有接触对与滑轮。
+在「结构 → 接触」顶部的「动力接触」下拉框选择「沿用静力设置」（默认，`unifiedContact=false`）或「统一接触（摩擦锥）」（`unifiedContact=true`）。先调用 `model.read_contacts`，只用 `model.set_contacts` 的顶层字段切换。下例对已有接触启用统一算法，指定冲击恢复系数为 0.25，保留原有接触对与滑轮。
 
 ```json
 {"tool":"model.set_contacts","parameters":{"unifiedContact":true,"contactRestitution":0.25}}
 ```
 
-- 当 `unifiedContact` 为 true，动力和考虑惯性的驱动会统一求解已启用的显式面接触、自动刚体碰撞和地面接触的法向与切向响应。开关本身不新增接触或开启碰撞检测。静力与拟静力始终沿用每对 `contactMethod`。
-- `contactRestitution` 取值 0 到 1，省略时保留原值。未设置时按阻尼比换算。用 `{"clearContactRestitution":true}` 清除此项，不能同时指定数值。关闭 `unifiedContact` 也会保留已保存的系数。
+- 当 `unifiedContact` 为 true，动力和考虑惯性的驱动会统一求解已启用的显式面接触、自动刚体碰撞和地面接触的法向与切向响应。切换模式不会新增接触或开启碰撞检测。找形、静力、拟静力与初始平衡始终沿用每对 `contactMethod`。
+- 统一模式下，「恢复系数」对应 `contactRestitution`，取值 0 到 1，省略时保留原值。指定后全局覆盖逐对法向阻尼比换算的恢复系数，清空后恢复自动换算。用 `{"clearContactRestitution":true}` 清除此项，不能同时指定数值。关闭 `unifiedContact` 也会保留已保存的系数。
 - 切换后重新求解对应任务。模型级字段不写入动力任务及各接触行。
 
 优先用 `model.read_contacts` 和 `model.set_contacts` 在结构中设置 `surfaceContacts` 和 `pulleys`，供各分析共用。模型中显式指定的数组覆盖任务同名数组，包括空数组。仅在模型未定义对应数组时，可在动力任务顶层单独设置。以下示例假设已有主刚体 1、从刚体 2、棱柱副 3 和连续索 4。先用 `analysis.contact_faces` 确认两个刚体的工作面三角形编号。
@@ -148,7 +148,7 @@
 }
 ```
 
-- 显式面接触可按对选择 `contactMethod`，包括 `penalty`（罚函数法，默认）和 `augmented_lagrangian`（增广拉格朗日法）。切换方法时保留其他接触对及选面数据。此字段不改变自动刚体碰撞和地面接触的设置。
+- 选中接触对后，左上方可编辑「摩擦系数」和「法向阻尼比」。「静力接触」组中「刚度」对应 `stiffness`，「求解方法」对应 `contactMethod`，包括 `penalty`（罚函数法，默认）和 `augmented_lagrangian`（增广拉格朗日法）。切换方法时保留其他接触对及选面数据。此字段不改变自动刚体碰撞和地面接触的设置。
 - `pick.master` 和 `pick.slave` 是两个刚体各自的三角形编号，从 0 开始。`pick.mode` 为 `auto`、`surface` 或 `planar`。发生有阻尼的碰撞时使用 `surface`，`stiffness` 的单位为 N/m，`dampingRatio` 仅在时间积分时生效。显式面接触无需开启 `rigidBodyContact`。同一对刚体可分别指定多个不同工作面。
 - 滑轮索的 `elementId` 指同一根 A–C–B 或 D–A–C–B–E 连续索。A、轮心 C、B 三点需始终位于指定的 `plane`，两锚点必须在滑轮之外。滑轮 `radius` 用 m，沿 A 到 B 左侧绕行用 `side=1`，右侧用 `-1`。同一索不能同时使用分段滑移摩擦。索原长须按两段切线和包络圆弧以及可选的 D–A、B–E 两端直线段核算。
 - 用 `analysis.read_drives` 传 `taskId` 一次读取任务中全部面接触。保留每行的 `pick` 和网格标识，或用返回的 `existingPair` 引用同一任务当前组内的已有几何，序号从 1 开始，仅修改力学参数。无需提交几何坐标。其他驱动对象和滑轮按 `nextOffset` 翻页，`elementId` 可筛选滑轮索。
