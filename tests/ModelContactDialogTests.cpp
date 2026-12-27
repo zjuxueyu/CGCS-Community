@@ -88,6 +88,8 @@ int main(int argc,char** argv) {
     QTimer::singleShot(0,[] {
         auto* unified=widget<QComboBox>("modelDynamicContactMethod");
         auto* e=widget<QLineEdit>("modelContactRestitution");
+        check(unified->isVisible() && widget<QCheckBox>("modelRigidBodyContact")->isVisible() &&
+              !widget<QComboBox>("pairContactMethod")->isVisible(),"global controls available without a pair");
         check(!unified->currentData().toBool() && !e->isVisible(),"legacy models keep unified contact off");
         unified->setCurrentIndex(1);
         check(e->isVisible() && e->text().isEmpty(),"show optional restitution on demand");
@@ -125,6 +127,7 @@ int main(int argc,char** argv) {
         widget<QComboBox>("modelDynamicContactMethod")->setCurrentIndex(1);
         auto* e=widget<QLineEdit>("modelContactRestitution");
         e->setText("1.05");
+        widget<QTabWidget>("contactTabs")->setCurrentIndex(1);
         bool warned=false;
         QTimer::singleShot(0,[&] {
             auto* m=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
@@ -151,7 +154,15 @@ int main(int argc,char** argv) {
         const auto* list=widget<QListWidget>("contactPairList");
         const auto* k=widget<QLineEdit>("pairStiffness");
         const auto y=[](const QWidget* w){return w->mapTo(w->window(),QPoint()).y();};
-        check(y(mode)<y(method) && y(k)+k->height()<=y(list),"global and pair controls above scrolling list");
+        const auto x=[](const QWidget* w){return w->mapTo(w->window(),QPoint()).x();};
+        const auto* friction=widget<QLineEdit>("pairFriction");
+        const auto* restitution=widget<QLineEdit>("modelContactRestitution");
+        check(y(list)+list->height()<=y(friction) && y(friction)<y(method) && y(k)<y(mode)
+              && y(mode)<y(restitution) && y(restitution)<y(widget<QCheckBox>("modelRigidBodyContact")),
+              "list above pair settings, dynamics and collision controls");
+        check(x(method)==x(mode) && method->width()==mode->width() &&
+              x(k)==x(restitution) && k->width()==restitution->width() && x(friction)==x(mode),
+              "shared input column for contact settings");
         check(column && method->currentData().toString()=="penalty","legacy default contact method");
         method->setCurrentIndex(method->findData("augmented_lagrangian"));
         check(column->currentData().toString()=="augmented_lagrangian","preview and method column agree");
@@ -419,9 +430,9 @@ int main(int argc,char** argv) {
             check(table->horizontalHeader()->visualIndex(6)<table->horizontalHeader()->visualIndex(3),
                   "static method and stiffness grouped");
             save("Table.png");
+            tabs->setCurrentIndex(0);
             method->setCurrentIndex(0);
             check(!e->isVisible() && damping->isEnabled(),"per-pair mode restores damping");
-            tabs->setCurrentIndex(0);
             d->resize(gt::ui::dp(840),gt::ui::dp(560));
             save("Compact.png");
             method->setCurrentIndex(1);

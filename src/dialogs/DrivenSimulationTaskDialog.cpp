@@ -888,7 +888,8 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
     dialog.setWindowTitle(en ? "Contact faces and pulleys" : "接触面与滑轮");
     const auto dp=[](int px) {return gt::ui::dp(px);};
     const auto available=dialog.screen()->availableGeometry().size();
-    dialog.resize(QSize(dp(1100),dp(660)).boundedTo(available-QSize(dp(32),dp(72))));
+    const bool manyPairs=draft && data.value("surfaceContacts").toArray().size()>=5;
+    dialog.resize(QSize(dp(1100),dp(manyPairs?700:660)).boundedTo(available-QSize(dp(32),dp(72))));
     dialog.setSizeGripEnabled(true);
     // End the modal event loop before passing control to the main viewport.
     // The dialog and all its draft widgets stay alive until OK or Cancel.
@@ -949,59 +950,26 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
         sources->setVisible(sources->count()>0);
         extract->setVisible(sources->count()>0);
 
-        // A model-wide policy, distinct from the settings of the selected pair.
-        auto* strip=new QFrame(&dialog);
-        strip->setObjectName("dynamicContactBar");
-        strip->setStyleSheet("QFrame#dynamicContactBar {background:#1a2129; border:1px solid #303b47; border-radius:5px;}");
-        auto* policy=new QHBoxLayout(strip);
-        policy->setContentsMargins(dp(12),dp(9),dp(10),dp(9));
-        policy->setSpacing(dp(9));
-        auto* heading=new QLabel(en ? "Dynamic contact" : "动力接触", strip);
-        auto bold=heading->font();
-        bold.setBold(true);
-        heading->setFont(bold);
-        policy->addWidget(heading);
-        dynamicMethod = new QComboBox(strip);
+        dynamicMethod = new QComboBox(&dialog);
         dynamicMethod->setObjectName("modelDynamicContactMethod");
         dynamicMethod->addItem(en ? "Use static settings" : "沿用静力设置",false);
         dynamicMethod->addItem(en ? "Unified (friction cone)" : "统一接触（摩擦锥）",true);
         dynamicMethod->setCurrentIndex(data.value("unifiedContact").toBool()?1:0);
-        dynamicMethod->setMinimumWidth(dp(186));
-        dynamicMethod->setMinimumHeight(dp(32));
-        dynamicMethod->setStyleSheet("QComboBox#modelDynamicContactMethod {background-color:#22364c;"
-                                     "color:#e4f1ff; border:1px solid #4775a3; border-radius:4px;}");
+        dynamicMethod->setMinimumHeight(dp(30));
         dynamicMethod->setToolTip(en
             ? "Applies to dynamics and drives with inertia across the model. Static equilibrium always uses each pair’s method."
             : "适用于全模型的动力分析和考虑动力效应的驱动。初始静平衡始终使用各接触对的静力设置。");
-        heading->setBuddy(dynamicMethod);
-        policy->addWidget(dynamicMethod);
-        restitutionLabel = new QLabel(en ? "Restitution" : "恢复系数", strip);
-        restitution = new QLineEdit(strip);
+        restitutionLabel = new QLabel(en ? "Restitution" : "恢复系数", &dialog);
+        restitution = new QLineEdit(&dialog);
         restitution->setObjectName("modelContactRestitution");
-        restitution->setMinimumWidth(dp(114));
-        restitution->setMaximumWidth(dp(164));
+        restitution->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        restitution->setMinimumHeight(dp(30));
         restitution->setClearButtonEnabled(true);
         restitution->setPlaceholderText(en ? "Auto (damping)" : "自动（按阻尼比）");
         restitution->setToolTip(en ? "0 to 1. Clear to derive from the damping ratio."
                                    : "取值 0 到 1。清空后按阻尼比换算。");
         if (data.contains("contactRestitution"))
             restitution->setText(QString::number(data.value("contactRestitution").toDouble(),'g',15));
-        restitution->setMinimumHeight(dp(32));
-        restitutionLabel->setBuddy(restitution);
-        policy->addSpacing(dp(6));
-        policy->addWidget(restitutionLabel);
-        policy->addWidget(restitution,1);
-        policy->addStretch(2);
-        auto* divider=new QFrame(strip);
-        divider->setFixedWidth(1);
-        divider->setStyleSheet("background:#35424e;");
-        policy->addWidget(divider);
-        policy->addSpacing(dp(5));
-        automatic->setFont(bold);
-        policy->addWidget(automatic);
-        bodyFilter->setMinimumHeight(dp(30));
-        policy->addWidget(bodyFilter);
-        layout->addWidget(strip);
         QObject::connect(extract, &QPushButton::clicked, &dialog, [&] {
             imported = true;
             automatic->setChecked(sources->currentData().toJsonObject()["rigidBodyContact"].toBool());
@@ -1131,7 +1099,8 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
             pick->setObjectName("newContactPair"); edit->setObjectName("editContactPair");
             pick->setEnabled(contactModel);edit->setEnabled(contactModel);
             if (contactModel) {
-                overview=new gt::ui::ContactPairPanel(*contactModel,table,pick,edit,remove,advanced,tabs);
+                overview=new gt::ui::ContactPairPanel(*contactModel,table,pick,edit,remove,advanced,
+                    {dynamicMethod,restitutionLabel,restitution,automatic,bodyFilter},tabs);
                 tabs->insertTab(0,overview,en?"Contact pairs":"接触对");
             } else { pick->hide();edit->hide(); }
             auto invoke=[contactModel,table,append,viewport,overview,&dialog,&pendingPick](int index, bool options=false) {
@@ -1305,6 +1274,7 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
                         QMessageBox::warning(&dialog,dialog.windowTitle(),
                             en ? "Clear restitution to correct the invalid damping ratio for this pair."
                                : "该接触对的阻尼比无效，请清空恢复系数后修正。");
+                        if (overview) tabs->setCurrentWidget(overview);
                         restitution->setFocus();
                         restitution->selectAll();
                         return;
@@ -1342,6 +1312,7 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
                     QMessageBox::warning(&dialog,dialog.windowTitle(),
                         en ? "Enter a restitution coefficient from 0 to 1, or leave it blank for automatic."
                            : "冲击恢复系数请填写 0 到 1 之间的数值，留空时按阻尼比换算。");
+                    if (overview) tabs->setCurrentWidget(overview);
                     restitution->setFocus();
                     restitution->selectAll();
                     return;

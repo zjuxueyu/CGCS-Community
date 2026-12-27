@@ -199,11 +199,11 @@
 
 用 `model.read_contacts` 读取结构页的全部面接触和滑轮，调用 `model.set_contacts` 更新。找形、静力、驱动与动力共用模型定义。`surfaceContacts` 和 `pulleys` 分别整组替换，传 `[]` 主动清空，省略保留。模型已定义的数组优先于各任务的同名数组，包括空数组。未在模型定义时，支座驱动可用 `analysis.get_driven_task` 读取该任务的 `contactOptions`，用 `analysis.update_driven_task` 写入完整的 `contactOptions`，传 `{}` 清空本任务的接触与滑轮。使用面接触或滑轮时，分段滑索摩擦 `frictionMode` 设为 `disabled`。
 
-「结构 → 接触」顶部的「动力接触」下拉框对应 `model.set_contacts` 顶层字段 `unifiedContact`。默认「沿用静力设置」为 false。选择「统一接触（摩擦锥）」即设为 true，动力分析和勾选“考虑动力效应”的驱动对已启用的面接触、刚体碰撞及地面接触统一求解法向力和切向摩擦。找形、静力、拟静力和初始平衡始终使用各接触对的设置。单独切换时只提交 `{"unifiedContact":true}` 或 `{"unifiedContact":false}`，保留接触对、碰撞开关与滑轮。
+「结构 → 接触」左侧「静力接触」下方的「动力接触（全模型）」下拉框对应 `model.set_contacts` 顶层字段 `unifiedContact`。默认「沿用静力设置」为 false。选择「统一接触（摩擦锥）」即设为 true，动力分析和勾选“考虑动力效应”的驱动对已启用的面接触、刚体碰撞及地面接触统一求解法向力和切向摩擦。找形、静力、拟静力和初始平衡始终使用各接触对的设置。单独切换时只提交 `{"unifiedContact":true}` 或 `{"unifiedContact":false}`，保留接触对、碰撞开关与滑轮。自动检测刚体碰撞的开关和碰撞体选择位于左栏底部。
 
 统一模式下，「恢复系数」对应 `contactRestitution`，取值 0 到 1，全局覆盖逐对法向阻尼比换算的恢复系数，清空后恢复自动换算。`model.read_contacts` 返回中省略此值表示按阻尼比换算。传 `{"clearContactRestitution":true}` 恢复自动换算，不能同时传 `contactRestitution`。这些字段只写在模型级，驱动任务的 `contactOptions` 与 `dynamicDrive` 保持原样。
 
-选中接触对后，左上方可编辑「摩擦系数」和「法向阻尼比」。「静力接触」组中的「求解方法」和「刚度」分别对应 `surfaceContacts` 每行的 `contactMethod` 和 `stiffness`。旧工程缺省使用 `penalty`（罚函数法）。选择 `augmented_lagrangian`（增广拉格朗日法）时，求解器会更新法向乘子以减小穿透。两种方法的 `stiffness` 单位均为 N/m。切换时先读全组，仅替换目标行的 `contactMethod`，保留其余选面信息和参数，再整组写回。切换方法保留用户指定的时间步和自动细分开关。
+在左侧上方列表选中接触对，右侧显示结构预览。在列表下方编辑「摩擦系数」和「法向阻尼比」。「静力接触」组中的「求解方法」和「刚度」分别对应 `surfaceContacts` 每行的 `contactMethod` 和 `stiffness`。旧工程缺省使用 `penalty`（罚函数法）。选择 `augmented_lagrangian`（增广拉格朗日法）时，求解器会更新法向乘子以减小穿透。两种方法的 `stiffness` 单位均为 N/m。切换时先读全组，仅替换目标行的 `contactMethod`，保留其余选面信息和参数，再整组写回。切换方法保留用户指定的时间步和自动细分开关。
 
 - 增广法用 `stiffness` 作为初始增广系数，按法向间隙更新非负乘子。自动细分时只由罚函数接触贡献接触弹簧周期，仍需为冲击和结构振动设置足够小的步长。每对可单独选法，刚性导轨和可压缩的冲击垫可以分别选择。
 - 增广法的法向间隙目标为 1 μm。硬接触初撞采用阻尼比对应的等效恢复系数，并用约束质量矩阵校正法向速度。曲面持续接触按当前法向作局部近似。「动力接触」选择「沿用静力设置」时，自动凸包碰撞和地面接触沿用原算法。

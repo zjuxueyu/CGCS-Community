@@ -145,7 +145,8 @@ QLabel* sectionLabel(const QString& text) {
 }
 
 ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* table, QPushButton* add,
-                                   QPushButton* replace, QPushButton* remove, QPushButton* advanced, QWidget* parent)
+                                   QPushButton* replace, QPushButton* remove, QPushButton* advanced,
+                                   ModelControls dynamics, QWidget* parent)
     : QWidget(parent), model_(model), table_(table), replace_(replace), remove_(remove) {
     const bool en=isEnglish();
     setObjectName("contactBrowser");
@@ -192,6 +193,8 @@ ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* t
     empty_->setWordWrap(true);
     empty_->setStyleSheet("color:#91a4bd;");
 
+    column->addWidget(list_,1);
+    column->addWidget(empty_,1);
     form_=new QWidget;
     auto* props=new QGridLayout(form_);
     form_->setObjectName("pairSettings");
@@ -199,7 +202,7 @@ ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* t
     form_->setStyleSheet("QWidget#pairSettings {background:#1a2129; border:1px solid #303b47; border-radius:5px;}"
                          "QLabel:disabled {color:#8092a8;}");
     props->setContentsMargins(dp(11),dp(10),dp(11),dp(10));
-    props->setVerticalSpacing(dp(7));
+    props->setVerticalSpacing(dp(6));
     props->setHorizontalSpacing(dp(10));
     props->setColumnStretch(1,1);
     props->setColumnMinimumWidth(0,qMax(dp(88),fontMetrics().horizontalAdvance(en?"Stiffness (N/m)":"阻尼比（停用）")));
@@ -234,27 +237,45 @@ ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* t
     row(0,new QLabel(en?"Friction μ":"摩擦系数 μ"),friction_);
     dampingLabel_=new QLabel(en?"Damping ratio":"法向阻尼比");
     row(1,dampingLabel_,damping_);
-    auto* divider=new QFrame;
-    divider->setFixedHeight(1);
-    divider->setStyleSheet("background:#35424e;");
-    props->addWidget(divider,2,0,1,2);
-    auto* heading=new QHBoxLayout;
-    heading->addWidget(sectionLabel(en?"Static contact":"静力接触"));
-    heading->addStretch();
-    staticScope_=new QLabel;
+    const auto dividerAt=[props](int i) {
+        auto* divider=new QFrame;
+        divider->setFixedHeight(1);
+        divider->setStyleSheet("background:#35424e;");
+        props->addWidget(divider,i,0,1,2);
+    };
+    const auto section=[props](int i,const QString& name,const QString& scope) {
+        props->addWidget(sectionLabel(name),i,0);
+        auto* hint=new QLabel(scope);
+        hint->setStyleSheet("color:#99abbe;");
+        hint->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
+        props->addWidget(hint,i,1);
+        return hint;
+    };
+    dividerAt(2);
+    staticScope_=section(3,en?"Static contact":"静力接触",{});
     staticScope_->setObjectName("staticContactScope");
-    staticScope_->setStyleSheet("color:#99abbe;");
-    staticScope_->setAlignment(Qt::AlignRight|Qt::AlignVCenter);
     staticScope_->setMinimumWidth(fontMetrics().horizontalAdvance(en?"Includes initial equilibrium":"含初始平衡"));
-    heading->addWidget(staticScope_);
-    props->addLayout(heading,3,0,1,2);
     row(4,new QLabel(en?"Method":"求解方法"),method_);
     row(5,new QLabel(en?"Stiffness (N/m)":"刚度 (N/m)"),stiffness_);
     stiffness_->setToolTip(en?"Penalty stiffness or initial augmentation parameter":"罚函数刚度或初始增广系数。");
     setDynamicPolicy(model.modelContactOptions().value("unifiedContact").toBool(),false);
+    if (dynamics.method) {
+        // The two methods and their numeric fields share one grid. The model
+        // settings are still available when no explicit face pair exists.
+        dividerAt(6);
+        pairFields_=form_->findChildren<QWidget*>(QString(),Qt::FindDirectChildrenOnly);
+        auto* scope=section(7,en?"Dynamic contact":"动力接触",en?"Whole model":"全模型");
+        scope->setToolTip(dynamics.method->toolTip());
+        row(8,new QLabel(en?"Method":"求解方法"),dynamics.method);
+        row(9,dynamics.restitutionLabel,dynamics.restitution);
+        auto* collision=new QHBoxLayout;
+        collision->setContentsMargins(0,dp(2),0,0);
+        collision->addWidget(dynamics.automatic);
+        collision->addStretch();
+        collision->addWidget(dynamics.bodies);
+        props->addLayout(collision,10,0,1,2);
+    }
     column->addWidget(form_);
-    column->addWidget(list_,1);
-    column->addWidget(empty_,1);
     split->addWidget(left);
     auto* right=new QWidget;
     auto* canvas=new QVBoxLayout(right);
@@ -361,7 +382,10 @@ void ContactPairPanel::select(int i, bool animate) {
     replace_->setEnabled(exists);
     remove_->setEnabled(exists);
     locate_->setEnabled(valid);
-    form_->setVisible(valid);
+    if (pairFields_.isEmpty()) form_->setVisible(valid);
+    else {
+        for (auto* field:pairFields_) field->setVisible(valid);
+    }
     if (valid) {
         const QSignalBlocker block(method_);
         const int col=surfaceColumns().indexOf("contactMethod");

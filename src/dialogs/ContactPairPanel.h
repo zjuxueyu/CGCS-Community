@@ -19,8 +19,16 @@ namespace gt::ui {
 // rows spatially; there is no second set of contact parameters to reconcile.
 class ContactPairPanel final : public QWidget {
 public:
+    struct ModelControls {
+        QComboBox* method;
+        QLabel* restitutionLabel;
+        QLineEdit* restitution;
+        QCheckBox* automatic;
+        QPushButton* bodies;
+    };
     ContactPairPanel(const model::GuiModel& model, QTableWidget* table, QPushButton* add,
-                     QPushButton* replace, QPushButton* remove, QPushButton* advanced, QWidget* parent);
+                     QPushButton* replace, QPushButton* remove, QPushButton* advanced,
+                     ModelControls dynamics, QWidget* parent);
     void reload(bool animate = true);
     void setDynamicPolicy(bool unified, bool overridden);
 private:
@@ -33,6 +41,7 @@ private:
     QPushButton *replace_, *remove_, *locate_;
     QLabel *currentPair_, *title_, *empty_, *dampingLabel_, *staticScope_;
     QWidget* form_;
+    QList<QWidget*> pairFields_;
     QComboBox* method_;
     QLineEdit *stiffness_, *friction_, *damping_;
     QList<QJsonObject> rows_;
