@@ -47,6 +47,11 @@ void ContactSettingsButton::setModel(const model::GuiModel& model) {
     const auto& settings = model.modelContactOptions();
     modelPairs_ = settings.contains("surfaceContacts") ? int(settings["surfaceContacts"].toArray().size()) : -1;
     modelRigid_ = settings["rigidBodyContact"].toBool();
+    autoSteps_->setToolTip(settings.value("unifiedContact").toBool()
+        ? textFor("已启用动力统一接触，统一接触不按刚度预先细分。冲击过程仍需足够小的步长。",
+                  "Unified contacts skip stiffness-based refinement. Use a sufficiently small step for impacts.")
+        : textFor("根据罚函数接触的刚度和有效质量细分积分步，输出间隔不变。",
+                  "Refine integration for penalty contacts using stiffness and effective mass. Output times are unchanged."));
     modelPulleys_ = settings.contains("pulleys");
     hasPairs_ = hasRepulsion_ = false;
     for (const auto& e : model.elements()) {

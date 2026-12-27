@@ -18,7 +18,8 @@
 - `enabled` 默认 false。仅更新 `{"dynamicDrive":{"enabled":false}}` 可关闭动力效应，其余子字段会保留。
 - `duration` 为单程时长，单位 s，默认 1。`returnToStart` 仅用于支座驱动，往返总时长为单程的两倍。
 - `stepCount`、`startStep` 及 `endStep` 定义驱动路径的区间。启用动力效应时须满足起始步小于结束步。时间积分步长由 `timeStep` 指定，单位 s，默认 0.001，须为正且不超过单程时长。求解器向上取整积分步数并调小实际步长以准确到达单程末端。每程最多 1,000,000 个基础积分步。
-- `autoContactTimeStep` 对应步长旁的“自动细分”，默认 true。求解器根据接触刚度和有效质量细分时间步，输出间隔不变。仅更新 `{"dynamicDrive":{"autoContactTimeStep":false}}` 可关闭自动细分，仍计算接触力。此时应选用足够小的时间步长以捕捉冲击峰值。
+- `autoContactTimeStep` 对应步长旁的“自动细分”，默认 true。罚函数接触根据刚度和有效质量细分时间步，输出间隔不变。动力统一接触不按刚度预先细分。仅更新 `{"dynamicDrive":{"autoContactTimeStep":false}}` 可关闭自动细分，仍计算接触力。此时应选用足够小的时间步长以捕捉冲击峰值。
+- `dynamicDrive.frictionMu` 是时间轴中的“接触 μ”，默认 0，允许 0 到 10。用于地面和自动刚体碰撞，显式接触对的 `mu` 优先。已有驱动使用 `analysis.update_driven_task` 传 `{"taskId":1,"dynamicDrive":{"frictionMu":0.4}}`。此设置独立于索段摩擦 `globalFrictionMu`，也不会开启碰撞检测。
 - `outputEveryNSteps` 为正整数，默认 1。按该间隔保存基础积分步的结果，保留起点、换向点和终点，合计最多 100,000 帧。分析和导出按保存帧的实际秒数取值。
 - `massDamping` 为质量比例阻尼系数，单位 1/s，非负，默认 0。`smooth` 默认为 true，采用五次平滑过渡。
 - 启用动力效应时，分段滑索摩擦 `frictionMode` 须为 `disabled`。支座驱动可继续设置面面接触、各接触对的摩擦系数和有限半径滑轮。
@@ -197,6 +198,10 @@
 在驱动模拟选择支座位移，通过 analysis.create_driven_task 或 analysis.update_driven_task 传 driverMode=support。drivenSupportRanges 中的 constraintId 为已有支座编号，displacement 为世界坐标 X、Y、Z 三个分量，单位 m。只有支座约束的方向参与加载，其他方向保持自由。准静态时 stepCount 是单程点数，returnToStart=true 时返回原路，含两个换向极限共 2×stepCount 帧。启用 dynamicDrive 时按实际积分时间保存结果。
 
 用 `model.read_contacts` 读取结构页的全部面接触和滑轮，调用 `model.set_contacts` 更新。找形、静力、驱动与动力共用模型定义。`surfaceContacts` 和 `pulleys` 分别整组替换，传 `[]` 主动清空，省略保留。模型已定义的数组优先于各任务的同名数组，包括空数组。未在模型定义时，支座驱动可用 `analysis.get_driven_task` 读取该任务的 `contactOptions`，用 `analysis.update_driven_task` 写入完整的 `contactOptions`，传 `{}` 清空本任务的接触与滑轮。使用面接触或滑轮时，分段滑索摩擦 `frictionMode` 设为 `disabled`。
+
+结构页的“动力统一接触（摩擦锥）”由 `model.set_contacts` 顶层字段 `unifiedContact` 控制，默认关闭。开启后，动力分析和勾选“考虑动力效应”的驱动对已启用的面接触、刚体碰撞及地面接触统一求解法向力和切向摩擦。静力、拟静力继续使用各接触对的设置。单独切换此开关时只提交 `{"unifiedContact":true}` 或 `{"unifiedContact":false}`，保留接触对、碰撞开关与滑轮。
+
+可用同一工具的 `contactRestitution` 指定 0 到 1 的统一冲击恢复系数。`model.read_contacts` 返回中省略此值表示按阻尼比换算。传 `{"clearContactRestitution":true}` 恢复自动换算，不能同时传 `contactRestitution`。这些字段只写在模型级，驱动任务的 `contactOptions` 与 `dynamicDrive` 保持原样。
 
 每个 `surfaceContacts` 条目的 `contactMethod` 独立设置。旧工程缺省使用 `penalty`（罚函数法）。选择 `augmented_lagrangian`（增广拉格朗日法）时，求解器会更新法向乘子以减小穿透。两种方法的 `stiffness` 单位均为 N/m。切换时先读全组，仅替换目标行的 `contactMethod`，保留其余选面信息和参数，再整组写回。切换方法保留用户指定的时间步和自动细分开关。
 

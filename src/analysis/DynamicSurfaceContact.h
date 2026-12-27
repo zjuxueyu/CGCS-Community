@@ -1,12 +1,13 @@
 #pragma once
 #include "analysis/DynamicAnalysisTypes.h"
 #include "analysis/FormFindingTypes.h"
+#include <functional>
 #include <memory>
 
 namespace gt::analysis {
 
 // A run-local set of contact patches. The structural solver owns the state,
-// Newton iteration and acceptance. Only AL impacts project constrained rates.
+// Newton iteration and acceptance. Impact response uses the constrained mass.
 class DynamicSurfaceContact {
 public:
     DynamicSurfaceContact(SolverTables& tables, const DynamicAnalysisOptions& options,
@@ -19,6 +20,12 @@ public:
                            bool commit = false);
     // Each Newmark piece is a transaction. Only force(...,commit=true)
     // publishes multiplier/slip history to the next accepted piece.
+    // Unified contacts publish only after both projections have converged.
+    // The callback avoids building a mass KKT system during free flight.
+    bool solveUnified(math::Vector& x, math::Vector& v, const math::Vector& priorVelocity, double h,
+                      const std::function<math::SparseMatrix(bool)>& projection, QString& reason);
+    void finishFrame();
+    const math::Vector& contactRate() const;
     void beginPiece();
     bool augment();
     bool hasAugmentedPairs() const;

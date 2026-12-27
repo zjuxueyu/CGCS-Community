@@ -4,6 +4,8 @@
 #include "analysis/RigidContactGeometry.h"
 #include "analysis/ContactLaw.h"
 #include "analysis/SurfacePair.h"
+#include "analysis/UnifiedContact.h"
+#include "analysis/UnifiedGroundSites.h"
 #include "analysis/MechanismPlane.h"
 #include <QJsonArray>
 #include <QJsonObject>
@@ -230,6 +232,15 @@ struct DynamicSurfaceContact::Impl {
     std::vector<SurfacePatch> pairs;
     std::set<BodyPair> exclude;
     std::vector<Anchor> history;
+    bool unified=false;
+    double restitution=-1.,loss=0.,impactLoss=0.;
+    int maxSweeps=0, warmStarts=0, reductions=0;
+    double frameTime=0.;
+    Vector velocityJump;
+    std::vector<FrameForce> impulses;
+    std::vector<unified::Anchor> previous;
+    std::vector<UnifiedGroundSite> ground;
+    Vector rate;
     std::vector<FrameForce> reactions;
     bool plane=false;
     double z=0., groundK=0., groundWidth=0., groundRatio=0.;
@@ -261,6 +272,12 @@ DynamicSurfaceContact::~DynamicSurfaceContact()=default;
 
 DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalysisOptions& o,
         std::vector<QString>& warnings):p(std::make_unique<Impl>(o)) {
+    p->unified=t.modelContactOptions.value("unifiedContact").toBool();
+    if(p->unified && t.modelContactOptions.contains("contactRestitution")) {
+        p->restitution=t.modelContactOptions.value("contactRestitution").toDouble(-1.);
+        if(!(p->restitution>=0. && p->restitution<=1.))
+            throw std::invalid_argument("contactRestitution must be in [0,1].");
+    }
     const auto contacts=o.robotDynamics.value("surfaceContacts");
     if (!contacts.isUndefined() && !contacts.isArray())
         throw std::invalid_argument("robotDynamics.surfaceContacts must be an array");
@@ -272,14 +289,15 @@ DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalys
     }
     int index=0;
     for (const auto& value:contacts.toArray()) {
-        const auto row=asSpatialContact(value.toObject());
+        const auto row=asSpatialContact(value.toObject(),p->unified);
         const int pairIndex=index++;
         p->exclude.insert(ordered(row["slaveBody"].toInt(),row["masterBody"].toInt()));
         if (row.contains("facePair")) {
             if (row.contains("surfacePair")) throw std::invalid_argument("Specify a single face geometry per pair.");
             continue;
         }
-        const auto& patch=p->pairs.emplace_back(readSurface(row,pairIndex,t,o));
+        auto& patch=p->pairs.emplace_back(readSurface(row,pairIndex,t,o));
+        if(p->unified) patch.augmented=false;
         if(patch.augmented) ++p->augmentedPairs;
         p->minLength=std::min(p->minLength,2.*patch.lengthScale);
     }
@@ -289,7 +307,16 @@ DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalys
             .arg(int(p->pairs.size())));
     }
     // Explicit pairs work even when automatic collision is off.
-    if (!o.rigidBodyContact) return;
+    const auto collectGround=[&] {
+        if(!p->unified) return;
+        p->ground=unifiedGroundSites(t);
+        // Transfer ownership before building the smooth equilibrium graph.
+        t.groundContactTable.resize(0,t.groundContactTable.cols());
+    };
+    if (!o.rigidBodyContact) {
+        collectGround();
+        return;
+    }
     if (o.excludeJointContacts)
         p->exclude.insert(t.jointBodyPairs.begin(),t.jointBodyPairs.end());
     std::set<int> solidSites;
@@ -359,6 +386,7 @@ DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalys
         p->groundRatio=g.cols()>6 ? g(i,6) : 0.;
     }
     if (retained!=g.rows()) g.conservativeResize(retained,g.cols());
+    collectGround();
     warnings.push_back(QStringLiteral("外形接触：%1 个凸体，%2 个结构节点，%3；运动副过滤%4，显式接触单元优先。")
         .arg(int(p->solids.size())).arg(int(p->nodes.size()))
         .arg(p->plane ? QStringLiteral("刚体由外形接地") : QStringLiteral("无实体地面"))
@@ -368,6 +396,10 @@ DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalys
 double DynamicSurfaceContact::initialize(const SparseMatrix& mass,const SparseMatrix& projection,
         std::vector<QString>& warnings) {
     p->size=int(mass.rows());
+    if(p->unified) {
+        warnings.push_back(QStringLiteral("动力统一接触已启用，使用约束质量投影、圆形摩擦锥和持续接触热启动。"));
+        return 0.;
+    }
     if (p->solids.empty() && p->pairs.empty()) return 0.;
     p->projectSize=int(projection.rows());
     p->projected.compute(projection);
@@ -464,7 +496,7 @@ double DynamicSurfaceContact::impactFraction(const Vector& start,const Vector& e
                 (a1.rotation-a0.rotation).norm()*a.shape.radius+(b1.rotation-b0.rotation).norm()*b.shape.radius;
             const double scale=std::max(1.e-9,std::min(a.shape.minThickness,b.shape.minThickness));
             if(f<first) {
-                if(travel<=.1*scale && !rigidSurfaceContacts(a.shape,a1,b.shape,b1,0.).empty()) continue;
+                if(!p->unified && travel<=.1*scale && !rigidSurfaceContacts(a.shape,a1,b.shape,b1,0.).empty()) continue;
                 first=f;
             } else if(f==1. && travel>.1*scale && first>.5) {
                 for(const auto& hit:rigidSurfaceContacts(a.shape,a0,b.shape,b0,1.e-9)) {
@@ -476,6 +508,178 @@ double DynamicSurfaceContact::impactFraction(const Vector& start,const Vector& e
         }
     }
     return first;
+}
+
+const Vector& DynamicSurfaceContact::contactRate() const { return p->rate; }
+
+// An impact may fall between two output frames or in the first of several
+// accepted substeps. Preserve integrated impulses over the output interval.
+void DynamicSurfaceContact::finishFrame() {
+    if(p->frameTime<=0.) return;
+    p->rate=p->velocityJump/p->frameTime;
+    p->velocityJump.setZero();
+    p->reactions.swap(p->impulses);
+    p->impulses.clear();
+    for(auto& row:p->reactions) {
+        row.value/=p->frameTime;
+        row.normal/=p->frameTime;
+    }
+    p->frameTime=0.;
+}
+
+bool DynamicSurfaceContact::solveUnified(Vector& x,Vector& v,const Vector& priorVelocity,double h,
+        const std::function<SparseMatrix(bool)>& projection,QString& reason) {
+    constexpr double margin=2.e-8;
+    const auto& o=p->o;
+    unified::Step step;
+    auto add=[&](const Object& a,const Object* b,const SurfaceContact& hit,
+                 const SurfacePatch* patch=nullptr,double weight=1.) {
+        auto& c=step.points.emplace_back();
+        c.gap=hit.normal.dot(hit.pointA-hit.pointB);
+        c.weight=weight;
+        c.anchor.a=a.id;
+        c.anchor.b=b?b->id:0;
+        c.anchor.pair=patch?patch->index:-1;
+        c.reach=std::max(1.e-6,.25*(patch?patch->lengthScale:p->minLength));
+        c.mu=patch?patch->mu:o.frictionMu;
+        if(o.contactStickSlip) c.staticMu=patch?patch->staticMu:o.staticFrictionMu;
+        const double ratio=patch?patch->dampingRatio:(b?o.contactDampingRatio:p->groundRatio);
+        c.prepare(p->size,hit.normal,ratio,p->restitution);
+        // One common application point guarantees equal and opposite moments.
+        const Vec3 point=b && a.solid ? Vec3(.5*(hit.pointA+hit.pointB)) : hit.pointA;
+        auto bind=[&](const Object& object,double sign)->Vec3 {
+            const Vec3 arm=point-object.pose.center;
+            for(int d=0;d<3;++d) {
+                const Vec3 dir=sign*c.axes.col(d);
+                c.J[d].segment<3>(object.base)+=dir;
+                if(object.solid)
+                    c.J[d].segment<3>(object.base+3)+=object.axes.transpose()*arm.cross(dir);
+            }
+            return object.pose.rotation.transpose()*arm;
+        };
+        c.anchor.localA=bind(a,1.);
+        if(b) c.anchor.localB=bind(*b,-1.);
+    };
+    for(auto& patch:p->pairs) {
+        auto& a=patch.slave;
+        auto& b=patch.master;
+        a.update(x);
+        b.update(x);
+        const auto [R,t]=patch.relative(a.pose,b.pose);
+        const auto world=[&](const Vec3& pt)->Vec3 {
+            return b.pose.center+b.pose.rotation*(pt-patch.originB);
+        };
+        for(const auto& e:patch.surface->contacts(R,t,margin))
+            add(a,&b,{world(e.a),world(e.b),b.pose.rotation*e.n},&patch,e.weight);
+    }
+    for(auto& a:p->solids) a.update(x);
+    for(auto& a:p->nodes) a.update(x);
+    for(std::size_t i=0;i<p->solids.size();++i) {
+        const auto& a=p->solids[i];
+        if(p->plane)
+            for(const auto& pt:groundSurfaceContacts(a.shape,a.pose,p->z,margin))
+                add(a,nullptr,pt);
+        for(std::size_t j=i+1;j<p->solids.size();++j) {
+            const auto& b=p->solids[j];
+            if(p->exclude.contains(ordered(a.id,b.id))) continue;
+            for(const auto& pt:rigidSurfaceContacts(a.shape,a.pose,b.shape,b.pose,margin))
+                add(a,&b,pt);
+        }
+        for(const auto& node:p->nodes) {
+            if(p->exclude.contains(ordered(a.id,node.id))) continue;
+            for(const auto& pt:nodeSurfaceContacts(node.pose.center,a.shape,a.pose,margin))
+                add(node,&a,pt);
+        }
+    }
+    for(const auto& site:p->ground) {
+        const double gap=site.position(x).z()-site.z;
+        if(gap>margin) continue;
+        auto& c=step.points.emplace_back();
+        c.gap=gap;
+        c.anchor.a=site.id;
+        c.anchor.site=site.site;
+        c.reach=1.e-6;
+        c.mu=o.frictionMu;
+        if(o.contactStickSlip) c.staticMu=o.staticFrictionMu;
+        c.prepare(p->size,Vec3::UnitZ(),site.ratio,p->restitution);
+        for(int d=0;d<3;++d) site.scatter(x,c.axes.col(d),c.J[d]);
+    }
+    if(!step.points.empty()) {
+        // For a curved face the local tangent is valid only near the
+        // witness. Reject an excessive free excursion before correcting it.
+        for(const auto& c:step.points) {
+            if(c.anchor.pair>=0 && c.gap < -std::max(1.e-6,.04*c.reach) &&
+               h*c.J[0].dot(priorVelocity)>.5*c.gap) {
+                reason=QStringLiteral("接触面试算穿透超出局部线性化范围，请检查初始间隙或减小步长。");
+                return false;
+            }
+        }
+        if(!step.solve(projection(false),v,priorVelocity,h,p->previous,
+                       o.frictionRegularizationVelocity,reason)) return false;
+        // Prescribed motions recover the smooth reaction at the corrected
+        // pose. Use only the mass response of the external impulse for
+        // those outputs: K*dq and C*dv are already in the smooth force.
+        const SparseMatrix recovery=projection(true);
+        Vector jump=h*step.rate;
+        if(recovery.rows()) {
+            Vector rhs=Vector::Zero(recovery.rows());
+            for(const auto& c:step.points)
+                for(int d=0;d<3;++d) rhs.head(p->size).noalias()+=c.impulse[d]*c.J[d];
+            if(!unified::recoverImpulse(recovery,rhs,p->size,jump)) {
+                reason=QStringLiteral("统一接触支座反力恢复失败，请检查冗余运动约束。");
+                return false;
+            }
+        }
+        x.head(p->size)+=step.correction;
+        v.noalias()+=h*step.rate.head(p->size);
+        if(!p->velocityJump.size()) p->velocityJump=Vector::Zero(step.rate.size());
+        p->velocityJump+=jump;
+    }
+    // No trial history survives a rejected piece or an interval of flight.
+    p->frameTime+=h;
+    p->previous.clear();
+    p->reductions+=step.reductions;
+    p->loss+=std::max(0.,step.loss);
+    p->impactEvents+=step.impacts;
+    p->maxSweeps=std::max(p->maxSweeps,step.sweeps);
+    auto& rows=p->impulses;
+    int active=0;
+    for(auto& c:step.points) {
+        const double gap=c.gap+c.J[0].dot(step.correction);
+        p->maxDepth=std::max(p->maxDepth,-gap);
+        const double normal=c.impulse.x()/h;
+        // A redundant corner may unload while the patch remains closed.
+        // Keep the witness with zero impulse to avoid repeated restitution.
+        if(normal<=0.) {
+            if(gap<=margin) p->previous.push_back(c.anchor);
+            continue;
+        }
+        ++active;
+        // Relative normal work on newly impacting points, using accepted
+        // endpoint velocities. Persistent reactions are excluded here.
+        if(!c.persistent && c.J[0].dot(priorVelocity)<-1.e-3 && c.incoming.x()<-1.e-3)
+            p->impactLoss-=.5*c.impulse.x()*(c.J[0].dot(priorVelocity)+c.J[0].dot(v));
+        p->maxNormal=std::max(p->maxNormal,normal);
+        if(c.persistent) ++p->warmStarts;
+        auto& a=c.anchor;
+        a.force=c.axes*c.impulse/h;
+        // A separating impact is not a load to reuse on the next step.
+        if(c.target>0.) {
+            auto& row=p->previous.emplace_back(a);
+            row.force.setZero();
+        } else p->previous.push_back(a);
+        auto row=std::find_if(rows.begin(),rows.end(),[&](const FrameForce& r){
+            return r.a==a.a && r.b==a.b && r.pairIndex==a.pair;
+        });
+        if(row==rows.end()) {
+            rows.push_back({FrameForce::Kind::Surface,a.a,a.b,a.pair});
+            row=std::prev(rows.end());
+        }
+        row->value+=h*a.force;
+        row->normal+=c.impulse.x();
+    }
+    p->maxPoints=std::max(p->maxPoints,active);
+    return true;
 }
 
 void DynamicSurfaceContact::beginPiece() {
@@ -504,6 +708,10 @@ bool DynamicSurfaceContact::augment() {
 
 Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,double slope,
                                    SparseMatrix* tangent,bool commit) {
+    if(p->unified) {
+        if(tangent) {tangent->resize(p->size,p->size); tangent->setZero();}
+        return Vector::Zero(p->size);
+    }
     for (auto& b:p->solids) b.update(x);
     for (auto& b:p->nodes) b.update(x);
     Vector force=Vector::Zero(p->size);
@@ -777,10 +985,16 @@ void DynamicSurfaceContact::resolveImpact(const SparseMatrix& projection,const V
 }
 
 void DynamicSurfaceContact::summarize(std::vector<QString>& warnings) const {
+    if(p->unified)
+        warnings.push_back(QStringLiteral("统一接触：新冲击点 %1 次，持续接触复用 %2 次，单段最多 %3 轮，恢复目标降级 %4 次。新冲击点法向净耗能估计 %5 J。投影累计负功 %6 J（含持续接触数值耗散）。")
+            .arg(p->impactEvents).arg(p->warmStarts).arg(p->maxSweeps).arg(p->reductions)
+            .arg(p->impactLoss,0,'g',8).arg(p->loss,0,'g',8));
     if(p->augmentedPairs)
         warnings.push_back(QStringLiteral("增广拉格朗日面接触 %1 对，乘子更新 %2 次，已接受步最大嵌入 %3 mm，冲击投影 %4 次。")
             .arg(p->augmentedPairs).arg(p->augmentations).arg(1000.*p->maxAugmentedDepth,0,'g',6).arg(p->impactEvents));
-    warnings.push_back(QStringLiteral("实体接触：最多同时受压 %1 点，单点峰值法向力 %2 N，最大嵌入 %3 mm。")
+    warnings.push_back((p->unified
+        ? QStringLiteral("实体接触：最多同时受压 %1 点，单点峰值法向力 %2 N，线性化间隙最大残余穿透 %3 mm。")
+        : QStringLiteral("实体接触：最多同时受压 %1 点，单点峰值法向力 %2 N，最大嵌入 %3 mm。"))
                        .arg(p->maxPoints).arg(p->maxNormal,0,'g',6).arg(1000.*p->maxDepth,0,'g',6));
 }
 } // namespace gt::analysis

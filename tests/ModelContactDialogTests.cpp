@@ -83,6 +83,12 @@ int main(int argc,char** argv) {
     tasks.tasks.push_back(support);
     const auto edit=[&] { return gt::ui::editModelContacts(nullptr,model,tasks); };
     QTimer::singleShot(0,[] {
+        auto* unified=widget<QCheckBox>("modelUnifiedContact");
+        auto* e=widget<QLineEdit>("modelContactRestitution");
+        check(!unified->isChecked() && !e->isVisible(),"legacy models keep unified contact off");
+        unified->click();
+        check(e->isVisible() && e->text().isEmpty(),"show optional restitution on demand");
+        e->setText("0.25");
         auto* source=widget<QComboBox>("contactTaskSource");
         check(source->count()==2,"dynamic and support task sources");
         source->setCurrentIndex(1);
@@ -109,10 +115,33 @@ int main(int argc,char** argv) {
     check(edit(),"accept model contact import");
     auto options=model.modelContactOptions();
     check(options["surfaceContacts"].toArray().first().toObject()==contact,"saved surfaces without pick IDs and absent defaults");
-    check(options["rigidBodyContact"].toBool() && !options.contains("motors"),"only contact keys imported");
+    check(options["rigidBodyContact"].toBool() && !options.contains("motors") &&
+          !options.contains("unifiedContact") && !options.contains("contactRestitution"),
+          "only contact keys imported, old projects keep absent defaults");
+    QTimer::singleShot(0,[] {
+        widget<QCheckBox>("modelUnifiedContact")->click();
+        auto* e=widget<QLineEdit>("modelContactRestitution");
+        e->setText("1.05");
+        bool warned=false;
+        QTimer::singleShot(0,[&] {
+            auto* m=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            check(m,"invalid restitution warning");
+            warned=true;
+            m->accept();
+        });
+        ok();
+        check(warned && e->isVisible(),"out of range restitution keeps editor open");
+        e->setText("0.2");
+        ok();
+    });
+    check(edit() && model.modelContactOptions()["unifiedContact"]==true &&
+          model.modelContactOptions()["contactRestitution"]==.2 &&
+          model.modelContactOptions()["surfaceContacts"]==options["surfaceContacts"],
+          "switch global policy without changing surface geometry");
     QTimer::singleShot(0,[] {
         auto* table=widget<QTableWidget>("drivenSurfaceTable");
-        check(table->rowCount()==1,"reopen model");
+        check(table->rowCount()==1 && widget<QCheckBox>("modelUnifiedContact")->isChecked() &&
+              widget<QLineEdit>("modelContactRestitution")->text().toDouble()==.2,"reopen model");
         auto* method=widget<QComboBox>("pairContactMethod");
         auto* column=qobject_cast<QComboBox*>(table->cellWidget(0,6));
         check(column && method->currentData().toString()=="penalty","legacy default contact method");
@@ -125,7 +154,23 @@ int main(int argc,char** argv) {
     check(edit(),"mutate existing pair");
     options=model.modelContactOptions();
     const auto pair=options["surfaceContacts"].toArray().first().toObject();
-    check(pair["contactMethod"]=="augmented_lagrangian","contact method stored on the model");
+    check(pair["contactMethod"]=="augmented_lagrangian" && options["unifiedContact"]==true &&
+          options["contactRestitution"]==.2,"per-pair settings remain editable with unified dynamics");
+    QTimer::singleShot(0,[] {
+        widget<QCheckBox>("modelUnifiedContact")->click();
+        ok();
+    });
+    check(edit() && model.modelContactOptions()["unifiedContact"]==false &&
+          model.modelContactOptions()["contactRestitution"]==.2,"retain override when temporarily disabled");
+    QTimer::singleShot(0,[] {
+        widget<QCheckBox>("modelUnifiedContact")->click();
+        auto* e=widget<QLineEdit>("modelContactRestitution");
+        check(e->text().toDouble()==.2,"recover disabled override");
+        e->clear();
+        ok();
+    });
+    check(edit() && model.modelContactOptions()["unifiedContact"]==true &&
+          !model.modelContactOptions().contains("contactRestitution"),"blank input restores automatic restitution");
     check(pair["dampingRatio"].toDouble()==.53 && pair["stiffness"].toDouble()==3.e6,"edited values");
     QTimer::singleShot(0,[]{ok();});
     check(!edit(),"unchanged settings");

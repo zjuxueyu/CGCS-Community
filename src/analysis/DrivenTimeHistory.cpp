@@ -44,6 +44,9 @@ DrivenSimulationResult runDrivenTimeHistory(DrivenSimulationResult result,
     const double duration=config.value("duration").toDouble(1.);
     const double dt=config.value("timeStep").toDouble(.001);
     const double damping=config.value("massDamping").toDouble(0.);
+    const double contactMu=config.contains("frictionMu") ? config.value("frictionMu").toDouble(-1.) : 0.;
+    if (!(contactMu>=0. && contactMu<=10.))
+        throw std::invalid_argument("动力驱动的接触摩擦系数应在 0 到 10 之间。");
     const int stride=config.value("outputEveryNSteps").toInt(1);
     const bool smooth=config.value("smooth").toBool(true);
     const int passes=opt.returnToStart?2:1;
@@ -148,6 +151,16 @@ DrivenSimulationResult runDrivenTimeHistory(DrivenSimulationResult result,
     dyn.useJointMotors=false;
     dyn.considerStaticLoads=true;
     dyn.considerGroundContact=opt.considerGroundContact;
+    dyn.frictionMu=contactMu;
+    // The displacement-drive timeline has no integrator override. Suppress
+    // the alternating high-frequency mode after a contact projection or a
+    // change in substep size (notably for stiff cable and pulley systems).
+    if(tables.modelContactOptions.value("unifiedContact").toBool() &&
+       (!tables.surfaceContacts.isEmpty() || !tables.contactMeshes.empty() ||
+        tables.groundContactTable.rows()>0)) {
+        dyn.newmarkGamma=.55;
+        dyn.newmarkBeta=.25*std::pow(.5+dyn.newmarkGamma,2);
+    }
     dyn.timeStep=duration/count;
     dyn.autoContactTimeStep=config.value("autoContactTimeStep").toBool(true);
     dyn.totalTime=passes*duration;
@@ -171,9 +184,12 @@ DrivenSimulationResult runDrivenTimeHistory(DrivenSimulationResult result,
         return !cancelled;
     };
     const auto history=DynamicAnalysisService::analyze(tables,initial.solution,dyn,path);
-    if(!history.completed && !cancelled)
+    if(!history.completed && !cancelled) {
+        QStringList details;
+        for(const auto& warning:history.warnings) details.append(warning);
         throw std::runtime_error(QString("动力驱动在第 %1 步未收敛。%2").arg(history.completedSteps+1)
-            .arg(history.warnings.empty()?QString():history.warnings.back()).toStdString());
+            .arg(details.join("\n")).toStdString());
+    }
     auto system=CasadiEquilibriumSystemBuilder::build(tables);
     result.stepCount=frames;
     result.stoppedByUser=cancelled;

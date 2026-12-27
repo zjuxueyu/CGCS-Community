@@ -270,6 +270,65 @@ void drive(bool timed,bool taskOnly=false) {
     std::cout<<(timed?"timed":"quasistatic")<<" "<<r.completedStepCount<<" frames\n";
 }
 
+void timedFriction(bool explicitMu) {
+    Scene s;
+    const int support=s.hold(s.ball,true);
+    if (!explicitMu) s.row.remove("mu");
+    QString why;
+    check(gt::model::setModelContactOptions(s.model,options(s.row),&why),"configure sliding sphere");
+    DrivenSimulationOptions d;
+    d.driverMode="support";
+    d.stepCount=3;
+    d.solverAlgorithm="damped_newton";
+    d.autoResidualTolerance=false;
+    d.residualTolerance=1.e-8;
+    d.stepTolerance=1.e-12;
+    d.drivenSupportRanges.push_back({support,{.001,0.,0.},1,3});
+    d.dynamicDrive={{"enabled",true},{"duration",.002},{"timeStep",.0001},{"outputEveryNSteps",5},
+                    {"frictionMu",.25}};
+    const auto r=DrivenSimulationService::run(s.model,{},d);
+    check(r.completedStepCount==5,"incomplete friction drive");
+    const auto& rows=r.steps.at(2).formFindingResult.frameForces;
+    const double normal=s.reaction(rows);
+    near(normal,force-onsetShift,.005,"sliding sphere normal load");
+    for (const auto& f:rows) if (f.kind==FrameForce::Kind::Surface)
+        near(f.value.x()/normal,explicitMu ? 0. : -.25,1.e-3,"timed drive friction and pair precedence");
+}
+
+void unifiedSlidingDrive() {
+    Scene s;
+    const int support=s.hold(s.ball,false);
+    s.row["contactMethod"]="augmented_lagrangian";
+    s.row.remove("mu");
+    auto settings=options(s.row);
+    settings["unifiedContact"]=true;
+    QString why;
+    check(gt::model::setModelContactOptions(s.model,settings,&why),"unified sliding sphere");
+    const int group=s.model.addLoadGroup("normal");
+    check(s.model.addPointLoad("normal",s.center,group,{0,0,-32.f})>0,"normal load");
+    DrivenSimulationOptions d;
+    d.activeLoadGroupIds.push_back(group);
+    d.driverMode="support";
+    d.stepCount=3;
+    d.solverAlgorithm="damped_newton";
+    d.autoResidualTolerance=false;
+    d.residualTolerance=1.e-8;
+    d.stepTolerance=1.e-12;
+    d.drivenSupportRanges.push_back({support,{.001,0.,0.},1,3});
+    d.dynamicDrive={{"enabled",true},{"smooth",false},{"duration",.002},{"timeStep",.0001},
+                    {"outputEveryNSteps",5},{"frictionMu",.25}};
+    const auto r=DrivenSimulationService::run(s.model,{},d);
+    check(r.completedStepCount==5,"unified sliding drive");
+    const auto& rows=r.steps.at(2).formFindingResult.frameForces;
+    near(s.reaction(rows),32.,.01,"unified normal load");
+    double drive=0.;
+    for(const auto& f:rows) {
+        if(f.kind==FrameForce::Kind::Surface) near(f.value.x(),-8.,.01,"sliding traction");
+        if(f.kind==FrameForce::Kind::Support && f.a==s.center) drive+=f.value.x();
+    }
+    near(drive,8.,.01,"support effort opposite to friction");
+}
+
 void augmentedDrop(double ratio) {
     Scene s;
     s.row["contactMethod"]="augmented_lagrangian";
@@ -349,6 +408,9 @@ int main(int argc,char** argv) {
         augmentedDrop(.35);
         drive(false);
         drive(true);
+        timedFriction(false);
+        timedFriction(true);
+        unifiedSlidingDrive();
         dynamic(false);
         dynamic(true);
         // A task-level pair remains active without an automatic hull switch.

@@ -123,6 +123,16 @@
 
 ## 面面接触与滑轮索
 
+动力统一接触（摩擦锥）由结构页控制，旧工程默认关闭。先调用 `model.read_contacts`，只用 `model.set_contacts` 的顶层字段切换。下例对已有接触启用统一算法，指定冲击恢复系数为 0.25，保留原有接触对与滑轮。
+
+```json
+{"tool":"model.set_contacts","parameters":{"unifiedContact":true,"contactRestitution":0.25}}
+```
+
+- 当 `unifiedContact` 为 true，动力和考虑惯性的驱动会统一求解已启用的显式面接触、自动刚体碰撞和地面接触的法向与切向响应。开关本身不新增接触或开启碰撞检测。静力与拟静力始终沿用每对 `contactMethod`。
+- `contactRestitution` 取值 0 到 1，省略时保留原值。未设置时按阻尼比换算。用 `{"clearContactRestitution":true}` 清除此项，不能同时指定数值。关闭 `unifiedContact` 也会保留已保存的系数。
+- 切换后重新求解对应任务。模型级字段不写入动力任务及各接触行。
+
 优先用 `model.read_contacts` 和 `model.set_contacts` 在结构中设置 `surfaceContacts` 和 `pulleys`，供各分析共用。模型中显式指定的数组覆盖任务同名数组，包括空数组。仅在模型未定义对应数组时，可在动力任务顶层单独设置。以下示例假设已有主刚体 1、从刚体 2、棱柱副 3 和连续索 4。先用 `analysis.contact_faces` 确认两个刚体的工作面三角形编号。
 
 ```json

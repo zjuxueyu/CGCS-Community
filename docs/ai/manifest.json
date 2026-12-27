@@ -103,7 +103,7 @@
     },
     {
       "name": "collision_and_ground",
-      "keywords": ["碰撞", "接触", "摩擦", "接地", "地面设置", "增广拉格朗日", "罚函数", "contactmethod", "augmented_lagrangian", "augmented lagrangian", "contact_settings", "collision", "ground.get", "ground.set"],
+      "keywords": ["碰撞", "接触", "摩擦", "接地", "地面设置", "增广拉格朗日", "罚函数", "摩擦锥", "恢复系数", "unifiedcontact", "contactrestitution", "restitution", "friction cone", "contactmethod", "augmented_lagrangian", "augmented lagrangian", "contact_settings", "collision", "ground.get", "ground.set"],
       "packs": ["joint_drives", "loads_constraints"]
     },
     {

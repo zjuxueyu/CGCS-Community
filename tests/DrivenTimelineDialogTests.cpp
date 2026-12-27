@@ -55,6 +55,7 @@ void edit(MainWindow& window, Task& task, int phase) {
         auto* subdivide=field<QCheckBox>(d,"drivenAutoContactTimeStep");
         auto* every=field<QSpinBox>(d,"drivenOutputEvery");
         auto* alpha=field<QDoubleSpinBox>(d,"drivenMassDamping");
+        auto* contactMu=field<QDoubleSpinBox>(d,"drivenContactFriction");
         auto* back=field<QCheckBox>(d,"drivenReturnToStart");
         auto* time=field<QLabel>(d,"drivenTimeSummary");
         auto* ok=d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
@@ -66,6 +67,7 @@ void edit(MainWindow& window, Task& task, int phase) {
                    subdivide->isVisible() && subdivide->isChecked()==data["autoContactTimeStep"].toBool(true) &&
                    every->value()==data["outputEveryNSteps"].toInt(1) &&
                    std::abs(alpha->value()-data["massDamping"].toDouble())<1.e-9 &&
+                   std::abs(contactMu->value()-data["frictionMu"].toDouble())<1.e-9 &&
                    smooth->isChecked()==data["smooth"].toBool(true),"Saved drive timeline");
             if(qEnvironmentVariableIsSet("CGCS_TIME_CAPTURE"))
                 expect(d->grab().save(qEnvironmentVariable("CGCS_TIME_CAPTURE")),"Save project timeline");
@@ -75,7 +77,7 @@ void edit(MainWindow& window, Task& task, int phase) {
         }
         if (phase==0) {
             expect(!enable->isChecked() && !smooth->isVisible() && !duration->isVisible() &&
-                   !subdivide->isVisible(),"Default quasi-static");
+                   !subdivide->isVisible() && !contactMu->isVisible(),"Default quasi-static");
             enable->click();
             QApplication::processEvents();
             expect(duration->isVisible() && smooth->isVisible() && smooth->isChecked() &&
@@ -89,6 +91,9 @@ void edit(MainWindow& window, Task& task, int phase) {
             subdivide->click();
             expect(time->toolTip()!=before && dt->value()==1. && every->value()==1,
                    "Step summary reflects subdivision without changing the input timeline");
+            expect(contactMu->isVisible() && contactMu->value()==0. && contactMu->minimum()==0. &&
+                   contactMu->maximum()==10.,"Independent dynamic contact friction");
+            contactMu->setValue(.47);
             duration->setValue(.75);
             dt->setValue(.25);
             every->setValue(5);
@@ -115,7 +120,8 @@ void edit(MainWindow& window, Task& task, int phase) {
         } else {
             expect(enable->isChecked()==(phase==1) && duration->isVisible()==(phase==1),"Reopen activation");
             expect(!subdivide->isChecked() && !smooth->isChecked() && duration->value()==.75 && dt->value()==.25 &&
-                   every->value()==5 && alpha->value()==2.5 && back->isChecked(),"Recover timing");
+                   every->value()==5 && alpha->value()==2.5 && contactMu->value()==.47 &&
+                   back->isChecked(),"Recover timing");
             enable->click();
             expect(duration->isVisible()==(phase!=1) && subdivide->isVisible()==(phase!=1),"Toggle timeline");
             if (phase==2) subdivide->click();
@@ -131,6 +137,8 @@ void edit(MainWindow& window, Task& task, int phase) {
     expect(accepted && visited,"Commit edited settings");
     const auto& p=task.drivenOptions.dynamicDrive;
     expect(p["autoContactTimeStep"]==(phase==2),"Save automatic contact subdivision");
+    expect(p["frictionMu"]==.47 && task.drivenOptions.frictionMode=="disabled",
+           "Save dynamic friction independently of cable slip");
     expect(p["enabled"].toBool()==(phase!=1) && p["duration"]==.75 && p["timeStep"]==.00025 &&
            p["outputEveryNSteps"]==5 && p["massDamping"]==2.5 && p["smooth"]==false,"Store SI units");
     expect(task.drivenOptions.returnToStart && task.drivenOptions.drivenSupportRanges.size()==1 &&

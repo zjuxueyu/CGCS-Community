@@ -25,6 +25,7 @@ def main():
     parser.add_argument("--motor", action="store_true", help="Run joint motor integration tests")
     parser.add_argument("--motor-ui", action="store_true", help="Run motor editor and persistence tests")
     parser.add_argument("--robot-ui", action="store_true", help="Run the native joint drive desktop workflow")
+    parser.add_argument("--unified-contact", action="store_true", help="Run coupled contact physics and conservation checks")
     parser.add_argument("--rigid-contact", action="store_true", help="Run rigid mesh contact tests and save the solved projects in the work directory")
     parser.add_argument("--asset-appearance", action="store_true", help="Run appearance editor, project and collision proxy tests")
     parser.add_argument("--rigid-geometry", action="store_true", help="Run convex hull, closest feature and manifold geometry tests")
@@ -47,6 +48,9 @@ def main():
                if not path.endswith("\\main.cpp.obj")]
     source = root / "tests/DynamicGroundContactTests.cpp"
     obj, exe = work / "dynamic-ground-contact-tests.obj", work / "dynamic-ground-contact-tests.exe"
+    if args.unified_contact:
+        source = root / "tests/UnifiedContactTests.cpp"
+        obj, exe = work / "unified-contact-tests.obj", work / "unified-contact-tests.exe"
     if args.robot:
         source = root / "tests/RobotDynamicsTests.cpp"
         obj, exe = work / "robot-tests.obj", work / "robot-tests.exe"

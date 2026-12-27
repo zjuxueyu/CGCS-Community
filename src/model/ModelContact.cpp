@@ -16,6 +16,16 @@ bool setModelContactOptions(GuiModel& m, const QJsonObject& options, QString* er
     auto spec=options;
     if (spec.contains("rigidBodyContact") && !spec.take("rigidBodyContact").isBool())
         return fail(QStringLiteral("自动刚体接触开关应为布尔值。"));
+    // Dynamic contact policy is model-only. It is kept in SolverTables alongside
+    // the model definition, never embedded in per-pair or task contact settings.
+    if (spec.contains("unifiedContact") && !spec.take("unifiedContact").isBool())
+        return fail(QStringLiteral("unifiedContact 动力统一接触开关应为布尔值。"));
+    if (spec.contains("contactRestitution")) {
+        const auto value=spec.take("contactRestitution");
+        const double e=value.toDouble();
+        if (!value.isDouble() || !std::isfinite(e) || e<0. || e>1.)
+            return fail(QStringLiteral("contactRestitution 冲击恢复系数必须是 0 到 1 之间的数值。"));
+    }
     for (auto it=spec.begin();it!=spec.end();++it) {
         if ((it.key()!="surfaceContacts" && it.key()!="pulleys") || !it.value().isArray())
             return fail(QStringLiteral("模型接触未知字段或格式错误 %1。").arg(it.key()));

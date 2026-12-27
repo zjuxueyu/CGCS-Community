@@ -1135,22 +1135,26 @@ void MainWindow::registerAiAdvancedModelTools() {
         auto data=gt::model::withElementPulleys(source,source.modelContactOptions());
         const auto rows=gt::ai::surfaces::editableRows(data.value("surfaceContacts").toArray());
         data["modelSurfacesDefined"]=source.modelContactOptions().contains("surfaceContacts");
+        data["unifiedContact"]=source.modelContactOptions().value("unifiedContact").toBool();
         data["surfaceContacts"]=rows;
         data["surfaceContactCount"]=rows.size();
         data["pulleyCount"]=data.value("pulleys").toArray().size();
         return data;
     };
     aiToolRegistry_.registerTool(
-        {"model.read_contacts","读取结构级面接触、滑轮索和自动刚体碰撞。返回可回传的完整设置，用 pick 或 existingPair 引用几何。",
+        {"model.read_contacts","读取模型的面接触、滑轮索、自动刚体碰撞和动力统一接触。缺少 contactRestitution 表示按阻尼比换算。返回可回传的完整设置，用 pick 或 existingPair 引用几何。",
          gt::ai::toolSchema(R"JSON({"type":"object","properties":{},"additionalProperties":false})JSON")},
         [this,contactSummary](const QJsonObject& p){
             if (!p.isEmpty()) return gt::ai::toolError("model.read_contacts 不接受参数。","invalid_parameters",true);
             return gt::ai::ToolResult{true,"模型接触",contactSummary(guiModel_)};
         });
     aiToolRegistry_.registerTool(
-        {"model.set_contacts","设置结构级面接触。按字段替换整组，保留未传字段。surfaceContacts 传 [] 清空。先查 analysis.contact_faces，pick.master 和 slave 为三角形编号，mode 默认 auto。有法向阻尼时用 surface。contactMethod 可选 penalty（默认）或 augmented_lagrangian。编辑时保留其他行，可用 existingPair 引用原几何。修改滑轮默认保持初应变。",
+        {"model.set_contacts","设置结构级接触。仅切换动力统一接触时只传 unifiedContact，按需另传 contactRestitution。按字段替换整组，保留未传字段。surfaceContacts 传 [] 清空。先查 analysis.contact_faces，pick.master 和 slave 为三角形编号，mode 默认 auto。有法向阻尼时用 surface。contactMethod 可选 penalty（默认）或 augmented_lagrangian。编辑时保留其他行，可用 existingPair 引用原几何。修改滑轮默认保持初应变。",
          gt::ai::surfaces::addSchema(gt::ai::toolSchema(R"JSON({"type":"object","additionalProperties":false,"properties":{
           "preserveStrain":{"type":"boolean"},"rigidBodyContact":{"type":"boolean","description":"动力中启用自动刚体碰撞"},
+          "unifiedContact":{"type":"boolean","description":"动力统一接触（摩擦锥），默认关闭。仅在动力和考虑惯性的驱动中统一处理已启用的显式面接触、刚体碰撞和地面接触。静力和拟静力沿用各对的 contactMethod。"},
+          "contactRestitution":{"type":"number","minimum":0,"maximum":1,"description":"动力统一接触的冲击恢复系数。缺省按阻尼比换算，未传保留原值。"},
+          "clearContactRestitution":{"type":"boolean","description":"设为 true 清除冲击恢复系数，恢复按阻尼比换算。此时请勿传 contactRestitution。"},
           "pulleys":{"type":"array","items":{"type":"object","required":["elementId","radius"],"properties":{
            "elementId":{"type":"integer"},"radius":{"type":"number"},"side":{"type":"integer"},"plane":{"type":"string"}}}}
          }})JSON"))},
@@ -1159,13 +1163,21 @@ void MainWindow::registerAiAdvancedModelTools() {
             auto opts=guiModel_.modelContactOptions();
             if (p.contains("preserveStrain") && !p.value("preserveStrain").isBool())
                 return invalid("preserveStrain 必须为布尔值。");
+            if (p.contains("clearContactRestitution") && !p.value("clearContactRestitution").isBool())
+                return invalid("clearContactRestitution 必须为布尔值。");
+            if (p.value("clearContactRestitution").toBool()) {
+                if (p.contains("contactRestitution"))
+                    return invalid("清除冲击恢复系数时不能同时设置 contactRestitution。");
+                opts.remove("contactRestitution");
+            }
             for (auto it=p.begin();it!=p.end();++it) {
-                if (it.key()=="preserveStrain") continue;
+                if (it.key()=="preserveStrain" || it.key()=="clearContactRestitution") continue;
                 if (it.key()=="surfaceContacts") {
                     try {
                         opts[it.key()]=gt::ai::surfaces::resolve(guiModel_,it.value(),guiModel_.modelContactOptions().value(it.key()).toArray());
                     } catch(const std::exception& ex) {return invalid(QString::fromUtf8(ex.what()));}
-                } else if (it.key()=="pulleys" || it.key()=="rigidBodyContact") {
+                } else if (it.key()=="pulleys" || it.key()=="rigidBodyContact" ||
+                           it.key()=="unifiedContact" || it.key()=="contactRestitution") {
                     opts[it.key()]=it.value();
                 } else return invalid("未知模型接触参数 " + it.key());
             }

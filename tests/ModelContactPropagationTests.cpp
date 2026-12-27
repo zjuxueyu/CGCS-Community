@@ -174,6 +174,30 @@ void removedAndLegacy() {
     check(legacy.contactMeshes.size()==2);
     near(reaction(DynamicAnalysisService::analyze(legacy,{},d).steps.at(0).frameForces),load,.02);
 }
+void unifiedModelPolicy() {
+    Scene s;
+    const O row=s.surface();
+    const O policy{{"unifiedContact",true},{"contactRestitution",.375}};
+    s.settings(policy);
+    DynamicAnalysisOptions d;
+    d.robotDynamics={{"surfaceContacts",A{row}}};
+    const auto t=buildDynamicTables(s.model,{},d);
+    check(t.modelContactOptions==policy && t.surfaceContacts==A{row});
+    check(resolvedModelContactOptions(s.model,d.robotDynamics)==d.robotDynamics);
+    FormFindingOptions form;
+    form.contactOptions=d.robotDynamics;
+    check(FormFindingModelBuilder::build(s.model,form).modelContactOptions==policy);
+    for (const auto& bad:std::vector<O>{
+             {{"unifiedContact",1}},{{"unifiedContact","false"}},{{"contactRestitution",true}},
+             {{"contactRestitution",-1.e-8}},{{"contactRestitution",1.0001}},{{"contactRestitution","0.5"}}}) {
+        QString why;
+        check(!gt::model::setModelContactOptions(s.model,bad,&why) && !why.isEmpty());
+        check(s.model.modelContactOptions()==policy);
+    }
+    s.settings({{"unifiedContact",true}});
+    check(!buildDynamicTables(s.model,{},d).modelContactOptions.contains("contactRestitution"));
+}
+
 void pulleyInheritance() {
     GuiModel m;
     std::vector<int> ids;
@@ -212,6 +236,7 @@ int main(int argc,char** argv) {
         history(false,true,false);
         history(true,true,true);
         removedAndLegacy();
+        unifiedModelPolicy();
         pulleyInheritance();
         std::cout<<"Model contact propagation regressions passed\n";
         return 0;

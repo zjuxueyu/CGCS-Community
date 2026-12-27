@@ -183,6 +183,15 @@ void verifyMechanism() {
         const auto get=[&]{
             return tools.execute({"model.read_contacts",{}}).data["surfaceContacts"].toArray().first().toObject();
         };
+        const auto policy=[&](const Obj& update) {
+            return tools.execute({"model.set_contacts",update});
+        };
+        const auto readModel=[&]{return tools.execute({"model.read_contacts",{}}).data;};
+        const auto initial=readModel();
+        check(initial["unifiedContact"]==false && !initial.contains("contactRestitution"),
+              "AI reports disabled mode and automatic restitution by default");
+        check(policy({{"unifiedContact",true},{"contactRestitution",0.}}).ok &&
+              readModel()["contactRestitution"]==0.,"AI accepts fully inelastic contact");
         check(apply(pair).ok,"AI creates an augmented model pair");
         const auto before=get();
         check(before["contactMethod"]=="augmented_lagrangian" && before.contains("pick"),
@@ -193,11 +202,28 @@ void verifyMechanism() {
         expected["contactMethod"]="penalty";
         check(apply({{"existingPair",1},{"contactMethod","penalty"}}).ok && get()==expected,
               "AI restores penalty without changing selected faces");
-        check(apply(before).ok && (window.*member(Save{}))(file),"save model with restored augmented pair");
+        const auto current=readModel();
+        check(current["unifiedContact"]==true && current["contactRestitution"]==0.,
+              "pair edits preserve model-only dynamics policy");
+        for (const auto& bad:std::vector<Obj>{
+                {{"unifiedContact",1}},{{"unifiedContact","true"}},{{"contactRestitution",-.01}},
+                {{"contactRestitution",1.01}},{{"contactRestitution","0.3"}},{{"contactRestitution",false}},
+                {{"clearContactRestitution",1}},{{"clearContactRestitution",true},{"contactRestitution",.4}}}) {
+            check(!policy(bad).ok && readModel()==current,"invalid model policy does not mutate contacts");
+        }
+        check(policy({{"contactRestitution",1.}}).ok && policy({{"unifiedContact",false}}).ok &&
+              readModel()["contactRestitution"]==1. && get()==expected,"AI retains e=1 with the mode off");
+        check(policy({{"clearContactRestitution",true}}).ok && !readModel().contains("contactRestitution") &&
+              get()==expected,"AI restores damping-derived restitution without deleting pairs");
+        check(policy({{"unifiedContact",true},{"contactRestitution",.35}}).ok &&
+              apply(before).ok && (window.*member(Save{}))(file),"save model with restored augmented pair");
         gt::io::ProjectWorkspace reloaded;
         check(gt::io::ProjectFileService::loadProjectWorkspace(file,reloaded,&error) &&
               reloaded.modellingModel.modelContactOptions()["surfaceContacts"].toArray().first().toObject()["contactMethod"]=="augmented_lagrangian",
               "model contact method survives project reload");
+        const auto& settings=reloaded.modellingModel.modelContactOptions();
+        check(settings.value("unifiedContact")==true && settings.value("contactRestitution")==.35,
+              "model-level contact policy survives project reload");
     }
     auto task = gt::analysis::makeDynamicTask(7,"custom");
     check(gt::ai::dynamic::configure(input,model,nullptr,task).isEmpty() && !task.dynamicOptions.rigidBodyContact,
@@ -298,29 +324,34 @@ void verifySupportSurfaces(const QString& path) {
     check(updated.ok && updated.data["returnToStart"]==false && updated.data["contactOptions"]==contact,
           "unrelated options preserve complete contact settings");
     const Obj defaults{{"enabled",false},{"duration",1.},{"timeStep",.001},{"autoContactTimeStep",true},
-                       {"outputEveryNSteps",1},{"massDamping",0.},{"smooth",true}};
+                       {"outputEveryNSteps",1},{"massDamping",0.},{"frictionMu",0.},{"smooth",true}};
     check(first.data["dynamicDrive"]==defaults,"legacy driven project defaults to quasi-static");
     const auto change=[&](const Obj& patch) {
         return tools.execute({"analysis.update_driven_task",{{"taskId",task.id},{"dynamicDrive",patch}}});
     };
-    check(change({{"enabled",true},{"duration",.5},{"massDamping",.15}}).ok,
+    check(change({{"enabled",true},{"duration",.5},{"massDamping",.15},{"frictionMu",.48}}).ok,
           "enable inertia with four face pairs and a pulley");
     check(change({{"autoContactTimeStep",false}}).ok,"disable automatic contact substeps");
     check(change({{"timeStep",.002},{"smooth",false},{"outputEveryNSteps",3}}).ok,
           "patch time step without replacing other dynamics settings");
     Obj expected{{"enabled",true},{"duration",.5},{"timeStep",.002},{"autoContactTimeStep",false},
-                 {"outputEveryNSteps",3},{"massDamping",.15},{"smooth",false}};
+                 {"outputEveryNSteps",3},{"massDamping",.15},{"frictionMu",.48},{"smooth",false}};
     check(get().data["dynamicDrive"]==expected && get().data["contactOptions"]==contact,
           "partial edits preserve face pairs and other time fields");
     for (const Obj& bad : std::vector<Obj>{
             {{"enabled",1}}, {{"smooth","bad"}}, {{"duration",0}}, {{"timeStep",-.1}},
             {{"autoContactTimeStep",0}}, {{"autoContactTimeStep","false"}},
+            {{"frictionMu",-.001}}, {{"frictionMu",10.1}}, {{"frictionMu","invalid"}}, {{"frictionMu",true}},
             {{"timeStep",1.}}, {{"outputEveryNSteps",0}}, {{"outputEveryNSteps",1.4}},
             {{"massDamping",-.01}}, {{"massDamping","invalid"}}, {{"unknown",1.}},
             {{"timeStep",.0000001}}, {{"timeStep",.000001},{"outputEveryNSteps",1}}}) {
         check(!change(bad).ok && get().data["dynamicDrive"]==expected,
               "invalid time parameters rejected atomically");
     }
+    // Driven tools normalize numeric strings in number-valued schema fields.
+    expected["frictionMu"]=.5;
+    check(change({{"frictionMu","0.5"}}).ok && get().data["dynamicDrive"]==expected,
+          "normalize numeric contact friction strings without changing the remaining timeline");
     check(change({{"enabled",false}}).ok,"disable inertia");
     expected["enabled"]=false;
     check(get().data["dynamicDrive"]==expected,"turning off dynamics keeps duration and damping");
@@ -351,7 +382,7 @@ void verifyTimedDrive(const QString& path) {
     check(window.loadProjectFromPath(path,&error),"load dynamic drive model");
     auto& tools=window.*member(Registry{});
     const Obj timing{{"enabled",true},{"duration",.01},{"timeStep",.002},{"autoContactTimeStep",false},
-                     {"outputEveryNSteps",2},{"massDamping",.1},{"smooth",true}};
+                     {"outputEveryNSteps",2},{"massDamping",.1},{"frictionMu",.23},{"smooth",true}};
     const Obj range{{"constraintId",drive},{"displacement",Arr{-.01,0.,0.}}};
     const Obj args{{"driverMode","support"},{"returnToStart",true},{"drivenSupportRanges",Arr{range}},
                    {"dynamicDrive",timing},{"stepCount",5}};
@@ -408,6 +439,8 @@ void verifyTools(MainWindow& window, const QString& path) {
     check(packs.contains("joint_drives") && packs.contains("static_analysis"), "contact help routing");
     check((window.*member(Route{}))("把第二对切换成增广拉格朗日法",{}).contains("joint_drives"),
           "route method-only requests to contact guidance");
+    check((window.*member(Route{}))("把恢复系数设为 0.25",{}).contains("joint_drives"),
+          "route restitution requests to contact guidance");
     auto& registry = window.*member(Registry{});
     auto call = [&](const QString& name, const Obj& args, bool success = true) {
         const auto reply = registry.execute({name, args});

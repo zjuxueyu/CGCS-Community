@@ -21,8 +21,8 @@ inline bool usesAugmentedContact(const QJsonObject& row) {
 
 // The planar penalty operator integrates clipped triangles. For unilateral
 // multipliers use the spatial witness representation of the same picked faces.
-inline QJsonObject asSpatialContact(const QJsonObject& row) {
-    if(!usesAugmentedContact(row) || !row.contains("facePair")) return row;
+inline QJsonObject asSpatialContact(const QJsonObject& row,bool unified=false) {
+    if((!usesAugmentedContact(row) && !unified) || !row.contains("facePair")) return row;
     if(row.contains("surfacePair")) throw std::invalid_argument("Ambiguous surface pair.");
     auto out=row;
     const auto faces=out.take("facePair").toObject();

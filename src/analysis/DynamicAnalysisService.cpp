@@ -317,6 +317,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         const CableTrajectoryDerivative* requested, const DriveTimePath* path=nullptr) {
     DynamicAnalysisResult result;
     const auto& modelSettings=inputTables.modelContactOptions;
+    const bool unified=modelSettings.value("unifiedContact").toBool();
+    const bool unifiedGround=unified && inputTables.groundContactTable.rows()>0;
     const bool fromModel=modelSettings.contains("surfaceContacts");
     auto settings=mergeModelContactOptions(modelSettings,supplied.robotDynamics);
     if(path && !fromModel && !inputTables.surfaceContacts.isEmpty()) settings["surfaceContacts"]=inputTables.surfaceContacts;
@@ -351,7 +353,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     const auto patches=options.robotDynamics.value("surfaceContacts");
     if (!patches.isUndefined() && !patches.isArray())
         throw std::invalid_argument("robotDynamics.surfaceContacts must be an array.");
-    // Spatial surface pairs use the velocity-dependent contact law. Integrated plane pairs
+    // The unified path consumes all faces as spatial witnesses. Legacy integrated plane pairs
     // use the same incremental contact operator as displacement loading.
     QJsonArray incremental;
     std::vector<int> pairIndices;
@@ -359,7 +361,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     if (fromModel || automatic || !patches.toArray().empty()) {
         int index=0;
         for (const auto& patch:patches.toArray()) {
-            if (patch.toObject().contains("facePair") && !usesAugmentedContact(patch.toObject())) {
+            if (!unified && patch.toObject().contains("facePair") && !usesAugmentedContact(patch.toObject())) {
                 incremental.append(patch);
                 pairIndices.push_back(index);
             } else hasDynamicPairs=true;
@@ -375,20 +377,20 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         !std::isfinite(options.staticFrictionMu) || options.staticFrictionMu<0. ||
         (options.contactStickSlip && options.staticFrictionMu>0. && options.staticFrictionMu<options.frictionMu) ||
         !std::isfinite(options.frictionRegularizationVelocity) || options.frictionRegularizationVelocity<=0. ||
-        ((automatic || hasDynamicPairs) && (!std::isfinite(options.contactStiffness) || options.contactStiffness<=0.
+        ((automatic || unifiedGround || hasDynamicPairs) && (!std::isfinite(options.contactStiffness) || options.contactStiffness<=0.
          || !std::isfinite(options.contactDampingRatio) || options.contactDampingRatio<0. || options.contactDampingRatio>5.)))
         throw std::invalid_argument("接触参数无效，请检查刚度、阻尼比、摩擦系数及摩擦正则化速度。");
-    if (requested && (automatic || hasDynamicPairs || !incremental.isEmpty() || (options.contactStickSlip && (options.frictionMu>0. || options.staticFrictionMu>0.))))
+    if (requested && (automatic || unifiedGround || hasDynamicPairs || !incremental.isEmpty() || (options.contactStickSlip && (options.frictionMu>0. || options.staticFrictionMu>0.))))
         throw std::invalid_argument("索长轨迹梯度暂不包含碰撞特征切换和切向历史，请使用正则摩擦与节点接触。");
     std::optional<SolverTables> preparedTables;
     std::unique_ptr<DynamicSurfaceContact> surfaces;
     const auto pulleyOptions = options.robotDynamics.value("pulleys");
-    if (automatic || hasDynamicPairs || incremental!=inputTables.surfaceContacts ||
+    if (automatic || unifiedGround || hasDynamicPairs || incremental!=inputTables.surfaceContacts ||
         (!pulleyOptions.isUndefined() && pulleyOptions!=inputTables.pulleys)) {
         preparedTables.emplace(inputTables);
         preparedTables->surfaceContacts=incremental;
         applyPulleyOptions(*preparedTables, options.robotDynamics);
-        if (automatic || hasDynamicPairs)
+        if (automatic || unifiedGround || hasDynamicPairs)
             surfaces=std::make_unique<DynamicSurfaceContact>(*preparedTables,options,result.warnings);
     }
     const SolverTables& tables=preparedTables ? *preparedTables : inputTables;
@@ -1192,7 +1194,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         groundFriction=CasadiEquilibriumSystemBuilder::buildGroundFriction(tables,
             normalContactDamping,options.contactStickSlip,options.staticFrictionMu);
     const bool useGroundFriction=groundFriction.contactCount>0 && groundFriction.dofNumber==dofNumber;
-    if ((useGroundFriction || surfaces) && (frictionMu>0. || options.staticFrictionMu>0.)) {
+    if ((useGroundFriction || (surfaces && !unified)) && (frictionMu>0. || options.staticFrictionMu>0.)) {
         result.warnings.push_back(options.contactStickSlip
             ? QStringLiteral("接触摩擦：切向弹性粘滑，μ静=%1、μ动=%2，按含阻尼的实际支撑力限幅。")
                 .arg(options.staticFrictionMu>0. ? options.staticFrictionMu : frictionMu).arg(frictionMu)
@@ -1811,7 +1813,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                                    normalContactNowParams, normalContactDamping,
                                    &normalContact0, nullptr);
         }
-        if (surfaces) normalContact0 += surfaces->force(x,velocity,0.,0.);
+        if (surfaces && !unified) normalContact0 += surfaces->force(x,velocity,0.,0.);
         Vector imbalanceVector = r0 - f0 - friction0 - normalContact0 + eventBias(0.0);
         if (useDamping) {
             imbalanceVector += damping * velocity;
@@ -2162,7 +2164,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                                    &normalContactNow, nullptr);
             rhs += normalContactNow;
         }
-        if (surfaces) rhs += surfaces->force(x,velocity,0.,0.);
+        if (surfaces && !unified) rhs += surfaces->force(x,velocity,0.,0.);
         if (useDamping) {
             rhs -= damping * velocity;
         }
@@ -2202,7 +2204,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                                    &normalContactNow, nullptr);
             rhs += normalContactNow;
         }
-        if (surfaces) rhs += surfaces->force(x,velocity,0.,0.);
+        if (surfaces && !unified) rhs += surfaces->force(x,velocity,0.,0.);
         if (useDamping) {
             rhs -= damping * velocity;
         }
@@ -2388,7 +2390,17 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             ? kineticEnergy(massSystem.sparseMassMatrixFunction(x.head(dofNumber)), velocity)
             : kineticEnergy(mass, velocity);
         state.displacement = x.head(dofNumber);
-        state.frameForces = frameReactions(tables, x, dofNumber);
+        // Report the constrained impulse per accepted time interval, without
+        // putting that jump back into the next smooth Newmark predictor.
+        if(unified && surfaces) surfaces->finishFrame();
+        Vector frameState=x;
+        state.acceleration = accel;
+        if (surfaces && unified && surfaces->contactRate().size()) {
+            const Vector& rate=surfaces->contactRate();
+            frameState.segment(dofNumber,kinematicRows)+=rate.tail(kinematicRows);
+            state.acceleration+=rate.head(dofNumber);
+        }
+        state.frameForces = frameReactions(tables, frameState, dofNumber);
         if (massSystem.springResponse) {
             const Matrix response = massSystem.springResponse(state.displacement, velocity);
             for (int i = 0; i < response.cols(); ++i) {
@@ -2414,7 +2426,6 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             state.frameForces.insert(state.frameForces.end(), forces.begin(), forces.end());
         }
         state.velocity = velocity;
-        state.acceleration = accel;
         if (massSystem.motorResponse) {
             const auto values = massSystem.motorResponse(state.displacement, velocity, time);
             if (!values.allFinite()) throw std::runtime_error("Non-finite motor response. Check joint motion.");
@@ -2431,7 +2442,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                     sample[3] = target.velocity;
                     // The structural residual contains +G'λ, so the physical
                     // effort delivered by the driver is -λ.
-                    sample[5] = -x[idealOffset + driven];
+                    sample[5] = -frameState[idealOffset + driven];
                     sample[6] = sample[4] * sample[5];
                     ++driven;
                 }
@@ -2818,7 +2829,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                                            &normalContactForce, normalContactJacobianOut);
                     dofResidual -= normalContactForce;
                 }
-                if (surfaces)
+                if (surfaces && !unified)
                     dofResidual -= surfaces->force(xTrial,vTrial,piece.h,a1,
                         frictionJacobianOut ? &surfaceJacobian : nullptr);
                 residual.head(dofNumber) += dofResidual;
@@ -2888,7 +2899,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                     SparseMatrix jacobian = currentJacobian(x);
                     SparseMatrix jeff = jacobian + effMassDamp;
                     if (movingMass) jeff = jeff + embedDofBlock(inertiaTangent, unknownNumber);
-                    if (surfaces) jeff -= embedDofBlock(surfaceJacobian, unknownNumber);
+                    if (surfaces && !unified) jeff -= embedDofBlock(surfaceJacobian, unknownNumber);
                     if (useGroundFriction && frictionJacobianBlock.rows() == dofNumber) {
                         // 残差含 −F_fric → 雅可比并入 −dF/dq（含 ∂F/∂v·γ/(βΔt) 项，非对称）。
                         jeff = jeff - embedDofBlock(frictionJacobianBlock, unknownNumber);
@@ -3165,13 +3176,49 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             }
 
             // 提交本段状态（已收敛）。
+            accel = a0 * (x.head(dofNumber) - qPrev) - a2 * vPrev - a3 * aPrev;
+            velocity = vPrev + a6 * aPrev + a7 * accel;
+            if (unified && surfaces) {
+                projectVelocity(piece.tEnd);
+                const auto metric=[&](bool instantaneous) -> SparseMatrix {
+                    if(instantaneous && !idealCount && !timedConstraints) return {};
+                    SparseMatrix kkt=movingMass ? massSystem.sparseMassMatrixFunction(x.head(dofNumber)) : mass;
+                    // Condense the same implicit structural tangent used by
+                    // Newmark. A contact correction must move stiff cable ends
+                    // and flexible members along with the incident bodies.
+                    const SparseMatrix& jac=currentJacobian(x);
+                    if(!instantaneous) {
+                        const SparseMatrix stiffness=jac.topLeftCorner(dofNumber,dofNumber);
+                        kkt=kkt+(1./a0)*stiffness;
+                        if(useDamping) kkt=kkt+(a1/a0)*damping;
+                    }
+                    if (kinematicRows) {
+                        kkt=constrainedMassMatrix(jac,kinematicRows,kkt);
+                        fixJointGauge(kkt);
+                    }
+                    return kkt;
+                };
+                if (!surfaces->solveUnified(x,velocity,vPrev,piece.h,metric,pieceFailureNote)) {
+                    x=xStart;
+                    velocity=vPrev;
+                    accel=aPrev;
+                    if (piece.depth < kMaxDynamicStepBisections) {
+                        const double half=.5*piece.h;
+                        pendingPieces.push_back({piece.tEnd,half,piece.depth+1});
+                        pendingPieces.push_back({piece.tEnd-half,half,piece.depth+1});
+                        continue;
+                    }
+                    failedPiece=piece;
+                    failedPieceNote=pieceFailureNote;
+                    stepConverged=false;
+                    break;
+                }
+            }
             const Vector qFinal = x.head(dofNumber);
             if (!pulleys.empty()) checkPulleys(qFinal);
-            accel = a0 * (qFinal - qPrev) - a2 * vPrev - a3 * aPrev;
-            velocity = vPrev + a6 * aPrev + a7 * accel;
             if (groundFriction.commit) groundFriction.commit(x,qPrev,vPrev,aPrev,frictionStepParams);
             const bool hardContact=surfaces && surfaces->hasAugmentedPairs();
-            if (surfaces && !hardContact) surfaces->force(x,velocity,piece.h,0.,nullptr,true);
+            if (surfaces && !unified && !hardContact) surfaces->force(x,velocity,piece.h,0.,nullptr,true);
             if (idealCount || timedConstraints) {
                 // A position-only Newmark solve can oscillate in the normal
                 // velocity and acceleration. Recover the instantaneous

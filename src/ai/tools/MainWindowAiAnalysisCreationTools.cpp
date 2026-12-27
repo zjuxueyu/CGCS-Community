@@ -85,7 +85,7 @@ gt::math::Matrix diagonalMatrix(int size, double diagonalValue) {
 
 QJsonObject driveTimeDefaults() {
     return {{"enabled", false}, {"duration", 1.}, {"timeStep", .001}, {"autoContactTimeStep", true},
-            {"outputEveryNSteps", 1}, {"massDamping", 0.}, {"smooth", true}};
+            {"outputEveryNSteps", 1}, {"massDamping", 0.}, {"frictionMu", 0.}, {"smooth", true}};
 }
 
 QJsonObject driveTimeSettings(const QJsonObject &stored) {
@@ -387,6 +387,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
                 "autoContactTimeStep":{"type":"boolean","description":"Automatically subdivide time steps for contact accuracy. Default true. Set false to disable refinement while retaining contact forces."},
                 "outputEveryNSteps":{"type":"integer","description":"Save every N outer time steps, independent of internal contact substeps. Positive, default 1."},
                 "massDamping":{"type":"number","description":"Nonnegative mass-proportional damping in 1/s. Default 0."},
+                "frictionMu":{"type":"number","minimum":0,"maximum":10,"description":"Ground and automatic rigid contact friction coefficient, default 0. Explicit face coefficients take priority. Independent of cable slip."},
                 "smooth":{"type":"boolean","description":"Use a quintic transition. Default true."}
             }},
             "contactOptions":{"type":"object","description":"Support mode. Provide complete surfaceContacts and pulleys. Use {} to clear task settings. SI units. Incompatible with cable slip friction.","properties":{
@@ -500,6 +501,9 @@ void MainWindow::registerAiAnalysisCreationTools() {
             return invalid("Set 0 < dynamicDrive.timeStep <= dynamicDrive.duration in seconds.");
         if (!(std::isfinite(damping) && damping >= 0.))
             return invalid("dynamicDrive.massDamping must be a nonnegative number in 1/s.");
+        const double contactMu = timing.value("frictionMu").toDouble(-1.);
+        if (!(contactMu >= 0. && contactMu <= 10.))
+            return invalid("dynamicDrive.frictionMu must be a number from 0 to 10.");
         if (timing.value("outputEveryNSteps").toInt() < 1)
             return invalid("dynamicDrive.outputEveryNSteps must be a positive integer.");
         for (auto it = changes.constBegin(); it != changes.constEnd(); ++it)

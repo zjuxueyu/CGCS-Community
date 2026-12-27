@@ -313,12 +313,18 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     autoContactTimeStepCheck_->setObjectName("drivenAutoContactTimeStep");
     autoContactTimeStepCheck_->setChecked(true);
     autoContactTimeStepCheck_->setToolTip(en
-        ? "Subdivide each step based on contact stiffness and effective mass without changing the output interval. "
-          "If disabled, use a sufficiently small step to resolve impacts."
-        : "根据接触刚度和有效质量细分积分步，输出间隔不变。关闭后请选用足够小的步长，以免漏掉冲击峰值。");
-    timing->addWidget(autoContactTimeStepCheck_, 0, 4);
+        ? "Refine integration without changing output times. Unified contacts skip stiffness-based refinement. "
+          "Use a sufficiently small step to resolve impacts."
+        : "细分积分步，输出间隔不变。统一接触不按接触刚度预先细分。冲击过程仍需选用足够小的步长。");
+    timing->addWidget(autoContactTimeStepCheck_, 0, 4, 1, 2);
     timingCell(1,0,en ? "Save every (steps)" : "输出间隔 (步)", outputEverySpin_);
     timingCell(1,2,en ? "Mass damping (1/s)" : "质量阻尼 (1/s)", massDampingSpin_);
+    auto* contactMu = timeField("drivenContactFriction", 0., 10., 0.);
+    contactMu->setSingleStep(.01);
+    contactMu->setToolTip(en
+        ? "Friction for ground and automatic rigid contacts. Explicit face coefficients take priority. Independent of cable slip."
+        : "地面和自动刚体碰撞的摩擦系数。接触对已设置的摩擦系数优先，与索段摩擦无关。");
+    timingCell(1,4,en ? "Contact μ" : "接触 μ",contactMu);
     modeLayout->addWidget(timeline_);
     connect(dynamicCheck_, &QCheckBox::toggled, this, &DrivenSimulationTaskDialog::updateDriveTimeline);
     connect(returnToStartCheck_, &QCheckBox::toggled, this, &DrivenSimulationTaskDialog::updateDriveTimeline);
@@ -611,6 +617,7 @@ void DrivenSimulationTaskDialog::setTask(const gt::analysis::AnalysisTask& task)
     autoContactTimeStepCheck_->setChecked(timing.value("autoContactTimeStep").toBool(true));
     outputEverySpin_->setValue(timing.value("outputEveryNSteps").toInt(1));
     massDampingSpin_->setValue(timing.value("massDamping").toDouble(0.));
+    timeline_->findChild<QDoubleSpinBox*>("drivenContactFriction")->setValue(timing.value("frictionMu").toDouble());
     smoothCheck_->setChecked(timing.value("smooth").toBool(true));
     dynamicCheck_->setChecked(timing.value("enabled").toBool());
     returnToStartCheck_->setChecked(drivenOptions_.returnToStart);
@@ -888,6 +895,8 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
     QWidget *surfacePage = nullptr, *cablePage = nullptr;
     auto* layout = new QVBoxLayout(&dialog);
     QCheckBox* automatic = nullptr;
+    QCheckBox* unified = nullptr;
+    QLineEdit* restitution = nullptr;
     QCheckBox* strain = nullptr;
     QComboBox* sources = nullptr;
     QPushButton* extract = nullptr;
@@ -935,6 +944,35 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
         sources->setVisible(sources->count()>0);
         extract->setVisible(sources->count()>0);
         layout->addLayout(row);
+        auto* methodRow = new QHBoxLayout;
+        unified = new QCheckBox(en ? "Unified dynamic contact (friction cone)" : "动力统一接触（摩擦锥）", &dialog);
+        unified->setObjectName("modelUnifiedContact");
+        unified->setChecked(data.value("unifiedContact").toBool());
+        unified->setToolTip(en
+            ? "Applies to enabled face pairs, rigid collisions and ground contact in dynamics and drives with inertia. "
+              "Static and quasi-static analyses keep each pair's method."
+            : "动力与考虑动力效应的驱动使用统一算法处理已启用的面接触、刚体碰撞和地面接触。静力和拟静力仍使用各对的接触方法。");
+        methodRow->addWidget(unified);
+        methodRow->addSpacing(gt::ui::dp(12));
+        auto* label = new QLabel(en ? "Restitution" : "冲击恢复系数", &dialog);
+        restitution = new QLineEdit(&dialog);
+        restitution->setObjectName("modelContactRestitution");
+        restitution->setMaximumWidth(gt::ui::dp(160));
+        restitution->setClearButtonEnabled(true);
+        restitution->setPlaceholderText(en ? "Auto (damping)" : "自动（按阻尼比）");
+        restitution->setToolTip(en ? "0 to 1. Clear to derive from the damping ratio."
+                                   : "取值 0 到 1。清空后按阻尼比换算。");
+        if (data.contains("contactRestitution"))
+            restitution->setText(QString::number(data.value("contactRestitution").toDouble(),'g',15));
+        label->setBuddy(restitution);
+        methodRow->addWidget(label);
+        methodRow->addWidget(restitution);
+        methodRow->addStretch();
+        layout->addLayout(methodRow);
+        label->setVisible(unified->isChecked());
+        restitution->setVisible(unified->isChecked());
+        QObject::connect(unified,&QCheckBox::toggled,label,&QWidget::setVisible);
+        QObject::connect(unified,&QCheckBox::toggled,restitution,&QWidget::setVisible);
         QObject::connect(extract, &QPushButton::clicked, &dialog, [&] {
             imported = true;
             automatic->setChecked(sources->currentData().toJsonObject()["rigidBodyContact"].toBool());
@@ -1191,6 +1229,27 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
             }
             if (automatic->isChecked() || data.contains("rigidBodyContact") || imported)
                 updated["rigidBodyContact"] = automatic->isChecked();
+            if (unified->isChecked() || data.contains("unifiedContact"))
+                updated["unifiedContact"] = unified->isChecked();
+            // Hiding this setting or opening an existing model must not discard
+            // its optional override or quantize the saved double.
+            const auto original = data.value("contactRestitution");
+            const auto input = restitution->text().trimmed();
+            if (!unified->isChecked() || (original.isDouble() && input==QString::number(original.toDouble(),'g',15))) {
+                if (original.isDouble()) updated["contactRestitution"]=original;
+            } else if (!input.isEmpty()) {
+                bool ok=false;
+                const double value=input.toDouble(&ok);
+                if (!ok || !std::isfinite(value) || value<0. || value>1.) {
+                    QMessageBox::warning(&dialog,dialog.windowTitle(),
+                        en ? "Enter a restitution coefficient from 0 to 1, or leave it blank for automatic."
+                           : "冲击恢复系数请填写 0 到 1 之间的数值，留空时按阻尼比换算。");
+                    restitution->setFocus();
+                    restitution->selectAll();
+                    return;
+                }
+                updated["contactRestitution"]=value;
+            }
             auto error = gt::model::checkFaceReferences(*draft,updated);
             if (!error.isEmpty() || (updated!=data && !gt::model::setModelContactOptions(*draft,updated,&error,strain->isChecked()))) {
                 QMessageBox::warning(&dialog,dialog.windowTitle(),error);
@@ -1465,6 +1524,7 @@ gt::analysis::AnalysisTask DrivenSimulationTaskDialog::resultTask() const {
             {"enabled", dynamicCheck_->isChecked()}, {"duration", durationSpin_->value()},
             {"timeStep", timeStepMsSpin_->value() / 1000.}, {"outputEveryNSteps", outputEverySpin_->value()},
             {"autoContactTimeStep", autoContactTimeStepCheck_->isChecked()},
+            {"frictionMu", timeline_->findChild<QDoubleSpinBox*>("drivenContactFriction")->value()},
             {"massDamping", massDampingSpin_->value()}, {"smooth", smoothCheck_->isChecked()}};
     }
     task.drivenOptions.driverMode =
