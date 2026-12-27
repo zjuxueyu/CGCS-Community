@@ -1927,7 +1927,10 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
         throw std::runtime_error("Driven simulation stopped by user.");
     }
 
-    FormFindingOptions baseSettings;
+    // Load-only sites are part of a rigid body's solver reference frame.
+    // Use the same site set for the initial state and the driven solve, even
+    // when introducing a point load does not change the number of DOFs.
+    auto baseSettings = buildStepOptions(options, {});
     options.contactOptions = resolvedModelContactOptions(baseModel, options.contactOptions);
     const bool autoContact = options.contactOptions.take("rigidBodyContact").toBool()
                           && options.dynamicDrive.value("enabled").toBool();
@@ -1936,9 +1939,9 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
         validateDrivenContactOptions(options.contactOptions);
         const auto problem=model::checkFaceReferences(baseModel,options.contactOptions);
         if(!problem.isEmpty()) throw std::invalid_argument(problem.toStdString());
-        if (options.frictionMode=="enabled" && (!options.contactOptions.value("profileContacts").toArray().empty()
+        if (options.frictionMode=="enabled" && (!options.contactOptions.value("surfaceContacts").toArray().empty()
             || !options.contactOptions.value("pulleys").toArray().empty()))
-            throw std::invalid_argument("请关闭分段滑索摩擦，轮廓摩擦由接触参数单独定义。");
+            throw std::invalid_argument("请关闭分段滑索摩擦，在各接触对中设置接触摩擦。");
         baseSettings.contactOptions=options.contactOptions;
         baseSettings.resolvedContactOptions=true;
     }
@@ -2463,34 +2466,33 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
             tableOptions.transientSupportDriveConstraints = stepSupportDriveConstraints;
             int substeps=1;
             if (supportDriven && !options.contactOptions.isEmpty()) {
-                QJsonArray tracks;
-                for (const auto& raw:options.contactOptions.value("profileContacts").toArray()) {
+                QJsonArray pairs;
+                for (const auto& raw:options.contactOptions.value("surfaceContacts").toArray()) {
                     auto p=raw.toObject();
-                    const int roller=p["roller"].toInt(), rail=p["rail"].toInt();
+                    const int slave=p["slaveBody"].toInt(), master=p["masterBody"].toInt();
                     gt::math::Vector3 motion=gt::math::Vector3::Zero();
                     for (size_t i=0;i<options.drivenSupportRanges.size();++i) {
                         const auto* support=baseModel.findConstraint(options.drivenSupportRanges[i].constraintId);
                         const int id=baseModel.ownerNodeIdForSubnode(support->subnodeIds.front());
-                        if (id!=rail && id!=roller) continue;
+                        if (id!=master && id!=slave) continue;
                         const auto& u=targetLengthSequences.at(i);
                         const bool outgoing=stepIndex==0 || (options.returnToStart && stepIndex==options.stepCount);
                         const double delta=outgoing ? u.at(stepIndex+1)-u.at(stepIndex) :
                                                        u.at(stepIndex)-u.at(stepIndex-1);
-                        motion+=(id==roller?delta:-delta)*supportUnitDirections.at(i);
+                        motion+=(id==slave?delta:-delta)*supportUnitDirections.at(i);
                     }
-                    const double span=p.contains("surfacePair")?
-                        p["surfacePair"].toObject()["slave"].toObject()["radius"].toDouble():p["radius"].toDouble();
+                    const double span=p.value("surfacePair").toObject()["slave"].toObject()["radius"].toDouble();
                     if (stepIndex>0 && span>0.) {
                         // Keep Newton trials on the same working face even when the
-                        // requested output increment exceeds the roller radius.
+                        // requested output increment exceeds the surface radius.
                         const double count=std::ceil(motion.norm()/(.2*span));
                         if(count>1024) throw std::invalid_argument("支座位移步长过大，请增加单程步数。");
                         substeps=std::max(substeps,int(count));
                     }
                     if(!timed) p["_increment"]=QJsonArray{motion.x(),motion.y(),motion.z()};
-                    tracks.append(p);
+                    pairs.append(p);
                 }
-                tableOptions.contactOptions["profileContacts"]=tracks;
+                tableOptions.contactOptions["surfaceContacts"]=pairs;
             }
             Vector stepGuess = currentGuess;
             // Prescribed support values change only the constraint RHS. All
@@ -2560,7 +2562,7 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
                             stepOptions.transientSupportDriveConstraints.at(3*i+d).targetCoordinate=coord[d];
                     }
                 }
-                if (!stepOptions.contactOptions.value("profileContacts").toArray().isEmpty()
+                if (!stepOptions.contactOptions.value("surfaceContacts").toArray().isEmpty()
                     && stepOptions.initialGuess.size()>0)
                     setDrivenContactReference(stepOptions.contactOptions,baseTables,stepOptions.initialGuess);
                 stepResult=FormFindingService::run(workingModel,stepOptions);

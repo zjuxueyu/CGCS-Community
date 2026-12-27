@@ -2,6 +2,7 @@
 
 #include "ai/AiToolRegistry.h"
 #include "AiDrives.h"
+#include "AiSurfaceContacts.h"
 #include "analysis/AnalysisTaskTypes.h"
 #include "analysis/MechanismSettings.h"
 #include "model/ContactPairPick.h"
@@ -16,7 +17,7 @@
 namespace gt::ai::dynamic {
 
 inline QJsonObject baseSchema() {
-    return toolSchema(R"JSON({
+    return surfaces::addSchema(toolSchema(R"JSON({
         "type":"object","required":["analysisType","totalTime","timeStep"],
         "properties":{
             "name":{"type":"string"},
@@ -34,19 +35,6 @@ inline QJsonObject baseSchema() {
             "dampingRatio":{"type":"number","description":"小数，如 0.02 表示 2%"},
             "dampingModel":{"type":"string","enum":["rayleigh","stiffness"]},
             "considerGroundContact":{"type":"boolean"},
-            "profileContacts":{"type":"array","description":"按两面编号 pick 或完整轮廓设置指定接触。整组替换，优先通过 model.set_contacts 建立。长度用 m。","items":{
-                "type":"object","required":["rail","roller"],"additionalProperties":false,"properties":{
-                    "pick":{"type":"object","required":["master","slave"],"properties":{"master":{"type":"integer"},"slave":{"type":"integer"},"mode":{"type":"string","enum":["auto","surface","planar","analytic"]},"reverse":{"type":"boolean"},"surface":{"type":"boolean"},"planar":{"type":"boolean"}}},
-                    "rail":{"type":"integer","description":"轨道刚体 ID"},"roller":{"type":"integer","description":"滚子刚体 ID"},
-                    "rollerSite":{"type":"integer","minimum":1,"description":"滚子刚体上作为滚心的有效子节点 ID，和 center 至少提供一项"},
-                    "center":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"},"description":"初始全局滚心 [x,y,z]，优先于 rollerSite 坐标"},
-                    "plane":{"type":"string","enum":["XY","XZ","YX","YZ","ZX","ZY"],"description":"初始轮廓的有序全局坐标轴，默认 XY"},
-                    "radius":{"type":"number","description":"滚子半径，正值"},
-                    "points":{"type":"array","minItems":2,"description":"工作面初始全局坐标按 plane 轴序给出 [u,v]，沿余轴延伸，随轨道运动。首尾相同为闭合。","items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}},
-                    "side":{"type":"integer","enum":[1,-1],"description":"按点序左法向 1（默认），右法向 -1"},
-                    "mu":{"type":"number","minimum":0,"maximum":10,"description":"覆盖该面静、动摩擦系数，省略时沿用任务值"},
-                    "stiffness":{"type":"number","minimum":1e-6,"maximum":1e15,"description":"法向接触刚度 N/m"},"dampingRatio":{"type":"number","minimum":0,"maximum":5,"description":"法向接触阻尼比，0 表示无阻尼"}
-                }}},
             "pulleys":{"type":"array","description":"有限半径绕索，整组替换。A、轮心 C、B 位于选定的同一平面。","items":{
                 "type":"object","required":["elementId","radius"],"additionalProperties":false,"properties":{
                     "elementId":{"type":"integer","description":"A-C-B 或 D-A-C-B-E 连续索 ID，C 为轮心"},
@@ -83,7 +71,7 @@ inline QJsonObject baseSchema() {
             }}},
             "ruptureStressMPa":{"type":"number","description":"仅用户要求自动应力断索时设置"}
         }
-    })JSON");
+    })JSON"));
 }
 
 inline QJsonObject creationSchema() {
@@ -141,28 +129,22 @@ inline QString checkTimeGrid(const analysis::DynamicAnalysisOptions& o) {
 // The same contact law and time controls apply to all dynamic excitations.
 inline QString configureContact(const QJsonObject& p, const model::GuiModel& model, analysis::AnalysisTask& task) {
     auto& o = task.dynamicOptions;
-    if (p.contains("profileContacts") || p.contains("pulleys")) {
+    const auto modelSettings=model.modelContactOptions();
+    if (p.contains("surfaceContacts") || p.contains("pulleys")) {
         auto next = o.robotDynamics;
-        for (const auto key : {"profileContacts", "pulleys"}) {
+        for (const auto key : {"surfaceContacts", "pulleys"}) {
             if (!p.contains(key)) continue;
+            if (modelSettings.contains(key))
+                return QStringLiteral("模型已有对应定义，请用 model.set_contacts 修改。");
             if (p[key].isArray() && p[key].toArray().isEmpty()) next.remove(key);
             else next[key] = p[key];
         }
-        if(p.contains("profileContacts") && !p["profileContacts"].toArray().isEmpty()) {
-            auto rows=next["profileContacts"].toArray();
-            bool legacy=true;
+        if (p.contains("surfaceContacts")) {
             try {
-                for(int i=0;i<rows.size();++i) {
-                    auto row=rows[i].toObject();
-                    if(row.contains("pick")) {
-                        legacy=false;
-                        rows[i]=gt::model::resolveContactPick(model,row);
-                    }
-                }
-            } catch(const std::exception& e) {return QString::fromUtf8(e.what());}
-            next["profileContacts"]=rows;
+                const auto pairs=surfaces::resolve(model,p.value("surfaceContacts"),o.robotDynamics.value("surfaceContacts").toArray());
+                if(!pairs.isEmpty()) next["surfaceContacts"]=pairs;
+            } catch (const std::exception& e) {return QString::fromUtf8(e.what());}
             if(const auto issue=gt::model::checkFaceReferences(model,next); !issue.isEmpty()) return issue;
-            if(legacy && !p.contains("rigidBodyContact")) o.rigidBodyContact=true;
         }
         if (const auto error = analysis::validateMechanismSettings(next, &model, o.considerCableFriction); !error.isEmpty())
             return error;
@@ -180,7 +162,8 @@ inline QString configureContact(const QJsonObject& p, const model::GuiModel& mod
     o.contactStepsPerPeriod = p["contactStepsPerPeriod"].toInt(o.contactStepsPerPeriod);
     o.maxAutomaticContactSubsteps = p["maxAutomaticContactSubsteps"].toInt(o.maxAutomaticContactSubsteps);
     o.frictionRegularizationVelocity = p["frictionRegularizationVelocity"].toDouble(o.frictionRegularizationVelocity);
-    if (o.rigidNodeContact && !o.rigidBodyContact) {
+    const bool autoRigid=o.rigidBodyContact || modelSettings.value("rigidBodyContact").toBool();
+    if (o.rigidNodeContact && !autoRigid) {
         if (p["rigidNodeContact"].toBool())
             return QStringLiteral("刚体对结构节点接触需要同时启用 rigidBodyContact。");
         o.rigidNodeContact = false;
@@ -191,7 +174,9 @@ inline QString configureContact(const QJsonObject& p, const model::GuiModel& mod
     if (o.contactStepsPerPeriod < 10 || o.contactStepsPerPeriod > 1000 ||
         o.maxAutomaticContactSubsteps < 1 || o.maxAutomaticContactSubsteps > 100000)
         return QStringLiteral("每个接触周期为 10 到 1000 步，自动子步上限为 1 到 100000。");
-    const bool hasFrictionContact = o.considerGroundContact || o.rigidBodyContact ||
+    const auto contacts=modelSettings.contains("surfaceContacts") ? modelSettings.value("surfaceContacts")
+                                                                 : o.robotDynamics.value("surfaceContacts");
+    const bool hasFrictionContact = o.considerGroundContact || autoRigid || !contacts.toArray().isEmpty() ||
         std::any_of(model.elements().begin(), model.elements().end(), [](const auto& e) {
             return gt::model::isContactElement(e) && !gt::model::isAdhesiveContactElement(e);
         });
@@ -201,7 +186,7 @@ inline QString configureContact(const QJsonObject& p, const model::GuiModel& mod
     if (!(o.frictionRegularizationVelocity >= 1.e-12 && o.frictionRegularizationVelocity <= 1.e6))
         return QStringLiteral("摩擦正则化速度范围是 1e-12 至 1e6 m/s。");
     if (o.frictionMu > 0. && !hasFrictionContact)
-        return QStringLiteral("非零摩擦需要地面、排斥接触单元或刚体碰撞。");
+        return QStringLiteral("非零摩擦需要地面、排斥接触单元、面接触或刚体碰撞。");
     if (o.staticFrictionMu != 0. && o.staticFrictionMu < o.frictionMu)
         return QStringLiteral("静摩擦系数应为 0（沿用动摩擦系数）或不小于动摩擦系数。");
     task.options.considerGroundContact = o.considerGroundContact;
@@ -413,7 +398,7 @@ inline QJsonObject summary(const analysis::AnalysisTask& task, int subnodeId = 0
                      {"frameCount", int(frames.size())}, {"solverMetadataAvailable", metadata},
                      {"peakScope", "saved_frames_only"}, {"kinematicsAvailable", !history.steps.empty()}};
     describeContact(data, o);
-    if (o.analysisType == "driven" || o.robotDynamics.contains("pulleys") || o.robotDynamics.contains("profileContacts"))
+    if (o.analysisType == "driven" || o.robotDynamics.contains("pulleys") || o.robotDynamics.contains("surfaceContacts"))
         data.insert("drives", drives::counts(task));
     if (history.timeStepUsed > 0) {
         data.insert("timeStepUsed", history.timeStepUsed);

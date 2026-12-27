@@ -39,11 +39,18 @@ inline gt::analysis::AnalysisTask makeGuideTask(gt::model::GuiModel& model,int c
     o.solverAlgorithm="damped_newton";o.autoResidualTolerance=false;
     o.residualTolerance=1.e-5;o.stepTolerance=1.e-12;o.maxIterations=80;
     o.drivenSupportRanges.push_back({drive,gt::math::Vector3(0,0,.14),1,count});
-    A tracks;
-    for(int i=0;i<4;++i) tracks.append(O{{"roller",b},{"rail",a},{"rollerSite",9+i},
-        {"plane","ZY"},{"points",A{A{-.16,.0735},A{0,.0735},A{.16,.0735}}},
-        {"side",1},{"stiffness",1.e7},{"radius",.0065},{"mu",.018}});
-    o.contactOptions={{"profileContacts",tracks},
+    A pairs;
+    for(int i=0;i<4;++i) {
+        const auto& p=pins.at(4+i);
+        const A width{p.x()-.004,p.x()+.004};
+        O master{{"kind","extrusion"},{"plane","ZY"},{"range",width},{"side",1},
+                 {"points",A{A{-.16,.0735},A{0,.0735},A{.16,.0735}}}};
+        O slave{{"kind","cylinder"},{"range",width},{"center",A{p.x(),p.y(),p.z()}},
+                {"axis",A{1.,0.,0.}},{"radius",.0065}};
+        pairs.append(O{{"masterBody",a},{"slaveBody",b},{"stiffness",1.e7},{"mu",.018},
+                       {"surfacePair",O{{"master",master},{"slave",slave}}}});
+    }
+    o.contactOptions={{"surfaceContacts",pairs},
         {"pulleys",A{O{{"plane","ZY"},{"elementId",cable},{"radius",.012},{"side",1}}}}};
     return task;
 }

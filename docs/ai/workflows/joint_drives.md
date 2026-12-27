@@ -121,29 +121,28 @@
 - `iterations` 可取 0 到 12 的整数，默认 0，只复算原始时程。正值表示最多优化的轮数，每根索按独立倍率缩放原长增量曲线。
 - 检查返回状态，成功后向用户提供 `resultProject`。结果保存在新的 `.cgcs` 文件，当前工程的任务和结果保持原样。
 
-## 自定义轮廓接触与滑轮索
+## 面面接触与滑轮索
 
-优先用 `model.read_contacts` 和 `model.set_contacts` 在结构中设置 `profileContacts` 和 `pulleys`，供各分析共用。模型中显式指定的数组会整组覆盖旧任务数据，含空数组。下方顶层任务写法仅供未设置对应模型数组的旧项目兼容。可分别使用，也可一起使用。以下示例假设模型已有轨道刚体 1、滚子刚体 2、棱柱副 3 和连续索 4。先按实际模型核对编号、初始坐标和预紧力。
+优先用 `model.read_contacts` 和 `model.set_contacts` 在结构中设置 `surfaceContacts` 和 `pulleys`，供各分析共用。模型中显式指定的数组覆盖任务同名数组，包括空数组。仅在模型未定义对应数组时，可在动力任务顶层单独设置。以下示例假设已有主刚体 1、从刚体 2、棱柱副 3 和连续索 4。先用 `analysis.contact_faces` 确认两个刚体的工作面三角形编号。
 
 ```json
 {
   "analysisType":"driven", "startFromCurrentState":true,
-  "totalTime":0.5, "timeStep":0.0001, "rigidBodyContact":true,
+  "totalTime":0.5, "timeStep":0.0001,
   "jointDrives":[{"jointId":3,"axis":"translation","mode":"ideal",
                   "points":[[0,0],[0.25,0.02],[0.5,0]]}],
-  "profileContacts":[{"rail":1,"roller":2,"center":[0,0.0065,0],"radius":0.0065,
-    "points":[[-0.07,0.002],[0,0],[0.07,0.002]],"side":1,
+  "surfaceContacts":[{"masterBody":1,"slaveBody":2,
+    "pick":{"master":28,"slave":15,"mode":"surface"},
     "mu":0.00903,"stiffness":40000000,"dampingRatio":0.65}],
   "pulleys":[{"elementId":4,"radius":0.012,"side":1}]
 }
 ```
 
-- 轮廓的 `points` 是按顺序排列的实际工作面在 plane 指定的两个全局轴上的初始坐标（XY、YX、YZ、ZY、ZX、XZ，默认 XY）。相邻点不能重合，闭合时重复首点。曲面沿第三个轴延伸并随轨道刚体运动。`center` 是滚子的初始全局 XYZ 中心，`radius` 是滚子半径，均使用 m。沿点序左法向为 `side=1`，右法向为 `-1`。
-- 轨道和滚子是不同刚体，各需至少三个不共线的有效子节点。同对刚体可配置多条工作面，自动凸包碰撞会对该对排除。旧任务顶层提交非空轮廓会开启刚体接触，不可同时传 `rigidBodyContact=false`。省略 `mu`、`stiffness`、`dampingRatio` 时沿用任务的摩擦、刚度和阻尼。单面 `mu` 同时覆盖静、动摩擦系数。
-- 滑轮索的 `elementId` 指同一根 A–C–B 或 D–A–C–B–E 连续索。A、轮心 C、B 三点需始终位于指定的平面，两锚点必须在滑轮之外。滑轮 `radius` 用 m，沿 A 到 B 左侧绕行用 `side=1`，右侧用 `-1`。同一索不能同时使用分段滑移摩擦。索原长须按两段切线和包络圆弧以及可选的 D–A、B–E 两端直线段核算。
-- `analysis.read_drives` 加 `taskId` 后，按 `nextOffset` 逐页读取全部对象。每条轮廓按 `pointOffset`、`pointLimit` 和返回的 `nextPointOffset` 取全轨面点。用 `elementId` 可筛选滑轮索。
-- `analysis.update_drives` 传 `taskId` 和需修改的完整数组。省略保留，空数组清除。先合并所有分页并移除只读的 `pointCount` 和 `nextPointOffset`，避免将部分轮廓写回。冲击等非驱动动力任务也可在这里更新这两组参数，其他碰撞选项用 `analysis.update_contact_settings`。修改后用 `analysis.run_task` 重算。
-- 准静态位移加载用驱动模拟（driverMode=support）。可在任务的 contactOptions 设轮廓接触和滑轮。往返与二维轮廓的定义见 driven_simulation 指南。动力任务的轮廓仍用全局 XY，滑轮可单独设置 plane。
+- `pick.master` 和 `pick.slave` 是两个刚体各自的三角形编号，从 0 开始。`pick.mode` 为 `auto`、`surface` 或 `planar`。发生有阻尼的碰撞时使用 `surface`，`stiffness` 的单位为 N/m，`dampingRatio` 仅在时间积分时生效。显式面接触无需开启 `rigidBodyContact`。同一对刚体可分别指定多个不同工作面。
+- 滑轮索的 `elementId` 指同一根 A–C–B 或 D–A–C–B–E 连续索。A、轮心 C、B 三点需始终位于指定的 `plane`，两锚点必须在滑轮之外。滑轮 `radius` 用 m，沿 A 到 B 左侧绕行用 `side=1`，右侧用 `-1`。同一索不能同时使用分段滑移摩擦。索原长须按两段切线和包络圆弧以及可选的 D–A、B–E 两端直线段核算。
+- 用 `analysis.read_drives` 传 `taskId` 一次读取任务中全部面接触。保留每行的 `pick` 和网格标识，或用返回的 `existingPair` 引用同一任务当前组内的已有几何，序号从 1 开始，仅修改力学参数。无需提交几何坐标。其他驱动对象和滑轮按 `nextOffset` 翻页，`elementId` 可筛选滑轮索。
+- `analysis.update_drives` 传 `taskId` 和需修改的完整数组，省略保留，空数组清除。冲击等非驱动动力任务也可在这里更新这两组参数，其他碰撞选项用 `analysis.update_contact_settings`。修改后用 `analysis.run_task` 重算。
+- 支座位移加载使用 `driverMode=support`，接触与滑轮可在任务的 `contactOptions` 中设置。往返加载和工作面选择见 driven_simulation 指南。
 
 ## 荷载–位移曲线
 

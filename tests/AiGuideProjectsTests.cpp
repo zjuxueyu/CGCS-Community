@@ -88,6 +88,28 @@ void testPlayback(MainWindow& w,int n,bool timed,double duration) {
         QApplication::processEvents();
         call(w,"post.show_result",{{"taskId",1},{"previewKind","driven_animation"}});
         QApplication::processEvents();
+        const QString fd="post.read_result_steps";
+        auto selection=call(w,fd,{{"taskId",1},{"forceDisplacement","catalog"}})["defaults"].toObject();
+        selection["xSign"]=-1; selection["ySign"]=-1;
+        const auto page=call(w,fd,{{"taskId",1},{"forceDisplacement","curve"},{"selection",selection},
+                                   {"offset",1},{"maxItems",1}});
+        const auto sample=page["rows"].toArray().first().toArray();
+        const auto read=[&](const Obj& options=Obj{}) {return call(w,"view.animation",options)["curveState"].toObject();};
+        const auto chart=read({{"frame",2},{"curve","forceDisplacement"},{"curveTitle","Support reaction"},
+                               {"selection",selection}});
+        check(chart["visible"].toBool() && chart["sampleValid"].toBool() && chart["title"]=="Support reaction" &&
+              chart["frame"]==2 && chart["x"]==sample.at(0) && chart["y"]==sample.at(1),
+              "sync selected reaction to the current playback frame");
+        check(!tool(w,"view.animation",{{"frame",1},{"curve","off"},{"selection",selection}}).ok &&
+              !tool(w,"view.animation",{{"frame",1},{"curve","forceDisplacement"},
+                                        {"selection",Obj{{"forceKey","missing"}}}}).ok &&
+              read()==chart,"invalid selection preserves chart and playback frame");
+        const auto time=read({{"curve","forceDisplacement"},{"selection",selection},{"curveAxis","time"}});
+        check(time["x"]==sample.at(2) && time["y"]==sample.at(1),"switch to time or drive step without seeking");
+        const auto last=read({{"frame",3}});
+        check(last["visible"].toBool() && last["frame"]==3 && last["x"]!=time["x"],"curve follows seek");
+        check(read({{"curve","overview"}})["sampleValid"].toBool(),"default overview without a dialog");
+        check(!read({{"curve","off"},{"frame",1}})["visible"].toBool(),"turn off the overlay");
         auto* speed=w.*member(Speed{});
         if(speed) std::cout<<"combo "<<speed->objectName().toStdString()<<" editable "<<speed->isEditable()<<std::endl;
         check(speed && speed->isEditable(),"editable animation speed");
@@ -128,7 +150,8 @@ void test() {
         check(w.loadProjectFromPath(replay,&error),"open timed playback");
         testPlayback(w,n,true,.25);
         if(qEnvironmentVariableIsSet("CGCS_PLAYBACK_EXPORT")) {
-            call(w,"view.animation",{{"frame",1},{"speed",.125},{"reverse",false},{"playing",false}});
+            call(w,"view.animation",{{"frame",1},{"speed",.125},{"reverse",false},{"playing",false},
+                                     {"curve","forceDisplacement"}});
             call(w,"view.render_settings",{{"mode","presentation"},{"shadows",true},{"ground",false},
                                            {"grid",false},{"background","#EAF0F5"}});
             call(w,"view.focus_items",{{"viewDir",QJsonArray{-.92,.46,-.65}},{"animate",false},{"fillRatio",.7}});
@@ -141,7 +164,6 @@ void test() {
     const auto root=dir.isEmpty()?temp.path():dir;
     gt::io::ProjectWorkspace workspace;
     auto settings=gt::geometry::guideDefaults(bi);
-    settings["contactMode"]="analytic"; // also exercise legacy profile pagination
     const auto drawings=qEnvironmentVariable("CGCS_GUIDE_DRAWINGS");
     const bool useCAD=!drawings.isEmpty()||!cad.isEmpty();
     settings["upperFile"]=drawings+"/1010加工_上部.igs";
@@ -227,21 +249,25 @@ void test() {
     if(gui) {
         auto catalog=call(win,"analysis.contact_faces");
         check(catalog["bodies"].toArray().size()==4,"AI sees both primary bodies and both sliding ends");
-        auto settings=workspace.modellingModel.modelContactOptions();
-        auto rows=settings["profileContacts"].toArray();
-        for(int i=0;i<rows.size();++i) {
-            auto row=rows.at(i).toObject();
-            for(auto k:{"points","radius","rollerSite","side"}) row.remove(k);
-            auto pick=row["pick"].toObject();
-            row["pick"]=Obj{{"master",pick["master"]},{"slave",pick["slave"]},{"mode","analytic"}};
-            rows[i]=row;
+        const auto before=call(win,"model.read_contacts");
+        auto rows=before["surfaceContacts"].toArray();
+        check(rows.size()==4 && before["surfaceContactCount"]==4 && before["pulleyCount"]==1,
+              "read all structural surface pairs");
+        for (const auto& value:rows) {
+            const auto row=value.toObject();
+            const auto pick=row["pick"].toObject();
+            check(!row.contains("surfacePair") && pick["mode"]=="surface",
+                  "surface response is an editable mesh reference");
+            const auto body=call(win,"analysis.contact_faces",{{"bodyId",row["masterBody"]},{"triangle",pick["master"]}});
+            check(body["bodies"].toArray().first().toObject()["selected"].toObject()["kind"]=="extrusion",
+                  "face lookup identifies working surface");
         }
-        settings["profileContacts"]=rows;
-        const auto saved=call(win,"model.set_contacts",settings);
-        check(saved["profileCount"]==4 && saved["pulleyCount"]==1,"AI edits contact faces in model");
-        const auto page=call(win,"model.read_contacts",{{"pointLimit",12}});
-        check(page["nextPointOffset"]==12 && !tool(win,"model.set_contacts",{{"profileContacts",page["profileContacts"]}}).ok,
-              "partial previews cannot overwrite contact geometry");
+        const auto saved=call(win,"model.set_contacts",{{"surfaceContacts",rows}});
+        check(saved["surfaceContacts"].toArray()==rows && saved["pulleyCount"]==1,"rebuild selected faces without data loss");
+        auto bad=rows.first().toObject();
+        bad["surfacePair"]=Obj{{"master",Obj{{"triangleCount",1}}}};
+        check(!tool(win,"model.set_contacts",{{"surfaceContacts",QJsonArray{bad}}}).ok &&
+              call(win,"model.read_contacts")["surfaceContacts"].toArray()==rows,"reject incomplete geometry without mutation");
         call(win,"geometry.create_roller_guide",{{"upperFile",drawings+"/1010加工_上部.igs"},
               {"lowerFile",drawings+"/1215下半部分结构.igs"},{"path",root+"/AI.cgcs"},{"downward",false}});
     }

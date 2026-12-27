@@ -1,4 +1,5 @@
 #include "ui/UiLanguage.h"
+#include "ai/AiNativeRouting.h"
 #include "ai/SolidModelingAgent.h"
 
 #include "ai/AiAgentTask.h"
@@ -904,11 +905,12 @@ void SolidModelingAgent::handleTurn(NativeTurn turn, bool native, QString reason
             QJsonParseError parseError;
             const QByteArray arguments = call.arguments.trimmed().isEmpty() ? QByteArray("{}") : call.arguments.toUtf8();
             const QJsonDocument document = QJsonDocument::fromJson(arguments, &parseError);
-            calls.push_back({toolNameForWire(call.wireName), document.object()});
+            QString error;
+            calls.push_back(gt::ai::unpackNativeCall(toolNameForWire(call.wireName), document.object(), error));
             callIds.push_back(call.id);
-            argumentErrors.push_back(parseError.error == QJsonParseError::NoError && document.isObject()
-                                         ? QString()
-                                         : QStringLiteral("函数参数不是合法的 JSON 对象（%1），未执行。").arg(parseError.errorString()));
+            if (parseError.error != QJsonParseError::NoError || !document.isObject())
+                error = QStringLiteral("函数参数不是合法的 JSON 对象（%1），未执行。").arg(parseError.errorString());
+            argumentErrors.push_back(error);
         }
         if (calls.empty() && looksLikeBrokenToolEnvelope(replyText) && envelopeRepairs_ < kMaxEnvelopeRepairs) {
             ++envelopeRepairs_;

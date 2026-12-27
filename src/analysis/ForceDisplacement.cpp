@@ -444,7 +444,7 @@ struct History {
 
     void reactions() {
         using Tag=std::tuple<Kind,int,int,int>;
-        auto tag=[](const FrameForce& f){return Tag(f.kind,f.a,f.b,f.profile);};
+        auto tag=[](const FrameForce& f){return Tag(f.kind,f.a,f.b,f.pairIndex);};
         std::set<Tag> all;
         for(const auto& s:samples) for(const auto& f:s.frame->frameForces)
             if(f.kind!=Kind::Spring) all.insert(tag(f));
@@ -458,7 +458,7 @@ struct History {
         bool supports=false;
         std::set<int> bodies;
         for(const auto& t:all) {
-            auto [kind,a,b,profile]=t;
+            auto [kind,a,b,pairIndex]=t;
             auto value=[tag,t](const Sample& s) {
                 const auto& fr=*s.frame;
                 for(const auto& f:fr.frameForces) if(tag(f)==t) return f;
@@ -477,15 +477,15 @@ struct History {
                     QString("气室 #%1 · 子节点 #%2").arg(number).arg(a),
                     QString("Chamber #%1 · site #%2").arg(number).arg(a),vector);
             } else if(kind==Kind::Surface) {
-                const auto key=QString("contact:%1:%2:%3").arg(a).arg(b).arg(profile);
+                const auto key=QString("contact:%1:%2:%3").arg(a).arg(b).arg(pairIndex);
                 QString label=QString("#%1 ← %2").arg(a).arg(b>0?"#"+QString::number(b):QString("地面"));
                 QString en=label;
                 en.replace("地面","Ground");
-                if(profile>=0) {
-                    label+=QString(" · 接触对 %1").arg(profile+1);
-                    en+=QString(" · Pair %1").arg(profile+1);
+                if(pairIndex>=0) {
+                    label+=QString(" · 接触对 %1").arg(pairIndex+1);
+                    en+=QString(" · Pair %1").arg(pairIndex+1);
                 }
-                if(hammer>0 && a==hammer && b==carriage && profile>=0) {
+                if(hammer>0 && a==hammer && b==carriage && pairIndex>=0) {
                     // The kernel stores the force on the hammer. Expose the
                     // opposite force on the carriage as its own channel so
                     // switching to another source preserves the +Y sign.

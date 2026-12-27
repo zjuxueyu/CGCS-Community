@@ -45,7 +45,7 @@ ContactSettingsButton::ContactSettingsButton(QCheckBox* ground, QDoubleSpinBox* 
 
 void ContactSettingsButton::setModel(const model::GuiModel& model) {
     const auto& settings = model.modelContactOptions();
-    modelProfiles_ = settings.contains("profileContacts") ? int(settings["profileContacts"].toArray().size()) : -1;
+    modelPairs_ = settings.contains("surfaceContacts") ? int(settings["surfaceContacts"].toArray().size()) : -1;
     modelRigid_ = settings["rigidBodyContact"].toBool();
     modelPulleys_ = settings.contains("pulleys");
     hasPairs_ = hasRepulsion_ = false;
@@ -62,6 +62,7 @@ void ContactSettingsButton::setModel(const model::GuiModel& model) {
 
 void ContactSettingsButton::load(const analysis::DynamicAnalysisOptions& o) {
     copyAdvanced(draft_, o);
+    taskPairs_ = int(o.robotDynamics.value("surfaceContacts").toArray().size());
     ground_->setChecked(o.considerGroundContact);
     friction_->setValue(o.frictionMu);
     autoSteps_->setChecked(o.autoContactTimeStep);
@@ -80,7 +81,7 @@ void ContactSettingsButton::save(analysis::DynamicAnalysisOptions& o) const {
 }
 
 void ContactSettingsButton::refresh() {
-    const bool enabled = ground_->isChecked() || draft_.rigidBodyContact || modelRigid_ || modelProfiles_>0;
+    const bool enabled = ground_->isChecked() || draft_.rigidBodyContact || modelRigid_ || pairCount()>0;
     friction_->setEnabled(enabled || hasRepulsion_);
     autoSteps_->setEnabled(enabled || hasPairs_);
     setText((draft_.rigidBodyContact || modelRigid_) ? textFor("刚体碰撞 · 开…", "Rigid contacts · On…")
@@ -116,8 +117,10 @@ void ContactSettingsButton::edit() {
                         draft_.rigidBodyContact || modelRigid_);
     rigid->setEnabled(!modelRigid_);
     if (modelRigid_) rigid->setText(textFor("结构已启用自动刚体碰撞", "Automatic collisions enabled in Structure"));
-    if (modelProfiles_>=0) {
-        auto* summary = new QLabel(textFor("结构 → 接触面  ·  %1 处接触", "Structure → Contacts  ·  %1 pairs").arg(modelProfiles_), bodies);
+    if (modelPairs_>=0 || taskPairs_>0) {
+        const auto caption = modelPairs_>=0 ? textFor("结构 → 接触面  ·  %1 组接触对", "Structure → Contacts  ·  %1 pairs")
+                                           : textFor("任务含 %1 组接触对，可在结构页提取", "%1 task pairs · Import in Structure");
+        auto* summary = new QLabel(caption.arg(pairCount()), bodies);
         summary->setObjectName("modelContactSummary");
         form->addRow(summary);
     }
@@ -167,9 +170,9 @@ void ContactSettingsButton::edit() {
     auto update = [=, this] {
         nodes->setEnabled(rigid->isChecked());
         exclude->setEnabled(rigid->isChecked());
-        stiffness->setEnabled(rigid->isChecked() || modelProfiles_>0);
-        damping->setEnabled(rigid->isChecked() || modelProfiles_>0);
-        const bool active = rigid->isChecked() || ground_->isChecked() || hasRepulsion_ || modelProfiles_>0;
+        stiffness->setEnabled(rigid->isChecked() || pairCount()>0);
+        damping->setEnabled(rigid->isChecked() || pairCount()>0);
+        const bool active = rigid->isChecked() || ground_->isChecked() || hasRepulsion_ || pairCount()>0;
         friction->setEnabled(active);
         muStatic->setEnabled(stick->isChecked());
         const bool bad = active && stick->isChecked() && muStatic->value() > 0. && muStatic->value() < mu->value();

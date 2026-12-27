@@ -26,6 +26,8 @@
         {"view.animation",
          QStringLiteral("读取或控制当前分析结果动画。先用 post.show_result 打开 static_animation 或 driven_animation。"
                         "动力时程 result 可选原色 appearance、位移 displacement、内力 force，scale 为位移放大倍数。"
+                        "curve=overview 显示概览，forceDisplacement 显示同步荷载–位移曲线，off 关闭。"
+                        "selection 沿用 post.read_result_steps 的力和位移参数，默认使用目录 defaults。view.export 可同屏导出。"
                         "speed 为播放倍率 0.05–20，带时间的驱动按真实时长播放，reverse 倒放，frame 从 1 开始。空参数只读。"),
          renderTools::animationSchema()},
         [this, animationAvailable](const QJsonObject& p) {
@@ -35,7 +37,9 @@
             }
             const auto issue = renderTools::validate(p, renderTools::animationSchema());
             if (!issue.isEmpty()) return gt::ai::toolError(issue, "invalid_animation", true);
-            const bool dynamic = selectedAnalysisTask()->typeKey == "dynamic";
+            const auto* task = selectedAnalysisTask();
+            const int taskId = task->id;
+            const bool dynamic = task->typeKey == "dynamic";
             const bool showResult = dynamic && !viewportAnimationResultCombo_->isHidden();
             if ((!dynamic && p.contains("scale")) || (!showResult && p.contains("result")))
                 return gt::ai::toolError(QStringLiteral("当前动画不支持所选的动力显示参数。"), "invalid_animation", true);
@@ -43,6 +47,39 @@
             if (frame < viewportAnimationSlider_->minimum() || frame > viewportAnimationSlider_->maximum())
                 return gt::ai::toolError(QStringLiteral("帧号应在 1 到 %1 之间。").arg(viewportAnimationSlider_->maximum()),
                                          "invalid_animation", true);
+            // Build and validate before changing the playback position, timer or existing pinned curve.
+            const QString curveMode = p["curve"].toString(p.contains("selection") ? "forceDisplacement" : "").trimmed().toLower();
+            const bool forceCurve = curveMode == "forcedisplacement";
+            const QString axis = p["curveAxis"].toString("displacement").trimmed().toLower();
+            const QString title = p["curveTitle"].toString().trimmed();
+            const auto invalidCurve = [](const QString& message) {
+                return gt::ai::toolError(message, "invalid_animation_curve", true);
+            };
+            if ((p.contains("selection") || p.contains("curveAxis")) && !forceCurve)
+                return invalidCurve(QStringLiteral("selection 和 curveAxis 仅适用于 curve=forceDisplacement。"));
+            if (p.contains("curveTitle") && (curveMode.isEmpty() || curveMode == "off"))
+                return invalidCurve(QStringLiteral("请在显示曲线时指定 curveTitle。"));
+            gt::ui::PlaybackCurve curve;
+            QJsonObject selection;
+            if (forceCurve) {
+                const auto* base = analysisBaselineModel();
+                if (!base) return invalidCurve(QStringLiteral("当前工程缺少分析基准构形。"));
+                try {
+                    const auto data = gt::analysis::fd::curve(*task, *base, p.value("selection").toObject());
+                    selection = data.value("selection").toObject();
+                    curve = gt::ui::forcePlaybackCurve(*task, data, title);
+                } catch (const std::exception& e) {
+                    return invalidCurve(QString::fromUtf8(e.what()));
+                }
+                if (axis == "time" && !gt::ui::swapPlaybackAxis(curve))
+                    return invalidCurve(QStringLiteral("该结果没有可用的时间或步数横轴。"));
+            } else if (curveMode == "overview") {
+                curve = gt::ui::overviewCurve(*task);
+                if (!title.isEmpty()) curve.title = title;
+            }
+            if (!curveMode.isEmpty() && curveMode != "off" &&
+                std::none_of(curve.points.cbegin(), curve.points.cend(), gt::ui::PlaybackCurve::valid))
+                return invalidCurve(QStringLiteral("当前任务没有可同步的曲线数据。"));
             if (!p.isEmpty()) {
                 const bool play = p["playing"].toBool(!p.contains("frame") && viewportAnimationTimer_->isActive());
                 if (!play || p.contains("frame")) stopDrivenAnimation();
@@ -56,20 +93,26 @@
                     if (dynamic && showResult) displayDynamicFrame(int(frame), 0.);
                     else viewportAnimationSlider_->setValue(int(frame));
                 }
+                if (curveMode == "off") gt::ui::hidePlaybackCurve(viewportAnimationPanel_);
+                else if (!curveMode.isEmpty())
+                    gt::ui::pinPlaybackCurve(viewportAnimationPanel_, nullptr, taskId, std::move(curve));
                 if (play && !viewportAnimationTimer_->isActive()) handleDrivenAnimationPlayPause();
             }
-            QJsonObject data{{"available", true}, {"taskId", selectedAnalysisTask()->id},
+            QJsonObject data{{"available", true}, {"taskId", taskId},
                              {"frame", viewportAnimationSlider_->value()}, {"frameCount", viewportAnimationSlider_->maximum()},
                              {"speed", viewportAnimationSpeedMultiplier()}, {"reverse", viewportAnimationReverseEnabled()},
                              {"playing", viewportAnimationTimer_->isActive()}};
             if (showResult) data["result"] = viewportAnimationResultCombo_->currentData().toString();
             if (dynamic) data["scale"] = dynamicAnimationScale_;
+            data["curveState"] = gt::ui::playbackCurveState(viewportAnimationPanel_);
+            if (!selection.isEmpty()) data["selection"] = selection;
             return gt::ai::ToolResult{true, QStringLiteral("已返回当前播放状态。"), data};
         });
 
     aiToolRegistry_.registerTool(
         {"view.export",
          QStringLiteral("按 path 后缀导出当前绘图区 PNG/JPG 或当前结果动画 MP4。不给 path 时返回可用选项与默认值，不写文件。"
+                        "当前动画的同屏曲线也会导出，可用 view.animation 设置或关闭。"
                         "默认 1920×1080，MP4 宽高为偶数，帧率 1~60。高画质和透明背景需无云图的真实/展示模式。"
                         "跟踪和相机关键帧仅用于 MP4，progress 按 0~1 递增。已有文件仅 overwrite=true 时替换。"),
          renderTools::exportSchema()},

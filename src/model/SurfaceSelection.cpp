@@ -220,7 +220,6 @@ Obj describe(const GeneralizedNode& body, int triangle, const Arr& ids, const Pa
 
 struct Surface {
     Obj data;
-    V center;
     int first;
     Surface(const GeneralizedNode& body, int triangle, bool reverse) {
         const auto named = namedContactFace(body,triangle);
@@ -231,8 +230,6 @@ struct Surface {
         Arr vertices;
         for (const auto& p : patch.points) vertices.append(xyz(p));
         data["triangles"] = vertices;
-        const auto c = data.value("center").toArray();
-        center = c.size()==3 ? V(c[0].toDouble(),c[1].toDouble(),c[2].toDouble()) : patch.mean;
     }
 };
 } // namespace
@@ -258,17 +255,10 @@ QJsonObject surfaceFromFaces(const GuiModel& m, int master, int first, int slave
     if (!std::isfinite(stiffness) || stiffness<=0. || !std::isfinite(mu) || mu<0.)
         throw std::invalid_argument("请检查法向刚度和摩擦系数。");
     const Surface x(*a,first,reverse), y(*b,second,false);
-    const Subnode* site = nullptr;
-    double best = 1.e100;
-    for (const auto& s : b->subnodes) if (s.active) {
-        const double d = (s.preciseLocalCoord-y.center).squaredNorm();
-        if (d<best) { site=&s; best=d; }
-    }
-    if (!site) throw std::invalid_argument("从面刚体需要至少一个有效子节点。");
     const Obj pick{{"master",first},{"slave",second},{"masterMesh",faceGeometryKey(*a)},
                    {"slaveMesh",faceGeometryKey(*b)},{"reverse",reverse},{"surface",true},
                    {"first",x.first},{"second",y.first}};
-    return {{"rail",master},{"roller",slave},{"rollerSite",site->id},{"pick",pick},
+    return {{"masterBody",master},{"slaveBody",slave},{"pick",pick},
             {"stiffness",stiffness},{"mu",mu},{"surfacePair",Obj{{"master",x.data},{"slave",y.data}}}};
 }
 } // namespace gt::model

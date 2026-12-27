@@ -18,30 +18,38 @@ void check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
-O profile() {
-    return {{"roller", 12}, {"rail", 8}, {"rollerSite", 31}, {"plane", "ZY"},
-            {"points", A{A{-.04, .0032}, A{0., -.0024}, A{.04, 0.}, A{.08, .0104}, A{.12, .0288}}},
-            {"side", 1}, {"stiffness", stiffness}, {"radius", .01}, {"mu", .09}};
+O surface() {
+    const O master{{"kind", "plane"}, {"triangles", A{A{-.1, 0., -.1}, A{0., 0., .2}, A{.1, 0., -.1}}}};
+    const O slave{{"kind", "sphere"}, {"center", A{.02, -.015, .011}}, {"radius", .01}};
+    return {{"slaveBody", 12}, {"masterBody", 8}, {"stiffness", stiffness}, {"mu", .09},
+            {"surfacePair", O{{"master", master}, {"slave", slave}}}};
 }
 
 void validate() {
     const auto valid = [](const O& spec) {
         try {
-            validateDrivenContactOptions({{"profileContacts", A{spec}}});
+            validateDrivenContactOptions({{"surfaceContacts", A{spec}}});
             return true;
         } catch (const std::invalid_argument&) {
             return false;
         }
     };
-    check(valid(profile()), "valid profile rejected");
-    const O invalid{{"plane", "YY"}, {"radius", 0.}, {"side", 0}, {"stiffness", -1.},
-                    {"mu", -.1}, {"roller", 8}, {"points", A{A{0., 0.}, A{0., 0.}}},
-                    {"_previous", A{0., 0.}}};
+    check(valid(surface()), "valid surface pair rejected");
+    const O invalid{{"stiffness", -1.}, {"dampingRatio", 5.01}, {"mu", -.1},
+                    {"slaveBody", 8}, {"masterBody", -1}, {"_previousMap", A{0., 0.}},
+                    {"surfacePair", O{}}, {"facePair", O{}}, {"pick", false}};
     for (auto it = invalid.begin(); it != invalid.end(); ++it) {
-        auto p = profile();
+        auto p = surface();
         p[it.key()] = it.value();
         check(!valid(p), "invalid or internal contact setting accepted");
     }
+    auto spec = surface();
+    const auto master = spec.take("surfacePair").toObject()["master"].toObject()["triangles"].toArray();
+    const A slave{A{-.01, -.002, 0.}, A{.01, -.002, 0.}, A{0., -.002, .01}};
+    spec["facePair"] = O{{"master", master}, {"slave", slave}};
+    check(valid(spec), "valid finite plane pair rejected");
+    spec["dampingRatio"] = .1;
+    check(!valid(spec), "unsupported finite plane damping silently ignored");
 }
 
 Eigen::Matrix3d rotation(const Vector& q, int start) {
@@ -52,24 +60,24 @@ Eigen::Matrix3d rotation(const Vector& q, int start) {
 
 Vector3 testPatch(int direction) {
     const Vector3 arm(.02, -.015, .011), origin(.015, -.021, .04);
-    BodyRecord rail, roller;
-    rail.nodeId = 8;
-    rail.solverType = 3;
-    rail.baseIndex = 0;
-    rail.initialActiveCoords = {origin + arm, origin - arm};
-    rail.activeSubnodeIds = {11, 12};
-    roller.nodeId = 12;
-    roller.solverType = 3;
-    roller.baseIndex = 6;
-    roller.initialActiveCoords = {arm, -arm};
-    roller.activeSubnodeIds = {31, 32};
+    BodyRecord master, slave;
+    master.nodeId = 8;
+    master.solverType = 3;
+    master.baseIndex = 0;
+    const Vector3 side(0., .013, 0.);
+    master.initialActiveCoords = {origin + arm, origin + side, origin - arm - side};
+    master.activeSubnodeIds = {11, 12, 13};
+    slave.nodeId = 12;
+    slave.solverType = 3;
+    slave.baseIndex = 6;
+    slave.initialActiveCoords = {arm, side, -arm - side};
+    slave.activeSubnodeIds = {31, 32, 33};
     SolverTables tables;
-    tables.bodyRecords = {rail, roller};
-    auto p = profile();
+    tables.bodyRecords = {master, slave};
+    auto p = surface();
     p["mu"] = direction ? .09 : 0.;
 
-
-    // Off-centre roller on a tilted rail. Include two extra rows and a
+    // Off-centre sphere on a tilted plane. Include two extra rows and a
     // nonzero background tangent to check additive assembly into a KKT system.
     Vector q(14);
     q << .1, .2, -.1, .035, -.062, .011, 0., 0., 0., -.07, .05, .03, .3, -.8;
@@ -77,12 +85,14 @@ Vector3 testPatch(int direction) {
     q.segment<3>(6) = q.head<3>() + R * (Vector3(.022, .008, .04) - origin) - rotation(q, 9) * arm;
     const Vector3 increment = .001 * direction * R.col(2);
     p["_increment"] = A{increment.x(), increment.y(), increment.z()};
-    O options{{"profileContacts", A{p}}};
+    O options{{"surfaceContacts", A{p}}};
     setDrivenContactReference(options, tables, q);
-    tables.profileContacts = options["profileContacts"].toArray();
-    const auto last = tables.profileContacts[0].toObject()["_previous"].toArray();
-    check(last.size() == 2 && std::abs(last[0].toDouble() - .04) < 1.e-12 &&
-          std::abs(last[1].toDouble() - .008) < 1.e-12, "incorrect moving rail reference");
+    tables.surfaceContacts = options["surfaceContacts"].toArray();
+    const auto last = tables.surfaceContacts[0].toObject()["_previousMap"].toArray();
+    check(last.size() == 12, "missing moving face reference");
+    const Vector3 reference = R.transpose() * (q.segment<3>(6) - q.head<3>());
+    for (int i = 0; i < 3; ++i)
+        check(std::abs(last[i].toDouble() - reference[i]) < 1.e-12, "incorrect moving face reference");
 
     CasadiEquilibriumSystem system;
     system.residualFunction = [](const Vector& x) { return x; };
@@ -95,10 +105,10 @@ Vector3 testPatch(int direction) {
     addDrivenContact(system, tables);
 
     const Vector residual = system.residualFunction(q) - q;
-    const auto reactions = profileReactions(tables, q);
+    const auto reactions = surfaceReactions(tables, q);
     check(reactions.size() == 1, "wrong number of reactions");
     const auto& f = reactions.front();
-    check(f.kind == FrameForce::Kind::Surface && f.a == 12 && f.b == 8 && f.profile == 0,
+    check(f.kind == FrameForce::Kind::Surface && f.a == 12 && f.b == 8 && f.pairIndex == 0,
           "incorrect post-processing contact identifiers");
     check(f.normal > 300. && f.normal < 500., "expected compressed contact");
     check((residual.head<3>() - f.value).norm() < 1.e-9 &&
@@ -113,7 +123,7 @@ Vector3 testPatch(int direction) {
     if (!direction) check((J - J.transpose()).norm() < 1.e-8, "asymmetric normal energy Hessian");
     constexpr double h = 1.e-7;
     const auto energy = [&](const Vector& x) {
-        const double N = profileReactions(tables, x).at(0).normal;
+        const double N = surfaceReactions(tables, x).at(0).normal;
         return N * N / (2. * stiffness);
     };
     double worst = 0.;
@@ -131,7 +141,7 @@ Vector3 testPatch(int direction) {
     }
     std::cout << "direction " << direction << ", worst column error " << worst << '\n';
     q.segment<3>(6) += .02 * R.col(1);
-    check((system.residualFunction(q) - q).isZero() && profileReactions(tables, q).at(0).normal == 0.,
+    check((system.residualFunction(q) - q).isZero() && surfaceReactions(tables, q).at(0).normal == 0.,
           "contact persisted after separation");
     return local;
 }

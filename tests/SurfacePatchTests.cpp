@@ -1,7 +1,6 @@
-// Independent regression for the profile geometry and the actual Newmark contact kernel.
-// Link with DynamicSurfaceContact.cpp and RigidContactGeometry.cpp.
+// Dynamic contact patches, finite surface geometry and Newmark tangent.
 #include "analysis/DynamicSurfaceContact.h"
-#include "analysis/ProfileContactGeometry.h"
+#include "analysis/SurfacePair.h"
 #include <Eigen/Geometry>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -11,7 +10,8 @@
 namespace {
 using namespace gt::analysis;
 using namespace gt::math;
-using V = Eigen::Vector2d;
+using V = Eigen::Vector3d;
+using M = Eigen::Matrix3d;
 using A = QJsonArray;
 using O = QJsonObject;
 
@@ -19,40 +19,42 @@ void check(bool ok, const char* message) {
     if (!ok) throw std::runtime_error(message);
 }
 
+surface3d::Pair extrusion(const A& points,double radius,int side=1) {
+    const O face{{"kind","extrusion"},{"points",points},{"plane","XY"},
+                 {"side",side},{"range",A{-.2,.2}}};
+    const O cylinder{{"kind","cylinder"},{"center",A{0.,0.,0.}},{"axis",A{0.,0.,1.}},
+                     {"range",A{-.1,.1}},{"radius",radius}};
+    return surface3d::Pair(O{{"master",face},{"slave",cylinder}});
+}
+
 void geometry() {
-    const std::vector<V> open{{-1.,0.},{0.,0.},{1.,0.}};
-    ProfileContactGeometry track(open), underside(open,-1);
-    check(track.contacts({0.,.5},.6).size()==1, "doubled knot contact");
-    check(track.contacts({0.,-.5},.6).empty() && underside.contacts({0.,-.5},.6).size()==1,
+    const A points{A{-1.,0.},A{0.,0.},A{1.,0.}};
+    const auto track=extrusion(points,.6),underside=extrusion(points,.6,-1);
+    const M I=M::Identity();
+    const auto samples=track.contacts(I,{0.,.5,0.});
+    check(samples.size()==2 && std::abs(samples[0].weight+samples[1].weight-1.)<1.e-12,
+          "wrong quadrature weight at knot");
+    check(track.contacts(I,{0.,-.5,0.}).empty() && underside.contacts(I,{0.,-.5,0.}).size()==2,
           "wrong working side");
-    const auto cap = track.closest({1.3,.4},.6);
-    check(cap.endpoint && std::abs(cap.gap+.1)<1.e-12 && (cap.normal-V(.6,.8)).norm()<1.e-12,
-          "open-end cap normal");
-    check(track.contacts({2.,.1},.6).empty(), "extrapolated beyond the endpoint");
-    const ProfileContactGeometry valley({{-2.,1.},{-1.,0.},{0.,-.3},{1.,0.},{2.,1.}});
-    const auto both=valley.contacts({0.,2.},2.2);
-    check(both.size()==2 && both.front().normal.x()>.7 && both.back().normal.x()<-.7,
-          "two separated contacts in a concave profile");
-    const V c(.1,.35);
-    const auto hit=valley.closest(c,.7);
-    const V tangent(-hit.normal.y(),hit.normal.x());
-    const auto plus=valley.closest(c+1.e-6*tangent,.7), minus=valley.closest(c-1.e-6*tangent,.7);
-    check(((plus.normal-minus.normal)/2.e-6-tangent*hit.normalDerivative(.7)).norm()<1.e-7,
-          "curvature of signed distance");
-    const ProfileContactGeometry loop({{1.,0.},{0.,1.},{-1.,0.},{0.,-1.},{1.,0.}},-1);
-    const auto seam=loop.contacts({1.1,0.},.2);
-    check(seam.size()==1 && !seam[0].endpoint && (seam[0].normal-V(1.,0.)).norm()<1.e-12,
-          "periodic seam continuity");
-    bool refused=false;
-    try { ProfileContactGeometry bad({{0.,0.},{0.,0.},{1.,0.}}); }
-    catch (const std::invalid_argument&) { refused=true; }
-    check(refused, "repeated adjacent points accepted");
+    const auto cap=track.contacts(I,{1.3,.4,0.}).at(0);
+    check(std::abs(cap.gap+.1)<1.e-12 && (cap.n-V(.6,.8,0.)).norm()<1.e-12,"open-end cap normal");
+    check(track.contacts(I,{2.,.1,0.}).empty(),"extrapolated beyond endpoint");
+    check(track.contacts(I,{0.,.5,.31}).empty(),"ignored axial limits");
+    check(std::abs(track.impactFraction(I,{0.,1.,0.},I,{0.,-1.,0.})-.2)<1.e-9,"missed fast pass");
+    const auto valley=extrusion(A{A{-2.,1.},A{-1.,0.},A{0.,-.3},A{1.,0.},A{2.,1.}},.7);
+    const V c(.1,.35,0.);
+    const auto hit=valley.contacts(I,c).at(0);
+    const auto plus=valley.contacts(I,c+1.e-6*hit.tangent).at(0);
+    const auto minus=valley.contacts(I,c-1.e-6*hit.tangent).at(0);
+    check(((plus.n-minus.n)/2.e-6-hit.tangent*hit.dn).norm()<1.e-7,"curvature of signed distance");
 }
 
 constexpr double height=.00975;
-O law() {
-    return {{"rail",2},{"roller",1},{"radius",.01},{"center",A{.002,height,0.}},
-            {"points",A{A{-.03,0.},A{0.,0.},A{.03,0.}}},{"side",1},
+O law(bool top=false) {
+    const double y=top ? 2.*height : 0., x=top ? -.2 : .2;
+    const O master{{"kind","plane"},{"triangles",A{A{-x,y,-.2},A{0.,y,.3},A{x,y,-.2}}}};
+    const O slave{{"kind","sphere"},{"center",A{.002,height,0.}},{"radius",.01}};
+    return {{"masterBody",2},{"slaveBody",1},{"surfacePair",O{{"master",master},{"slave",slave}}},
             {"stiffness",4.e5},{"mu",.35},{"dampingRatio",0.}};
 }
 
@@ -80,11 +82,11 @@ struct Scene {
     std::unique_ptr<DynamicSurfaceContact> contact;
     Vector q=Vector::Zero(12), v=Vector::Zero(12);
 
-    Scene(const A& profiles, bool hull=false, bool stick=false) : tables(fixture(hull)) {
+    Scene(const A& pairs, bool hull=false, bool stick=false) : tables(fixture(hull)) {
         o.rigidBodyContact=true;
         o.contactStickSlip=stick;
         o.frictionMu=.0;
-        o.robotDynamics.insert("profileContacts",profiles);
+        o.robotDynamics.insert("surfaceContacts",pairs);
         contact=std::make_unique<DynamicSurfaceContact>(tables,o,warnings);
         SparseMatrix mass(12,12);
         mass.setIdentity();
@@ -106,14 +108,15 @@ void pair() {
     s.contact->force(s.q,s.v,h,0.,nullptr,true);
     check(std::abs(s.contact->force(s.q,s.v,h,0.)[0]+4.)<1.e-7, "accepted stick history lost");
 
-    // Two opposing profiles on the same body, with no automatic hull.
-    O top=law();
-    top["points"]=A{A{-.03,2.*height},A{.03,2.*height}};
-    top["side"]=-1;
-    Scene channel({law(),top});
-    check(channel.contact->force(channel.q,channel.v,h,0.).norm()<1.e-8,"second working face ignored");
+    // Two opposing faces on the same body have separate reactions even
+    // though their resultant vanishes.
+    Scene channel({law(),law(true)});
+    check(channel.contact->force(channel.q,channel.v,h,0.,nullptr,true).norm()<1.e-8,"second working face ignored");
+    const auto& rows=channel.contact->lastReactions();
+    check(rows.size()==2 && rows[0].pairIndex==0 && rows[1].pairIndex==1 &&
+          rows[0].value.y()>0. && rows[1].value.y()<0.,"different pairs merged in frame output");
 
-    // A common spatial motion of both bodies must rotate the force with the rail.
+    // A common spatial motion of both bodies must rotate the force with the master.
     Scene carried({law()});
     const Vector3 angles(.27,-.38,.52), shift(.08,-.04,.02);
     const Eigen::Matrix3d r=Eigen::AngleAxisd(angles.x(),Vector3::UnitX())*
@@ -124,7 +127,7 @@ void pair() {
     carried.q.segment<3>(3)=angles;
     carried.q.tail<3>()=angles;
     const auto force=carried.contact->force(carried.q,carried.v,h,0.);
-    check((force.head<3>()-normal*r.col(1)).norm()<1.e-7,"moving rail or z extrusion");
+    check((force.head<3>()-normal*r.col(1)).norm()<1.e-7,"moving master or tangential shift");
 
     Scene stop({law()});
     const Vector fast=3.*Vector::Unit(12,1);
@@ -132,16 +135,14 @@ void pair() {
     Vector behind=stop.q;
     behind[1]=-.001;
     check(stop.contact->force(behind,stop.v,h,0.).norm()==0., "back face triggered from outside");
-    stop.contact->force(stop.q,stop.v,h,0.,nullptr,true);
-    check(stop.contact->force(behind,stop.v,h,0.)[1]>4000., "lost restoring force through working face");
-    behind[0]=.032;
-    check(stop.contact->force(behind,stop.v,h,0.).norm()==0., "snagged on back of endpoint");
+    Vector above=stop.q;
+    above[1]=.02;
+    behind[1]=-.02;
+    check(std::abs(stop.contact->impactFraction(above,behind)-.25)<1.e-7,"missed face crossing");
 }
 
 void tangent() {
-    O curved=law();
-    curved["points"]=A{A{-.03,.01},A{-.015,.0025},A{0.,0.},A{.015,.0025},A{.03,.01}};
-    Scene s({curved});
+    Scene s({law()});
     s.v[0]=.009;
     s.v[2]=.004;
     s.v[5]=-.1;
@@ -159,7 +160,7 @@ void tangent() {
         fd.col(i)=(plus-minus)/(2.*eps);
     }
     const double relative=(fd-Matrix(jac)).norm()/fd.norm();
-    std::cout<<"profile tangent relative error "<<relative<<"\n";
+    std::cout<<"sphere-plane tangent relative error "<<relative<<"\n";
     check(relative<1.e-6,"inconsistent Newmark tangent");
 }
 } // namespace
@@ -169,7 +170,7 @@ int main() {
         geometry();
         pair();
         tangent();
-        std::cout<<"Profile contact regressions passed\n";
+        std::cout<<"Surface contact regressions passed\n";
         return 0;
     } catch (const std::exception& e) {
         std::cerr<<e.what()<<"\n";

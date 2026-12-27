@@ -2,6 +2,8 @@
 
 #include "ai/AiToolHelpers.h"
 #include "ai/tools/AiViewportRendering.h"
+#include "analysis/ForceDisplacement.h"
+#include "postprocessing/PlaybackCurve.h"
 
 #include <QComboBox>
 #include <QDir>
@@ -28,7 +30,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <exception>
 #include <functional>
+#include <utility>
 #include <vector>
 
 namespace renderTools = gt::ai::renderingTools;

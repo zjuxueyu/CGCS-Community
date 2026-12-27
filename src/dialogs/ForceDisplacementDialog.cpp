@@ -298,6 +298,7 @@ class ForceDisplacementDialog final : public QDialog {
     QSlider* slider = new QSlider(Qt::Horizontal);
     QSpinBox* frame = new QSpinBox;
     QLabel *message = new QLabel, *readout = new QLabel;
+    QPushButton* pin = new QPushButton(trText("同步到动画","Show in animation"));
     QPushButton* csv = new QPushButton(trText("导出 CSV","Export CSV"));
     QJsonArray rows;
     QStringList headers, notices;
@@ -399,6 +400,14 @@ public:
         csv->setObjectName("fdExport");
         footer->addWidget(fit);
         footer->addStretch();
+        pin->setObjectName("pinPlaybackCurve");
+        pin->setAutoDefault(false);
+        const bool hasAnimation = task.typeKey=="drivensimulation" ? !task.drivenResult.steps.empty()
+                                  : !task.staticResult.steps.empty() &&
+                                    (task.typeKey=="dynamic" || task.staticResult.loadSteppingEnabled);
+        pin->setVisible(hasAnimation);
+        connect(pin, &QPushButton::clicked, this, &QDialog::accept);
+        footer->addWidget(pin);
         footer->addWidget(csv);
         footer->addWidget(close);
         for (auto* button : {fit,csv,close}) button->setAutoDefault(false);
@@ -487,6 +496,17 @@ public:
             connect(unit,&QComboBox::currentIndexChanged,this,[this] {redraw();});
         refresh();
         resize(dps(1090,645).boundedTo(screen()->availableGeometry().size() * .94));
+    }
+
+    PlaybackCurve playbackCurve() const {
+        const QJsonObject data{{"rows",rows},{"columns",QJsonArray{headers.value(0).section(" · ",0,0),
+                                 headers.value(1).section(" · ",0,0),third}}};
+        auto result = forcePlaybackCurve(task,data,kind->currentText()+" · "+sourceTitle());
+        // Preserve the dialog's mm / m, N / kN and moment display choices.
+        int row=0;
+        for (auto& point : result.points)
+            if (PlaybackCurve::valid(point)) point=plot->values().at(row++);
+        return result;
     }
 
 private:
@@ -662,6 +682,7 @@ private:
         frame->setSuffix(" / "+QString::number(count));
         frame->setEnabled(count>1);
         slider->setEnabled(count>1);
+        pin->setEnabled(count>0);
         csv->setEnabled(count>0);
         inspect(slider->value());
     }
@@ -710,12 +731,14 @@ private:
 
 } // namespace
 
-void showForceDisplacementDialog(QWidget* parent, const analysis::AnalysisTask& task,
+PlaybackCurve showForceDisplacementDialog(QWidget* parent, const analysis::AnalysisTask& task,
                                  const model::GuiModel& baseline) {
     try {
-        ForceDisplacementDialog(parent,task,baseline).exec();
+        ForceDisplacementDialog dialog(parent,task,baseline);
+        if (dialog.exec()==QDialog::Accepted) return dialog.playbackCurve();
     } catch (const std::exception& e) {
         QMessageBox::warning(parent,"CGCS",QString::fromUtf8(e.what()));
     }
+    return {};
 }
 } // namespace gt::ui

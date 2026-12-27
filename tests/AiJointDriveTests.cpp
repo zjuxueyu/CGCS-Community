@@ -212,7 +212,8 @@ void testDrives() {
     const auto& registry = window.*member(Registry{});
     auto tools = registry.specs();
     std::cout << "Registered tools: " << tools.size() << '\n';
-    check(tools.size() <= 128, "native tool budget");
+    for (bool responses : {false, true})
+        check(gt::ai::nativeToolDefinitions(tools, responses).size() <= 128, "native tool budget");
     for (const QString& key : {read, create, edit, post, optimize, QString("analysis.get_driven_task"),
                                QString("analysis.update_driven_task"), QString("analysis.create_driven_task")}) {
         auto* spec = registry.find(key);

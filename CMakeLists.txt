@@ -315,6 +315,8 @@ add_executable(general_tensegrity_native
     src/windows/cgcs.rc
     src/MainWindow.cpp
     src/postprocessing/MainWindowPostProcessing.cpp
+    src/postprocessing/PlaybackCurve.cpp
+    src/postprocessing/PlaybackCurve.h
     src/postprocessing/MainWindowPostProcessingHelpers.cpp
     src/postprocessing/MainWindowPostProcessingHelpers.h
     src/tasks/MainWindowTaskExecution.cpp
@@ -484,7 +486,6 @@ add_executable(general_tensegrity_native
     src/analysis/ForceDisplacement.cpp
     src/dialogs/ForceDisplacementDialog.h
     src/dialogs/ForceDisplacementDialog.cpp
-    src/analysis/ProfileContactGeometry.h
     src/analysis/MechanismSettings.h
     src/analysis/PulleyCable.h
     src/analysis/PulleyCableTables.h
@@ -729,6 +730,7 @@ add_executable(general_tensegrity_native
     src/dialogs/RollerGuideDialog.cpp
     src/dialogs/ContactFaceView.cpp
     src/dialogs/ContactFaceDialog.cpp
+    src/model/SurfaceMigration.cpp
     src/model/SurfaceSelection.cpp
     src/model/ContactPairPick.cpp
     src/dialogs/ContactPairPanel.cpp

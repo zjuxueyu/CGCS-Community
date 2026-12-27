@@ -2,7 +2,7 @@
 #include "model/GuiModel.h"
 
 namespace gt::model {
-// An absent key inherits legacy task settings. An empty profileContacts array
+// An absent key inherits legacy task settings. An empty surfaceContacts array
 // is an intentional removal, even if older tasks still contain those contacts.
 inline const QJsonObject& modelContactOptions(const GuiModel& model) noexcept {
     return model.modelContactOptions();

@@ -43,6 +43,7 @@ template<class T> T* field(QWidget* dialog,const char* id) {
 }
 
 void edit(MainWindow& window, Task& task, int phase) {
+    const auto pairs=task.drivenOptions.contactOptions.value("surfaceContacts");
     bool visited=false;
     QTimer::singleShot(120,&window,[&] {
         auto* d=window.findChild<DrivenSimulationTaskDialog*>();
@@ -120,8 +121,8 @@ void edit(MainWindow& window, Task& task, int phase) {
     expect(p["enabled"].toBool()==(phase!=1) && p["duration"]==.75 && p["timeStep"]==.00025 &&
            p["outputEveryNSteps"]==5 && p["massDamping"]==2.5 && p["smooth"]==false,"Store SI units");
     expect(task.drivenOptions.returnToStart && task.drivenOptions.drivenSupportRanges.size()==1 &&
-           task.drivenOptions.contactOptions["profileContacts"].toArray().size()==4,
-           "Keep existing support/roller data");
+           task.drivenOptions.contactOptions.value("surfaceContacts")==pairs,
+           "Keep existing support and contact data");
 }
 
 void run(const QTemporaryDir& tmp) {
@@ -129,6 +130,8 @@ void run(const QTemporaryDir& tmp) {
     QString file=qEnvironmentVariable("CGCS_TEST_PROJECT"),error;
     if(file.isEmpty()) {
         ws.analysisTaskState.tasks.append(makeGuideTask(ws.modellingModel,101));
+        expect(ws.analysisTaskState.tasks[0].drivenOptions.contactOptions.value("surfaceContacts").toArray().size()==4,
+               "Four finite surface pairs in support fixture");
         file=tmp.filePath("input.cgcs");
         expect(gt::io::ProjectFileService::saveProjectWorkspace(file,ws,&error),error);
     } else {

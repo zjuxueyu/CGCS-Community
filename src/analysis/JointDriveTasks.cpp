@@ -178,8 +178,8 @@ SolverTables buildDynamicTables(const model::GuiModel& model, FormFindingOptions
                                 const DynamicAnalysisOptions& options) {
     form.includeJointMotors = options.useJointMotors && options.analysisType == "driven";
     form.includeRigidContact = options.rigidBodyContact || model::modelContactOptions(model).value("rigidBodyContact").toBool();
-    if (options.robotDynamics.contains("profileContacts"))
-        form.contactOptions.insert("profileContacts", options.robotDynamics.value("profileContacts"));
+    if (options.robotDynamics.contains("surfaceContacts"))
+        form.contactOptions.insert("surfaceContacts", options.robotDynamics.value("surfaceContacts"));
     if (options.robotDynamics.contains("pulleys"))
         form.contactOptions.insert("pulleys", options.robotDynamics.value("pulleys"));
     auto tables = form.includeJointMotors && options.robotDynamics.contains("jointDrives")

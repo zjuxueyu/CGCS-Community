@@ -618,8 +618,8 @@ gt::math::Vector rebaseFormFindingStateToCurrentTables(const gt::analysis::FormF
 // equilibrium solve has no velocity or path and uses the normal law alone.
 void continueStaticContacts(gt::analysis::FormFindingOptions& step,
                             const gt::analysis::SolverTables& base, int index) {
-    if (index<=0 || base.profileContacts.isEmpty()) return;
-    step.contactOptions={{"profileContacts",base.profileContacts},{"pulleys",base.pulleys}};
+    if (index<=0 || base.surfaceContacts.isEmpty()) return;
+    step.contactOptions={{"surfaceContacts",base.surfaceContacts},{"pulleys",base.pulleys}};
     gt::analysis::setDrivenContactReference(step.contactOptions,base,step.initialGuess);
     step.resolvedContactOptions=true;
 }
@@ -1695,7 +1695,7 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
     try {
         gt::model::GuiModel dynModel = baselineModel;
         const bool materialReference=!dynOptions.startFromCurrentState && !dynOptions.considerCableFriction
-            && !gt::model::modelContactOptions(dynModel).value("profileContacts").toArray().isEmpty();
+            && !gt::model::modelContactOptions(dynModel).value("surfaceContacts").toArray().isEmpty();
         gt::analysis::FormFindingResult equilibriumResult;
         if (dynOptions.startFromCurrentState) {
             // 以当前状态直接起步：跳过基准平衡求解，存储几何即初始状态。初始不平衡力
@@ -8924,7 +8924,7 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
             throw std::runtime_error("动力时程基准平衡求解未收敛。");
         }
         const bool materialReference=!task.dynamicOptions.considerCableFriction
-            && !gt::model::modelContactOptions(baselineModel).value("profileContacts").toArray().isEmpty();
+            && !gt::model::modelContactOptions(baselineModel).value("surfaceContacts").toArray().isEmpty();
         QString previewError;
         if (!applyFormFindingResultForPreview(dynModel, equilibriumResult, &previewError)) {
             throw std::runtime_error(previewError.isEmpty()

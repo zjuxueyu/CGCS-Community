@@ -31,7 +31,25 @@ void geometry() {
     const auto hits=p.contacts(M::Identity(),V::Zero());
     require(hits.size()==2 && (hits[0].a-hits[1].a).norm()>.005,"finite width Gauss points");
     require(std::abs(hits[0].weight+hits[1].weight-1.)<1.e-12,"pair stiffness normalization");
-    require(p.contacts(M::Identity(),V(0,0,.014)).empty(),"roller cleared guide sideways");
+    // A residual support tilt below one nanometre at each end should not
+    // change the face law or its reaction, even on the curved part.
+    const auto tilt=[](double angle) {return Eigen::AngleAxisd(angle,V::UnitX()).toRotationMatrix();};
+    for (double angle:{-5.e-8,5.e-8}) {
+        const auto near=p.contacts(tilt(angle),V::Zero());
+        require(near.size()==2 && near[0].radius==hits[0].radius &&
+                std::abs(near[0].gap-hits[0].gap)<1.e-12,"numerical tilt changed contact branch");
+    }
+    const auto meshOnly=[](const auto& samples) {
+        return std::all_of(samples.begin(),samples.end(),[](const auto& h){return h.radius==0.;});
+    };
+    require(meshOnly(p.contacts(tilt(2.e-6),V::Zero())),"tilted cylinder treated as parallel");
+    auto longPair=pair();
+    auto sleeve=longPair["slave"].toObject();
+    sleeve["range"]=A{-.05,.05};
+    longPair["slave"]=sleeve;
+    require(meshOnly(surface3d::Pair(longPair).contacts(tilt(5.e-7),V::Zero())),
+            "end offset exceeded geometric tolerance");
+    require(p.contacts(M::Identity(),V(0,0,.014)).empty(),"cylinder cleared guide sideways");
     require(p.contacts(M::Identity(),V(0,.002,0)).empty(),"no tensile force");
     const double f=p.impactFraction(M::Identity(),V(0,.020,0),M::Identity(),V(0,-.020,0));
     require(f>.48 && f<.5,"swept strip");
@@ -50,17 +68,17 @@ void tangent(double mu) {
         b.initialActiveCoords={V(.01,.01,0),V(.01,-.01,0),V(-.02,0,0)};
         t.bodyRecords.push_back(b);
     }
-    const O row{{"roller",1},{"rail",2},{"rollerSite",1},{"surfacePair",pair()},
+    const O row{{"slaveBody",1},{"masterBody",2},{"surfacePair",pair()},
                 {"stiffness",4.e5},{"mu",mu},{"dampingRatio",0.}};
-    t.profileContacts=A{row};
+    t.surfaceContacts=A{row};
     Vector q=Vector::Zero(12);
     q[3]=q[9]=.21;q[4]=q[10]=-.08;q[5]=q[11]=.05;
     q.segment<3>(0)=q.segment<3>(6)=V(-.02,.06,.1);
-    O settings{{"profileContacts",t.profileContacts}};
+    O settings{{"surfaceContacts",t.surfaceContacts}};
     Vector prev=q;
     prev[0]-=.0001;
     setDrivenContactReference(settings,t,prev);
-    t.profileContacts=settings["profileContacts"].toArray();
+    t.surfaceContacts=settings["surfaceContacts"].toArray();
     CasadiEquilibriumSystem system;
     system.residualFunction=[](const Vector& x){return Vector::Zero(x.size());};
     system.jacobianFunction=[](const Vector& x){return Matrix::Zero(x.size(),x.size());};
@@ -69,14 +87,14 @@ void tangent(double mu) {
     const auto f=system.residualFunction(q);
     const Matrix K=system.jacobianFunction(q);
     require((K-Matrix(system.sparseJacobianFunction(q))).norm()<1.e-9,"sparse and dense tangent");
-    const auto forces=profileReactions(t,q);
+    const auto forces=surfaceReactions(t,q);
     require(forces.size()==1 && forces.front().normal>70. && forces.front().normal<150.,"reaction");
     require((f.head<3>()+f.segment<3>(6)).norm()<1.e-9,"action reaction");
     require((forces.front().value+f.head<3>()).norm()<1.e-9,"reaction sign");
     DynamicAnalysisOptions o;
-    o.robotDynamics={{"profileContacts",A{row}}};
+    o.robotDynamics={{"surfaceContacts",A{row}}};
     o.rigidBodyContact=false;
-    t.profileContacts={};
+    t.surfaceContacts={};
     std::vector<QString> notes;
     DynamicSurfaceContact contacts(t,o,notes);
     SparseMatrix mass(12,12),J(12,12);

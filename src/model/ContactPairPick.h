@@ -4,10 +4,10 @@
 
 namespace gt::model {
 
-enum class ContactPickMode { Keep, Auto, Surface, Analytic, Planar };
+enum class ContactPickMode { Keep, Auto, Surface, Planar };
 
 // Resolve two viewport hits into the same SI contact data as explicit selection.
-// A cylinder is the roller regardless of click order. For two planes the first
+// A cylinder on a track is the slave regardless of click order. For two planes the first
 // click defines the master and its outward normal.
 QJsonObject contactFromPick(const GuiModel& model, int firstBody, int firstTri,
                             int secondBody, int secondTri, const QJsonObject& previous,

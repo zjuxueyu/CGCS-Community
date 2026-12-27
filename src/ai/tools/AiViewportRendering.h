@@ -115,13 +115,31 @@ inline QString patch(RenderSettings& settings, const QJsonObject& p) {
     return {};
 }
 
+// Keep the animation overlay and the table query on the same fd::curve selection contract.
+inline QJsonObject withForceSelection(QJsonObject schema) {
+    auto props = schema.value("properties").toObject();
+    props["selection"] = toolSchema(R"JSON({"type":"object","properties":{
+      "springId":{"type":"integer"},"springMeasure":{"type":"string","enum":["extension","length","compression"]},
+      "nodeId":{"type":"integer"},"referenceId":{"type":"integer"},
+      "component":{"type":"string","enum":["x","y","z","norm"]},
+      "forceKey":{"type":"string"},"forceKeys":{"type":"array","items":{"type":"string"},
+        "description":"Instead of forceKey, sum distinct individual sources of one kind with the same units and components before taking a component or norm."},
+      "forceComponent":{"type":"string"},"xSign":{"type":"integer"},"ySign":{"type":"integer"}
+    }})JSON");
+    schema["properties"] = props;
+    return schema;
+}
+
 inline QJsonObject animationSchema() {
-    return toolSchema(R"JSON({"type":"object","properties":{
+    return withForceSelection(toolSchema(R"JSON({"type":"object","properties":{
       "frame":{"type":"integer","minimum":1,"maximum":2147483647,"description":"滑块帧号，从 1 开始，定位时默认暂停"},
       "playing":{"type":"boolean"},"reverse":{"type":"boolean"},
       "speed":{"type":"number","minimum":0.05,"maximum":20},
       "result":{"type":"string","enum":["appearance","displacement","force"]},
-      "scale":{"type":"number","enum":[1,5,10,20,50,100,200,500,1000]}}})JSON");
+      "curve":{"type":"string","enum":["off","overview","forceDisplacement"],"description":"关闭、显示默认曲线或显示荷载–位移。省略保持当前曲线。"},
+      "curveAxis":{"type":"string","enum":["displacement","time"],"description":"荷载–位移横轴，默认位移。time 按结果显示时间、驱动步或荷载系数。"},
+      "curveTitle":{"type":"string","description":"同屏曲线标题，可省略。"},
+      "scale":{"type":"number","enum":[1,5,10,20,50,100,200,500,1000]}}})JSON"));
 }
 
 inline QJsonObject exportSchema(bool imageOnly = false) {

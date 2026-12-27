@@ -3,7 +3,6 @@
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
 #include "analysis/MechanismPlane.h"
 #include "analysis/PlanePairContact.h"
-#include "analysis/ProfileContactGeometry.h"
 
 #include <Eigen/Geometry>
 #include <casadi/casadi.hpp>
@@ -16,7 +15,6 @@
 namespace gt::analysis {
 namespace {
 using V=math::Vector;
-using V2=Eigen::Vector2d;
 using V3=math::Vector3;
 using Mat=math::Matrix;
 using Array=QJsonArray;
@@ -28,25 +26,12 @@ void require(bool condition,const char* message) {
     if (!condition) throw std::invalid_argument(message);
 }
 
-std::vector<V2> pointsFrom(const Array& points) {
-    std::vector<V2> result;
-    result.reserve(points.size());
-    for(const auto& item:points) {
-        const auto row=item.toArray();
-        require(row.size()==2 && row[0].isDouble() && row[1].isDouble() &&
-                std::isfinite(row[0].toDouble()) && std::isfinite(row[1].toDouble()),
-                "轮廓点应为两个有限坐标，单位为 m。");
-        result.emplace_back(row[0].toDouble(),row[1].toDouble());
-    }
-    return result;
-}
-
 const BodyRecord& bodyAt(const SolverTables& tables,int id) {
     for(const auto& body:tables.bodyRecords) if(body.nodeId==id) {
-        require(body.solverType==3 && body.baseIndex>=0,"轮廓接触的两个物体都需要刚体自由度。");
+        require(body.solverType==3 && body.baseIndex>=0 && body.initialActiveCoords.size()>=3,"面面接触的两个物体都需要刚体自由度。");
         return body;
     }
-    throw std::invalid_argument("轮廓接触引用了不存在的刚体。");
+    throw std::invalid_argument("面面接触引用了不存在的刚体。");
 }
 V3 origin(const BodyRecord& body) {
     V3 center=V3::Zero();
@@ -67,22 +52,6 @@ SX rotation(const SX& q,int start) {
     return r;
 }
 
-// p(q) is the roller centre in the reference frame of the rail. Build one
-// small kinematic AD kernel per thread, independent of the number of knots.
-// The two-body contribution follows from d(-F.dp), including the geometric
-// stiffness of both rotating moment arms.
-casadi::Function bodyKernel() {
-    const SX q=SX::sym("q",12),r=SX::sym("arm",3);
-    const auto a=rotation(q,3),b=rotation(q,9);
-    SX d=SX::mtimes(a,r);
-    for(int i=0;i<3;++i) d(i)+=q(i)-q(6+i);
-    const SX p=SX::mtimes(b.T(),d);
-    const SX j=SX::jacobian(p,q);
-    std::vector<SX> out{SX::densify(p),SX::densify(j)};
-    for(int i=0;i<3;++i) out.push_back(SX::densify(SX::jacobian(j(i,casadi::Slice()),q)));
-    return casadi::Function("profile_kinematics",{q,r},out);
-}
-
 // Express the moving face in the master's material frame. Differentiate only
 // this fixed-size rigid transform with CasADi, independently of triangle count.
 casadi::Function affineKernel() {
@@ -97,90 +66,56 @@ casadi::Function affineKernel() {
     return casadi::Function("face_kinematics",{q},out);
 }
 
-V3 rollerArm(const Obj& spec,const BodyRecord& body) {
-    const auto site=std::find(body.activeSubnodeIds.begin(),body.activeSubnodeIds.end(),spec["rollerSite"].toInt());
-    require(site!=body.activeSubnodeIds.end() || (!spec.contains("rollerSite") && spec.contains("center")),
-            "从面或滚轮子节点必须属于指定刚体。");
-    const V3 center=spec.contains("center") ? V3(plane_contact::coordinates(spec["center"]))
-                                            : body.initialActiveCoords.at(site-body.activeSubnodeIds.begin());
-    return center-origin(body);
-}
-
 struct Patch {
-    int first,second,roller,rail,index;
-    std::array<int,3> axes;
-    V3 arm,ref,source,step=V3::Zero();
-    V2 motion=V2::Zero(),previous=V2::Zero();
-    bool hasPrevious=false;
-    double k,radius,mu,slipWidth;
-    std::shared_ptr<const ProfileContactGeometry> curve;
-    std::vector<ProfileContactHit> accepted;
+    int first,second,slave,master,index;
+    V3 ref,source,step=V3::Zero();
+    double k,mu,slipWidth;
     std::shared_ptr<const plane_contact::Pair> faces;
     std::shared_ptr<const surface3d::Pair> surface;
     std::optional<plane_contact::Affine> lastMap;
 };
 
-// Each driven step builds a fresh equilibrium table, but its reference
-// tracks are normally unchanged. Retain only the last set on this thread.
-struct CachedTrack {
-    Array points;
-    int side=0;
-    std::shared_ptr<const ProfileContactGeometry> geometry;
-    Obj facePair;
+// A driven step gets a fresh equilibrium table but reuses the same local
+// triangles. Keep only the last batch of geometry on this thread.
+struct CachedPair {
+    Obj geometry;
     V3 originA=V3::Zero(),originB=V3::Zero();
     std::shared_ptr<const plane_contact::Pair> faces;
     std::shared_ptr<const surface3d::Pair> surface;
 };
 std::vector<Patch> patches(const SolverTables& tables) {
     std::vector<Patch> result;
-    thread_local std::vector<CachedTrack> cache;
-    cache.resize(tables.profileContacts.size());
-    for(const auto& entry:tables.profileContacts) {
+    thread_local std::vector<CachedPair> cache;
+    cache.resize(tables.surfaceContacts.size());
+    for(const auto& entry:tables.surfaceContacts) {
         const auto s=entry.toObject();
         Patch p;
-        p.roller=s["roller"].toInt();p.rail=s["rail"].toInt();
-        p.index=int(result.size());p.axes=mechanismAxes(s.value("plane"));
-        const auto& a=bodyAt(tables,p.roller);
-        const auto& b=bodyAt(tables,p.rail);
+        p.slave=s["slaveBody"].toInt();p.master=s["masterBody"].toInt();
+        p.index=int(result.size());
+        const auto& a=bodyAt(tables,p.slave);
+        const auto& b=bodyAt(tables,p.master);
         p.first=a.baseIndex;p.second=b.baseIndex;
-        p.arm=rollerArm(s,a);
-        p.ref=origin(b);
-        p.k=s["stiffness"].toDouble(1.e5);p.mu=s["mu"].toDouble();p.radius=s["radius"].toDouble();
-        p.slipWidth=s.value("_slipWidth").toDouble(std::max(1.e-10,1.e-5*p.radius));
-        auto& track=cache[p.index];
-        if(s.contains("facePair") || s.contains("surfacePair")) {
-            const bool surface=s.contains("surfacePair");
-            const auto pair=s[surface?"surfacePair":"facePair"].toObject();
-            const V3 originA=origin(a);
-            if((surface?!track.surface:!track.faces) || track.facePair!=pair || track.originA!=originA || track.originB!=p.ref) {
-                track={};
-                if(surface) track.surface=std::make_shared<surface3d::Pair>(pair);
-                else track.faces=std::make_shared<plane_contact::Pair>(pair,p.ref,originA);
-                track.facePair=pair;track.originA=originA;track.originB=p.ref;
-            }
-            p.faces=track.faces;p.surface=track.surface;p.source=originA;
-            if(s.contains("_motion")) p.step=plane_contact::coordinates(s["_motion"]);
-            p.slipWidth=std::max(1.e-12,s.value("_slipWidth").toDouble(1.e-7));
-            const auto saved=s["_previousMap"].toArray();
-            if(saved.size()==12) {
-                auto& map=p.lastMap.emplace();
-                for(int j=0;j<12;++j) map.data()[j]=saved[j].toDouble();
-            }
-            result.push_back(std::move(p));
-            continue;
+        p.source=origin(a);p.ref=origin(b);
+        p.k=s["stiffness"].toDouble(1.e5);p.mu=s["mu"].toDouble();
+        p.slipWidth=std::max(1.e-12,s.value("_slipWidth").toDouble(1.e-7));
+        auto& cached=cache[p.index];
+        const bool surface=s.contains("surfacePair");
+        require(surface!=s.contains("facePair"),"每个接触对必须且只能指定一种面几何。");
+        const auto pair=s[surface?"surfacePair":"facePair"].toObject();
+        if((surface?!cached.surface:!cached.faces) || cached.geometry!=pair ||
+           cached.originA!=p.source || cached.originB!=p.ref) {
+            cached={};
+            if(surface) cached.surface=std::make_shared<surface3d::Pair>(pair);
+            else cached.faces=std::make_shared<plane_contact::Pair>(pair,p.ref,p.source);
+            cached.geometry=pair;cached.originA=p.source;cached.originB=p.ref;
         }
-        const auto move=s["_motion"].toArray(),last=s["_previous"].toArray();
-        if(move.size()==3) p.motion=V2(move[p.axes[0]].toDouble(),move[p.axes[1]].toDouble());
-        if(last.size()==2) {
-            p.previous=V2(last[0].toDouble(),last[1].toDouble());
-            p.hasPrevious=true;
+        p.faces=cached.faces;p.surface=cached.surface;
+        if(s.contains("_motion")) p.step=plane_contact::coordinates(s["_motion"]);
+        const auto saved=s["_previousMap"].toArray();
+        if(saved.size()==12) {
+            auto& map=p.lastMap.emplace();
+            for(int j=0;j<12;++j) map.data()[j]=saved[j].toDouble();
         }
-        const auto xy=s["points"].toArray();
-        const int side=s["side"].toInt(1);
-        if(!track.geometry || track.side!=side || xy!=track.points)
-            track={xy,side,std::make_shared<ProfileContactGeometry>(pointsFrom(xy),side)};
-        p.curve=track.geometry;
-        if(p.hasPrevious) p.accepted=p.curve->contacts(p.previous,p.radius,1.e-5*p.radius);
         result.push_back(std::move(p));
     }
     return result;
@@ -194,86 +129,34 @@ struct Response {
     V3 force;
     double normal;
 };
-Eigen::Matrix3d railRotation(const V& x,int start) {
+Eigen::Matrix3d bodyRotation(const V& x,int start) {
     return (Eigen::AngleAxisd(x[start+3],V3::UnitX())*
             Eigen::AngleAxisd(x[start+4],V3::UnitY())*
             Eigen::AngleAxisd(x[start+5],V3::UnitZ())).toRotationMatrix();
 }
 
 Response evaluate(const Patch& p,const V& x,bool tangent) {
-    static thread_local const auto kernel=bodyKernel();
     std::vector<double> q(12);
     for(int j=0;j<6;++j) {
         q[j]=x[p.first+j];q[j+6]=x[p.second+j];
     }
-    if(p.faces || p.surface) {
-        static thread_local const auto affine=affineKernel();
-        const auto map=affine(std::vector<DM>{DM(q)});
-        const Eigen::Map<const plane_contact::Affine> transform(map[0].ptr());
-        const auto local=p.surface?
-            p.surface->evaluate(transform,p.lastMap,p.source,p.ref,p.step,p.k,p.mu,p.slipWidth,tangent):
-            p.faces->evaluate(transform,p.lastMap,p.k,p.mu,p.slipWidth,tangent);
-        const Eigen::Map<const LocalMatrix> J(map[1].ptr());
-        Response out;
-        out.residual=J.transpose()*local.residual;
-        out.jac.setZero();
-        if(tangent) {
-            out.jac.noalias()=J.transpose()*local.jac*J;
-            for(int j=0;j<12;++j)
-                out.jac+=local.residual[j]*Eigen::Map<const LocalMatrix>(map[j+2].ptr());
-        }
-        out.force=-out.residual.head<3>();
-        out.normal=local.normal;
-        return out;
-    }
-    auto data=kernel(std::vector<DM>{DM(q),DM(std::vector<double>{p.arm[0],p.arm[1],p.arm[2]})});
-    const int u=p.axes[0],v=p.axes[1];
-    const V3 world=Eigen::Map<const V3>(data[0].ptr())+p.ref;
-    const V2 point(world[u],world[v]);
-    const Eigen::Map<const Eigen::Matrix<double,3,12>> fullJ(data[1].ptr());
-    Eigen::Matrix<double,2,12> J;
-    J.row(0)=fullJ.row(u);J.row(1)=fullJ.row(v);
-    V2 force=V2::Zero();
-    Eigen::Matrix2d stiffness=Eigen::Matrix2d::Zero();
-    double normal=0.;
-    // At an initially tangent position a few nanometres of CAD rounding
-    // must not let Newton jump through a preloaded guide. Choose the
-    // closing-side tangent there, without applying any tensile force.
-    const double touch=1.e-5*p.radius;
-    auto hits=p.curve->continuingContacts(point,p.radius,p.accepted);
-    if(tangent && hits.empty()) hits=p.curve->contacts(point,p.radius,touch);
-    for(const auto& hit:hits) {
-        if(hit.gap>touch || (hit.gap>=0. && !tangent)) continue;
-        // U = k/2 * min(g,0)^2. Coulomb sliding opposes the
-        // tangential increment. At the turnaround the two coincident
-        // targets have distinct incoming and outgoing sliding limits.
-        const V2 n=hit.normal,t(n.y(),-n.x());
-        const double N=p.k*std::max(0.,-hit.gap);
-        const bool prescribed=p.motion.squaredNorm()>1.e-30;
-        const V2 slip=prescribed ? p.motion : p.hasPrevious ? V2(point-p.previous) : V2::Zero();
-        const double eps=p.slipWidth;
-        const double sign=std::tanh(t.dot(slip)/eps);
-        const V2 direction=n-p.mu*sign*t;
-        normal+=N;
-        force+=N*direction;
-        if(!tangent) continue;
-        const auto dn=(hit.normalDerivative(p.radius)*t*t.transpose()).eval();
-        Eigen::Matrix2d dt;
-        dt.row(0)=dn.row(1);dt.row(1)=-dn.row(0);
-        Eigen::RowVector2d ds=slip.transpose()*dt;
-        if(!prescribed && p.hasPrevious) ds+=t.transpose();
-        ds*=(1.-sign*sign)/eps;
-        stiffness+=-p.k*direction*n.transpose()+N*(dn-p.mu*(sign*dt+t*ds));
-    }
+    static thread_local const auto affine=affineKernel();
+    const auto map=affine(std::vector<DM>{DM(q)});
+    const Eigen::Map<const plane_contact::Affine> transform(map[0].ptr());
+    const auto local=p.surface?
+        p.surface->evaluate(transform,p.lastMap,p.source,p.ref,p.step,p.k,p.mu,p.slipWidth,tangent):
+        p.faces->evaluate(transform,p.lastMap,p.k,p.mu,p.slipWidth,tangent);
+    const Eigen::Map<const LocalMatrix> J(map[1].ptr());
     Response out;
-    out.residual=-J.transpose()*force;
+    out.residual=J.transpose()*local.residual;
+    out.jac.setZero();
     if(tangent) {
-        const Eigen::Map<const LocalMatrix> hu(data[2+u].ptr()),hv(data[2+v].ptr());
-        out.jac=-J.transpose()*stiffness*J-force[0]*hu-force[1]*hv;
-    } else out.jac.setZero();
-    V3 local=V3::Zero();local[u]=force.x();local[v]=force.y();
-    out.force=railRotation(x,p.second)*local;
-    out.normal=normal;
+        out.jac.noalias()=J.transpose()*local.jac*J;
+        for(int j=0;j<12;++j)
+            out.jac+=local.residual[j]*Eigen::Map<const LocalMatrix>(map[j+2].ptr());
+    }
+    out.force=-out.residual.head<3>();
+    out.normal=local.normal;
     return out;
 }
 
@@ -290,8 +173,8 @@ void addTangent(const std::vector<Patch>& contacts,const V& x,F add) {
 
 void validateDrivenContactOptions(const Obj& options) {
     for(auto it=options.begin();it!=options.end();++it)
-        require((it.key()=="pulleys" || it.key()=="profileContacts") && it.value().isArray(),
-                "轮廓设置仅接受 profileContacts 和 pulleys 数组。");
+        require((it.key()=="pulleys" || it.key()=="surfaceContacts") && it.value().isArray(),
+                "面接触设置仅接受 surfaceContacts 和 pulleys 数组。");
     std::set<int> cables;
     for(const auto& entry:options["pulleys"].toArray()) {
         const auto s=entry.toObject();
@@ -299,109 +182,89 @@ void validateDrivenContactOptions(const Obj& options) {
         for(auto it=s.begin();it!=s.end();++it)
             require(QStringList{"elementId","plane","side","radius"}.contains(it.key()),"未知滑轮字段。");
         const int id=s["elementId"].toInt();
-        require(id>0 && cables.insert(id).second && s["radius"].toDouble()>0. &&
-                (!s.contains("side") || std::abs(s["side"].toInt())==1),"滑轮索编号、半径或方向无效。");
-    }
-    for(const auto& entry:options["profileContacts"].toArray()) {
-        const auto s=entry.toObject();
-        mechanismAxes(s.value("plane"));
-        for(auto it=s.begin();it!=s.end();++it)
-            require(QStringList{"roller","rail","rollerSite","plane","points","radius","side","mu","stiffness",
-                                "center","facePair","surfacePair","pick","dampingRatio"}.contains(it.key()),
-                    "未知轮廓字段。");
-        const auto a=s["roller"].toInt(),b=s["rail"].toInt();
+        const double radius=s["radius"].toDouble();
         const int side=s.contains("side")?s["side"].toInt():1;
-        const bool hasCenter=s.contains("rollerSite") ? s["rollerSite"].toInt()>0 : s.contains("center");
-        const double ratio=s.contains("dampingRatio") ? s["dampingRatio"].toDouble(-1.) : 0.;
-        require(a>0 && b>0 && a!=b && hasCenter && ratio>=0. && ratio<=5. &&
-                (!s.contains("stiffness") || s["stiffness"].toDouble()>0.) &&
-                (!s.contains("pick") || s["pick"].isObject()) &&
-                (!s.contains("mu") || s["mu"].toDouble(-1.)>=0.) && (side==1 || side==-1),
-                "请检查轮廓两侧的刚体、滚轮子节点、工作面方向及接触参数。");
-        if(s.contains("center")) (void)plane_contact::coordinates(s["center"]);
+        require(id>0 && cables.insert(id).second && radius>0. && std::isfinite(radius) &&
+                (side==1 || side==-1),"滑轮索编号、半径或方向无效。");
+    }
+    for(const auto& entry:options["surfaceContacts"].toArray()) {
+        const auto s=entry.toObject();
+        for(auto it=s.begin();it!=s.end();++it)
+            require(QStringList{"slaveBody","masterBody","mu","stiffness","facePair","surfacePair","pick",
+                                "dampingRatio"}.contains(it.key()),"未知面接触字段。");
+        const auto a=s["slaveBody"].toInt(),b=s["masterBody"].toInt();
+        require(a>0 && b>0 && a!=b,"主面和从面必须属于不同的有效刚体。");
+        require(!s.contains("pick") || s["pick"].isObject(),"pick 必须为几何面引用。");
+        const auto range=[&](const QString& key,double lo,double hi) {
+            const double x=s.value(key).toDouble(-1.);
+            return !s.contains(key) || (std::isfinite(x) && x>=lo && x<=hi);
+        };
+        require(range("mu",0.,10.) && range("stiffness",1.e-6,1.e15) && range("dampingRatio",0.,5.),
+                "mu 范围 0 至 10，dampingRatio 范围 0 至 5，stiffness 范围 1e-6 至 1e15 N/m。");
+        require(s.contains("surfacePair")!=s.contains("facePair"),"每个接触对必须且只能指定一种面几何。");
         if(s.contains("surfacePair")) {
-            require(!s.contains("facePair") && !s.contains("points"),"接触对只能指定一种面几何。");
             (void)surface3d::Pair(s["surfacePair"].toObject());
-        } else if(s.contains("facePair")) {
-            require(ratio==0.,"面面接触不支持法向阻尼比，请使用滚轮轮廓接触或删除 dampingRatio。");
-            (void)plane_contact::Pair(s["facePair"].toObject(),V3::Zero(),V3::Zero());
         } else {
-            require(s["radius"].toDouble()>0.,"滚轮半径应为正数。");
-            const ProfileContactGeometry curve(pointsFrom(s["points"].toArray()),side);
+            require(s["dampingRatio"].toDouble()==0.,"有限平面对不支持法向阻尼，请使用三维 surfacePair。");
+            (void)plane_contact::Pair(s["facePair"].toObject(),V3::Zero(),V3::Zero());
         }
     }
 }
 
 void setDrivenContactReference(Obj& options,const SolverTables& tables,const V& x) {
-    Array tracks;
-    for(const auto& raw:options.value("profileContacts").toArray()) {
+    Array contacts;
+    for(const auto& raw:options.value("surfaceContacts").toArray()) {
         auto s=raw.toObject();
-        const auto& a=bodyAt(tables,s.value("roller").toInt());
-        const auto& b=bodyAt(tables,s.value("rail").toInt());
-        require(x.size()>=std::max(a.baseIndex,b.baseIndex)+6,
-                "轮廓接触的滚轮中心或刚体状态无效。");
-        const auto axes=mechanismAxes(s.value("plane"));
-        const V3 arm=rollerArm(s,a);
+        const auto& a=bodyAt(tables,s.value("slaveBody").toInt());
+        const auto& b=bodyAt(tables,s.value("masterBody").toInt());
+        require(x.size()>=std::max(a.baseIndex,b.baseIndex)+6,"面接触刚体状态无效。");
         if(options.contains("_slipWidth")) s["_slipWidth"]=options.value("_slipWidth");
-        if(s.contains("facePair") || s.contains("surfacePair")) {
-            const Eigen::Matrix3d back=railRotation(x,b.baseIndex).transpose();
-            plane_contact::Affine map;
-            map.col(0)=back*(x.segment<3>(a.baseIndex)-x.segment<3>(b.baseIndex));
-            map.rightCols<3>()=back*railRotation(x,a.baseIndex);
-            Array saved;
-            for(int j=0;j<12;++j) saved.append(map.data()[j]);
-            s["_previousMap"]=saved;
-            if(s.contains("_increment")) {
-                const V3 delta=back*plane_contact::coordinates(s["_increment"]);
-                s["_motion"]=Array{delta[0],delta[1],delta[2]};
-            }
-            tracks.append(s);
-            continue;
+        const Eigen::Matrix3d back=bodyRotation(x,b.baseIndex).transpose();
+        plane_contact::Affine map;
+        map.col(0)=back*(x.segment<3>(a.baseIndex)-x.segment<3>(b.baseIndex));
+        map.rightCols<3>()=back*bodyRotation(x,a.baseIndex);
+        Array saved;
+        for(int j=0;j<12;++j) saved.append(map.data()[j]);
+        s["_previousMap"]=saved;
+        if(s.contains("_increment")) {
+            const V3 delta=back*plane_contact::coordinates(s["_increment"]);
+            s["_motion"]=Array{delta[0],delta[1],delta[2]};
         }
-        const V3 world=x.segment<3>(a.baseIndex)+railRotation(x,a.baseIndex)*arm;
-        const Eigen::Matrix3d back=railRotation(x,b.baseIndex).transpose();
-        const V3 local=origin(b)+back*(world-x.segment<3>(b.baseIndex));
-        s["_previous"]=Array{local[axes[0]],local[axes[1]]};
-        const auto inc=s.value("_increment").toArray();
-        if(inc.size()==3) {
-            const V3 v=back*V3(inc[0].toDouble(),inc[1].toDouble(),inc[2].toDouble());
-            s["_motion"]=Array{v[0],v[1],v[2]};
-        }
-        tracks.append(s);
+        contacts.append(s);
     }
-    if(!tracks.empty()) options["profileContacts"]=tracks;
+    if(!contacts.empty()) options["surfaceContacts"]=contacts;
 }
 
 void addDrivenContact(CasadiEquilibriumSystem& system,const SolverTables& tables) {
-    if(tables.profileContacts.empty()) return;
-    const auto tracks=std::make_shared<std::vector<Patch>>(patches(tables));
-    system.residualFunction=[tracks,base=system.residualFunction](const V& x) {
+    if(tables.surfaceContacts.empty()) return;
+    const auto contacts=std::make_shared<std::vector<Patch>>(patches(tables));
+    system.residualFunction=[contacts,base=system.residualFunction](const V& x) {
         V residual=base(x);
-        for(const auto& p:*tracks) {
+        for(const auto& p:*contacts) {
             const auto local=evaluate(p,x,false);
             residual.segment<6>(p.first)+=local.residual.head<6>();
             residual.segment<6>(p.second)+=local.residual.tail<6>();
         }
         return residual;
     };
-    system.jacobianFunction=[tracks,base=system.jacobianFunction](const V& x) {
+    system.jacobianFunction=[contacts,base=system.jacobianFunction](const V& x) {
         Mat J=base(x);
-        addTangent(*tracks,x,[&](int i,int j,double v){J(i,j)+=v;});
+        addTangent(*contacts,x,[&](int i,int j,double v){J(i,j)+=v;});
         return J;
     };
     if(system.sparseJacobianFunction)
-        system.sparseJacobianFunction=[tracks,base=system.sparseJacobianFunction](const V& x) {
+        system.sparseJacobianFunction=[contacts,base=system.sparseJacobianFunction](const V& x) {
             math::SparseMatrix J=base(x);
-            addTangent(*tracks,x,[&](int i,int j,double v){J.coeffRef(i,j)+=v;});
+            addTangent(*contacts,x,[&](int i,int j,double v){J.coeffRef(i,j)+=v;});
             J.makeCompressed();return J;
         };
 }
 
-std::vector<FrameForce> profileReactions(const SolverTables& tables,const V& q) {
+std::vector<FrameForce> surfaceReactions(const SolverTables& tables,const V& q) {
     std::vector<FrameForce> result;
     for(const auto& p:patches(tables)) {
         const auto local=evaluate(p,q,false);
-        result.push_back({FrameForce::Kind::Surface,p.roller,p.rail,p.index,local.force,local.normal});
+        result.push_back({FrameForce::Kind::Surface,p.slave,p.master,p.index,local.force,local.normal});
     }
     return result;
 }

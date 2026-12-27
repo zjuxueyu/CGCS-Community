@@ -290,25 +290,15 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
             : "旧版 motors 独立生效，关闭运动副电机不会停用旧驱动。请勿重复驱动同一轴。此处保留单独编辑的任务电机设置。");
         warning->setWordWrap(true);
         box->addWidget(warning);
-        auto* mechanismHelp = new QLabel(en
-            ? "profileContacts uses initial world coordinates in plane order (default XY). Use rollerSite for the roller centre "
-              "or override it with center [x,y,z]. Adding a profile enables rigid contact. "
-              "pulleys uses one continuous cable A–centre–B or D–A–centre–B–E. Lengths in metres. side is +1 for left or −1 for right."
-            : "profileContacts 按 plane 轴序填写初始全局轮廓坐标（默认 XY）。滚心可用 rollerSite 子节点，或用 center [x,y,z] 覆盖。"
-              "新增轮廓自动开启刚体碰撞。pulleys 使用 A–轮心–B 或 D–A–轮心–B–E 连续索。长度用 m，side 沿点序或 A→B 左侧为 1，右侧为 -1。");
+        const bool structurePulleys = contactSettings_->modelDefinesPulleys();
+        auto* mechanismHelp = new QLabel(en ? "Select contact pairs in Structure → Contacts."
+                                           : "请在结构页的接触面中选取接触对。");
         mechanismHelp->setWordWrap(true);
         box->addWidget(mechanismHelp);
         auto *text = new QPlainTextEdit;
         text->setObjectName("advancedDynamicsJson");
-        QStringList editable{"bodies","motors","tensionOnly","profileContacts","pulleys"};
-        const bool structureProfiles = contactSettings_->modelDefinesProfiles();
-        const bool structurePulleys = contactSettings_->modelDefinesPulleys();
-        if (structureProfiles) editable.removeAll("profileContacts");
-        if (structurePulleys) editable.removeAll("pulleys");
-        if (structureProfiles || structurePulleys) {
-            mechanismHelp->setText(en ? "Edit model contact pairs and pulleys in Structure → Contacts."
-                                      : "模型接触对与滑轮在结构页的“接触面”中编辑。");
-        }
+        QStringList editable{"bodies","motors","tensionOnly"};
+        if (!structurePulleys) editable.append("pulleys");
         QJsonObject advanced;
         for (const auto& key : editable)
             if (task_.dynamicOptions.robotDynamics.contains(key))
@@ -326,9 +316,9 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
         auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
         auto *example = buttons->addButton(en ? "Insert sample" : "填入示例", QDialogButtonBox::ActionRole);
         connect(example, &QPushButton::clicked, &dlg, [=] { text->setPlainText(sample); });
-        auto* mechanisms = buttons->addButton(en ? "Profile and pulley example" : "轮廓与滑轮示例",
+        auto* mechanisms = buttons->addButton(en ? "Pulley example" : "滑轮示例",
                                              QDialogButtonBox::ActionRole);
-        mechanisms->setVisible(!structureProfiles && !structurePulleys);
+        mechanisms->setVisible(!structurePulleys);
         connect(mechanisms, &QPushButton::clicked, &dlg, [=] {
             const auto raw = text->toPlainText().trimmed().toUtf8();
             const auto existing = QJsonDocument::fromJson(raw.isEmpty() ? QByteArray("{}") : raw);
@@ -338,9 +328,6 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
             }
             auto object = existing.object();
             const auto examples = QJsonDocument::fromJson(R"JSON({
-                "profileContacts":[{"rail":1,"roller":2,"plane":"XY","center":[0,0.0065,0],"radius":0.0065,
-                    "points":[[-0.07,0.002],[0,0],[0.07,0.002]],"side":1,"mu":0.00903,
-                    "stiffness":40000000,"dampingRatio":0.65}],
                 "pulleys":[{"elementId":1,"radius":0.012,"side":1}]
             })JSON").object();
             for (auto it = examples.constBegin(); it != examples.constEnd(); ++it)
@@ -375,13 +362,6 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
             // Other entries (including slidingInterface and task-local joint
             // commands) belong to their own editors, even when JSON is cleared.
             auto& updated = task_.dynamicOptions.robotDynamics;
-            if (!edited.value("profileContacts").toArray().isEmpty() &&
-                updated.value("profileContacts") != edited.value("profileContacts")) {
-                auto contactDraft = task_.dynamicOptions;
-                contactSettings_->save(contactDraft);
-                contactDraft.rigidBodyContact = true;
-                contactSettings_->load(contactDraft);
-            }
             for (const auto& key : editable) {
                 if (edited.contains(key)) updated.insert(key, edited.value(key));
                 else updated.remove(key);

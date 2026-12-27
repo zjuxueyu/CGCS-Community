@@ -110,6 +110,9 @@ public:
         update();
     }
 
+    const auto& dataPoints() const { return points_; }
+    const QString& xLabel() const { return xLabel_; }
+
 protected:
     void paintEvent(QPaintEvent* event) override {
         QWidget::paintEvent(event);
@@ -279,6 +282,10 @@ DrivenResponseCurveDialog::DrivenResponseCurveDialog(QWidget* parent)
     rootLayout->addWidget(curveWidget_, 1);
 
     auto* buttonBox = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    auto* pin = buttonBox->addButton(gt::ui::isEnglish() ? QStringLiteral("Show in animation") : QStringLiteral("同步到动画"),
+                                     QDialogButtonBox::AcceptRole);
+    pin->setObjectName("pinPlaybackCurve");
+    pin->setAutoDefault(false);
     auto* forceCurve = buttonBox->addButton(
         gt::ui::isEnglish() ? QStringLiteral("Force–displacement curve…") : QStringLiteral("荷载–位移曲线…"),
         QDialogButtonBox::ActionRole);
@@ -589,6 +596,7 @@ void DrivenResponseCurveDialog::refreshCurve() {
         yLabel = QStringLiteral("Element %1 force").arg(config_.targetId);
     }
     curveWidget_->setCurve(points, xLabel, yLabel);
+    findChild<QPushButton*>("pinPlaybackCurve")->setEnabled(!points.empty() && config_.targetId>0);
 }
 
 double DrivenResponseCurveDialog::resolveElementForceY(int elementId, int stepIndex) const {
@@ -698,4 +706,22 @@ QString DrivenResponseCurveDialog::responseComponentLabel(const QString& value) 
 
 QString DrivenResponseCurveDialog::normalizeComponentFromLabel(const QString& value) {
     return axisComponentValue(value);
+}
+
+gt::ui::PlaybackCurve DrivenResponseCurveDialog::playbackCurve() const {
+    gt::ui::PlaybackCurve curve;
+    curve.xLabel = curveWidget_->xLabel();
+    const bool displacement = config_.responseType=="node_displacement";
+    curve.title = (displacement ? (gt::ui::isEnglish()?QString("Node %1"):QString("节点 %1"))
+                                 : (gt::ui::isEnglish()?QString("Element %1"):QString("单元 %1"))).arg(config_.targetId);
+    curve.yLabel = displacement ? axisComponentText(config_.component)+" (m)"
+                                : (gt::ui::isEnglish()?QString("Force (N)"):QString("轴力 (N)"));
+    const auto& data = curveWidget_->dataPoints();
+    curve.points.reserve(data.size());
+    for (int i=0; i<data.size(); ++i) {
+        const bool available = result_ ? (result_->steps[i].success || result_->steps[i].exitFlag>0)
+                                       : staticResult_ && (staticResult_->steps[i].success || staticResult_->steps[i].exitFlag>0);
+        curve.points << (available ? QPointF(data.at(i).x,data.at(i).y) : gt::ui::PlaybackCurve::missing());
+    }
+    return curve;
 }

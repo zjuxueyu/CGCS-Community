@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "AiSurfaceContacts.h"
 
 #include "ai/tools/AiToolSharedHelpers.h"
 
@@ -150,32 +151,12 @@ QJsonObject drivenSettings(const gt::analysis::AnalysisTask &task) {
     return data;
 }
 
-QJsonObject drivenTaskData(const gt::analysis::AnalysisTask &task, int pointOffset = 0, int pointLimit = 16) {
+QJsonObject drivenTaskData(const gt::analysis::AnalysisTask &task) {
     QJsonObject data = drivenSettings(task);
-    // The internal settings are complete. Only page the public response so a
-    // one-field update never replaces a long working profile with its preview.
     auto settings = data.value("contactOptions").toObject();
-    auto profiles = settings.value("profileContacts").toArray();
-    if (!profiles.isEmpty()) {
-        bool more = false;
-        for (int i = 0; i < profiles.size(); ++i) {
-            auto spec = gt::model::compactContact(profiles[i].toObject());
-            profiles[i]=spec;
-            const auto points = spec.value("points").toArray();
-            if (!points.isEmpty() && (points.size() > pointLimit || pointOffset > 0)) {
-                QJsonArray page;
-                for (int k = pointOffset; k < points.size() && page.size() < pointLimit; ++k)
-                    page.append(points.at(k));
-                more = more || (pointOffset < points.size() && page.size() < points.size() - pointOffset);
-                spec["points"] = page;
-                spec["pointCount"] = points.size();
-                spec["pointOffset"] = pointOffset;
-                profiles[i] = spec;
-            }
-        }
-        settings["profileContacts"] = profiles;
-        data["contactOptions"] = settings;
-        if (more) data["nextPointOffset"] = pointOffset + pointLimit;
+    if (settings.contains("surfaceContacts")) {
+        settings["surfaceContacts"]=gt::ai::surfaces::editableRows(settings.value("surfaceContacts").toArray());
+        data["contactOptions"]=settings;
     }
     data["taskId"] = task.id;
     data["status"] = task.runtimeStatus;
@@ -306,7 +287,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
         });
 
     aiToolRegistry_.registerTool(
-        {"geometry.create_roller_guide","选择移动端和固定端两份 IGES 图纸，新建滚轮导轨装配工程。只写新文件，另用 project.open 打开。默认 −Z 加载。",
+        {"geometry.create_roller_guide","选择移动端和固定端两份 IGES 图纸，新建带通用面面接触的滚轮导轨装配工程。只写新文件，另用 project.open 打开。默认 −Z 加载。",
          gt::ai::toolSchema(R"JSON({"type":"object","required":["upperFile","lowerFile","path"],"properties":{
             "upperFile":{"type":"string"},"lowerFile":{"type":"string"},"path":{"type":"string"},
             "bistable":{"type":"boolean"},"downward":{"type":"boolean"},"stepCount":{"type":"integer"},
@@ -318,14 +299,17 @@ void MainWindow::registerAiAnalysisCreationTools() {
             "upperMass":{"type":"number"},"lowerMass":{"type":"number"},"pulleyMm":{"type":"number"},"rollerMm":{"type":"number"},
             "input":{"type":"string","enum":["force","energy","center"]},"interpolation":{"type":"string","enum":["linear","pchip","spline"]},
             "points":{"type":"array","items":{"type":"array","items":{"type":"number"}}},"returnToStart":{"type":"boolean"},
-            "autoContacts":{"type":"boolean"},"contactMode":{"type":"string","enum":["surface","analytic"],"description":"默认通用曲面，analytic 复现旧滚轮轮廓"},"initialTravelMm":{"type":"number","minimum":0},"fixedDofs":{"type":"array","items":{"type":"boolean"}},
+            "autoContacts":{"type":"boolean"},"initialTravelMm":{"type":"number","minimum":0},"fixedDofs":{"type":"array","items":{"type":"boolean"}},
             "driveDofs":{"type":"array","items":{"type":"boolean"}}
          }})JSON")},
         [](const QJsonObject& p)->gt::ai::ToolResult {
             auto t=gt::geometry::guideDefaults(p["bistable"].toBool());
-            for(auto it=p.begin();it!=p.end();++it)
+            for(auto it=p.begin();it!=p.end();++it) {
+                if(it.key()=="path" || it.key()=="returnToStart" || it.key()=="bistable") continue;
                 if((t.contains(it.key()) && it.key()!="halfSpanMm") || it.key()=="upperFile" || it.key()=="lowerFile")
                     t[it.key()]=it.value();
+                else return gt::ai::toolError("未知装配参数 " + it.key(),"invalid_parameters",true);
+            }
             const auto path=p["path"].toString();
             if(!path.endsWith(".cgcs",Qt::CaseInsensitive) || QFileInfo::exists(path))
                 return gt::ai::toolError("请指定尚不存在的 .cgcs 文件。","invalid_parameters",true);
@@ -344,9 +328,15 @@ void MainWindow::registerAiAnalysisCreationTools() {
             }
         });
     aiToolRegistry_.registerTool(
-        {"analysis.contact_faces","查询模型中的命名面和三角面数。给出 bodyId、triangle 默认识别通用面、平面、圆柱、球或挤出面。传 plane 可查询旧解析轮廓。triangle 从 0 开始。",
-         gt::ai::toolSchema(R"JSON({"type":"object","properties":{"bodyId":{"type":"integer"},"triangle":{"type":"integer"},"plane":{"type":"string"},"planar":{"type":"boolean"}}})JSON")},
+        {"analysis.contact_faces","查询模型中的命名面和三角面数。给出 bodyId 和 triangle，识别平面、圆柱、球、挤出面或网格。triangle 从 0 开始。",
+         gt::ai::toolSchema(R"JSON({"type":"object","additionalProperties":false,"properties":{"bodyId":{"type":"integer","minimum":1},"triangle":{"type":"integer","minimum":0}}})JSON")},
         [this](const QJsonObject& p)->gt::ai::ToolResult {
+            for(const auto& key:p.keys())
+                if(key!="bodyId" && key!="triangle")
+                    return gt::ai::toolError("未知选面参数 " + key,"invalid_parameters",true);
+            if((p.contains("bodyId") && p["bodyId"].toInt()<=0) ||
+               (p.contains("triangle") && (!p.contains("bodyId") || p["triangle"].toInt(-1)<0)))
+                return gt::ai::toolError("请指定有效的 bodyId，triangle 从 0 开始。","invalid_parameters",true);
             auto* m=analysisBaselineModel();
             if(!m) m=&guiModel_;
             QJsonArray bodies;
@@ -358,22 +348,28 @@ void MainWindow::registerAiAnalysisCreationTools() {
                         const auto f=v.toObject();
                         auto ids=f["triangles"].toArray();
                         if(ids.empty()) continue;
-                        surfaces.append(QJsonObject{{"name",f["name"]},{"kind",f["kind"]},{"triangle",ids.at(ids.size()/2)},
-                            {"part",part.toObject()["name"]},{"pointCount",f["points"].toArray().size()},{"radius",f["radius"]}});
+                        const int id=ids.at(ids.size()/2).toInt(-1);
+                        if(id<0 || id>=int(b.meshFaces.size())) continue;
+                        auto desc=gt::model::surfaceDescription(b,id);
+                        desc["name"]=f["name"];
+                        desc["triangle"]=id;
+                        desc["part"]=part.toObject().value("name");
+                        surfaces.append(desc);
                     }
                     QJsonObject body{{"bodyId",b.id},{"name",b.name},{"triangleCount",int(b.meshFaces.size())},{"faces",surfaces}};
-                    if(p.contains("triangle") && p.contains("bodyId")) {
+                    if(p.contains("triangle")) {
                         const int id=p["triangle"].toInt(-1);
-                        if(p.contains("plane") || p["planar"].toBool()) {
-                            auto f=gt::model::selectedContactFace(b,id,p["plane"].toString("ZY"),p["planar"].toBool());
-                            f["pointCount"]=f.take("points").toArray().size();f.remove("triangles");body["selected"]=f;
-                        } else body["selected"]=gt::model::surfaceDescription(b,id);
+                        if(id<0 || id>=int(b.meshFaces.size()))
+                            return gt::ai::toolError("三角形编号越界。","invalid_parameters",true);
+                        body["selected"]=gt::model::surfaceDescription(b,id);
                     }
                     bodies.append(body);
                 }
             } catch(const std::exception& e) {
                 return gt::ai::toolError(QString::fromUtf8(e.what()),"invalid_parameters",true);
             }
+            if(p.contains("bodyId") && bodies.isEmpty())
+                return gt::ai::toolError("找不到具有有效网格的刚体。","invalid_parameters",true);
             return {true,"已读取接触面。",QJsonObject{{"bodies",bodies}}};
         });
     auto drivenSchema = gt::ai::toolSchema(R"JSON({
@@ -392,15 +388,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
                 "massDamping":{"type":"number","description":"Nonnegative mass-proportional damping in 1/s. Default 0."},
                 "smooth":{"type":"boolean","description":"Use a quintic transition. Default true."}
             }},
-            "contactOptions":{"type":"object","description":"Support mode. Replace the full profiles and pulleys. Use {} to clear. SI units. Incompatible with cable slip friction.","properties":{
-                "profileContacts":{"type":"array","items":{"type":"object","required":["rail","roller","stiffness"],"properties":{
-                    "pick":{"type":"object","description":"Use triangle ids from analysis.contact_faces instead of rollerSite, radius and points.","properties":{"master":{"type":"integer"},"slave":{"type":"integer"},"mode":{"type":"string","enum":["auto","surface","analytic","planar"]},"surface":{"type":"boolean"},"planar":{"type":"boolean"},"reverse":{"type":"boolean"}}},
-                    "center":{"type":"array","items":{"type":"number"}},
-                    "rail":{"type":"integer","description":"Track body id"},"roller":{"type":"integer","description":"Roller body id"},"rollerSite":{"type":"integer","description":"Roller centre subnode id"},
-                    "plane":{"type":"string","enum":["XY","XZ","YX","YZ","ZX","ZY"]},"radius":{"type":"number"},"side":{"type":"integer","description":"1 for left of the directed profile, -1 for right"},
-                    "stiffness":{"type":"number","description":"Normal stiffness in N/m"},"mu":{"type":"number"},"dampingRatio":{"type":"number"},
-                    "points":{"type":"array","description":"Ordered initial world coordinates in the specified plane (m)","items":{"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2}}
-                }}},
+            "contactOptions":{"type":"object","description":"Support mode. Provide complete surfaceContacts and pulleys. Use {} to clear task settings. SI units. Incompatible with cable slip friction.","properties":{
                 "pulleys":{"type":"array","items":{"type":"object","required":["elementId","radius"],"properties":{
                     "elementId":{"type":"integer","description":"Three-site cable A, centre, B"},"radius":{"type":"number"},"side":{"type":"integer"},"plane":{"type":"string","enum":["XY","XZ","YX","YZ","ZX","ZY"]}
                 }}}
@@ -425,6 +413,11 @@ void MainWindow::registerAiAnalysisCreationTools() {
             "finiteDifferenceStep":{"type":"number"}
         }
     })JSON");
+    {
+        auto fields=drivenSchema.value("properties").toObject();
+        fields["contactOptions"]=gt::ai::surfaces::addSchema(fields.value("contactOptions").toObject());
+        drivenSchema["properties"]=fields;
+    }
     const auto writeDriven = [this, toIntVector, applySolverOptionsFromJson, drivenSchema](
                                  const QJsonObject &input, bool editing) -> gt::ai::ToolResult {
         const auto invalid = [](const QString &message) {
@@ -451,8 +444,8 @@ void MainWindow::registerAiAnalysisCreationTools() {
         if (!model)
             return invalid("No analysis model is available.");
         const auto requestedContacts=changes.value("contactOptions").toObject();
-        for (const auto key : {"profileContacts","pulleys"}) {
-            if (model->modelContactOptions().contains(key) && changes.contains("contactOptions") &&
+        for (const auto key : {"surfaceContacts","pulleys"}) {
+            if (model->modelContactOptions().contains(key) && requestedContacts.contains(key) &&
                 requestedContacts.value(key)!=model->modelContactOptions().value(key))
                 return invalid("模型已有对应的接触或滑轮定义，请用 model.set_contacts 修改，当前任务自动继承。");
         }
@@ -540,23 +533,19 @@ void MainWindow::registerAiAnalysisCreationTools() {
             }
         }
         auto contact = parameters.value("contactOptions").toObject();
-        if(changes.contains("contactOptions") && contact.value("profileContacts").isArray()) {
-            auto rows=contact.value("profileContacts").toArray();
-            for(int i=0;i<rows.size();++i) {
-                const auto p=rows[i].toObject();
-                if(!p.contains("pick") || p.contains("pointCount") || p.contains("pointOffset")) continue;
+        if (changes.contains("contactOptions")) {
+            for(const auto& field:contact.keys())
+                if(field!="surfaceContacts" && field!="pulleys")
+                    return invalid("未知接触参数 " + field);
+            if (contact.contains("surfaceContacts")) {
+                const auto prior=existing ? existing->drivenOptions.contactOptions.value("surfaceContacts").toArray()
+                                          : QJsonArray{};
                 try {
-                    rows[i]=gt::model::resolveContactPick(*model,p);
-                } catch(const std::exception& e) { return invalid(QString::fromUtf8(e.what())); }
+                    contact["surfaceContacts"]=gt::ai::surfaces::resolve(*model,contact.value("surfaceContacts"),prior);
+                } catch (const std::exception& e) {return invalid(QString::fromUtf8(e.what()));}
             }
-            contact["profileContacts"]=rows;
         }
         if (driverMode == "support") {
-            for (const auto& value : contact.value("profileContacts").toArray()) {
-                const auto profile = value.toObject();
-                if (profile.contains("pointCount") || profile.contains("pointOffset"))
-                    return invalid("Provide the complete points array without pagination fields. Omit contactOptions to keep the existing data.");
-            }
             const auto error = DrivenSimulationTaskDialog::contactError(contact, model);
             if (!error.isEmpty()) return invalid(error);
         }
@@ -566,8 +555,8 @@ void MainWindow::registerAiAnalysisCreationTools() {
         if (timing.value("enabled").toBool() && frictionEnabled)
             return invalid("Set frictionMode=disabled when dynamicDrive.enabled is true.");
         if (driverMode == "support" && frictionEnabled &&
-            (!contact.value("profileContacts").toArray().isEmpty() || !contact.value("pulleys").toArray().isEmpty()))
-            return invalid("Set frictionMode=disabled for profiles and pulleys. Set mu per roller contact.");
+            (!contact.value("surfaceContacts").toArray().isEmpty() || !contact.value("pulleys").toArray().isEmpty()))
+            return invalid("Set frictionMode=disabled for surface contacts and pulleys. Set mu per surface pair.");
         if (driverMode == "joint" && frictionEnabled)
             return invalid("The quasi-static joint solver does not support cable slip friction.");
         const double mu = parameters.value("globalFrictionMu").toDouble(0.);
@@ -986,25 +975,20 @@ void MainWindow::registerAiAnalysisCreationTools() {
          QStringLiteral("Create a driven simulation. Choose line/drivenElementRanges, air/drivenInflationRanges, "
                         "joint/drivenJointRanges (revolute or prismatic), or support/drivenSupportRanges. "
                         "Set dynamicDrive.enabled=true for inertia and time integration. Default is quasi-static. "
-                        "Support mode accepts returnToStart and contactOptions (profiles, pulleys). "
+                        "Support mode accepts returnToStart and contactOptions (surfaceContacts, pulleys). "
                         "Each range uses one-based startStep and endStep. Run with analysis.run_task."),
          drivenSchema},
         [writeDriven](const QJsonObject &input) { return writeDriven(input, false); });
 
     aiToolRegistry_.registerTool(
         {QStringLiteral("analysis.get_driven_task"),
-         QStringLiteral("Read a driven task in SI units including dynamicDrive timing and damping. Profile points are paged per contact. "
-                        "Pass nextPointOffset as pointOffset until exhausted."),
-         gt::ai::toolSchema(R"JSON({"type":"object","required":["taskId"],"properties":{"taskId":{"type":"integer"},"pointOffset":{"type":"integer"},"pointLimit":{"type":"integer","description":"1..500 points per contact"}}})JSON")},
+         QStringLiteral("Read a driven task in SI units including dynamicDrive timing and damping. Surface contacts use pick or existingPair."),
+         gt::ai::toolSchema(R"JSON({"type":"object","required":["taskId"],"additionalProperties":false,"properties":{"taskId":{"type":"integer"}}})JSON")},
         [this](const QJsonObject &input) {
             const auto *task = findAnalysisTask(input["taskId"].toVariant().toInt());
-            if (!task || task->typeKey != "drivensimulation")
-                return gt::ai::toolError("Select a driven simulation by taskId.", "invalid_parameters", true);
-            const int offset = input.value("pointOffset").toVariant().toInt();
-            const int limit = input.contains("pointLimit") ? input.value("pointLimit").toVariant().toInt() : 16;
-            if (offset < 0 || limit < 1 || limit > 500)
-                return gt::ai::toolError("Expected pointOffset >= 0 and pointLimit in [1,500].", "invalid_parameters", true);
-            return gt::ai::ToolResult{true, "Driven task settings.", drivenTaskData(*task, offset, limit)};
+            if (input.size()!=1 || !task || task->typeKey != "drivensimulation")
+                return gt::ai::toolError("Select a driven simulation by taskId only.", "invalid_parameters", true);
+            return gt::ai::ToolResult{true, "Driven task settings.", drivenTaskData(*task)};
         });
 
     auto fields = drivenSchema["properties"].toObject();

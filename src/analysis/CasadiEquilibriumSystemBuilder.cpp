@@ -2495,7 +2495,7 @@ casadi::SX jointSpringEnergy(const SolverTables& tables, const casadi::SX& q,
 CasadiEquilibriumSystem CasadiEquilibriumSystemBuilder::build(
         const SolverTables& tables, const std::unordered_set<int>& tensionOnlyIds) {
     auto system=detail::buildParametric(tables,tensionOnlyIds,nullptr);
-    if (!tables.profileContacts.empty()) addDrivenContact(system,tables);
+    if (!tables.surfaceContacts.empty()) addDrivenContact(system,tables);
     return system;
 }
 

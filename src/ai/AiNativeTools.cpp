@@ -1,4 +1,5 @@
 #include "ai/AiNativeTools.h"
+#include "ai/AiNativeRouting.h"
 
 #include <algorithm>
 
@@ -104,8 +105,27 @@ QString wireToolName(const QString& toolName) {
 }
 
 QJsonArray nativeToolDefinitions(const std::vector<ToolSpec>& specs, bool responsesFormat) {
+    // Preserve every tool and its parameter schema. Only the full modelling
+    // registry needs bundling; smaller agents keep the original wire names.
+    std::vector<ToolSpec> grouped;
+    if (specs.size() > nativeFunctionLimit) {
+        QJsonObject templates;
+        for (const auto& spec : specs) {
+            if (!spec.name.startsWith(templatePrefix)) {
+                grouped.push_back(spec);
+                continue;
+            }
+            auto params = functionParameters(spec);
+            params["description"] = QStringLiteral("[%1] %2").arg(spec.name, spec.description);
+            templates[spec.name.mid(templatePrefix.size())] = params;
+        }
+        if (!templates.isEmpty())
+            grouped.push_back({nativeTemplateGroup,
+                QStringLiteral("创建一个结构模板。只传一个字段，字段值为对应模板的参数对象，例如 {\"space_frame\":{...}}。"),
+                {{"type", "object"}, {"properties", templates}, {"additionalProperties", false}}});
+    }
     QJsonArray tools;
-    for (const ToolSpec& spec : specs) {
+    for (const ToolSpec& spec : grouped.empty() ? specs : grouped) {
         const QString name = wireToolName(spec.name);
         const QString description = QStringLiteral("[%1] %2").arg(spec.name, spec.description);
         if (responsesFormat) {
@@ -115,7 +135,8 @@ QJsonArray nativeToolDefinitions(const std::vector<ToolSpec>& specs, bool respon
                                  {QStringLiteral("parameters"), functionParameters(spec)}};
             // Keep conditional material, boundary and drive options optional in Responses.
             // In particular, a drive patch must omit the fields the user wants preserved.
-            if (spec.name == QStringLiteral("model.create_line_elements")
+            if (spec.name == nativeTemplateGroup
+                || spec.name == QStringLiteral("model.create_line_elements")
                 || spec.name == QStringLiteral("model.update_line_elements")
                 || spec.name == QStringLiteral("model.create_membrane_elements")
                 || spec.name == QStringLiteral("membrane.create_patches")

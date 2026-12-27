@@ -80,7 +80,7 @@ void extrusions() {
         }
         auto patch = contactFace(b,913,plane);
         const auto points = patch["points"].toArray();
-        check(patch["kind"]=="profile" && points.size() == 1001, "1001-point STL section");
+        check(patch["kind"]=="extrusion" && points.size() == 1001, "1001-point STL section");
         for (int i=0; i<=1000; ++i) {
             const auto xy = points[i].toArray();
             check(std::abs(xy[0].toDouble()-p(i,0)[u]) < 1.e-8 &&
@@ -136,7 +136,7 @@ void project(const QString& file) {
             } else {
                 const auto face = contactFace(body,wall,"ZY");
                 const auto points = face["points"].toArray();
-                check(face["kind"]=="profile" && points.size()>10 && face["side"]==1,
+                check(face["kind"]=="extrusion" && points.size()>10 && face["side"]==1,
                       "connected contact edge on profiled plate");
                 check(points.last().toArray()[0].toDouble()-points.first().toArray()[0].toDouble()>.1,
                       "working profile span");

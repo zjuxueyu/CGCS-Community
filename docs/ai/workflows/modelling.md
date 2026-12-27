@@ -8,7 +8,7 @@
 - 例 `model.set_assets {"kind":"cable","all":true,"color":"#28D4AC","diameter":0.004}`。材质 `material`、金属度 `metalness`、粗糙度 `roughness` 和索杆梁显示直径只影响外观。材质选钢不会改变密度。刚体 `density` 以 kg/m³ 计，单独按需修改。密度和碰撞外形改变会使旧结果失效。
 - 例 `geometry.set_turned_part {"action":"create","preset":"sleeve","origin":[0,0,0],"axis":[1,0,0]}`。预设还有活塞杆 piston 和轴套 bushing。改形前用 `geometry.read_turned_part {"bodyId":1}` 读取，用 `action:"update"`、原编号和完整 `profileMm` 更新。截面点依次为轴向位置与直径，单位均为毫米，保留内孔轮廓。起点及其他长度默认用米。
 - 先用 `view.display_settings` 查改编号、荷载等开关。`view.render_settings {}` 可读全部渲染设置。切换模式用 `mode` 的 wireframe、engineering、realistic、presentation。例 `view.render_settings {"mode":"presentation","shadows":true,"grid":false}`。这里的 ground 只控制画面中的虚拟地面。
-- 在主助手里用 `post.show_result` 打开动力时程 static_animation 或准静态驱动 driven_animation。`view.animation` 支持帧号（从 1 开始）、速度、倒放和播放开关。`view.export {}` 查询当前导出能力，提供 path、width、height 导出 PNG、JPG 或 MP4。未经要求不要覆盖已有文件。
+- 在主助手里用 `post.show_result` 打开动力时程 static_animation 或准静态驱动 driven_animation。`view.animation` 支持帧号（从 1 开始）、速度、倒放和播放开关。同屏曲线用 `curve=overview` 或 `curve=forceDisplacement`，后者的 `selection` 与 `post.read_result_steps` 一致。`curveAxis=time` 切换到时间或步数。当前帧数值见 `curveState`。导出时保留可见曲线，用 `curve=off` 关闭。`view.export {}` 查询当前导出能力，提供 path、width、height 导出 PNG、JPG 或 MP4。未经要求不要覆盖已有文件。
 
 
 建模任务按顺序执行：

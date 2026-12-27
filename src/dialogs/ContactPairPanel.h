@@ -35,7 +35,7 @@ private:
     QList<QJsonObject> rows_;
 };
 
-const QStringList& profileColumns();
+const QStringList& surfaceColumns();
 QJsonObject contactRow(const QTableWidget* table, int index, const QStringList& keys,
                         int* invalidColumn = nullptr);
 bool applyCollisionBodies(model::GuiModel& model, QPushButton* button);

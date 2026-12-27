@@ -1,6 +1,7 @@
 #include "dialogs/ContactFaceView.h"
 
 #include "model/ContactFaceGeometry.h"
+#include "analysis/MechanismPlane.h"
 #include "model/FaceSelection.h"
 #include "model/GuiModel.h"
 #include "rendering/CompoundMesh.h"
@@ -124,7 +125,6 @@ struct ContactFaceView::Scene {
     std::vector<int> visible, patch;
     std::unordered_map<int,int> offsets;
     std::unordered_map<int,std::vector<int>> faceIds;
-    std::unordered_map<int,Vec> sites;
     Focus focus;
     bool focusing = false;
     QVariantAnimation flight;
@@ -149,7 +149,6 @@ struct ContactFaceView::Scene {
 
     explicit Scene(const gt::model::GuiModel& model,bool showMembers) {
         for (const auto& body : model.generalizedNodes()) {
-            for (const auto& site : body.subnodes) sites.emplace(site.id,site.localCoord);
             const auto mesh = gt::model::contactMesh(body);
             const auto v = mesh["vertices"].toArray(), triangles = mesh["triangles"].toArray();
             if (triangles.isEmpty()) continue;
@@ -272,9 +271,8 @@ struct ContactFaceView::Scene {
             ? -1 : it->second[triangle];
     }
 
-    // For analytical contacts the solver stores a curve and a centre rather
-    // than triangle indices. Locate the corresponding part of the actual mesh
-    // by point-to-triangle distance; centroid distance fails on long faces.
+    // A stored surface need not carry pick IDs. Locate the corresponding
+    // actual mesh by point-to-triangle distance, also on long facets.
     int nearestFace(int body, Vec point) const {
         const auto it = faceIds.find(body);
         if (it == faceIds.end()) return -1;
@@ -305,12 +303,12 @@ struct ContactFaceView::Scene {
         const auto pick = row.value("pick").toObject(), pair = row.value("facePair").toObject();
         const auto surface = row.value("surfacePair").toObject();
         const auto master = surface.value("master").toObject(), slave = surface.value("slave").toObject();
-        const int rail = row.value("rail").toInt(), roller = row.value("roller").toInt();
+        const int masterId = row.value("masterBody").toInt(), slaveId = row.value("slaveBody").toInt();
         auto vec = [](const QJsonArray& a) {
             return Vec(float(a.at(0).toDouble()),float(a.at(1).toDouble()),float(a.at(2).toDouble()));
         };
         for (int i : {0,1}) {
-            const int body = i ? roller : rail;
+            const int body = i ? slaveId : masterId;
             const auto key = i ? "slave" : "master";
             int& seed = result.seeds[i];
             seed = faceId(body,pick.value(i ? "second" : "first").toInt(-1));
@@ -320,28 +318,25 @@ struct ContactFaceView::Scene {
             if (seed < 0 && corners.size() >= 3)
                 seed = nearestFace(body,(vec(corners[0].toArray())+vec(corners[1].toArray())+
                                          vec(corners[2].toArray()))/3.f);
+            const auto face=surface.value(key).toObject();
+            if (seed<0 && face["kind"]=="sphere" && face["center"].toArray().size()==3)
+                seed=nearestFace(body,vec(face["center"].toArray()));
         }
         const auto seed = result.seeds[0] >= 0 ? result.seeds[0] : result.seeds[1];
         result.rotation = seed < 0 ? camera : faceOrientation(camera,faces[seed].normal);
-        if (row.contains("facePair")) return result;
-        // A finite extrusion and its parallel roller retain the same
-        // section overlay as an explicitly selected analytical profile.
-        if (!surface.isEmpty() && (master["kind"]!="extrusion" || slave["kind"]!="cylinder")) return result;
-        const auto& track = surface.isEmpty() ? row : master;
-        const auto& wheel = surface.isEmpty() ? row : slave;
-        const auto centre = wheel.value("center").toArray();
-        const auto site = sites.find(row.value("rollerSite").toInt());
-        if (centre.size()==3) result.centre = vec(centre);
-        else if (site != sites.end()) result.centre = site->second;
-        else return result;
-        result.radius = float(wheel.value("radius").toDouble());
+        // Show the common cross section of a finite extrusion and cylinder.
+        if (master["kind"]!="extrusion" || slave["kind"]!="cylinder") return result;
+        const auto centre = slave.value("center").toArray();
+        if (centre.size()!=3) return result;
+        result.centre = vec(centre);
+        result.radius = float(slave.value("radius").toDouble());
         if (!(result.radius > 0.) || !std::isfinite(result.radius)) return result;
         std::array<int,3> axes;
-        try { axes = gt::analysis::mechanismAxes(track.value("plane")); }
+        try { axes = gt::analysis::mechanismAxes(master.value("plane")); }
         catch (const std::invalid_argument&) { return result; }
         const auto [u,v,w] = axes;
-        if (!surface.isEmpty() && std::abs(wheel["axis"].toArray().at(w).toDouble())<.99999) return result;
-        for (const auto& raw : track.value("points").toArray()) {
+        if (std::abs(slave["axis"].toArray().at(w).toDouble())<.99999) return result;
+        for (const auto& raw : master.value("points").toArray()) {
             const auto xy = raw.toArray();
             if (xy.size()!=2 || !xy[0].isDouble() || !xy[1].isDouble()) continue;
             Vec p = result.centre;
@@ -362,10 +357,10 @@ struct ContactFaceView::Scene {
             p[v] += result.radius*float(std::sin(t));
             result.rim.push_back(p);
         }
-        if (result.seeds[0] < 0) result.seeds[0] = nearestFace(rail,result.foot);
-        if (result.seeds[1] < 0) result.seeds[1] = nearestFace(roller,
+        if (result.seeds[0] < 0) result.seeds[0] = nearestFace(masterId,result.foot);
+        if (result.seeds[1] < 0) result.seeds[1] = nearestFace(slaveId,
             result.centre + (result.foot-result.centre).normalized()*result.radius);
-        const auto plane = track.value("plane").toString("XY").toUpper();
+        const auto plane = master.value("plane").toString("XY").toUpper();
         const auto base = orientation(plane);
         Vec offset;
         offset[w] = result.centre[w]-overview.origin[w];
@@ -654,7 +649,7 @@ void ContactFaceView::resetOverview(bool animate) {
 bool ContactFaceView::contactContains(const QJsonObject& row, int body, int triangle) const {
     const auto& s = *scene_;
     const int id = s.faceId(body,triangle);
-    const int slot = row.value("rail").toInt()==body ? 0 : row.value("roller").toInt()==body ? 1 : -1;
+    const int slot = row.value("masterBody").toInt()==body ? 0 : row.value("slaveBody").toInt()==body ? 1 : -1;
     if (id < 0 || slot < 0) return false;
     const auto pick = row.value("pick").toObject();
     if (pick.value(slot?"slave":"master").toInt(-1)==triangle) return true;

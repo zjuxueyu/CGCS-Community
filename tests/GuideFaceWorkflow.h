@@ -46,30 +46,30 @@ inline void exercise(gt::io::ProjectWorkspace& ws,const QString& drawings,const 
     });
     verify(gt::ui::createRollerGuide(nullptr,ws),"create guide through GUI");
     auto& task=ws.analysisTaskState.tasks[0];
-    const auto expected=ws.modellingModel.modelContactOptions()["profileContacts"].toArray();
+    const auto expected=ws.modellingModel.modelContactOptions()["surfaceContacts"].toArray();
     verify(expected.size()==4,"four contacts in structure");
     QString error;
     verify(gt::model::setModelContactOptions(ws.modellingModel,{},&error,false),"start without explicit contacts");
     QTimer::singleShot(50,[&] {
         auto* w=QApplication::activeModalWidget();
-        auto* table=get<QTableWidget>(w,"drivenProfileTable");
+        auto* table=get<QTableWidget>(w,"drivenSurfaceTable");
         for(int i=0;i<4;++i) {
             QTimer::singleShot(50,[&,i]{
                 auto* d=QApplication::activeModalWidget();
-                // This regression intentionally exercises the original
-                // two-dimensional analytic profile formulation.
                 auto* mode=get<QComboBox>(d,"contactPairType");
                 verify(mode->currentData().toInt()==int(gt::model::ContactPickMode::Auto),"default automatic");
-                mode->setCurrentIndex(mode->findData(int(gt::model::ContactPickMode::Analytic)));
+                verify(mode->count()==3 && mode->findData(int(gt::model::ContactPickMode::Surface))>=0 &&
+                       mode->findData(int(gt::model::ContactPickMode::Planar))>=0,"three selection modes");
                 auto* filter=get<QComboBox>(d,"contactPart");
                 auto* features=get<QComboBox>(d,"contactFeature");
                 auto* view=static_cast<ContactFaceView*>(get<QWidget>(d,"contactFaceView"));
                 const auto row=expected.at(i).toObject();
                 for(int k:{0,1}) {
-                    int id=row[k?"roller":"rail"].toInt();
+                    int id=row[k?"slaveBody":"masterBody"].toInt();
                     int t=row["pick"].toObject()[k?"slave":"master"].toInt();
                     const auto* body=ws.modellingModel.findGeneralizedNode(id);
-                    const auto f=gt::model::selectedContactFace(*body,t,"ZY");
+                    const auto f=gt::model::namedContactFace(*body,t);
+                    verify(f["kind"]==(k?"cylinder":"extrusion"),"native CAD working surface");
                     auto ids=f["triangles"].toArray();
                     if(i==0) {
                         for(int j=0;j<filter->count();++j) {
@@ -108,8 +108,8 @@ inline void exercise(gt::io::ProjectWorkspace& ws,const QString& drawings,const 
                     }
                 }
                 filter->setCurrentIndex(0);
-                const auto spins=d->findChildren<QDoubleSpinBox*>();
-                for(auto* box:spins) if(box->maximum()<1.e5) box->setValue(.01806);
+                get<QDoubleSpinBox>(d,"faceMu")->setValue(row["mu"].toDouble());
+                get<QDoubleSpinBox>(d,"faceStiffness")->setValue(row["stiffness"].toDouble());
                 auto* ok=d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
                 std::cout<<get<QLabel>(d,"pickedContactSummary")->text().toStdString()<<std::endl;
                 verify(ok->isEnabled(),"valid pair");
@@ -141,15 +141,15 @@ inline void exercise(gt::io::ProjectWorkspace& ws,const QString& drawings,const 
     verify(result.drivenOptions.drivenSupportRanges.size()==1 &&
         std::abs(result.drivenOptions.drivenSupportRanges.front().displacement.z()+.14)<1.e-9,"preserve downward stroke");
     const auto c=gt::analysis::resolvedModelContactOptions(ws.modellingModel);
-    auto rows=c["profileContacts"].toArray();
+    auto rows=c["surfaceContacts"].toArray();
     verify(rows.size()==4 && c["pulleys"].toArray().size()==1,"structure round trip");
     for(int i=0;i<4;++i) {
         auto actual=rows[i].toObject(),ref=expected[i].toObject();
         actual.remove("pick");ref.remove("pick");
-        verify(actual==ref,"exact contact parameters from picked faces");
+        verify(actual.contains("surfacePair") && actual==ref,"exact finite surfaces and parameters");
     }
     verify(gt::model::checkFaceReferences(ws.modellingModel,c).isEmpty(),"pair references");
-    auto duplicate=c;rows.append(rows.first());duplicate["profileContacts"]=rows;
+    auto duplicate=c;rows.append(rows.first());duplicate["surfaceContacts"]=rows;
     verify(!gt::model::checkFaceReferences(ws.modellingModel,duplicate).isEmpty(),"reject duplicate");
     auto copy=ws.modellingModel;
     copy.findGeneralizedNodeMutable(1)->meshVertices.front()+=QVector3D(0,0,.001f);

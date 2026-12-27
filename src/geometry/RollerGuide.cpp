@@ -189,7 +189,7 @@ QJsonObject guideDefaults(bool bistable) {
     target["springKA"]=0.;target["springKB"]=0.; // auto, from measured series compliance
     target["endMass"]=.03;target["springMass"]=.052;
     target["upperMass"]=.639728;target["lowerMass"]=.690958;
-    target["initialTravelMm"]=0.;target["autoContacts"]=true;target["contactMode"]="surface";
+    target["initialTravelMm"]=0.;target["autoContacts"]=true;
     target["downward"]=true;target["stepCount"]=1001;
     target["fixedDofs"]=Arr{true,true,true,true,true,true};
     target["driveDofs"]=Arr{true,false,true,true,true,true};
@@ -407,7 +407,7 @@ analysis::AnalysisTask buildGuide(model::GuiModel& model,const Obj& target) {
                     meta["center"]=Arr{center.x(),center.y(),center.z()};meta["radius"]=a.r;
                     meta["kind"]="cylinder";
                 } else {
-                    meta["points"]=points;meta["side"]=1;meta["kind"]="profile";
+                    meta["points"]=points;meta["side"]=1;meta["kind"]="extrusion";
                 }
                 auto surfaces=part["contactFaces"].toArray();
                 surfaces.append(meta);part["contactFaces"]=surfaces;
@@ -418,12 +418,10 @@ analysis::AnalysisTask buildGuide(model::GuiModel& model,const Obj& target) {
         };
         const int master=tag(fixed,i%2?"plateBottom":"plateTop",false);
         const int slave=tag(moving,i<2?"rollerL":"rollerR",true);
-        const auto mode=target["contactMode"].toString("surface");
-        if(mode=="surface") contacts.append(surfaceFromFaces(m,rail,master,carriage,slave,contactK,mu));
-        else if(mode=="analytic") contacts.append(contactFromFaces(m,rail,master,carriage,slave,"ZY",false,contactK,mu));
-        else throw std::invalid_argument("contactMode must be surface or analytic.");
+        if (target["autoContacts"].toBool(true))
+            contacts.append(surfaceFromFaces(m,rail,master,carriage,slave,contactK,mu));
     }
-    Obj contact={{"profileContacts",target["autoContacts"].toBool(true)?contacts:Arr()},{"pulleys",Arr{Obj{{"elementId",cable},{"radius",a.R},
+    Obj contact={{"surfaceContacts",contacts},{"pulleys",Arr{Obj{{"elementId",cable},{"radius",a.R},
                                                                   {"side",1},{"plane","ZY"}}}}};
     if (!setModelContactOptions(m,contact,&error,false))
         throw std::invalid_argument(error.toStdString());

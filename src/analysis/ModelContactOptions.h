@@ -22,8 +22,8 @@ inline QJsonArray mergedPulleyRows(QJsonArray overrides, const QJsonArray& defau
 // explicitly empty array is a removal, not a request for inherited defaults.
 inline QJsonObject mergeModelContactOptions(const QJsonObject& modelOptions, const QJsonObject& taskOptions) {
     auto result = taskOptions;
-    if (modelOptions.contains("profileContacts"))
-        result.insert("profileContacts", modelOptions.value("profileContacts"));
+    if (modelOptions.contains("surfaceContacts"))
+        result.insert("surfaceContacts", modelOptions.value("surfaceContacts"));
     if (modelOptions.value("rigidBodyContact").toBool())
         result.insert("rigidBodyContact", true);
     if (modelOptions.contains("pulleys"))

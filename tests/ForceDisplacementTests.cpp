@@ -181,8 +181,8 @@ AnalysisTask transientFixture() {
         }
     };
     body("Guide",{{-.03,.125,0},{-.015,.125,0},{-.03,.125,.01}});
-    body("Rollers",{{0,.125,0},{.012,.125,0},{0,.125,.01},{.012,.125,.01}});
-    body("Rail",{{0,.035,0},{-.135,0,0},{.135,0,0},{0,.035,.012}});
+    body("Carriage",{{0,.125,0},{.012,.125,0},{0,.125,.01},{.012,.125,.01}});
+    body("Base",{{0,.035,0},{-.135,0,0},{.135,0,0},{0,.035,.012}});
     m.replaceData(bodies,{},{},{},{},{},{});
     m.addSupportConstraint("Guide",1,{true,false,true},{},{true,true,true});
     m.addSupportConstraint("Base",8,{true,true,true},{},{true,true,true});
@@ -196,11 +196,16 @@ AnalysisTask transientFixture() {
     o.outputEveryNSteps=5;
     o.rigidBodyContact=true;o.autoContactTimeStep=false;
     Arr patches;
-    for(int x:{-1,1}) for(int z:{-1,1})
-        patches.append(Obj{{"rail",3},{"roller",2},{"center",Arr{x*.07,.08,z*.0175}},
-                           {"radius",.0065},{"points",Arr{Arr{-.16,.0735},Arr{.16,.0735}}},
+    for(int x:{-1,1}) for(int z:{-1,1}) {
+        const double axial=z*.0175;
+        const Obj master{{"kind","extrusion"},{"range",Arr{axial-.006,axial+.006}},
+                         {"plane","XY"},{"side",1},{"points",Arr{Arr{-.16,.0735},Arr{.16,.0735}}}};
+        const Obj slave{{"kind","cylinder"},{"range",Arr{axial-.004,axial+.004}},
+                        {"axis",Arr{0.,0.,1.}},{"center",Arr{x*.07,.08,axial}},{"radius",.0065}};
+        patches.append(Obj{{"masterBody",3},{"slaveBody",2},{"surfacePair",Obj{{"master",master},{"slave",slave}}},
                            {"mu",.018},{"stiffness",1.e7},{"dampingRatio",.25}});
-    o.robotDynamics={{"profileContacts",patches},{"pulleys",Arr{Obj{{"elementId",cable},{"radius",.012}}}},
+    }
+    o.robotDynamics={{"surfaceContacts",patches},{"pulleys",Arr{Obj{{"elementId",cable},{"radius",.012}}}},
                      {"jointDrives",Arr{Obj{{"jointId",id},{"mode","ideal"},{"axis","translation"},
                               {"enabled",true},{"points",Arr{Arr{0,0,0,0},Arr{.1,.14,0,0}}}}}}};
     auto& ramp=o.loadCases.emplace_back();
@@ -232,12 +237,12 @@ void transientContact() {
     const auto drive=rows(task);
     check(applied.size()==13 && drive.size()==13,"Expected 13 accepted output frames");
     const auto& options=task.dynamicOptions;
-    const auto patch=options.robotDynamics["profileContacts"].toArray().first().toObject();
+    const auto patch=options.robotDynamics["surfaceContacts"].toArray().first().toObject();
     auto contact=[&](QString side) {
         const auto key=QString("bodyContact:%1").arg(patch[side].toInt());
         return rows(task,{{"forceKey",key},{"forceComponent","y"}});
     };
-    auto a=contact("roller"),b=contact("rail");
+    auto a=contact("slaveBody"),b=contact("masterBody");
     bool compressed=false;
     for(int i=0;i<13;++i) {
         near(at(applied,i,1),double(i));
@@ -382,24 +387,28 @@ void supportCycle() {
             ++n;
         }
     }
-    check(n==4 && total>0.,"Missing saved profiles");
+    check(n==4 && total>0.,"Missing saved surface reactions");
     // The guide is straight along Z. Normal channels must sum to the Y
     // resultant, including their independently serialized contributions.
     const auto normal=rows(opened,{{"forceKey","bodyContact:2"},{"forceComponent","y"}});
     near(total,at(normal,50,1),1.e-5);
 
-    // A 35 mm output increment spans several roller radii. Restart at a
+    // A 35 mm output increment spans several cylinder radii. Restart at a
     // subnanometre clearance to exercise the closing tangent and substeps.
     auto coarse=makeGuideTask(m,5);
     auto& opt=coarse.drivenOptions;
-    auto tracks=opt.contactOptions["profileContacts"].toArray();
+    auto tracks=opt.contactOptions["surfaceContacts"].toArray();
     for(int i=0;i<tracks.size();++i) {
         auto p=tracks[i].toObject();
         const double y=m.findSubnode(9+i)->preciseLocalCoord.y()-.0065-5.e-10;
-        p["points"]=Arr{Arr{-.16,y},Arr{.16,y}};
+        auto pair=p["surfacePair"].toObject();
+        auto master=pair["master"].toObject();
+        master["points"]=Arr{Arr{-.16,y},Arr{.16,y}};
+        pair["master"]=master;
+        p["surfacePair"]=pair;
         tracks[i]=p;
     }
-    opt.contactOptions["profileContacts"]=tracks;
+    opt.contactOptions["surfaceContacts"]=tracks;
     const auto coarseResult=DrivenSimulationService::run(m,{},opt);
     check(coarseResult.completedStepCount==10,"Coarse step continuation failed");
     for(int i=0;i<10;++i) {

@@ -23,6 +23,7 @@
 #include <QSettings>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 
@@ -139,8 +140,18 @@ void verifyEditors(gt::io::ProjectWorkspace& project, const QString& shots) {
 
 void verifyMechanism() {
     gt::model::GuiModel model;
-    const int rail = model.addCuboidNode("rail", {0,0,0}, .2, .01, .02, 1.);
-    const int roller = model.addCuboidNode("roller", {0,.01f,0}, .02, .02, .02, 1.);
+    const int base = model.addCuboidNode("base", {0,0,0}, .2, .01, .02, 1.);
+    const int slider = model.addCuboidNode("slider", {0,.015f,0}, .02, .02, .02, 1.);
+    const auto faceAt=[&](int id) {
+        const auto* b=model.findGeneralizedNode(id);
+        for(int i=0;i<int(b->meshFaces.size());++i) {
+            const auto& face=b->meshFaces[i];
+            if(std::abs(b->meshVertices[face[0]].y()-.005)<1.e-6 &&
+               std::abs(b->meshVertices[face[1]].y()-.005)<1.e-6 &&
+               std::abs(b->meshVertices[face[2]].y()-.005)<1.e-6) return i;
+        }
+        return -1;
+    };
     auto anchor = [&](float x, float y) {
         const int id = model.addSingleNode("anchor", {x,y,0});
         return model.findGeneralizedNode(id)->subnodes.front().id;
@@ -148,32 +159,51 @@ void verifyMechanism() {
     const std::vector<int> nodes{anchor(-.1f,0),anchor(0,.1f),anchor(.1f,0)};
     int cable = model.addElement("pulley", nodes, 1, "Cable", 1000., .27);
     check(cable > 0, "three-site cable");
-    const Obj profile{{"rail",rail},{"roller",roller},{"center",Arr{0,.01,0}},{"radius",.01},
-                      {"points",Arr{Arr{-.1,.01},Arr{0,0},Arr{.1,.01}}},{"mu",.1}};
+    const Obj pair{{"masterBody",base},{"slaveBody",slider},{"stiffness",1.e7},{"mu",.1},{"dampingRatio",.2},
+                   {"pick",Obj{{"master",faceAt(base)},{"slave",faceAt(slider)},{"mode","surface"}}}};
     const Obj pulley{{"elementId",cable},{"radius",.012},{"side",1}};
     Obj input{{"analysisType","impact"},{"startFromCurrentState",true},{"timeStep",.001},{"totalTime",.01},
-              {"velocityImpacts",Arr{Obj{{"nodeId",roller},{"speed",.1},{"direction",Arr{1,0,0}}}}},
-              {"profileContacts",Arr{profile}},{"pulleys",Arr{pulley}}};
+              {"velocityImpacts",Arr{Obj{{"nodeId",slider},{"speed",.1},{"direction",Arr{1,0,0}}}}},
+              {"surfaceContacts",Arr{pair}},{"pulleys",Arr{pulley}}};
     auto task = gt::analysis::makeDynamicTask(7,"custom");
-    check(gt::ai::dynamic::configure(input,model,nullptr,task).isEmpty() && task.dynamicOptions.rigidBodyContact,
-          "custom profile activates contact");
+    check(gt::ai::dynamic::configure(input,model,nullptr,task).isEmpty() && !task.dynamicOptions.rigidBodyContact,
+          "picked faces do not enable unrelated automatic collisions");
     task.dynamicOptions.robotDynamics["privateFixtureData"] = Obj{{"mode","private"}};
-    Obj args{{"taskId",7},{"pointLimit",2}};
+    const Obj args{{"taskId",7}};
     const auto read = gt::ai::drives::read(args,model,&task);
-    check(read.ok && read.data["pulleys"].toArray()==Arr{pulley} &&
-          read.data["profileContacts"].toArray().first().toObject()["nextPointOffset"]==2,
-          "read non-driven mechanism and profile point pagination");
+    const auto rows=read.data["surfaceContacts"].toArray();
+    check(read.ok && read.data["pulleys"].toArray()==Arr{pulley} && rows.size()==1,
+          "read complete face pairs of a non-driven task");
+    const auto row=rows.first().toObject();
     const auto saved = task.dynamicOptions.robotDynamics;
+    check(row["masterBody"]==base && row["slaveBody"]==slider && !row.contains("surfacePair") &&
+          row["pick"].toObject()["mode"]=="surface" && row["dampingRatio"]==.2 &&
+          saved["surfaceContacts"].toArray().first().toObject().contains("surfacePair"),
+          "return editable picks without tessellation data");
+    check(gt::ai::drives::configure({{"taskId",7},{"surfaceContacts",rows}},model,{},task,true).isEmpty() &&
+          task.dynamicOptions.robotDynamics==saved,"picked surfaces round-trip without changing geometry");
+    for(const auto& invalid:std::vector<Obj>{
+        Obj{{"masterBody",base},{"slaveBody",slider}},
+        Obj{{"existingPair",0}},Obj{{"existingPair",2}},
+        Obj{{"existingPair",1},{"masterBody",slider}},
+        Obj{{"existingPair",1},{"pick",pair["pick"]}},
+        Obj{{"existingPair",1},{"surfacePair",Obj{}}},
+        Obj{{"masterBody",base},{"slaveBody",slider},{"pick",Obj{{"master",0},{"slave",0},{"mode","invalid"}}}}}) {
+        check(!gt::ai::drives::configure({{"taskId",7},{"surfaceContacts",Arr{invalid}}},model,{},task,true).isEmpty() &&
+              task.dynamicOptions.robotDynamics==saved,"invalid or ambiguous face reference rejected atomically");
+    }
     auto bad = pulley;
     bad["radius"] = .5;
     check(!gt::ai::drives::configure({{"taskId",7},{"pulleys",Arr{bad}}},model,{},task,true).isEmpty() &&
           task.dynamicOptions.robotDynamics == saved,"invalid pulley rejected atomically");
     check(!gt::ai::drives::configure({{"taskId",7},{"privateFixtureData",Obj{}}},model,{},task,true).isEmpty(),
           "private metadata is not writable");
-    check(gt::ai::drives::configure({{"taskId",7},{"profileContacts",Arr{}}},model,{},task,true).isEmpty() &&
-          !task.dynamicOptions.robotDynamics.contains("profileContacts") &&
+    check(gt::ai::drives::configure({{"taskId",7},{"surfaceContacts",Arr{}}},model,{},task,true).isEmpty() &&
+          !task.dynamicOptions.robotDynamics.contains("surfaceContacts") &&
           task.dynamicOptions.robotDynamics.value("pulleys")==saved.value("pulleys"),"selective mechanism edit");
 
+    check(gt::ai::drives::configure({{"taskId",7},{"surfaceContacts",rows}},model,{},task,true).isEmpty(),
+          "restore selected faces before opening the task editor");
     DynamicAnalysisTaskDialog editor;
     editor.setJointMotorModel(model);
     editor.setTask(task);
@@ -181,17 +211,15 @@ void verifyMechanism() {
         auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
         auto* text = find<QPlainTextEdit>(dlg,"advancedDynamicsJson");
         auto publicData = QJsonDocument::fromJson(text->toPlainText().toUtf8()).object();
-        check(!publicData.contains("privateFixtureData") && publicData["pulleys"]==saved["pulleys"],
-              "only public mechanism arrays visible in JSON");
-        publicData["profileContacts"] = Arr{profile};
-        text->setPlainText(QString::fromUtf8(QJsonDocument(publicData).toJson()));
+        check(!publicData.contains("privateFixtureData") && !publicData.contains("surfaceContacts") &&
+              publicData["pulleys"]==saved["pulleys"],"advanced JSON omits contact geometry and private metadata");
         dlg->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
     });
     find<QPushButton>(&editor,"editLegacyDynamics")->click();
     check(editor.resultTask().dynamicOptions.robotDynamics == saved,"private metadata and public data round trip");
 }
 
-void verifySupportProfiles(const QString& path) {
+void verifySupportSurfaces(const QString& path) {
     gt::io::ProjectWorkspace project;
     const auto task=makeGuideTask(project.modellingModel,101);
     project.analysisTaskState.tasks.append(task);
@@ -200,25 +228,32 @@ void verifySupportProfiles(const QString& path) {
     MainWindow window;
     check(window.loadProjectFromPath(path,&error),"load support drive");
     auto& tools=window.*member(Registry{});
-    const Obj request{{"taskId",task.id},{"pointLimit",1}};
+    const Obj request{{"taskId",task.id}};
     auto get=[&] {return tools.execute({"analysis.get_driven_task",request});};
     auto first=get();
     check(first.ok && first.data["driverMode"]=="support" && first.data["returnToStart"]==true,
           "read support schedule through generic drive API");
     const auto contact=first.data["contactOptions"].toObject();
-    const auto profiles=contact["profileContacts"].toArray();
-    check(profiles.size()==4 && profiles.first().toObject()["points"].toArray().size()==1 &&
-          first.data["nextPointOffset"]==1,"first page per support profile");
+    const auto pairs=contact["surfaceContacts"].toArray();
+    check(pairs.size()==4 && pairs.first().toObject()["existingPair"]==1 &&
+          pairs.last().toObject()["existingPair"]==4 &&
+          !pairs.first().toObject().contains("surfacePair"),"geometry without picks gets stable one-based references");
     check(contact["pulleys"]==task.drivenOptions.contactOptions["pulleys"],"oriented pulley survives reopen");
-    auto second=request;
-    second["pointOffset"]=1;
-    const auto page=tools.execute({"analysis.get_driven_task",second});
-    const auto original=task.drivenOptions.contactOptions["profileContacts"].toArray();
-    check(page.ok && page.data["contactOptions"].toObject()["profileContacts"].toArray()
-          .first().toObject()["points"].toArray().first()==original.first().toObject()["points"].toArray().at(1),
-          "support profile paging");
-    check(!tools.execute({"analysis.update_driven_task",{{"taskId",task.id},{"contactOptions",contact}}}).ok &&
-          get().data["contactOptions"]==contact,"reject truncated profiles without replacing the task");
+    const auto update=[&](const Obj& options) {
+        return tools.execute({"analysis.update_driven_task",{{"taskId",task.id},{"contactOptions",options}}});
+    };
+    check(update(contact).ok && get().data["contactOptions"]==contact,"all face references round trip");
+    auto wrong=contact;
+    wrong["surfaceContacts"]=Arr{Obj{{"existingPair",5}}};
+    check(!update(wrong).ok && get().data["contactOptions"]==contact,"out-of-range reference preserves task");
+    auto patch=contact;
+    auto edited=pairs;
+    auto firstRow=pairs.first().toObject();
+    firstRow["mu"]=.043;
+    edited[0]=firstRow;
+    patch["surfaceContacts"]=edited;
+    check(update(patch).ok && get().data["contactOptions"]==patch,"update one face coefficient");
+    check(update(contact).ok && get().data["contactOptions"]==contact,"restore coefficient and keep full mesh");
     check(tools.execute({"analysis.update_driven_task",{{"taskId",task.id},{"returnToStart",false}}}).ok,
           "change direction schedule");
     auto updated=get();
@@ -231,13 +266,13 @@ void verifySupportProfiles(const QString& path) {
         return tools.execute({"analysis.update_driven_task",{{"taskId",task.id},{"dynamicDrive",patch}}});
     };
     check(change({{"enabled",true},{"duration",.5},{"massDamping",.15}}).ok,
-          "enable inertia with four profiles and a pulley");
+          "enable inertia with four face pairs and a pulley");
     check(change({{"timeStep",.002},{"smooth",false},{"outputEveryNSteps",3}}).ok,
           "patch time step without replacing other dynamics settings");
     Obj expected{{"enabled",true},{"duration",.5},{"timeStep",.002},
                  {"outputEveryNSteps",3},{"massDamping",.15},{"smooth",false}};
     check(get().data["dynamicDrive"]==expected && get().data["contactOptions"]==contact,
-          "partial edits preserve profiles and other time fields");
+          "partial edits preserve face pairs and other time fields");
     for (const Obj& bad : std::vector<Obj>{
             {{"enabled",1}}, {{"smooth","bad"}}, {{"duration",0}}, {{"timeStep",-.1}},
             {{"timeStep",1.}}, {{"outputEveryNSteps",0}}, {{"outputEveryNSteps",1.4}},
@@ -465,7 +500,7 @@ int main(int argc, char** argv) {
     first.dynamicOptions.frictionMu = 0.;
     verifyEditors(project, shots);
     verifyMechanism();
-    verifySupportProfiles(temp.filePath("support.cgcs"));
+    verifySupportSurfaces(temp.filePath("support.cgcs"));
     verifyTimedDrive(temp.filePath("timed.cgcs"));
     const auto path = temp.filePath("contacts.cgcs");
     QString error;

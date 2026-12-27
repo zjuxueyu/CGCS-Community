@@ -30,16 +30,19 @@ void near(double x,double y,double tolerance=1.e-6,std::source_location site=std
 }
 struct Scene {
     GuiModel model;
-    int rail=model.addCuboidNode("base",{0,0,-.0078125f},.125,.125,.03125,2.);
-    int roller=model.addCuboidNode("slider",{0,0,float(z)},.03125,.03125,.03125,1.);
+    int baseBody=model.addCuboidNode("base",{0,0,-.0078125f},.125,.125,.03125,2.);
+    int slider=model.addCuboidNode("slider",{0,0,float(z)},.03125,.03125,.03125,1.);
     int fix(int body) {
         const auto& node=model.findGeneralizedNode(body)->subnodes.front();
         return model.addSupportConstraint("fixed",node.id,{true,true,true},node.localCoord,{true,true,true});
     }
-    Scene() { check(rail>0 && roller>0 && fix(rail)>0); }
-    O profile(double k=stiffness) const {
-        return {{"roller",roller},{"rail",rail},{"plane","XZ"},{"radius",z+penetration},
-                {"points",A{A{-.1,0.},A{.1,0.}}},{"center",A{0.,0.,z}},
+    Scene() { check(baseBody>0 && slider>0 && fix(baseBody)>0); }
+    O surface(double k=stiffness) const {
+        const O master{{"kind","extrusion"},{"plane","XZ"},{"side",1},{"range",A{-.02,.02}},
+                       {"points",A{A{-.1,0.},A{.1,0.}}}};
+        const O slave{{"kind","cylinder"},{"axis",A{0.,1.,0.}},{"range",A{-.01,.01}},
+                      {"radius",z+penetration},{"center",A{0.,0.,z}}};
+        return {{"slaveBody",slider},{"masterBody",baseBody},{"surfacePair",O{{"master",master},{"slave",slave}}},
                 {"stiffness",k},{"dampingRatio",0.},{"mu",0.}};
     }
     O face() const {
@@ -47,8 +50,7 @@ struct Scene {
             const A a{-s,-s,h},b{s,-s,h},c{s,s,h},d{-s,s,h};
             return A{a,b,c,a,c,d};
         };
-        const int site=model.findGeneralizedNode(roller)->subnodes.front().id;
-        return {{"roller",roller},{"rail",rail},{"rollerSite",site},{"stiffness",.5*stiffness},
+        return {{"slaveBody",slider},{"masterBody",baseBody},{"stiffness",.5*stiffness},
                 {"facePair",O{{"master",square(.03,0.)},{"slave",square(.01,-penetration)}}}};
     }
     void settings(O value) {
@@ -61,8 +63,8 @@ double reaction(const std::vector<FrameForce>& forces,int index=0) {
     int count=0;
     double value=0.;
     for (const auto& f:forces) if (f.kind==FrameForce::Kind::Surface) {
-        check(f.profile>=0); // no extra automatic hull response
-        if (f.profile!=index) continue;
+        check(f.pairIndex>=0); // no extra automatic hull response
+        if (f.pairIndex!=index) continue;
         near(f.value.z(),f.normal,1.e-5);
         value+=f.normal;
         ++count;
@@ -73,16 +75,21 @@ double reaction(const std::vector<FrameForce>& forces,int index=0) {
 
 void equilibriumAndDrives() {
     Scene s;
-    const int support=s.fix(s.roller);
-    O row=s.profile();
+    const int support=s.fix(s.slider);
+    O row=s.surface();
     row.remove("stiffness"); // default in the equilibrium operator
-    s.settings({{"profileContacts",A{row}}});
+    s.settings({{"surfaceContacts",A{row}}});
     FormFindingOptions form;
-    form.contactOptions={{"profileContacts",A{s.profile(3.*stiffness)}}};
+    // Resolve the prescribed support poses as tightly as in the drives below.
+    // The force reference assumes parallel axes and a 250 micrometre overlap.
+    form.autoResidualTolerance=false;
+    form.residualTolerance=1.e-9;
+    form.stepTolerance=1.e-12;
+    form.contactOptions={{"surfaceContacts",A{s.surface(3.*stiffness)}}};
     auto t=FormFindingModelBuilder::build(s.model,form);
-    check(t.profileContacts==A{row} && t.contactMeshes.empty());
+    check(t.surfaceContacts==A{row} && t.contactMeshes.empty());
     auto sys=CasadiEquilibriumSystemBuilder::build(t);
-    near(profileReactions(t,sys.initialGuess).front().normal,load);
+    near(surfaceReactions(t,sys.initialGuess).front().normal,load);
     const auto solved=FormFindingService::run(s.model,form);
     check(solved.exitFlag>0);
     near(reaction(makeRuntimeResultFrame(solved).frameForces),load,.02);
@@ -91,9 +98,9 @@ void equilibriumAndDrives() {
         d.driverMode="support";
         d.contactOptions=form.contactOptions;
         d.stepCount=3;
-        d.autoResidualTolerance=false;
-        d.residualTolerance=1.e-9;
-        d.stepTolerance=1.e-12;
+        d.autoResidualTolerance=form.autoResidualTolerance;
+        d.residualTolerance=form.residualTolerance;
+        d.stepTolerance=form.stepTolerance;
         d.drivenSupportRanges.push_back({support,{0.,0.,-.0001},1,3});
         d.dynamicDrive={{"enabled",timed},{"duration",.002},{"timeStep",.0001}};
         auto r=DrivenSimulationService::run(s.model,{},d);
@@ -104,18 +111,18 @@ void equilibriumAndDrives() {
         near(reaction(r.steps.front().formFindingResult.frameForces),load,.05);
         near(endForce,load+10.,.05);
     }
-    s.settings({{"profileContacts",A{}}});
-    check(FormFindingModelBuilder::build(s.model,form).profileContacts.empty());
+    s.settings({{"surfaceContacts",A{}}});
+    check(FormFindingModelBuilder::build(s.model,form).surfaceContacts.empty());
     s.settings({});
-    check(FormFindingModelBuilder::build(s.model,form).profileContacts==form.contactOptions["profileContacts"].toArray());
+    check(FormFindingModelBuilder::build(s.model,form).surfaceContacts==form.contactOptions["surfaceContacts"].toArray());
 }
 
-void history(bool automatic,bool face,bool roller) {
+void history(bool automatic,bool face,bool spatial) {
     Scene s;
     A rows;
-    if (roller) rows.append(s.profile());
+    if (spatial) rows.append(s.surface());
     if (face) rows.append(s.face());
-    s.settings({{"profileContacts",rows},{"rigidBodyContact",automatic}});
+    s.settings({{"surfaceContacts",rows},{"rigidBodyContact",automatic}});
     DynamicAnalysisOptions d;
     d.startFromCurrentState=true;
     d.analysisType="impact";
@@ -124,25 +131,25 @@ void history(bool automatic,bool face,bool roller) {
     d.autoContactTimeStep=false;
     d.outputEveryNSteps=1;
     d.dampingRatio=0.;
-    d.robotDynamics={{"profileContacts",A{s.profile(4.*stiffness)}}};
+    d.robotDynamics={{"surfaceContacts",A{s.surface(4.*stiffness)}}};
     auto t=buildDynamicTables(s.model,{},d);
-    check(t.profileContacts==rows && t.contactMeshes.empty()!=automatic);
+    check(t.surfaceContacts==rows && t.contactMeshes.empty()!=automatic);
     auto r=DynamicAnalysisService::analyze(t,{},d);
     check(r.completed && r.steps.size()==5);
     const auto& initial=r.steps.front();
-    if (roller) near(reaction(initial.frameForces,0),load,.02);
-    if (face) near(reaction(initial.frameForces,int(roller)),.5*load,.02);
+    if (spatial) near(reaction(initial.frameForces,0),load,.02);
+    if (face) near(reaction(initial.frameForces,int(spatial)),.5*load,.02);
     int base=-1;
-    for (const auto& body:t.bodyRecords) if (body.nodeId==s.roller) base=body.baseIndex;
+    for (const auto& body:t.bodyRecords) if (body.nodeId==s.slider) base=body.baseIndex;
     check(base>=0);
-    near(initial.acceleration[base+2],load*(int(roller)+.5*int(face)),.02);
+    near(initial.acceleration[base+2],load*(int(spatial)+.5*int(face)),.02);
     check(r.steps.back().velocity[base+2]>0.);
-    if (face) check(reaction(r.steps.back().frameForces,int(roller))<.5*load);
+    if (face) check(reaction(r.steps.back().frameForces,int(spatial))<.5*load);
 }
 
 void removedAndLegacy() {
     Scene s;
-    s.fix(s.roller);
+    s.fix(s.slider);
     DynamicAnalysisOptions d;
     d.startFromCurrentState=true;
     d.analysisType="impact";
@@ -150,13 +157,13 @@ void removedAndLegacy() {
     d.timeStep=.0001;
     d.autoContactTimeStep=false;
     d.dampingRatio=0.;
-    d.robotDynamics={{"profileContacts",A{s.profile()}}};
-    s.settings({{"profileContacts",A{}}});
+    d.robotDynamics={{"surfaceContacts",A{s.surface()}}};
+    s.settings({{"surfaceContacts",A{}}});
     FormFindingOptions form;
     for (const auto& body:s.model.generalizedNodes())
         for (const auto& site:body.subnodes) form.additionalReferencedSubnodeIds.push_back(site.id);
     const auto t=buildDynamicTables(s.model,form,d);
-    check(t.profileContacts.empty());
+    check(t.surfaceContacts.empty());
     const auto r=DynamicAnalysisService::analyze(t,{},d);
     check(r.completed);
     for (const auto& step:r.steps)

@@ -6,6 +6,7 @@
 #include "geometry/RollerGuide.h"
 #include "io/ProjectFileService.h"
 #include "model/FaceSelection.h"
+#include "model/ContactFaceGeometry.h"
 #include "ui/UiScale.h"
 #include "ui/UiLanguage.h"
 #include "ui/ChineseLocalization.h"
@@ -47,7 +48,7 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
         return new QVBoxLayout(w);
     };
     auto* input=page(en?"Assembly":"装配");
-    auto* profile=page(en?"Profile":"轮廓");
+    auto* design=page(en?"Guide design":"导轨设计");
     auto* setup=page(en?"Constraints":"约束与接触");
     auto file=[&](QString title,QString name) {
         input->addWidget(new QLabel(title));
@@ -103,12 +104,12 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
     auto* data=new QPlainTextEdit;
     data->setObjectName("guideProfilePoints");
     data->setLineWrapMode(QPlainTextEdit::NoWrap);
-    profile->addWidget(type);
-    profile->addWidget(new QLabel(en?"Travel (mm)    Value":"行程 (mm)      数值"));
-    profile->addWidget(data,1);profile->addWidget(interp);
+    design->addWidget(type);
+    design->addWidget(new QLabel(en?"Travel (mm)    Value":"行程 (mm)      数值"));
+    design->addWidget(data,1);design->addWidget(interp);
     auto* pform=new QFormLayout;
-    profile->addLayout(pform);
-    number(pform,en?"Profile samples":"轮廓采样点","samples",3,10001,0);
+    design->addLayout(pform);
+    number(pform,en?"Guide samples":"导轨采样点","samples",3,10001,0);
     number(pform,en?"Design tension (N)":"设计预拉力 (N)","designTension",.001,1.e6,3);
     number(pform,en?"Reference (mm)":"中点高度 (mm)","referenceMm",1.,240.,4);
     auto* set=new QFormLayout;
@@ -135,16 +136,11 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
     number(set,en?"Steps per stroke":"单程步数","stepCount",2,10001,0);
     auto* back=new QCheckBox(en?"Return stroke":"往返加载");
     back->setChecked(true);setup->addWidget(back);
-    auto* automatic=new QCheckBox(en?"Match four working surfaces":"匹配四组滚轮接触");
+    auto* automatic=new QCheckBox(en?"Match four surface pairs":"匹配四组接触面");
     automatic->setChecked(true);setup->addWidget(automatic);
-    auto* method=new QComboBox;
-    method->setObjectName("guideContactMode");
-    method->addItem(en?"Surface contact":"通用曲面","surface");
-    method->addItem(en?"Analytic profile":"解析轮廓","analytic");
-    setup->addWidget(method);setup->addStretch();
-    QObject::connect(automatic,&QCheckBox::toggled,method,&QComboBox::setEnabled);
+    setup->addStretch();
     auto* reset=new QPushButton(en?"Load example values":"载入当前类型示例值");
-    profile->addWidget(reset);
+    design->addWidget(reset);
     auto preset=[&]{
         const auto def=geometry::guideDefaults(type->currentIndex()==1);
         QStringList rows;
@@ -194,12 +190,11 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
         const auto r=pairs->currentData().toJsonObject();
         auto pick=r["pick"].toObject();
         for(int i:{0,1}) {
-            int id=r[i?"roller":"rail"].toInt();
+            int id=r[i?"slaveBody":"masterBody"].toInt();
             const auto* node=workspace.modellingModel.findGeneralizedNode(id);
             const int index=pick[i?"slave":"master"].toInt();
-            if(r.contains("surfacePair")) view->setHighlight(i,id,model::contactHighlight(*node,index));
-            else view->setHighlight(i,id,model::selectedContactFace(*node,index,r["plane"].toString(),
-                                                       r.contains("facePair"))["triangles"].toArray());
+            if (node) view->setHighlight(i,id,r.contains("facePair") ?
+                model::contactPlanarFace(*node,index)["triangles"].toArray() : model::contactHighlight(*node,index));
         }
     };
     QObject::connect(pairs,&QComboBox::currentIndexChanged,&d,highlight);
@@ -209,21 +204,23 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
         auto p=pickContactFaces(&d,workspace.modellingModel,pairs->currentData().toJsonObject());
         if(p.isEmpty()) return;
         auto c=workspace.modellingModel.modelContactOptions();
-        auto copy=c;auto all=c["profileContacts"].toArray();
-        all[i]=p;copy["profileContacts"]=all;
+        auto copy=c;auto all=c["surfaceContacts"].toArray();
+        all[i]=p;copy["surfaceContacts"]=all;
         auto error=model::checkFaceReferences(workspace.modellingModel,copy);
         if(!error.isEmpty()){status->setText(error);return;}
         if(!model::setModelContactOptions(workspace.modellingModel,copy,&error)) {
             status->setText(error);return;
         }
-        pairs->setItemData(i,p);highlight();status->clear();
+        pairs->setItemData(i,p);
+        pairs->setItemText(i,(en?QString("Contact %1    ·    %2"):QString("接触 %1    ·    %2"))
+            .arg(i+1).arg(contactSurfaceLabel(p)));
+        highlight();status->clear();
     });
     auto dirty=[&]{valid(false);};
     for(auto& line:locks) for(auto* b:line) QObject::connect(b,&QCheckBox::toggled,&d,dirty);
     for(auto* w:edits) QObject::connect(w,&QDoubleSpinBox::valueChanged,&d,dirty);
     for(auto* w:{type,interp,direction}) QObject::connect(w,&QComboBox::currentIndexChanged,&d,dirty);
     for(auto* w:{upper,lower}) QObject::connect(w,&QLineEdit::textChanged,&d,dirty);
-    QObject::connect(method,&QComboBox::currentIndexChanged,&d,dirty);
     for(auto* w:{back,automatic}) QObject::connect(w,&QCheckBox::toggled,&d,dirty);
     QObject::connect(data,&QPlainTextEdit::textChanged,&d,dirty);
     QObject::connect(preview,&QPushButton::clicked,&d,[&] {
@@ -251,7 +248,6 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
             }
             def["points"]=values;
             def["autoContacts"]=automatic->isChecked();
-            def["contactMode"]=method->currentData().toString();
             auto task=geometry::buildGuide(workspace.modellingModel,def);
             const auto& c=workspace.modellingModel.modelContactOptions();
             task.drivenOptions.returnToStart=back->isChecked();
@@ -260,9 +256,9 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
             view=new ContactFaceView(workspace.modellingModel,nullptr,true);
             right->insertWidget(0,view,1);
             pairs->clear();
-            for(auto r:c["profileContacts"].toArray()) {
-                pairs->addItem((en?QString("Contact %1    ·    Site #%2"):QString("接触 %1    ·    轮心 #%2"))
-                    .arg(pairs->count()+1).arg(r.toObject()["rollerSite"].toInt()),r.toObject());
+            for(auto r:c["surfaceContacts"].toArray()) {
+                pairs->addItem((en?QString("Contact %1    ·    %2"):QString("接触 %1    ·    %2"))
+                    .arg(pairs->count()+1).arg(contactSurfaceLabel(r.toObject())),r.toObject());
             }
             highlight();valid(true);
             status->setStyleSheet("");

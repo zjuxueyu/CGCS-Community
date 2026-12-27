@@ -7,6 +7,7 @@
 #include "dialogs/ContactFaceView.h"
 #include "io/ProjectFileService.h"
 #include "model/ContactPairPick.h"
+#include "model/FaceSelection.h"
 #include "ui/UiScale.h"
 #include <QListWidget>
 #include <QLineEdit>
@@ -66,21 +67,32 @@ int main(int argc,char** argv) {
     const int rail=model.addCuboidNode("rail",{0,0,0},.2,.01,.02,1.);
     const int wheel=model.addCuboidNode("wheel",{0,.01f,0},.02,.02,.02,1.);
     using A=QJsonArray;
-    const QJsonObject contact{{"rail",rail},{"roller",wheel},{"center",A{0,.01,0}},{"radius",.01},
-                              {"points",A{A{-.1,.01},A{0,0},A{.1,.01}}},{"dampingRatio",.47}};
+    auto contact=gt::model::surfaceFromFaces(model,rail,2,wheel,0,1.e7,0.);
+    contact.remove("pick");
+    contact.remove("stiffness");
+    contact.remove("mu");
+    contact["dampingRatio"]=.47;
     gt::analysis::AnalysisTaskState tasks;
     gt::analysis::AnalysisTask task;
     task.typeKey="dynamic"; task.name="Old impact"; task.id=1;
     task.dynamicOptions.rigidBodyContact=true;
-    task.dynamicOptions.robotDynamics={{"profileContacts",A{contact}},{"motors",A{}}};
+    task.dynamicOptions.robotDynamics={{"surfaceContacts",A{contact}},{"motors",A{}}};
     tasks.tasks.push_back(task);
+    auto support=gt::analysis::makeDrivenSimulationTask(2,"Support drive");
+    support.drivenOptions.contactOptions={{"surfaceContacts",A{contact}}};
+    tasks.tasks.push_back(support);
     const auto edit=[&] { return gt::ui::editModelContacts(nullptr,model,tasks); };
     QTimer::singleShot(0,[] {
-        check(widget<QComboBox>("contactTaskSource")->count()==1,"legacy source");
+        auto* source=widget<QComboBox>("contactTaskSource");
+        check(source->count()==2,"dynamic and support task sources");
+        source->setCurrentIndex(1);
         widget<QPushButton>("importTaskContacts")->click();
         check(!widget<QCheckBox>("preservePulleyStrain")->isChecked(),"migration retains unstressed length");
-        auto* table=widget<QTableWidget>("drivenProfileTable");
-        check(table->rowCount()==1 && table->item(0,9)->text().toDouble()==.47,"imported damping");
+        auto* table=widget<QTableWidget>("drivenSurfaceTable");
+        check(table->rowCount()==1 && table->columnCount()==6 && table->item(0,5)->text().toDouble()==.47,
+              "imported surface parameters");
+        check(!(table->item(0,0)->flags()&Qt::ItemIsEditable) &&
+              !(table->item(0,2)->flags()&Qt::ItemIsEditable),"pair identity is read only");
         qobject_cast<QDialog*>(QApplication::activeModalWidget())->reject();
     });
     check(!edit() && model.modelContactOptions().isEmpty(),"cancel is side-effect free");
@@ -96,21 +108,50 @@ int main(int argc,char** argv) {
     });
     check(edit(),"accept model contact import");
     auto options=model.modelContactOptions();
-    check(options["profileContacts"].toArray().first().toObject()==contact,"legacy centre without site and absent defaults");
+    check(options["surfaceContacts"].toArray().first().toObject()==contact,"saved surfaces without pick IDs and absent defaults");
     check(options["rigidBodyContact"].toBool() && !options.contains("motors"),"only contact keys imported");
     QTimer::singleShot(0,[] {
-        auto* table=widget<QTableWidget>("drivenProfileTable");
+        auto* table=widget<QTableWidget>("drivenSurfaceTable");
         check(table->rowCount()==1,"reopen model");
-        table->item(0,9)->setText("0.53");
-        table->item(0,6)->setText("3000000");
+        table->item(0,5)->setText("0.53");
+        table->item(0,3)->setText("3000000");
         ok();
     });
     check(edit(),"mutate existing pair");
     options=model.modelContactOptions();
-    const auto pair=options["profileContacts"].toArray().first().toObject();
+    const auto pair=options["surfaceContacts"].toArray().first().toObject();
     check(pair["dampingRatio"].toDouble()==.53 && pair["stiffness"].toDouble()==3.e6,"edited values");
     QTimer::singleShot(0,[]{ok();});
     check(!edit(),"unchanged settings");
+    QTimer::singleShot(0,[]{
+        QTimer::singleShot(0,[]{
+            auto* mode=widget<QComboBox>("contactPairType");
+            check(mode->count()==3 && mode->currentData().toInt()==int(gt::model::ContactPickMode::Surface),
+                  "unlinked surface mode");
+            widget<QDoubleSpinBox>("faceMu")->setValue(.12);
+            ok();
+        });
+        widget<QPushButton>("contactPairOptions")->click();
+        ok();
+    });
+    check(edit(),"edit imported pair without triangle IDs");
+    const auto imported=model.modelContactOptions()["surfaceContacts"].toArray().first().toObject();
+    check(!imported.contains("pick") && imported["surfacePair"]==pair["surfacePair"] && imported["mu"]==.12,
+          "parameter-only edit preserves stored surfaces");
+    QTimer::singleShot(0,[&]{
+        QTimer::singleShot(0,[&]{
+            auto* view=static_cast<ContactFaceView*>(widget<QWidget>("contactFaceView"));
+            view->onFacePicked(rail,2);
+            view->onFacePicked(wheel,0);
+            ok();
+        });
+        widget<QPushButton>("editContactPair")->click();
+        ok();
+    });
+    check(edit(),"reselect imported pair on two real bodies");
+    const auto relinked=model.modelContactOptions()["surfaceContacts"].toArray().first().toObject();
+    check(relinked.contains("pick") && relinked["surfacePair"]==pair["surfacePair"] &&
+          relinked["dampingRatio"]==.53 && relinked["mu"]==.12,"reselection retains parameters");
     QWidget owner;
     QCheckBox ground,steps;
     QDoubleSpinBox friction;
@@ -133,10 +174,10 @@ int main(int argc,char** argv) {
     });
     check(edit(),"remove pair");
     options=model.modelContactOptions();
-    check(options.contains("profileContacts") && options["profileContacts"].toArray().isEmpty(),"explicit empty override");
-    check(gt::analysis::resolvedModelContactOptions(model,task.dynamicOptions.robotDynamics)["profileContacts"]
+    check(options.contains("surfaceContacts") && options["surfaceContacts"].toArray().isEmpty(),"explicit empty override");
+    check(gt::analysis::resolvedModelContactOptions(model,task.dynamicOptions.robotDynamics)["surfaceContacts"]
               .toArray().isEmpty(),"legacy contacts do not reappear");
-    check(tasks.tasks.front().dynamicOptions.robotDynamics["profileContacts"].toArray().first().toObject()==contact,
+    check(tasks.tasks.front().dynamicOptions.robotDynamics["surfaceContacts"].toArray().first().toObject()==contact,
           "old task is unchanged");
     check(!options.contains("pulleys"),"untouched pulley key remains absent");
     auto node=[&](float x,float y) {
@@ -204,7 +245,7 @@ int main(int argc,char** argv) {
         auto demo=model;
         const int ball=demo.addSphereNode("ball",{0,0,.03f},.02,12,24,1.);
         const auto editDemo=[&] { return gt::ui::editModelContacts(nullptr,demo,{}); };
-        const auto current=[&] { return demo.modelContactOptions()["profileContacts"].toArray().first().toObject(); };
+        const auto current=[&] { return demo.modelContactOptions()["surfaceContacts"].toArray().first().toObject(); };
         QTimer::singleShot(0,[&] {
             QTimer::singleShot(0,[&] {
                 auto* mode=widget<QComboBox>("contactPairType");
@@ -255,14 +296,18 @@ int main(int argc,char** argv) {
         check(gt::io::ProjectFileService::loadProjectWorkspace(sample,ws,&error),"load drop");
         watchdog.start(30000);
         const auto source=ws.modellingModel.modelContactOptions();
-        const auto rows=source["profileContacts"].toArray();
+        const auto rows=source["surfaceContacts"].toArray();
         check(rows.size()==5,"drop contact count");
         for(int i=0;i<4;++i) {
             const auto row=rows.at(i).toObject();
             const auto picks=row["pick"].toObject();
-            const auto picked=gt::model::contactFromPick(ws.modellingModel,row["roller"].toInt(),
-                picks["slave"].toInt(),row["rail"].toInt(),picks["master"].toInt(),row,&error);
-            check(picked==row,"reverse pick order, exact CAD geometry");
+            const auto picked=gt::model::contactFromPick(ws.modellingModel,row["slaveBody"].toInt(),
+                picks["slave"].toInt(),row["masterBody"].toInt(),picks["master"].toInt(),row,&error);
+            const auto stored=row["surfacePair"].toObject(), again=picked["surfacePair"].toObject();
+            check(picked["masterBody"]==row["masterBody"] && picked["slaveBody"]==row["slaveBody"] &&
+                  again["master"].toObject()["points"]==stored["master"].toObject()["points"] &&
+                  again["slave"].toObject()["radius"]==stored["slave"].toObject()["radius"] &&
+                  picked["dampingRatio"]==row["dampingRatio"],"reverse pick order, exact CAD geometry");
         }
         auto save=[&](QString name){
             if (argc>1) {
@@ -274,7 +319,7 @@ int main(int argc,char** argv) {
         QTimer::singleShot(80,[&]{
             auto* list=widget<QListWidget>("contactPairList");
             check(list->count()==5 && list->isVisible(), "contact list visible");
-            check(!widget<QTableWidget>("drivenProfileTable")->isVisible(),"parameters in separate tab");
+            check(!widget<QTableWidget>("drivenSurfaceTable")->isVisible(),"parameters in separate tab");
             save("Browser.png");
             QTimer::singleShot(40,[&] {
                 auto* bodies=widget<QListWidget>("contactBodyList");
@@ -288,7 +333,7 @@ int main(int argc,char** argv) {
             widget<QPushButton>("contactBodyFilter")->click();
             auto* view=static_cast<ContactFaceView*>(widget<QWidget>("contactFaceView"));
             const auto row=rows[2].toObject();
-            view->onFacePicked(row["roller"].toInt(),row["pick"].toObject()["slave"].toInt());
+            view->onFacePicked(row["slaveBody"].toInt(),row["pick"].toObject()["slave"].toInt());
             check(list->currentRow()==2,"preview click selects contact");
             widget<QPushButton>("contactOverview")->click();
             QTimer::singleShot(550,[&,list]{
@@ -308,36 +353,35 @@ int main(int argc,char** argv) {
             });
         });
         check(gt::ui::editModelContacts(nullptr,ws.modellingModel,ws.analysisTaskState),"edit preview parameter");
-        auto actual=ws.modellingModel.modelContactOptions()["profileContacts"].toArray();
+        auto actual=ws.modellingModel.modelContactOptions()["surfaceContacts"].toArray();
         auto modified=rows.at(4).toObject();
         modified["mu"]=.067;
         check(actual[4].toObject()==modified,"edit selected contact only");
         actual[4]=rows[4];
         check(actual==rows,"other contacts unchanged");
-        if (!rows.at(0).toObject().contains("surfacePair")) {
-            QTimer::singleShot(80,[&] {
-                widget<QListWidget>("contactPairList")->setCurrentRow(0);
-                QTimer::singleShot(60,[&] {
-                    using Mode=gt::model::ContactPickMode;
-                    auto* mode=widget<QComboBox>("contactPairType");
-                    check(mode->currentData().toInt()==int(Mode::Analytic),"old profile remains analytical on reopen");
-                    mode->setCurrentIndex(mode->findData(int(Mode::Surface)));
-                    save("SurfaceOptions.png");
-                    ok();
-                });
-                widget<QPushButton>("contactPairOptions")->click();
-                QTimer::singleShot(520,[&] {
-                    save("SurfacePair.png");
-                    ok();
-                });
+        QTimer::singleShot(80,[&] {
+            widget<QListWidget>("contactPairList")->setCurrentRow(0);
+            QTimer::singleShot(60,[&] {
+                using Mode=gt::model::ContactPickMode;
+                auto* mode=widget<QComboBox>("contactPairType");
+                check(mode->count()==3 && mode->currentData().toInt()==int(Mode::Surface),"finite CAD surface on reopen");
+                widget<QDoubleSpinBox>("faceMu")->setValue(.025);
+                save("SurfaceOptions.png");
+                ok();
             });
-            check(gt::ui::editModelContacts(nullptr,ws.modellingModel,ws.analysisTaskState),"convert analytical to 3D");
-            const auto first=ws.modellingModel.modelContactOptions()["profileContacts"].toArray().first().toObject();
-            const auto old=rows[0].toObject();
-            check(!first.contains("points") &&
-                  first["surfacePair"].toObject()["master"].toObject()["points"]==old["points"] &&
-                  first["dampingRatio"]==old["dampingRatio"],"analytic points and damping preserved");
-        }
+            widget<QPushButton>("contactPairOptions")->click();
+            QTimer::singleShot(520,[&] {
+                save("SurfacePair.png");
+                ok();
+            });
+        });
+        check(gt::ui::editModelContacts(nullptr,ws.modellingModel,ws.analysisTaskState),"edit CAD surface parameters");
+        const auto first=ws.modellingModel.modelContactOptions()["surfaceContacts"].toArray().first().toObject();
+        const auto old=rows[0].toObject();
+        check(first["mu"]==.025 &&
+              first["surfacePair"].toObject()["master"].toObject()["points"]==
+                  old["surfacePair"].toObject()["master"].toObject()["points"] &&
+              first["dampingRatio"]==old["dampingRatio"],"exact finite surface and damping preserved");
     }
     std::cout << "PASS model contact dialog" << std::endl;
     return 0;

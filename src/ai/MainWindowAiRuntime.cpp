@@ -1,4 +1,5 @@
 #include "ui/UiLanguage.h"
+#include "ai/AiNativeRouting.h"
 #include "MainWindow.h"
 #include "ai/AiToolHelpers.h"
 #include "ai/tools/AiToolSharedHelpers.h"
@@ -456,12 +457,12 @@ bool MainWindow::handleAiToolEnvelope(const QString& responseText,
             QJsonParseError argumentError;
             const QByteArray arguments = call.arguments.trimmed().isEmpty() ? QByteArray("{}") : call.arguments.toUtf8();
             const QJsonDocument document = QJsonDocument::fromJson(arguments, &argumentError);
-            toolCalls.push_back({aiToolNameForWire(call.wireName), document.object()});
+            QString error;
+            toolCalls.push_back(gt::ai::unpackNativeCall(aiToolNameForWire(call.wireName), document.object(), error));
             nativeCallIds.push_back(call.id);
-            nativeArgumentErrors.push_back(argumentError.error == QJsonParseError::NoError && document.isObject()
-                                               ? QString()
-                                               : QStringLiteral("函数参数不是合法的 JSON 对象（%1），本调用未执行。")
-                                                     .arg(argumentError.errorString()));
+            if (argumentError.error != QJsonParseError::NoError || !document.isObject())
+                error = QStringLiteral("函数参数不是合法的 JSON 对象（%1），本调用未执行。").arg(argumentError.errorString());
+            nativeArgumentErrors.push_back(error);
         }
         finalFlag = toolCalls.empty();
         aiNativeTranscript_.appendAssistant(nativeTurn);

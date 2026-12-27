@@ -31,7 +31,7 @@ A square(double h,double z) {
     return A{p,q,r,p,r,s};
 }
 O pairRow(double mu=0.) {
-    return {{"rail",1},{"roller",2},{"rollerSite",4},{"stiffness",k},{"mu",mu},
+    return {{"masterBody",1},{"slaveBody",2},{"stiffness",k},{"mu",mu},
             {"facePair",O{{"master",square(.2,0.)},{"slave",square(.1,.01)}}}};
 }
 SolverTables planes(O spec) {
@@ -45,14 +45,14 @@ SolverTables planes(O spec) {
         body.initialActiveCoords={{.03,0,0},{0,.03,0},{-.03,-.03,0}};
         t.bodyRecords.push_back(body);
     }
-    t.profileContacts=A{spec};
+    t.surfaceContacts=A{spec};
     return t;
 }
 
 void geometry() {
     auto row=pairRow();
     auto valid=[](const O& spec) {
-        try { validateDrivenContactOptions({{"profileContacts",A{spec}}});return true; }
+        try { validateDrivenContactOptions({{"surfaceContacts",A{spec}}});return true; }
         catch(const std::invalid_argument&) { return false; }
     };
     check(valid(row));
@@ -68,7 +68,7 @@ void geometry() {
 
     const auto tables=planes(pairRow());
     Vector q=Vector::Zero(12);
-    auto reaction=[&] { return profileReactions(tables,q).at(0); };
+    auto reaction=[&] { return surfaceReactions(tables,q).at(0); };
     near(reaction().normal,0.);
     q[8]=-.011;
     q[6]=.025;
@@ -90,7 +90,7 @@ void geometry() {
         }
     }
     tiled["facePair"]=O{{"master",mesh},{"slave",square(.1,.01)}};
-    near(profileReactions(planes(tiled),q).at(0).normal,150.);
+    near(surfaceReactions(planes(tiled),q).at(0).normal,150.);
     q[6]=.05;q[7]=.05;
     q[9]=std::asin(.02);
     q[8]=-.001-.01*std::cos(q[9]);
@@ -98,24 +98,28 @@ void geometry() {
     q[9]=0.;q[8]=-.011;
     for(int direction:{-1,1}) {
         auto sliding=planes(pairRow(.3));
-        O options{{"profileContacts",sliding.profileContacts}};
+        O options{{"surfaceContacts",sliding.surfaceContacts}};
         Vector old=q;
         old[6]-=.001*direction;
         setDrivenContactReference(options,sliding,old);
-        sliding.profileContacts=options["profileContacts"].toArray();
-        const auto f=profileReactions(sliding,q).at(0);
+        sliding.surfaceContacts=options["surfaceContacts"].toArray();
+        const auto f=surfaceReactions(sliding,q).at(0);
         near(f.normal,200.);
         near(f.value.x(),-60.*direction);
     }
     q[8]=-.01;
     near(reaction().normal,0.);
-    auto cylinder=O{{"rail",1},{"roller",2},{"rollerSite",4},{"stiffness",k},
-        {"radius",.01},{"center",A{.04,.009,.01}},{"pick",O{}},
-        {"points",A{A{0.,0.},A{.2,0.}}}};
+    const O master{{"kind","extrusion"},{"plane","XY"},{"side",1},{"range",A{0.,.02}},
+                   {"points",A{A{0.,0.},A{.2,0.}}}};
+    O slave{{"kind","cylinder"},{"axis",A{0.,0.,1.}},{"range",A{.005,.015}},
+            {"radius",.01},{"center",A{.04,.009,.01}}};
+    O cylinder{{"masterBody",1},{"slaveBody",2},{"stiffness",k},
+               {"surfacePair",O{{"master",master},{"slave",slave}}}};
     check(valid(cylinder));
     const auto picked=planes(cylinder);
-    near(profileReactions(picked,Vector::Zero(12)).at(0).normal,200.);
-    cylinder["center"]=A{.04,.009};
+    near(surfaceReactions(picked,Vector::Zero(12)).at(0).normal,200.);
+    slave["center"]=A{.04,.009};
+    cylinder["surfacePair"]=O{{"master",master},{"slave",slave}};
     check(!valid(cylinder));
 }
 
@@ -127,16 +131,16 @@ void derivatives(bool sliding,bool partial) {
     prev[6]-=.0001;
     prev[7]-=.00003;
     prev[11]+=.0002;
-    O options{{"profileContacts",t.profileContacts},{"_slipWidth",.00005}};
+    O options{{"surfaceContacts",t.surfaceContacts},{"_slipWidth",.00005}};
     setDrivenContactReference(options,t,prev);
-    t.profileContacts=options["profileContacts"].toArray();
+    t.surfaceContacts=options["surfaceContacts"].toArray();
     CasadiEquilibriumSystem sys;
     sys.residualFunction=[](const Vector& x){return Vector::Zero(x.size());};
     sys.jacobianFunction=[](const Vector& x){return Matrix::Zero(x.size(),x.size());};
     sys.sparseJacobianFunction=[](const Vector& x){return SparseMatrix(x.size(),x.size());};
     addDrivenContact(sys,t);
     const auto r=sys.residualFunction(q);
-    const auto f=profileReactions(t,q).at(0);
+    const auto f=surfaceReactions(t,q).at(0);
     check(f.normal>1.);
     check((r.head<3>()-f.value).norm()<1.e-9 && (r.segment<3>(6)+f.value).norm()<1.e-9);
     check(r.segment<3>(3).norm()>1. && r.segment<3>(9).norm()>1. && r.tail<2>().isZero());
@@ -160,7 +164,7 @@ void pickedBoxes(bool timed) {
     gt::model::GuiModel m;
     int a=m.addCuboidNode("base",{0,0,-.025f},.2,.2,.05,1.);
     int b=m.addCuboidNode("press",{0,0,.035f},.1,.1,.05,1.);
-    auto row=gt::model::contactFromFaces(m,a,2,b,0,"XY",true,k,0.);
+    auto row=gt::model::planarFromFaces(m,a,2,b,0,k,0.);
     const auto fixed=std::array<bool,3>{true,true,true};
     check(m.addSupportConstraint("base",1,fixed,{},fixed)>0);
     int drive=m.addSupportConstraint("press",9,fixed,{},fixed);
@@ -169,7 +173,7 @@ void pickedBoxes(bool timed) {
     o.driverMode="support";o.stepCount=11;o.returnToStart=true;
     o.drivenSupportRanges.push_back({drive,{0.,0.,-.012},1,11});
     o.solverAlgorithm="damped_newton";o.autoResidualTolerance=false;o.residualTolerance=1.e-8;o.stepTolerance=1.e-13;
-    o.contactOptions={{"profileContacts",A{row}}};
+    o.contactOptions={{"surfaceContacts",A{row}}};
     o.dynamicDrive={{"enabled",timed},{"duration",.1},{"timeStep",.001},{"outputEveryNSteps",10}};
     auto r=DrivenSimulationService::run(m,{},o);
     check(r.completedStepCount==(timed?21:22));
@@ -202,14 +206,14 @@ void runDrive(bool timed) {
     DrivenSimulationOptions o;
     o.driverMode="support";o.stepCount=11;o.returnToStart=true;
     o.drivenSupportRanges.push_back({drive,{0.,0.,-.012},1,11});
-    o.contactOptions={{"profileContacts",A{pairRow()}}};
+    o.contactOptions={{"surfaceContacts",A{pairRow()}}};
     o.dynamicDrive={{"enabled",timed},{"duration",.1},{"timeStep",.001},{"outputEveryNSteps",10}};
     auto r=DrivenSimulationService::run(model,{},o);
     check(r.completedStepCount==(timed?21:22));
     auto force=[&](int i) {
         const auto& f=r.steps.at(i).formFindingResult.frameForces;
         for(const auto& entry:f)
-            if(entry.kind==FrameForce::Kind::Surface && entry.profile==0) return entry.normal;
+            if(entry.kind==FrameForce::Kind::Surface && entry.pairIndex==0) return entry.normal;
         throw std::runtime_error("missing surface force");
     };
     near(force(0),0.);

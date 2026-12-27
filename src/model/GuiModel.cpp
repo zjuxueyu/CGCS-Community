@@ -7139,16 +7139,15 @@ int GuiModel::duplicateSelectionTranslated(const CopySelectionSpec& selection,
 void GuiModel::pruneRemovedContactReferences() {
     if (modelContactOptions_.isEmpty()) return;
     invalidateLookupCache();
-    for (const auto* key : {"profileContacts", "pulleys"}) {
+    for (const auto* key : {"surfaceContacts", "pulleys"}) {
         if (!modelContactOptions_.contains(key)) continue;
         QJsonArray kept;
         for (const auto& entry : modelContactOptions_.value(key).toArray()) {
             const auto row = entry.toObject();
             if (row.contains("elementId")) {
                 if (!findElement(row.value("elementId").toInt())) continue;
-            } else if (!findGeneralizedNode(row.value("roller").toInt()) ||
-                       !findGeneralizedNode(row.value("rail").toInt()) ||
-                       (row.contains("rollerSite") && !findSubnode(row.value("rollerSite").toInt()))) {
+            } else if (!findGeneralizedNode(row.value("slaveBody").toInt()) ||
+                       !findGeneralizedNode(row.value("masterBody").toInt())) {
                 continue;
             }
             kept.append(row);

@@ -83,10 +83,10 @@ DrivenSimulationResult runDrivenTimeHistory(DrivenSimulationResult result,
     SolverTables tables=initial.tables;
     // Profiles are referenced to the last accepted position. The quasistatic
     // direction at a reversal is never imposed on a dynamic history.
-    if(!tables.profileContacts.empty()) {
+    if(!tables.surfaceContacts.empty()) {
         auto ref=opt.contactOptions;
         setDrivenContactReference(ref,tables,initial.solution);
-        tables.profileContacts=ref.value("profileContacts").toArray();
+        tables.surfaceContacts=ref.value("surfaceContacts").toArray();
     }
     std::vector<Row> rows;
     if(support || joint) {

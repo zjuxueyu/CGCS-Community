@@ -24,8 +24,8 @@
 
 namespace gt::ui {
 
-const QStringList& profileColumns() {
-    static const QStringList keys{"rail","roller","rollerSite","plane","radius","side","stiffness","mu","points","dampingRatio"};
+const QStringList& surfaceColumns() {
+    static const QStringList keys{"masterBody","slaveBody","type","stiffness","mu","dampingRatio"};
     return keys;
 }
 
@@ -33,11 +33,12 @@ QJsonObject contactRow(const QTableWidget* table, int i, const QStringList& keys
     if (invalidColumn) *invalidColumn=-1;
     QJsonObject row=table->item(i,0)->data(Qt::UserRole+1).toJsonObject();
     for (int j=0; j<keys.size(); ++j) {
-        if((row.contains("pick") || row.contains("facePair") || row.contains("surfacePair")) && j!=6 && j!=7 &&
-           (j!=9 || row.contains("facePair"))) continue;
         const auto& key = keys[j];
-        if (key == "points") row[key] = table->cellWidget(i,j)->property("points").toJsonArray();
-        else if (auto* combo=qobject_cast<QComboBox*>(table->cellWidget(i,j))) {
+        // Pair identities and all face coordinates belong to the picker,
+        // including for imported pairs without original triangle IDs.
+        if (key=="masterBody" || key=="slaveBody" || key=="type" ||
+            (key=="dampingRatio" && row.contains("facePair"))) continue;
+        if (auto* combo=qobject_cast<QComboBox*>(table->cellWidget(i,j))) {
             if (!row.empty() && !row.contains(key) && combo->currentText()==combo->property("initialValue").toString())
                 continue;
             if (key=="plane") row[key]=combo->currentText();
@@ -47,20 +48,6 @@ QJsonObject contactRow(const QTableWidget* table, int i, const QStringList& keys
             const auto* item=table->item(i,j);
             const auto original=item->data(Qt::UserRole);
             const QString cell = item->text().trimmed();
-            if (key=="rollerSite" && cell.contains(',')) {
-                QJsonArray xyz;
-                for (const auto& part : cell.split(',')) {
-                    const double v=part.toDouble(&ok);
-                    if (!ok || !std::isfinite(v)) { xyz = {}; break; }
-                    xyz.append(v);
-                }
-                if (xyz.size()==3) {
-                    if (!row.contains("center") || row["center"].toArray()!=xyz)
-                        row.remove("rollerSite");
-                    row["center"]=xyz;
-                    continue;
-                }
-            }
             if (cell.isEmpty() && (key=="dampingRatio" || key=="stiffness" || key=="mu")) {
                 row.remove(key);
                 continue;
@@ -70,7 +57,6 @@ QJsonObject contactRow(const QTableWidget* table, int i, const QStringList& keys
                 if (invalidColumn) *invalidColumn = j;
                 return {};
             }
-            if (key=="rollerSite") row.remove("center");
             row[key]=original.isValid() && item->text()==QString::number(original.toDouble(),'g',10)
                        ? original.toDouble() : number;
         }
@@ -79,7 +65,7 @@ QJsonObject contactRow(const QTableWidget* table, int i, const QStringList& keys
 }
 namespace {
 QString bodyLabel(const model::GuiModel& model, const QJsonObject& row, bool second) {
-    const int id=row[second?"roller":"rail"].toInt();
+    const int id=row[second?"slaveBody":"masterBody"].toInt();
     const auto* body=model.findGeneralizedNode(id);
     if (!body) return QStringLiteral("—");
     QString name=body->name;
@@ -91,13 +77,16 @@ QString bodyLabel(const model::GuiModel& model, const QJsonObject& row, bool sec
             const int start=part["first"].toInt(-1);
             if (start>=0 && v>=start && v<start+part["count"].toInt()) {
                 name=part["name"].toString(name);
+                for (const auto& face:part["contactFaces"].toArray()) {
+                    const auto f=face.toObject();
+                    if (f["triangles"].toArray().contains(t)) {
+                        name=name.section(QStringLiteral(" · "),0,0)+" / "+f["name"].toString();
+                        break;
+                    }
+                }
                 break;
             }
         }
-    }
-    if (second && !row.contains("facePair") && !row.contains("surfacePair") && !row.contains("center")) {
-        const auto* site=model.findSubnode(row["rollerSite"].toInt());
-        if (site && !site->name.isEmpty()) name=site->name;
     }
     return QString("#%1 %2").arg(id).arg(name).trimmed();
 }
@@ -156,9 +145,9 @@ ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* t
         });
         return box;
     };
-    stiffness_=field("pairStiffness",6);
-    friction_=field("pairFriction",7);
-    damping_=field("pairDamping",9);
+    stiffness_=field("pairStiffness",3);
+    friction_=field("pairFriction",4);
+    damping_=field("pairDamping",5);
     props->addRow(en?"Stiffness (N/m)":"刚度 (N/m)",stiffness_);
     props->addRow(en?"Friction μ":"摩擦系数 μ",friction_);
     dampingLabel_=new QLabel(en?"Damping ratio":"法向阻尼比");
@@ -221,7 +210,7 @@ void ContactPairPanel::reload(bool animate) {
     list_->clear();
     rows_.clear();
     for (int i=0;i<table_->rowCount();++i) {
-        const auto row=contactRow(table_,i,profileColumns());
+        const auto row=contactRow(table_,i,surfaceColumns());
         rows_.push_back(row);
         const auto name=row.empty() ? (en ? QString("Incomplete · Edit in table") : QString("请在参数表补全"))
             : bodyLabel(model_,row,false)+"   ·   "+bodyLabel(model_,row,true);
@@ -248,14 +237,12 @@ void ContactPairPanel::select(int i, bool animate) {
     locate_->setEnabled(valid);
     form_->setVisible(valid);
     if (valid) {
-        stiffness_->setText(table_->item(i,6)->text());
-        friction_->setText(table_->item(i,7)->text());
-        damping_->setText(flat ? QString() : table_->item(i,9)->text());
+        stiffness_->setText(table_->item(i,3)->text());
+        friction_->setText(table_->item(i,4)->text());
+        damping_->setText(flat ? QString() : table_->item(i,5)->text());
         damping_->setVisible(!flat);
         dampingLabel_->setVisible(!flat);
-        const auto kind=row.contains("surfacePair") ? contactSurfaceLabel(row) : flat ? (en?QString("Plane pair"):QString("平面接触")) :
-            (en?QString("Profile"):QString("轮廓接触")) + QString("   ·   %1   R %2 mm")
-                    .arg(row["plane"].toString("XY")).arg(row["radius"].toDouble()*1000.,0,'g',6);
+        const auto kind=contactSurfaceLabel(row);
         title_->setText(QString("%1    %2").arg(i+1,2,10,QLatin1Char('0')).arg(kind));
     } else title_->setText(en?"Model":"模型全景");
     view_->focusContact(row,animate);

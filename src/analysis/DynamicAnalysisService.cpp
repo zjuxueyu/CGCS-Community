@@ -316,13 +316,9 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         const CableTrajectoryDerivative* requested, const DriveTimePath* path=nullptr) {
     DynamicAnalysisResult result;
     const auto& modelSettings=inputTables.modelContactOptions;
-    const bool fromModel=modelSettings.contains("profileContacts");
-    const bool hasSurface=std::any_of(inputTables.profileContacts.constBegin(),inputTables.profileContacts.constEnd(),
-        [](const QJsonValue& row){return row.toObject().contains("surfacePair");});
-    const bool legacyTracks=path && !fromModel && !inputTables.profileContacts.isEmpty() && !hasSurface;
+    const bool fromModel=modelSettings.contains("surfaceContacts");
     auto settings=mergeModelContactOptions(modelSettings,supplied.robotDynamics);
-    if(path && !fromModel && hasSurface) settings["profileContacts"]=inputTables.profileContacts;
-    if (legacyTracks) settings.remove("profileContacts"); // already in the incremental operator
+    if(path && !fromModel && !inputTables.surfaceContacts.isEmpty()) settings["surfaceContacts"]=inputTables.surfaceContacts;
     settings.remove("rigidBodyContact"); // stored on DynamicAnalysisOptions, not a mass override
     // Task-only pulleys must not discard other elements' default sheaves.
     if (!modelSettings.contains("pulleys") && settings.contains("pulleys") && !inputTables.pulleys.isEmpty()) {
@@ -338,23 +334,21 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         effective->robotDynamics=std::move(settings);
     }
     const auto& options=effective ? *effective : supplied;
-    const auto patches=options.robotDynamics.value("profileContacts");
+    const auto patches=options.robotDynamics.value("surfaceContacts");
     if (!patches.isUndefined() && !patches.isArray())
-        throw std::invalid_argument("robotDynamics.profileContacts must be an array.");
-    // A roller uses the velocity-dependent contact law. Integrated plane pairs
+        throw std::invalid_argument("robotDynamics.surfaceContacts must be an array.");
+    // Spatial surface pairs use the velocity-dependent contact law. Integrated plane pairs
     // use the same incremental contact operator as displacement loading.
     QJsonArray incremental;
-    std::vector<int> profileRows;
-    bool rollers=false;
-    if (legacyTracks) {
-        incremental=inputTables.profileContacts; // legacy displacement-drive tracks
-    } else if (fromModel || automatic || !patches.toArray().empty()) {
+    std::vector<int> pairIndices;
+    bool hasDynamicPairs=false;
+    if (fromModel || automatic || !patches.toArray().empty()) {
         int index=0;
         for (const auto& patch:patches.toArray()) {
             if (patch.toObject().contains("facePair")) {
                 incremental.append(patch);
-                profileRows.push_back(index);
-            } else rollers=true;
+                pairIndices.push_back(index);
+            } else hasDynamicPairs=true;
             ++index;
         }
     }
@@ -367,20 +361,20 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         !std::isfinite(options.staticFrictionMu) || options.staticFrictionMu<0. ||
         (options.contactStickSlip && options.staticFrictionMu>0. && options.staticFrictionMu<options.frictionMu) ||
         !std::isfinite(options.frictionRegularizationVelocity) || options.frictionRegularizationVelocity<=0. ||
-        ((automatic || rollers) && (!std::isfinite(options.contactStiffness) || options.contactStiffness<=0.
+        ((automatic || hasDynamicPairs) && (!std::isfinite(options.contactStiffness) || options.contactStiffness<=0.
          || !std::isfinite(options.contactDampingRatio) || options.contactDampingRatio<0. || options.contactDampingRatio>5.)))
         throw std::invalid_argument("接触参数无效，请检查刚度、阻尼比、摩擦系数及摩擦正则化速度。");
-    if (requested && (automatic || rollers || !incremental.isEmpty() || (options.contactStickSlip && (options.frictionMu>0. || options.staticFrictionMu>0.))))
+    if (requested && (automatic || hasDynamicPairs || !incremental.isEmpty() || (options.contactStickSlip && (options.frictionMu>0. || options.staticFrictionMu>0.))))
         throw std::invalid_argument("索长轨迹梯度暂不包含碰撞特征切换和切向历史，请使用正则摩擦与节点接触。");
     std::optional<SolverTables> preparedTables;
     std::unique_ptr<DynamicSurfaceContact> surfaces;
     const auto pulleyOptions = options.robotDynamics.value("pulleys");
-    if (automatic || rollers || incremental!=inputTables.profileContacts ||
+    if (automatic || hasDynamicPairs || incremental!=inputTables.surfaceContacts ||
         (!pulleyOptions.isUndefined() && pulleyOptions!=inputTables.pulleys)) {
         preparedTables.emplace(inputTables);
-        preparedTables->profileContacts=incremental;
+        preparedTables->surfaceContacts=incremental;
         applyPulleyOptions(*preparedTables, options.robotDynamics);
-        if (automatic || rollers)
+        if (automatic || hasDynamicPairs)
             surfaces=std::make_unique<DynamicSurfaceContact>(*preparedTables,options,result.warnings);
     }
     const SolverTables& tables=preparedTables ? *preparedTables : inputTables;
@@ -474,7 +468,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     massOptions.enableJointMotors = options.useJointMotors && options.analysisType.trimmed().toLower() == "driven";
     massOptions.robotDynamics = options.robotDynamics;
     massOptions.robotDynamics.remove("pulleys");
-    massOptions.robotDynamics.remove("profileContacts");
+    massOptions.robotDynamics.remove("surfaceContacts");
     const auto jointSettings = massOptions.robotDynamics.take("jointDrives");
     const auto overrides = massOptions.robotDynamics.take("motorOverrides");
     std::optional<SolverTables> taskTables;
@@ -518,9 +512,9 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         // The frictional builder calls the static wrapper. Its reference
         // contact must not be stacked on the incremental one below.
         std::optional<SolverTables> stripped;
-        if (useCableFriction && !sourceTables.profileContacts.isEmpty()) {
+        if (useCableFriction && !sourceTables.surfaceContacts.isEmpty()) {
             stripped.emplace(sourceTables);
-            stripped->profileContacts={};
+            stripped->surfaceContacts={};
         }
         auto base = useCableFriction
                    ? FrictionalCasadiEquilibriumSystemBuilder::build(stripped ? *stripped : sourceTables,
@@ -532,12 +526,12 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     };
     CasadiEquilibriumSystem system = buildEquilibriumSystem(tables);
     const bool timedConstraints=path && bool(path->constraintOffset);
-    const bool timedProfiles=!tables.profileContacts.isEmpty();
+    const bool timedPairs=!tables.surfaceContacts.isEmpty();
     std::optional<SolverTables> scheduled;
     std::optional<CasadiEquilibriumSystem> plain;
-    if((path && path->updatePotential) || timedProfiles) scheduled.emplace(tables);
+    if((path && path->updatePotential) || timedPairs) scheduled.emplace(tables);
     const auto bindProfiles=[&]() {
-        if (!timedProfiles) return;
+        if (!timedPairs) return;
         plain=system;
         addDrivenContact(system,*scheduled);
     };
@@ -678,7 +672,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     // when loading a model with inactive motor definitions. Native motors,
     // explicit robot settings and driven cable histories opt into M(q), h(q,v).
     // The nominal trajectory and sensitivity runs must make the same choice.
-    massOptions.buildDynamics = path || surfaces || timedProfiles || !springs.empty() ||
+    massOptions.buildDynamics = path || surfaces || timedPairs || !springs.empty() ||
         (massOptions.enableJointMotors && !activeTables.jointMotors.empty()) ||
         !massOptions.robotDynamics.value("motors").toArray().isEmpty() ||
         !massOptions.robotDynamics.value("bodies").toArray().isEmpty() || !tensionOnly.empty() || !pulleys.empty() ||
@@ -2393,10 +2387,10 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                     0, -1, gt::math::Vector3(viscous, rate, dissipated[i]), total});
             }
         }
-        if(timedProfiles) {
-            auto contact=profileReactions(*scheduled,x);
-            if (!profileRows.empty())
-                for (auto& force:contact) force.profile=profileRows.at(force.profile);
+        if(timedPairs) {
+            auto contact=surfaceReactions(*scheduled,x);
+            if (!pairIndices.empty())
+                for (auto& force:contact) force.pairIndex=pairIndices.at(force.pairIndex);
             state.frameForces.insert(state.frameForces.end(),contact.begin(),contact.end());
         }
         if (surfaces) {
@@ -2695,19 +2689,19 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                         if(!rebuild && !system.setLineRestLength(row,scheduled->elementTable(row,4))) rebuild=true;
                     if(rebuild) {
                         system=buildEquilibriumSystem(*scheduled);
-                        if (timedProfiles) plain=system;
+                        if (timedPairs) plain=system;
                     }
                 }
-                if(timedProfiles) {
+                if(timedPairs) {
                     // Reference the last accepted configuration on each trial
                     // (also after bisection). Keep the underlying AD graph.
                     // Use a fixed velocity scale, even when a failed trial is
                     // bisected. A fixed slip distance changes the friction law
                     // when the integration step is refined.
-                    QJsonObject contact{{"profileContacts",tables.profileContacts},
+                    QJsonObject contact{{"surfaceContacts",tables.surfaceContacts},
                                         {"_slipWidth",options.frictionRegularizationVelocity*piece.h}};
                     setDrivenContactReference(contact,tables,x);
-                    scheduled->profileContacts=contact.value("profileContacts").toArray();
+                    scheduled->surfaceContacts=contact.value("surfaceContacts").toArray();
                     system=*plain;
                     addDrivenContact(system,*scheduled);
                 }

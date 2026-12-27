@@ -121,7 +121,13 @@ struct Pair::Strip {
     }
     bool aligned(const M& R) const {
         const V ax=R*axis;
-        return ax[u]*ax[u]+ax[v]*ax[v]<1.e-16;
+        // Residual support rotations of a few tens of nanoradians must not
+        // replace a smooth cylinder by its polygonal approximation. Bound
+        // both the tilt and the lateral shift at the more distant end.
+        const double tilt=std::hypot(ax[u],ax[v]);
+        const double c=axis.dot(center);
+        const double arm=std::max(std::abs(start-c),std::abs(end-c));
+        return tilt<=1.e-6 && tilt*arm<=std::min(1.e-8,1.e-5*radius);
     }
     // Return a conservative separation for continuous translation queries.
     double query(const M& R,const V& t,double margin,std::vector<Sample>* out) const {

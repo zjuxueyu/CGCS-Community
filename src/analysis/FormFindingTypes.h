@@ -137,7 +137,7 @@ struct SolverTables {
     QHash<int,QJsonObject> axialSprings; // index into lineElementIds, excluding body rows
     // Unmodified model overrides, needed when dynamics also has legacy task settings.
     QJsonObject modelContactOptions;
-    QJsonArray profileContacts; // Reference tracks for the active equilibrium step.
+    QJsonArray surfaceContacts; // Surface pairs for the active equilibrium step.
     QJsonArray pulleys; // Optional finite-radius sheaves on three-site cable elements.
     std::vector<std::pair<int,int>> jointBodyPairs;
     std::vector<gt::model::MotorChannel> jointMotors;
@@ -323,7 +323,7 @@ struct FrameForce {
     Kind kind = Kind::Support;
     int a = 0;
     int b = 0;        // Opposite body id (0 for ground), joint row or inflation load id.
-    int profile = -1; // Zero-based index within profileContacts, or -1.
+    int pairIndex = -1; // Zero-based index within surfaceContacts, or -1.
     gt::math::Vector3 value = gt::math::Vector3::Zero();
     double normal = 0.; // Sum of compressive normal loads at surface patches.
 };

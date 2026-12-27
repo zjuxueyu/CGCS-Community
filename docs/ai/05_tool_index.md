@@ -30,7 +30,7 @@
 - `query.assets` 和 `model.set_assets` 可查改构件材质、颜色、显示直径、刚体密度与碰撞外形。
 - `geometry.read_turned_part` 和 `geometry.set_turned_part` 可读取、创建和修改轴与套筒截面，几何与结构自动关联。
 - `ground.get` 和 `ground.set` 管理模型地面。用 `analysis.read_contact_settings` 和 `analysis.update_contact_settings` 查改动力或关节驱动任务的碰撞、摩擦及自动子步。
-- `view.render_settings` 控制线框、工程、真实、展示模式和渲染参数。`view.animation` 控制动画，`view.export` 导出图片或视频。
+- `view.render_settings` 控制线框、工程、真实、展示模式和渲染参数。`view.animation` 控制动画和同步曲线，`curve` 可选 `overview`、`forceDisplacement` 或 `off`，`selection` 沿用 `post.read_result_steps`。`view.export` 导出同屏图片或视频。
 - `view.display_settings`：读取或修改显示设置（背景、颜色、线宽、节点大小、缩放等样式会持久化；节点/荷载/约束/编号/数值/实际截面 3D 等显示开关仅影响当前会话）。
 - `selection.set` / `selection.clear`：设置或清空 UI 选择。
 
@@ -70,7 +70,7 @@
 - `analysis.optimize_cable_jump` 对内置跳跃算例或当前工程的索驱动任务求解或优化，结果保存为独立的 `.cgcs` 工程。
 - `analysis.read_drives` / `analysis.update_drives` / `analysis.optimize_drives` 分别查询运动副轴和时程、编辑动力驱动、优化指令幅值。按秒新建用 `analysis.create_dynamic_task` 的 `analysisType="driven"`。
 - `post.read_drive_results` 读取已求解任务的关节目标、实际值、力矩或推力、功率和做功。
-- geometry.create_roller_guide 从两份 IGES 生成滚轮导轨工程。analysis.contact_faces 查询工作面，analysis.update_driven_task 按主从面三角形编号配置接触对。
+- `geometry.create_roller_guide` 从两份 IGES 生成带面面接触的滚轮导轨工程。`analysis.contact_faces` 查询工作面，`model.read_contacts` 和 `model.set_contacts` 读取和设置 `surfaceContacts`、`pulleys`。新增接触对使用主从刚体编号和 `pick` 中的三角形编号。
 - `analysis.get_driven_task` / `analysis.update_driven_task` 查询、编辑驱动任务的加载路径和 `dynamicDrive` 动力效应。
 - 荷载–位移曲线使用 post.read_result_steps。先用 taskId、forceDisplacement="catalog" 读取 nodes、forces、defaults，再用 forceDisplacement="curve" 和 selection 对象。nodeId 为位移子节点，referenceId 为可选参考子节点，component 选 x/y/z/norm，forceKey 及 forceComponent 从清单选择，xSign 和 ySign 可取 1 或 -1。查询施加的外力时选择对应的外力项。按 nextOffset 翻页，保留 rows 原有顺序以呈现卸载和滞回。单位见 columns。
 - `post.query_results` / `post.summarize_result` / `post.read_result_steps` / `post.read_modal_results` / `post.read_dynamic_results` / `post.show_result` / `post.export_image`：查询可用结果、摘要/前 N 名、明细读取、云图/动画显示、导出图片。

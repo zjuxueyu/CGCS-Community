@@ -4,6 +4,9 @@
 #include "SupportGuideExample.h"
 #include "io/ProjectFileService.h"
 #include "ui/UiScale.h"
+#include "postprocessing/PlaybackCurve.h"
+#include <QToolButton>
+#include <QImage>
 
 #include <QApplication>
 #include <QComboBox>
@@ -195,6 +198,52 @@ void run(const QTemporaryDir& tmp) {
     click(tree,response);
     expect(opened==5,"Open from existing response dialog");
     std::cout<<"PASS "<<opened<<" curve entries, "<<frames<<" frames"<<std::endl;
+    auto* button=window.findChild<QToolButton*>("viewportCurveButton");
+    auto* plot=window.findChild<QWidget*>("viewportPlaybackCurve");
+    expect(button && plot && plot->isHidden(),"Overlay initially off");
+    click(tree,animation);
+    button->click();
+    expect(plot->isVisible() && button->isChecked() && plot->property("sampleValid").toBool(),
+           "Drive overview");
+    QTimer::singleShot(120,&window,[] {
+        auto* dialog=QApplication::activeModalWidget();
+        auto* pin=dialog ? dialog->findChild<QPushButton*>("pinPlaybackCurve") : nullptr;
+        expect(pin && pin->isVisible() && pin->isEnabled(),"XY pin button");
+        pin->click();
+    });
+    click(tree,entry);
+    expect(tree->currentItem()==animation && plot->isVisible() && button->isChecked(),"Pin selects animation");
+    auto* slider=window.findChild<QSlider*>("viewportAnimationSlider");
+    expect(slider && slider->maximum()>=3,"Animation slider");
+    for (int i:{1,slider->maximum(),slider->maximum()/2,1}) {
+        slider->setValue(i);
+        QApplication::processEvents();
+        int raw=-1,shown=0;
+        for (const auto& step : steps) {
+            ++raw;
+            if ((step.success || step.exitFlag>0) && ++shown==i) break;
+        }
+        expect(plot->property("resultFrame").toInt()==raw && plot->property("sampleValid").toBool(),
+               "Pinned XY sample follows actual result frame in either direction");
+    }
+    if (qEnvironmentVariableIsSet("CGCS_CURVE_CAPTURE"))
+        expect(window.grab().save(qEnvironmentVariable("CGCS_CURVE_CAPTURE")),"Playback capture");
+    auto* close=plot->findChild<QToolButton*>("closePlaybackCurve");
+    expect(close!=nullptr,"Close curve button");
+    close->click();
+    expect(plot->isHidden() && !button->isChecked(),"Close resets toggle");
+    QTimer::singleShot(120,&window,[] {
+        auto* dialog=QApplication::activeModalWidget();
+        auto* pin=dialog ? dialog->findChild<QPushButton*>("pinPlaybackCurve") : nullptr;
+        expect(pin && pin->isEnabled(),"Response pin button");
+        pin->click();
+    });
+    click(tree,response);
+    expect(tree->currentItem()==animation && plot->isVisible() && button->isChecked(),
+           "Response pin restores animation even from an existing animation");
+    click(tree,task);
+    expect(plot->isHidden() && !button->isChecked(),"Task switch clears curve");
+    std::cout<<"PASS drive pin, scrub, switch, close"<<std::endl;
 }
 }
 

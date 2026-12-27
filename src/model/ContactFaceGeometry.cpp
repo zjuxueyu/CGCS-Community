@@ -350,7 +350,7 @@ QJsonObject contactFace(const GeneralizedNode& body, int triangle, const QString
         const auto points = mesh.profile(patch, side);
         result["points"] = points;
         result["side"] = side;
-        if (points.size()>2) result["kind"] = "profile";
+        if (points.size()>2) result["kind"] = "extrusion";
     }
     return result;
 }

@@ -454,11 +454,11 @@ QString configure(const QJsonObject& p, const model::GuiModel& m, const Analysis
         if (!error.isEmpty())
             return error;
         if (editing && !isDrive(&t)) {
-            if (t.typeKey != "dynamic" || (!p.contains("profileContacts") && !p.contains("pulleys")))
-                return QStringLiteral("请指定驱动动力任务，其他动力任务只能更新轮廓接触和滑轮索。");
+            if (t.typeKey != "dynamic" || (!p.contains("surfaceContacts") && !p.contains("pulleys")))
+                return QStringLiteral("请指定驱动动力任务，其他动力任务只能更新面接触和滑轮索。");
             for (const auto& key : p.keys())
-                if (key != "taskId" && key != "profileContacts" && key != "pulleys" && key != "rigidBodyContact")
-                    return QStringLiteral("非驱动任务此处仅支持 profileContacts、pulleys、rigidBodyContact。");
+                if (key != "taskId" && key != "surfaceContacts" && key != "pulleys" && key != "rigidBodyContact")
+                    return QStringLiteral("非驱动任务此处仅支持 surfaceContacts、pulleys、rigidBodyContact。");
             return dynamic::configureContact(p, m, t);
         }
         for (auto key : {"groundMotions", "velocityImpacts", "impactLoad", "cableRuptures", "ruptureStressMPa"})
@@ -536,7 +536,7 @@ QJsonObject counts(const AnalysisTask& t) {
     }
     QJsonObject data{{"cableDriveCount", int(o.cableDrives.size())},
                      {"useJointMotors", o.useJointMotors},
-                     {"profileContactCount", o.robotDynamics.value("profileContacts").toArray().size()},
+                     {"surfaceContactCount", o.robotDynamics.value("surfaceContacts").toArray().size()},
                      {"pulleyCount", o.robotDynamics.value("pulleys").toArray().size()},
                      {"resultAxisCount", int(t.dynamicResult.motorHistory.size())}};
     if (o.robotDynamics.contains("jointDrives")) {
@@ -627,7 +627,7 @@ ToolResult read(const QJsonObject& p, const model::GuiModel& m, const AnalysisTa
             int i = count++;
             return i >= offset && i - offset < limit;
         };
-        QJsonArray axes, cables, bodies, motors, tension, profiles, pulleys;
+        QJsonArray axes, cables, bodies, motors, tension, pairs, pulleys;
         for (const auto& joint : m.constraints()) {
             if ((task && !isDrive(task)) || elementId || (jointId && jointId != joint.id))
                 continue;
@@ -695,12 +695,8 @@ ToolResult read(const QJsonObject& p, const model::GuiModel& m, const AnalysisTa
                 for (auto raw : o.robotDynamics.value("tensionOnly").toArray())
                     if (include())
                         tension.append(raw);
-                for (auto raw : o.robotDynamics.value("profileContacts").toArray()) {
-                    if (!include()) continue;
-                    auto obj = gt::model::compactContact(raw.toObject());
-                    pagePoints(obj, "points");
-                    profiles.append(obj);
-                }
+                // Contact rows are always complete. Curve point pagination applies only to commands.
+                pairs = surfaces::editableRows(o.robotDynamics.value("surfaceContacts").toArray());
             }
             for (auto raw : o.robotDynamics.value("pulleys").toArray()) {
                 if (elementId && raw.toObject()["elementId"].toInt() != elementId) continue;
@@ -714,7 +710,7 @@ ToolResult read(const QJsonObject& p, const model::GuiModel& m, const AnalysisTa
         data["motors"] = motors;
         data["bodies"] = bodies;
         data["tensionOnly"] = tension;
-        data["profileContacts"] = profiles;
+        data["surfaceContacts"] = pairs;
         data["pulleys"] = pulleys;
         data["total"] = count;
         data["nextOffset"] = offset < count - limit ? QJsonValue(offset + limit) : QJsonValue(QJsonValue::Null);

@@ -2,7 +2,7 @@
 // CGCS_GUIDE_DRAWINGS points to the two IGES drawings. CGCS_LAB_DIR is an existing
 // output directory. To reproduce the Fig. 4 sweeps, set CGCS_T to 80, 200 or 290 N,
 // CGCS_H to 325, 510 or 665 mm, CGCS_TIME=1.55, CGCS_DT=0.00002, CGCS_SAVE=0.0005.
-// CGCS_DROP_AUTOMATIC=1 replaces the hammer profile with a sphere and slider hull.
+// CGCS_DROP_AUTOMATIC=1 replaces the picked impact faces with a sphere and slider hull.
 // The fixture is stored as ordinary solids, constraints and model contact pairs.
 // Only analysis.run_task performs the integration. CGCS_REPLAY opens a saved result.
 #include "MainWindow.h"
@@ -15,6 +15,7 @@
 #include <cmath>
 #include <algorithm>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QFile>
 #include <QTimer>
 #include <QComboBox>
@@ -22,6 +23,8 @@
 #include <QThread>
 #include "model/AxialSpring.h"
 #include "model/ModelContact.h"
+#include "model/FaceSelection.h"
+#include "RigMesh.h"
 #include "ui/UiScale.h"
 
 #include <QApplication>
@@ -94,77 +97,24 @@ double param(const char* name,double fallback) {
     return ok?result:fallback;
 }
 
-// Geometry in m. Each part has its own vertex range so that its appearance
-// can be adjusted without affecting the rest of the rigid assembly.
-struct Mesh {
-    std::vector<V> vertices;
-    std::vector<std::array<int,3>> faces;
-    Arr parts;
-    void part(int first,QString name,QString color) {
-        parts.append(Obj{{"key",QString("piece-%1").arg(parts.size())},{"name",name},{"color",color},
-                         {"first",first},{"count",int(vertices.size())-first}});
+using gt::test::Mesh;
+
+int endFace(const gt::model::GeneralizedNode& body,bool top) {
+    double extreme=-1.e30;
+    double sign=top?1.:-1.;
+    for(const auto& v:body.meshVertices) extreme=std::max(extreme,sign*v.z());
+    for(int k=0;k<int(body.meshFaces.size());++k) {
+        const auto& idx=body.meshFaces[k];
+        auto z=[&](int j){return sign*body.meshVertices[idx[j]].z();};
+        if(std::min({z(0),z(1),z(2)})>extreme-1.e-6) return k;
     }
-    void quad(int a,int b,int c,int d) {
-        faces.push_back({a,b,c});faces.push_back({a,c,d});
-    }
-    void box(QString name,QString color,double x,double y,double z,double sx,double sy,double sz) {
-        const int f=int(vertices.size());
-        for(int h:{-1,1}) for(int j=0;j<4;++j)
-            vertices.emplace_back(x+(j==1||j==2?.5:-.5)*sx,y+(j>1?.5:-.5)*sy,z+.5*sz*h);
-        quad(f+3,f+2,f+1,f);quad(f+4,f+5,f+6,f+7);
-        for(int i=0;i<4;++i) {
-            const int a=f+i,b=f+(i+1)%4;
-            quad(a,b,b+4,a+4);
-        }
-        part(f,name,color);
-    }
-    void shaft(QString name,QString color,double x,double y,double bottom,double top,double r,double bore=0.) {
-        constexpr int n=40;
-        int f=int(vertices.size());
-        for(double radius:{r,bore}) for(double z:{bottom,top}) {
-            if(radius==0.) {vertices.emplace_back(x,y,z);continue;}
-            for(int i=0;i<n;++i) {
-                const double a=6.283185307179586*i/n;
-                vertices.emplace_back(x+radius*std::cos(a),y+radius*std::sin(a),z);
-            }
-        }
-        for(int i=0;i<n;++i) {
-            int a=f+i,b=f+(i+1)%n;
-            quad(a,b,b+n,a+n);
-            if(bore>0.) {
-                quad(b+2*n,a+2*n,a+3*n,b+3*n);
-                quad(a+2*n,b+2*n,b,a);
-                quad(a+n,b+n,b+3*n,a+3*n);
-            } else {
-                faces.push_back({b,a,f+2*n});faces.push_back({a+n,b+n,f+2*n+1});
-            }
-        }
-        part(f,name,color);
-    }
-    int body(GuiModel& m,QString label,double mass,const std::vector<P>& points) {
-        std::vector<Subnode> refs;
-        for(const auto& p:points) {
-            Subnode s;
-            s.name=QString("P%1").arg(int(refs.size())+1);
-            s.active=true;s.preciseLocalCoord=p;s.localCoord=V(p.x(),p.y(),p.z());
-            refs.push_back(s);
-        }
-        const int id=m.addMeshSolidNode(label,"Solid body",vertices,faces,refs,mass);
-        check(id>0,"mesh body");
-        auto* node=m.findGeneralizedNodeMutable(id);
-        node->meshParts=parts;
-        node->appearance.color=QColor("#95A7B7");
-        node->appearance.metalness=.64;node->appearance.roughness=.31;
-        node->collision.shape=CollisionProxy::Shape::Disabled;
-        return id;
-    }
-};
+    throw std::runtime_error("no end face");
+}
 
 gt::analysis::AnalysisTask assemble(GuiModel& m) {
     const double tension=param("CGCS_T",200.);
     const double height=.001*param("CGCS_H",510.);
     auto cfg=gt::geometry::guideDefaults(true);
-    cfg["contactMode"]="analytic"; // legacy reference for the surface-contact comparison
     const auto drawings=qEnvironmentVariable("CGCS_GUIDE_DRAWINGS");
     cfg["upperFile"]=drawings+"/1010加工_上部.igs";
     cfg["lowerFile"]=drawings+"/1215下半部分结构.igs";
@@ -230,10 +180,10 @@ gt::analysis::AnalysisTask assemble(GuiModel& m) {
     o.autoContactTimeStep=false;o.autoResidualTolerance=false;o.residualTolerance=1.e-5;
     o.stepTolerance=1.e-13;o.maxNewtonIterations=60;
     auto contact=m.modelContactOptions();
-    auto profiles=contact["profileContacts"].toArray();
-    check(profiles.size()==4,"four roller contacts");
+    auto pairs=contact["surfaceContacts"].toArray();
+    check(pairs.size()==4,"four roller contacts");
     for(int i=0;i<4;++i) {
-        auto c=profiles[i].toObject();c["dampingRatio"]=param("CGCS_RD",.12);profiles[i]=c;
+        auto c=pairs[i].toObject();c["dampingRatio"]=param("CGCS_RD",.12);pairs[i]=c;
     }
     if (qEnvironmentVariableIsSet("CGCS_DROP_AUTOMATIC")) {
         // The automatic sphere is centred at the body's rest AABB centre.
@@ -251,10 +201,13 @@ gt::analysis::AnalysisTask assemble(GuiModel& m) {
         o.frictionMu=0.;
         contact["rigidBodyContact"]=true;
         task.name+=" · 自动碰撞";
-    } else profiles.append(Obj{{"rail",2},{"roller",hammer},{"rollerSite",site(hammer,4)},{"plane","YZ"},
-            {"points",Arr{Arr{cy-.039,top},Arr{cy+.035,top}}},{"side",1},{"radius",r},
-            {"stiffness",param("CGCS_K",3.e6)},{"dampingRatio",param("CGCS_D",.534)},{"mu",0.}});
-    contact["profileContacts"]=profiles;
+    } else {
+        auto row=surfaceFromFaces(m,2,endFace(*m.findGeneralizedNode(2),true),hammer,
+                                  endFace(*m.findGeneralizedNode(hammer),false),param("CGCS_K",3.e6),0.);
+        row["dampingRatio"]=param("CGCS_D",.534);
+        pairs.append(row);
+    }
+    contact["surfaceContacts"]=pairs;
     QString error;
     if(!setModelContactOptions(m,contact,&error,false)) throw std::runtime_error(error.toStdString());
     check(o.robotDynamics.isEmpty(),"model-level contacts only");
@@ -273,15 +226,40 @@ void test() {
         check(win.loadProjectFromPath(replay,&error),"reopen");
         win.setAttribute(Qt::WA_DontShowOnScreen);win.resize(1210,910);win.show();
         QApplication::processEvents();
-        call(win,"post.show_result",{{"taskId",1},{"previewKind","static_animation"}});
+        const bool driven=qEnvironmentVariableIsSet("CGCS_DRIVEN");
+        call(win,"post.show_result",{{"taskId",1},{"previewKind",driven?"driven_animation":"static_animation"}});
         QApplication::processEvents();
-        call(win,"view.animation",{{"frame",int(param("CGCS_FRAME",1))},{"speed",param("CGCS_SPEED",.125)},
-                                  {"reverse",false},{"playing",false},{"result","appearance"}});
+        auto animation=QJsonDocument::fromJson(qEnvironmentVariable("CGCS_CURVE").toUtf8()).object();
+        animation["frame"]=int(param("CGCS_FRAME",1));
+        animation["speed"]=param("CGCS_SPEED",.125);
+        animation["reverse"]=false;
+        animation["playing"]=false;
+        if(!driven) animation["result"]="appearance";
+        const auto state=call(win,"view.animation",animation);
+        if (animation.contains("curve")) {
+            const auto c=state["curveState"].toObject();
+            std::cout<<QJsonDocument(c).toJson(QJsonDocument::Compact).toStdString()<<std::endl;
+            check(c["visible"].toBool() && c["sampleValid"].toBool(),"visible graph and synchronized sample");
+        }
         call(win,"view.render_settings",{{"mode","presentation"},{"shadows",true},{"ground",false},
                                         {"grid",false},{"background","#EAF0F5"}});
         call(win,"view.focus_items",{{"viewDir",Arr{param("CGCS_X",-.73),param("CGCS_Y",.83),param("CGCS_Z",-.17)}},
                                     {"animate",false},{"fillRatio",param("CGCS_FILL",.84)}});
         for(int i=0;i<6;++i) QApplication::processEvents();
+        if (qEnvironmentVariableIsSet("CGCS_CHART_TOP")) {
+            auto* overlay=win.findChild<QWidget*>("viewportPlaybackCurve");
+            check(overlay && overlay->isVisible(),"chart ready to drag");
+            const QPoint point(20,16);
+            const auto target=overlay->parentWidget()->mapToGlobal(QPoint(12,12)+point);
+            for(const auto type:{QEvent::MouseButtonPress,QEvent::MouseMove,QEvent::MouseButtonRelease}) {
+                QMouseEvent event(type,point,type==QEvent::MouseButtonPress?overlay->mapToGlobal(point):target,
+                                  type==QEvent::MouseMove?Qt::NoButton:Qt::LeftButton,
+                                  type==QEvent::MouseButtonRelease?Qt::NoButton:Qt::LeftButton,Qt::NoModifier);
+                QApplication::sendEvent(overlay,&event);
+            }
+            QApplication::processEvents();
+        }
+        if(qEnvironmentVariableIsSet("CGCS_CAPTURE")) win.grab().save(dir+"/Playback.png");
         const bool video=qEnvironmentVariableIsSet("CGCS_MP4");
         Obj opts{{"path",dir+(video?"/Drop.mp4":"/Drop.png")},{"width",int(param("CGCS_W",680))},
                  {"height",int(param("CGCS_PX",1200))},{"overwrite",true}};
@@ -296,9 +274,9 @@ void test() {
     MainWindow win;
     check(win.loadProjectFromPath(input,&error),"open project");
     check(call(win,"model.list_springs")["total"]==2,"two compression springs");
-    const auto contacts=call(win,"model.read_contacts",{{"pointLimit",4}});
+    const auto contacts=call(win,"model.read_contacts");
     const int count=qEnvironmentVariableIsSet("CGCS_DROP_AUTOMATIC")?4:5;
-    check(contacts["profileCount"]==count && contacts["pulleyCount"]==1,"reopened pairs and route");
+    check(contacts["surfaceContactCount"]==count && contacts["pulleyCount"]==1,"reopened pairs and route");
     check(!tool(win,"model.set_contacts",{{"pulleys",Arr{Obj{{"elementId",1},{"radius",.5}}}}}).ok,
           "rejected oversized pulley");
     QElapsedTimer t;t.start();

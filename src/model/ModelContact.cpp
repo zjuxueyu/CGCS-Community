@@ -17,15 +17,15 @@ bool setModelContactOptions(GuiModel& m, const QJsonObject& options, QString* er
     if (spec.contains("rigidBodyContact") && !spec.take("rigidBodyContact").isBool())
         return fail(QStringLiteral("自动刚体接触开关应为布尔值。"));
     for (auto it=spec.begin();it!=spec.end();++it) {
-        if ((it.key()!="profileContacts" && it.key()!="pulleys") || !it.value().isArray())
+        if ((it.key()!="surfaceContacts" && it.key()!="pulleys") || !it.value().isArray())
             return fail(QStringLiteral("模型接触未知字段或格式错误 %1。").arg(it.key()));
     }
     try {
-        auto rows=spec.value("profileContacts").toArray();
+        auto rows=spec.value("surfaceContacts").toArray();
         for (int i=0;i<rows.size();++i) {
             auto c=rows.at(i).toObject();
-            auto* a=m.findGeneralizedNode(c.value("roller").toInt());
-            auto* b=m.findGeneralizedNode(c.value("rail").toInt());
+            auto* a=m.findGeneralizedNode(c.value("slaveBody").toInt());
+            auto* b=m.findGeneralizedNode(c.value("masterBody").toInt());
             const auto bad=[&](const QString& reason) {
                 return fail(QStringLiteral("接触 %1 · %2").arg(i+1).arg(reason));
             };
@@ -35,9 +35,6 @@ bool setModelContactOptions(GuiModel& m, const QJsonObject& options, QString* er
                                   [](const auto& s){return s.active;})<3)
                     return bad(QStringLiteral("刚体 #%1 至少需要三个有效子节点。").arg(body->id));
             }
-            if (c.contains("rollerSite") && !std::any_of(a->subnodes.begin(),a->subnodes.end(),[&](const auto& site){
-                    return site.active && site.id==c.value("rollerSite").toInt();
-                })) return bad(QStringLiteral("滚心或从面参考点未启用或不属于该刚体。"));
             if (c.value("mu").toDouble()>10.) return bad(QStringLiteral("摩擦系数过大。"));
         }
         analysis::validateDrivenContactOptions(spec);

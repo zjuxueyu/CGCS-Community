@@ -76,7 +76,7 @@ void verify(const FormFindingResult& frame) {
     Vec resultant = Vec::Zero();
     for (std::size_t i = 1; i < rows.size(); ++i) {
         const auto& row = rows.at(i);
-        check(row.kind == FrameForce::Kind::Pressure && row.profile == -1 && row.normal == 0.,
+        check(row.kind == FrameForce::Kind::Pressure && row.pairIndex == -1 && row.normal == 0.,
               "Invalid pressure channel metadata");
         check(loads.contains(row.b) && pairs.emplace(row.b,row.a).second, "Unmerged or unknown load");
         const auto& ids = t.solverNodeToSubnodeId;

@@ -615,7 +615,7 @@ QStringList MainWindow::aiGuidePacksForRequest(const QString& userMessage,
         appendUnique(&packs, QStringLiteral("modelling"));
     if (containsAnyText(normalized, {"接触单元","点接触","吸附","排斥"}))
         appendUnique(&packs, QStringLiteral("line_elements"));
-    if (jointDriveRequest || containsAnyText(normalized, {"碰撞","接触","摩擦","contact_settings","collision","轮廓接触","滑轮","落锤","多稳态","双稳态","支座位移"})) {
+    if (jointDriveRequest || containsAnyText(normalized, {"碰撞","接触","摩擦","contact_settings","collision","面面接触","surfaceContacts","滑轮","落锤","多稳态","双稳态","支座位移"})) {
         appendUnique(&packs, QStringLiteral("joint_drives"));
     }
     if (drivenRequest) {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "postprocessing/PlaybackCurve.h"
+
 #include <QObject>
 #include <QDialog>
 #include <QVector>
@@ -26,6 +28,7 @@ public:
 
     explicit DrivenResponseCurveDialog(QWidget* parent = nullptr);
 
+    gt::ui::PlaybackCurve playbackCurve() const;
     void setTaskName(const QString& taskName);
     void setDrivenResult(const gt::analysis::DrivenSimulationResult& result);
     void setStaticResult(const gt::analysis::AnalysisTask::StaticResult& result);

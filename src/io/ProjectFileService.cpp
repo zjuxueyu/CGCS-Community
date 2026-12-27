@@ -1,5 +1,6 @@
 #include "io/ProjectFileService.h"
 #include "model/ModelContact.h"
+#include "model/SurfaceMigration.h"
 
 #include <QByteArray>
 #include <QFile>
@@ -1119,7 +1120,7 @@ bool deserializeGuiModelObject(const QJsonObject& root,
         node.sourceFile = ownedQString(nodeObject.value(QStringLiteral("sourceFile")).toString());
         node.meshVertices = meshVec3ListFromJson(nodeObject.value(QStringLiteral("meshVertices")));
         node.meshFaces = faceListFromJson(nodeObject.value(QStringLiteral("meshFaces")));
-        node.meshParts = nodeObject["meshParts"].toArray();
+        node.meshParts = gt::model::upgradeContactFaceKinds(nodeObject["meshParts"].toArray());
         node.meshFaceGroups = intVectorFromJson(nodeObject.value(QStringLiteral("meshFaceGroups")));
         if (node.meshFaceGroups.size() != node.meshFaces.size()) {
             node.meshFaceGroups.clear();
@@ -1461,7 +1462,9 @@ bool deserializeGuiModelObject(const QJsonObject& root,
         if (errorMessage) *errorMessage = QStringLiteral("模型接触定义应为对象。");
         return false;
     }
-    if (!gt::model::setModelContactOptions(guiModel,root.value("modelContact").toObject(),errorMessage,false))
+    auto contacts = root.value("modelContact").toObject();
+    if (!gt::model::upgradeSurfaceContacts(guiModel, contacts, errorMessage) ||
+        !gt::model::setModelContactOptions(guiModel, contacts, errorMessage, false))
         return false;
     const QJsonObject solutionGuessObject = root.value(QStringLiteral("solutionGuess")).toObject();
     gt::model::SolutionGuess solutionGuess;
@@ -2035,7 +2038,7 @@ void saveFrameForces(QJsonObject& object, const gt::analysis::FormFindingResult&
     if (result.frameForces.empty()) return;
     QJsonArray rows;
     for (const auto& row : result.frameForces)
-        rows.append(QJsonArray{int(row.kind),row.a,row.b,row.profile,
+        rows.append(QJsonArray{int(row.kind),row.a,row.b,row.pairIndex,
                                row.value.x(),row.value.y(),row.value.z(),row.normal});
     object.insert("frameForces",rows);
 }
@@ -3382,7 +3385,11 @@ QJsonObject serializeAnalysisTask(const gt::analysis::AnalysisTask& task) {
 }
 
 gt::analysis::AnalysisTask deserializeAnalysisTask(const QJsonObject& object,
-                                                   const gt::model::GuiModel* analysisBaselineModel = nullptr) {
+                                                   const gt::model::GuiModel* analysisBaselineModel, QString& readError) {
+      const auto readModel = [&readError](const QJsonObject& data, gt::model::GuiModel& model) {
+          if (readError.isEmpty() && !deserializeGuiModelObject(data, model, &readError) && readError.isEmpty())
+              readError = QStringLiteral("无法读取分析结果中的模型。");
+      };
       gt::analysis::AnalysisTask task;
     int dynamicFrictionForceRecoveryVersion = 0;
     analysisBaselineModel = nonEmptyModel(analysisBaselineModel);
@@ -3746,7 +3753,7 @@ gt::analysis::AnalysisTask deserializeAnalysisTask(const QJsonObject& object,
     if (task.hasResult) {
         const bool serializedResultModel = object.contains(QStringLiteral("resultModel"));
         if (serializedResultModel) {
-            deserializeGuiModelObject(object.value(QStringLiteral("resultModel")).toObject(), task.resultModel, nullptr);
+            readModel(object.value(QStringLiteral("resultModel")).toObject(), task.resultModel);
         } else if (analysisBaselineModel != nullptr) {
             task.resultModel = *analysisBaselineModel;
         }
@@ -3880,9 +3887,7 @@ gt::analysis::AnalysisTask deserializeAnalysisTask(const QJsonObject& object,
                         .toString(task.drivenResult.responseCurveConfig.component),
                     task.drivenResult.responseCurveConfig.responseType);
             if (drivenResult.contains(QStringLiteral("baseModel"))) {
-                deserializeGuiModelObject(drivenResult.value(QStringLiteral("baseModel")).toObject(),
-                                          task.drivenResult.baseModel,
-                                          nullptr);
+                readModel(drivenResult.value(QStringLiteral("baseModel")).toObject(), task.drivenResult.baseModel);
             } else if (analysisBaselineModel != nullptr) {
                 task.drivenResult.baseModel = *analysisBaselineModel;
             }
@@ -3903,9 +3908,7 @@ gt::analysis::AnalysisTask deserializeAnalysisTask(const QJsonObject& object,
                 step.residualNorm = stepObject.value(QStringLiteral("residualNorm")).toDouble();
                 step.exitFlag = stepObject.value(QStringLiteral("exitFlag")).toInt();
                 if (stepObject.contains(QStringLiteral("previewModel"))) {
-                    deserializeGuiModelObject(stepObject.value(QStringLiteral("previewModel")).toObject(),
-                                              step.previewModel,
-                                              nullptr);
+                    readModel(stepObject.value(QStringLiteral("previewModel")).toObject(), step.previewModel);
                 }
                 if (stepObject.contains(QStringLiteral("compactFrame"))) {
                     const gt::model::GuiModel* referenceModel =
@@ -4101,9 +4104,7 @@ gt::analysis::AnalysisTask deserializeAnalysisTask(const QJsonObject& object,
                         .toString(task.staticResult.responseCurveConfig.component),
                     task.staticResult.responseCurveConfig.responseType);
             if (staticResult.contains(QStringLiteral("referenceModel"))) {
-                deserializeGuiModelObject(staticResult.value(QStringLiteral("referenceModel")).toObject(),
-                                          task.staticResult.referenceModel,
-                                          nullptr);
+                readModel(staticResult.value(QStringLiteral("referenceModel")).toObject(), task.staticResult.referenceModel);
             } else if (analysisBaselineModel != nullptr) {
                 task.staticResult.referenceModel = *analysisBaselineModel;
                 // 旧工程未存动力参考模型。静力起步且无位移扰动时，零时刻即平衡构型。
@@ -4139,9 +4140,7 @@ gt::analysis::AnalysisTask deserializeAnalysisTask(const QJsonObject& object,
                 step.residualNorm = stepObject.value(QStringLiteral("residualNorm")).toDouble();
                 step.exitFlag = stepObject.value(QStringLiteral("exitFlag")).toInt();
                 if (stepObject.contains(QStringLiteral("previewModel"))) {
-                    deserializeGuiModelObject(stepObject.value(QStringLiteral("previewModel")).toObject(),
-                                              step.previewModel,
-                                              nullptr);
+                    readModel(stepObject.value(QStringLiteral("previewModel")).toObject(), step.previewModel);
                 }
                 if (stepObject.contains(QStringLiteral("compactFrame"))) {
                     const gt::model::GuiModel* referenceModel =
@@ -5156,9 +5155,8 @@ bool ProjectFileService::loadProjectWorkspaceObject(const QJsonObject& root,
         workspace.designedModelWorkflowKey = designedObject.value(QStringLiteral("workflowKey")).toString();
         workspace.designedModelStageKey = designedObject.value(QStringLiteral("stageKey")).toString();
         if (workspace.hasDesignedModel) {
-                  deserializeGuiModelObject(designedObject.value(QStringLiteral("designModel")).toObject(),
-                                      workspace.designedModel,
-                                      nullptr);
+            if (!deserializeGuiModelObject(designedObject.value(QStringLiteral("designModel")).toObject(),
+                                           workspace.designedModel, errorMessage)) return false;
         }
         }
 
@@ -5183,18 +5181,16 @@ bool ProjectFileService::loadProjectWorkspaceObject(const QJsonObject& root,
     if (version <= 2 && !workspace.hasDesignedModel) {
         const bool shapeHasLegacyModel = shapeObject.value(QStringLiteral("hasDesignModel")).toBool(false);
         if (shapeHasLegacyModel) {
-            deserializeGuiModelObject(shapeObject.value(QStringLiteral("designModel")).toObject(),
-                                      workspace.designedModel,
-                                      nullptr);
+            if (!deserializeGuiModelObject(shapeObject.value(QStringLiteral("designModel")).toObject(),
+                                           workspace.designedModel, errorMessage)) return false;
             workspace.hasDesignedModel = true;
             workspace.designedModelWorkflowKey = QStringLiteral("shape");
             workspace.designedModelStageKey = QStringLiteral("legacy");
         } else {
             const bool parameterHasLegacyModel = designObject.value(QStringLiteral("hasDesignModel")).toBool(false);
             if (parameterHasLegacyModel) {
-                deserializeGuiModelObject(designObject.value(QStringLiteral("designModel")).toObject(),
-                                          workspace.designedModel,
-                                          nullptr);
+                if (!deserializeGuiModelObject(designObject.value(QStringLiteral("designModel")).toObject(),
+                                               workspace.designedModel, errorMessage)) return false;
                 workspace.hasDesignedModel = true;
                 workspace.designedModelWorkflowKey = QStringLiteral("parameter");
                 workspace.designedModelStageKey = QStringLiteral("legacy");
@@ -5225,8 +5221,21 @@ bool ProjectFileService::loadProjectWorkspaceObject(const QJsonObject& root,
                        92 + static_cast<int>(8 * index / analysisTasks.size()),
                        100,
                        QStringLiteral("Restoring analysis results..."));
-        workspace.analysisTaskState.tasks.push_back(
-            deserializeAnalysisTask(analysisTasks.at(index).toObject(), analysisBaselineModel));
+        QString migrationError;
+        auto task = deserializeAnalysisTask(analysisTasks.at(index).toObject(), analysisBaselineModel, migrationError);
+        const auto& baseline = analysisBaselineModel ? *analysisBaselineModel : workspace.modellingModel;
+        const auto& driven = task.drivenResult.baseModel;
+        const auto& dynamic = task.staticResult.referenceModel;
+        if (!migrationError.isEmpty() ||
+            !gt::model::upgradeSurfaceContacts(driven.generalizedNodes().empty() ? baseline : driven,
+                                               task.drivenOptions.contactOptions, &migrationError) ||
+            !gt::model::upgradeSurfaceContacts(dynamic.generalizedNodes().empty() ? baseline : dynamic,
+                                               task.dynamicOptions.robotDynamics, &migrationError)) {
+            if (errorMessage) *errorMessage = QStringLiteral("分析任务 %1 · %2").arg(index + 1).arg(migrationError);
+            return false;
+        }
+        task.drivenResult.options.contactOptions = task.drivenOptions.contactOptions;
+        workspace.analysisTaskState.tasks.push_back(std::move(task));
     }
 
     reportProgress(progressCallback, 100, 100, QStringLiteral("Project loaded."));

@@ -35,7 +35,7 @@ void near(double actual,double expected,double tolerance,const char* why) {
         throw std::runtime_error(why);
     }
 }
-O options(const O& row) { return {{"profileContacts",A{row}}}; }
+O options(const O& row) { return {{"surfaceContacts",A{row}}}; }
 
 struct Scene {
     gt::model::GuiModel model;
@@ -52,7 +52,14 @@ struct Scene {
         const auto pair=row.value("surfacePair").toObject();
         check(pair["slave"].toObject()["kind"]=="sphere" && pair["master"].toObject()["kind"]=="plane",
               "automatic finite plane / sphere selection");
-        check(row.value("rollerSite")==center,"sphere center as reference");
+        check(row["slaveBody"]==ball && row["masterBody"]==base,"picked surface body mapping");
+        const auto picked=row["pick"].toObject();
+        check(picked["master"]==2 && picked["slave"]==8,"picked triangle order");
+        const auto xyz=pair["slave"].toObject()["center"].toArray();
+        check(xyz.size()==3,"missing sphere centre");
+        near(xyz[0].toDouble(),.015625,1.e-7,"sphere centre x");
+        near(xyz[1].toDouble(),0.,1.e-7,"sphere centre y");
+        near(xyz[2].toDouble(),radius-compression,1.e-7,"sphere centre z");
         auto settings=options(row);
         settings["rigidBodyContact"]=automatic;
         if (!gt::model::setModelContactOptions(model,settings,&error))
@@ -79,7 +86,7 @@ struct Scene {
         int count=0;
         double total=0.;
         for (const auto& f:forces) if (f.kind==FrameForce::Kind::Surface) {
-            check(f.profile==0 && f.a==ball && f.b==base,"wrong identity or duplicate hull response");
+            check(f.pairIndex==0 && f.a==ball && f.b==base,"wrong identity or duplicate hull response");
             near(f.value.z(),f.normal,1.e-5,"surface force direction");
             total+=f.normal;
             ++count;
@@ -101,8 +108,10 @@ void validation() {
         check(s.model.modelContactOptions()==before,"bad edit changed existing contact");
     };
     auto row=s.row;
-    row["rollerSite"]=s.model.findGeneralizedNode(s.base)->subnodes.front().id;
-    reject(row,"foreign reference accepted");
+    row["slaveBody"]=s.base;
+    reject(row,"self contact accepted");
+    row=s.row; row["masterBody"]=s.base+s.ball+1;
+    reject(row,"missing body accepted");
     row=s.row; row["dampingRatio"]=5.1;
     reject(row,"invalid damping accepted");
     row=s.row; row["points"]=A{A{0.,0.},A{1.,0.}};
@@ -158,7 +167,7 @@ void equilibrium(bool loaded) {
         form.activeLoadGroupIds.push_back(group);
     }
     const auto t=FormFindingModelBuilder::build(s.model,form);
-    check(t.profileContacts==A{s.row} && t.contactMeshes.empty(),"resolve model surface before collecting DOFs");
+    check(t.surfaceContacts==A{s.row} && t.contactMeshes.empty(),"resolve model surface before collecting DOFs");
     const auto solved=FormFindingService::run(s.model,form);
     check(solved.exitFlag>0,"equilibrium convergence");
     const double normal=s.reaction(makeRuntimeResultFrame(solved).frameForces);
@@ -202,7 +211,7 @@ void dynamic(bool automatic,bool taskOnly=false) {
     d.dampingRatio=0.;
     d.robotDynamics=taskOnly?s.taskOnly():s.differentTask();
     const auto t=buildDynamicTables(s.model,{},d);
-    check(t.profileContacts==A{s.row} && t.contactMeshes.empty()!=automatic,"dynamics contact dispatch");
+    check(t.surfaceContacts==A{s.row} && t.contactMeshes.empty()!=automatic,"dynamics contact dispatch");
     const auto r=DynamicAnalysisService::analyze(t,{},d);
     check(r.completed && r.steps.size()==5,"dynamic history");
     int base=-1;

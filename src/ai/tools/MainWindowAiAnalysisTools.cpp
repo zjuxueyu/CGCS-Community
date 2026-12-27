@@ -227,9 +227,9 @@ void MainWindow::registerAiAnalysisTools() {
         const auto* activeModel=analysisBaselineModel();
         if (!activeModel) activeModel=&guiModel_;
         const auto resolved=gt::analysis::resolvedModelContactOptions(*activeModel,o.robotDynamics);
-        data["modelProfilesDefined"]=activeModel->modelContactOptions().contains("profileContacts");
+        data["modelSurfacesDefined"]=activeModel->modelContactOptions().contains("surfaceContacts");
         data["effectiveAutomaticRigidContact"]=o.rigidBodyContact || resolved.value("rigidBodyContact").toBool();
-        data["effectiveProfileCount"]=resolved.value("profileContacts").toArray().size();
+        data["effectiveSurfaceContactCount"]=resolved.value("surfaceContacts").toArray().size();
         data["effectivePulleyCount"]=resolved.value("pulleys").toArray().size();
         if (task.hasResult) {
             data["timeStepUsed"] = task.dynamicResult.timeStepUsed;
@@ -289,7 +289,7 @@ void MainWindow::registerAiAnalysisTools() {
 
     aiToolRegistry_.registerTool(
         {"analysis.read_drives",
-         QStringLiteral("列出模型可驱动运动副及轴。传 taskId 分页读取动力任务的关节、电机、索驱动、物性、轮廓接触和滑轮索，SI 单位。atTime 可预览各轴指令。"),
+         QStringLiteral("列出模型可驱动运动副及轴。传 taskId 读取动力任务，驱动曲线可分页，面接触按整组返回，SI 单位。atTime 可预览各轴指令。"),
          gt::ai::drives::readSchema()},
         [this](const QJsonObject& p) {
             const auto* model = analysisBaselineModel();
@@ -299,14 +299,14 @@ void MainWindow::registerAiAnalysisTools() {
 
     aiToolRegistry_.registerTool(
         {"analysis.update_drives",
-         QStringLiteral("编辑驱动动力任务，按运动副 ID 和轴合并关节字段，points 替换整条时程。索计划及物性数组均为全量替换。其他动力任务可整组更新 profileContacts 和 pulleys。设置成功后清除旧结果，重新运行 analysis.run_task。"),
+         QStringLiteral("编辑驱动动力任务，按运动副 ID 和轴合并关节字段，points 替换整条时程。索计划及物性数组均为全量替换。其他动力任务可整组更新 surfaceContacts 和 pulleys。设置成功后清除旧结果，重新运行 analysis.run_task。"),
          gt::ai::drives::editSchema()},
         [this,commitDriveTask](const QJsonObject& p) {
             auto* current=findAnalysisTask(p.value("taskId").toInt());
             const auto* model=analysisBaselineModel();
             if(!model || !current || current->typeKey!="dynamic")
                 return gt::ai::toolError("请指定动力任务。","invalid_drive_task",true);
-            for (const auto key : {"profileContacts","pulleys"})
+            for (const auto key : {"surfaceContacts","pulleys"})
                 if (model->modelContactOptions().contains(key) && p.contains(key))
                     return gt::ai::toolError("请用 model.set_contacts 修改模型接触和滑轮。","model_contact_override",true);
             if(current->runtimeStatus=="running" || constructionSimulationRunning())

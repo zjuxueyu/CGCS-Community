@@ -12,6 +12,7 @@
 #include "dialogs/DynamicResponseCurveDialog.h"
 #include "dialogs/ViewportExportDialog.h"
 #include "postprocessing/ViewportMovie.h"
+#include "postprocessing/PlaybackCurve.h"
 #include <QTemporaryDir>
 #include <QSaveFile>
 #include <QDir>
@@ -238,8 +239,12 @@ bool MainWindow::openDrivenResponseCurveDialog(gt::analysis::AnalysisTask& task)
         const auto* current = findAnalysisTask(id);
         if (!current || !current->hasResult) return;
         const auto* baseline = analysisBaselineModel();
-        gt::ui::showForceDisplacementDialog(drivenResponseCurveDialog_.get(), *current,
-                                            baseline ? *baseline : guiModel_);
+        auto curve = gt::ui::showForceDisplacementDialog(drivenResponseCurveDialog_.get(), *current,
+                                                         baseline ? *baseline : guiModel_);
+        if (!curve.points.empty()) {
+            drivenResponseCurveDialog_->reject();
+            gt::ui::pinPlaybackCurve(viewportAnimationPanel_,taskTree_,id,std::move(curve));
+        }
     });
 
     if (task.typeKey == QStringLiteral("drivensimulation")) {
@@ -257,7 +262,8 @@ bool MainWindow::openDrivenResponseCurveDialog(gt::analysis::AnalysisTask& task)
         drivenResponseCurveDialog_->setBaseModel(&task.drivenResult.baseModel);
         drivenResponseCurveDialog_->setConfig(config);
         const gt::analysis::DrivenResponseCurveConfig oldConfig = config;
-        drivenResponseCurveDialog_->exec();
+        if (drivenResponseCurveDialog_->exec()==QDialog::Accepted)
+            gt::ui::pinPlaybackCurve(viewportAnimationPanel_,taskTree_,task.id,drivenResponseCurveDialog_->playbackCurve());
         task.drivenResult.responseCurveConfig = drivenResponseCurveDialog_->config();
         if (task.drivenResult.responseCurveConfig.responseType != oldConfig.responseType
             || task.drivenResult.responseCurveConfig.targetId != oldConfig.targetId
@@ -289,7 +295,8 @@ bool MainWindow::openDrivenResponseCurveDialog(gt::analysis::AnalysisTask& task)
     drivenResponseCurveDialog_->setBaseModel(&task.staticResult.referenceModel);
     drivenResponseCurveDialog_->setConfig(config);
     const gt::analysis::DrivenResponseCurveConfig oldConfig = config;
-    drivenResponseCurveDialog_->exec();
+    if (drivenResponseCurveDialog_->exec()==QDialog::Accepted)
+        gt::ui::pinPlaybackCurve(viewportAnimationPanel_,taskTree_,task.id,drivenResponseCurveDialog_->playbackCurve());
     task.staticResult.responseCurveConfig = drivenResponseCurveDialog_->config();
     if (task.staticResult.responseCurveConfig.responseType != oldConfig.responseType
         || task.staticResult.responseCurveConfig.targetId != oldConfig.targetId
@@ -315,7 +322,8 @@ bool MainWindow::openDynamicResponseCurveDialog(gt::analysis::AnalysisTask& task
     dynamicResponseCurveDialog_->setTaskName(task.name);
     dynamicResponseCurveDialog_->setReferenceModel(referenceModel);
     dynamicResponseCurveDialog_->setResult(&task.dynamicResult);
-    dynamicResponseCurveDialog_->exec();
+    if (dynamicResponseCurveDialog_->exec()==QDialog::Accepted)
+        gt::ui::pinPlaybackCurve(viewportAnimationPanel_,taskTree_,task.id,dynamicResponseCurveDialog_->playbackCurve());
     dynamicResponseCurveDialog_->setResult(nullptr);
     dynamicResponseCurveDialog_->setReferenceModel(nullptr);
     return true;
@@ -2640,6 +2648,37 @@ void MainWindow::updateDrivenAnimationUi() {
         (isDrivenTask && (previewKind == QStringLiteral("driven_animation") || stepIndex >= 0))
         || (isStaticTask && (previewKind == QStringLiteral("static_animation") || stepIndex >= 0));
     viewportAnimationPanel_->setVisible(showPanel);
+    // Driven playback holds the solved pose until the next timestamp. Dynamic
+    // playback, on the other hand, also interpolates the displayed geometry.
+    const double curveFraction = showPanel && task->typeKey=="dynamic"
+        && staticAnimationStepIndex_==stepIndex ? dynamicFrameFraction_ : 0.;
+    gt::ui::syncPlaybackCurve(viewportAnimationPanel_,showPanel ? task : nullptr,stepIndex,curveFraction,
+        [this](gt::ui::CurveSelection selection) {
+            auto* current = selectedAnalysisTask();
+            if (!current || !current->hasResult || currentWorkspaceTab_!=AnalysisTab) return;
+            const int id = current->id;
+            if (selection==gt::ui::CurveSelection::Overview) {
+                auto curve = gt::ui::overviewCurve(*current);
+                if (std::any_of(curve.points.cbegin(), curve.points.cend(), gt::ui::PlaybackCurve::valid)) {
+                    gt::ui::pinPlaybackCurve(viewportAnimationPanel_,nullptr,id,std::move(curve));
+                    return;
+                }
+            }
+            const bool playing = viewportAnimationTimer_ && viewportAnimationTimer_->isActive();
+            if (playing) stopDrivenAnimation();
+            const auto resume = qScopeGuard([this,playing,id] {
+                const auto* task = selectedAnalysisTask();
+                if (playing && task && task->id==id && !viewportAnimationPanel_->isHidden())
+                    handleDrivenAnimationPlayPause();
+            });
+            if (selection==gt::ui::CurveSelection::ForceDisplacement) {
+                const auto* baseline = analysisBaselineModel();
+                auto curve = gt::ui::showForceDisplacementDialog(this,*current,baseline ? *baseline : guiModel_);
+                gt::ui::pinPlaybackCurve(viewportAnimationPanel_,taskTree_,id,std::move(curve));
+            } else if (selection==gt::ui::CurveSelection::Internal || current->typeKey!="dynamic" || !openDynamicResponseCurveDialog(*current)) {
+                openDrivenResponseCurveDialog(*current);
+            }
+        });
     // 位移放大倍数仅对动力时程动画有意义。
     if (viewportAnimationScaleCombo_ != nullptr) {
         const bool isDynamic = task != nullptr && task->typeKey == QStringLiteral("dynamic");
@@ -2767,34 +2806,46 @@ QImage MainWindow::captureViewportImageForExport(const SceneViewportWidget::Disp
     // UHD already uses multisampling and the high quality studio pass.
     if (quality && target.width() <= 1920 && target.height() <= 1080) {
         const auto large = renderAt(target * 2);
-        if (!large.isNull()) return large.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        if (!large.isNull()) {
+            auto image = large.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+            if (!settings || !settings->motionBlur) gt::ui::paintPlaybackCurve(viewportAnimationPanel_,image);
+            return image;
+        }
     }
     auto image = renderAt(target);
     if (image.isNull() && !settings) { // preserve the legacy viewport capture fallback
         viewport_->repaint();
         image = viewport_->grabFramebuffer().scaled(target, Qt::KeepAspectRatio, Qt::SmoothTransformation);
     }
+    if (!settings || !settings->motionBlur) gt::ui::paintPlaybackCurve(viewportAnimationPanel_,image);
     return image;
 }
+
+namespace {
+void seekMovie(const gt::analysis::AnalysisTask& task, QSlider* slider, double simulation, auto dynamicPose) {
+    const auto& steps = task.staticResult.steps;
+    if (task.typeKey == QStringLiteral("dynamic") && steps.size() > 1
+        && steps.back().loadFactor > steps.front().loadFactor) {
+        const auto frame = gt::movie::frameAt(steps, std::lerp(steps.front().loadFactor,
+                                                              steps.back().loadFactor, simulation));
+        dynamicPose(frame.index + 1, frame.fraction);
+    } else if (const auto times=drivenSeconds(task,slider->maximum()); !times.isEmpty()) {
+        slider->setValue(1+drivenIndexAt(times,std::lerp(times.first(),times.last(),simulation)));
+    } else {
+        slider->setValue(qRound(std::lerp(double(slider->minimum()),
+                                                            double(slider->maximum()), simulation)));
+    }
+}
+} // namespace
 
 QImage MainWindow::renderMovieFrame(const ViewportExportSettings& settings, const QSize& size,
                                     double progress) {
     const auto* task = selectedAnalysisTask();
     if (!task || !viewport_ || !viewportAnimationSlider_) return {};
     const double simulation = viewportAnimationReverseEnabled() ? 1. - progress : progress;
-    const auto& steps = task->staticResult.steps;
-    if (task->typeKey == QStringLiteral("dynamic") && steps.size() > 1
-        && steps.back().loadFactor > steps.front().loadFactor) {
-        const auto frame = gt::movie::frameAt(steps, std::lerp(steps.front().loadFactor,
-                                                              steps.back().loadFactor, simulation));
-        displayDynamicFrame(frame.index + 1, frame.fraction);
-    } else if (const auto times=drivenSeconds(*task,viewportAnimationSlider_->maximum()); !times.isEmpty()) {
-        viewportAnimationSlider_->setValue(1+drivenIndexAt(times,std::lerp(times.first(),times.last(),simulation)));
-    } else {
-        viewportAnimationSlider_->setValue(qRound(std::lerp(double(viewportAnimationSlider_->minimum()),
-                                                            double(viewportAnimationSlider_->maximum()), simulation)));
-    }
-
+    seekMovie(*task,viewportAnimationSlider_,simulation,[this](int value,double fraction) {
+        displayDynamicFrame(value,fraction);
+    });
     viewport_->setCameraState(settings.cameraAt(progress));
     return captureViewportImageForExport(settings.displayStyle, size, &settings);
 }
@@ -2860,6 +2911,14 @@ bool MainWindow::exportViewportAnimationMp4(const QString& filePath,
                 painter.setOpacity(1. / (sample + 1));
                 painter.drawImage(0, 0, image);
             }
+        }
+        if (settings.motionBlur && gt::ui::playbackCurveState(viewportAnimationPanel_).value("visible").toBool()) {
+            // Blend only the scene. Composite one sharp trace, value and marker
+            // at the shutter midpoint, using the exact same playback mapping.
+            const double t = double(i)/(count-1);
+            seekMovie(*task,viewportAnimationSlider_,viewportAnimationReverseEnabled()?1.-t:t,
+                      [this](int value,double fraction) { displayDynamicFrame(value,fraction); });
+            gt::ui::paintPlaybackCurve(viewportAnimationPanel_,result);
         }
         return result;
     };
@@ -2944,7 +3003,9 @@ void MainWindow::handleExportContourMp4() {
     });
     const double duration = playbackSpan(*task,viewportAnimationSlider_->maximum())/viewportAnimationSpeedMultiplier();
     ViewportExportDialog dialog(*viewport_, true, [this](const auto& s, const QSize& size, double t) {
-        return renderMovieFrame(s, size, t);
+        auto preview = s;
+        preview.motionBlur = false; // Preview is one exposure at the selected time.
+        return renderMovieFrame(preview, size, t);
     }, this, duration, viewportAnimationSlider_->maximum() - viewportAnimationSlider_->minimum() + 1);
     if (dialog.exec() != QDialog::Accepted) return;
     const auto settings = dialog.settings();

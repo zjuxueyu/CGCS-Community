@@ -15,7 +15,6 @@ class ContactSettingsButton final : public QPushButton {
 public:
     ContactSettingsButton(QCheckBox* ground, QDoubleSpinBox* friction, QCheckBox* autoSteps, QWidget* parent);
     void setModel(const model::GuiModel& model);
-    bool modelDefinesProfiles() const { return modelProfiles_ >= 0; }
     bool modelDefinesPulleys() const { return modelPulleys_; }
     void load(const analysis::DynamicAnalysisOptions& options);
     void save(analysis::DynamicAnalysisOptions& options) const;
@@ -25,7 +24,9 @@ private:
     QCheckBox* ground_;
     QDoubleSpinBox* friction_;
     QCheckBox* autoSteps_;
-    int modelProfiles_ = -1;
+    int pairCount() const { return modelPairs_ >= 0 ? modelPairs_ : taskPairs_; }
+    int modelPairs_ = -1;
+    int taskPairs_ = 0;
     bool modelRigid_ = false;
     bool modelPulleys_ = false;
     bool hasPairs_ = false;

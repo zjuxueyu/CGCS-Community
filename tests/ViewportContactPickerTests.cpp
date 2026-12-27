@@ -98,11 +98,11 @@ void surfaceGeometry() {
     const auto pair=gt::model::contactFromPick(model,ball,8,base,2,{{"dampingRatio",.19}},&error);
     const auto faces=pair["surfacePair"].toObject();
     const auto s=faces["slave"].toObject();
-    check(error.isEmpty() && pair["rail"]==base && pair["roller"]==ball,"ball automatically assigned as slave");
+    check(error.isEmpty() && pair["masterBody"]==base && pair["slaveBody"]==ball,"ball automatically assigned as slave");
     check(faces["master"].toObject()["kind"]=="plane" && s["kind"]=="sphere","sphere on plane");
     check(std::abs(s["radius"].toDouble()-.06)<1.e-7 && s["triangles"].toArray().size()==3*sphere->meshFaces.size(),
           "whole sphere, physical radius");
-    check(pair["rollerSite"]==sphere->subnodes.front().id && pair["dampingRatio"]==.19,"nearest active site and damping");
+    check(pair["dampingRatio"]==.19 && pair.contains("pick"),"pair geometry and damping");
     const auto rim=int(cylinder->meshFaces.size())-1;
     const auto band=gt::model::contactFromPick(model,base,2,wheel,rim,pair,&error);
     const auto cy=band["surfacePair"].toObject()["slave"].toObject();
@@ -221,12 +221,12 @@ void boxes(View& view,Model& model,QPushButton& protectedAction) {
         shot(view,"02-contact-planes.png");
         click(&view,p);
     },{{"stiffness",2.5e6},{"mu",.17}});
-    check(result.contains("facePair") && result["rail"]==a && result["roller"]==b,"plane pair on second click");
+    check(result.contains("facePair") && result["masterBody"]==a && result["slaveBody"]==b,"plane pair on second click");
     check(result["mu"]==.17 && result["stiffness"]==2.5e6,"retain parameter draft");
-    check(gt::model::checkFaceReferences(model,{{"profileContacts",QJsonArray{result}}}).isEmpty(),"saved references");
+    check(gt::model::checkFaceReferences(model,{{"surfaceContacts",QJsonArray{result}}}).isEmpty(),"saved references");
     const auto surface=pick(view,model,[&] {
         auto* mode=find<QComboBox>(view,"viewportContactMode");
-        check(mode->currentData().toInt()==int(Mode::Auto),"automatic on creation");
+        check(mode->count()==3 && mode->currentData().toInt()==int(Mode::Auto),"automatic on creation");
         mode->setCurrentIndex(mode->findData(int(Mode::Surface)));
         click(&view,face(a,-.1f));
         click(&view,face(b,.1f));
@@ -271,7 +271,7 @@ void draftFlow(View& view,Model& model) {
     });
     auto draft=model;
     check(gt::ui::editModelContacts(view.window(),draft,{},&view),"accept via actual structure dialog");
-    auto pairs=draft.modelContactOptions()["profileContacts"].toArray();
+    auto pairs=draft.modelContactOptions()["surfaceContacts"].toArray();
     check(pairs.size()==1 && pairs.first().toObject().contains("facePair"),"stored face pair");
     check(model.modelContactOptions().isEmpty(),"original unaffected");
 }
@@ -286,20 +286,20 @@ void guide(View& view,gt::io::ProjectWorkspace& workspace,const QString& path) {
     view.setViewAngles(72.f,-10.f);
     QApplication::processEvents();
     int tested=0;
-    for (const auto value:model.modelContactOptions()["profileContacts"].toArray()) {
+    for (const auto value:model.modelContactOptions()["surfaceContacts"].toArray()) {
         auto expected=value.toObject();
         if (!expected.contains("pick") || expected.contains("facePair")) continue;
         const auto old=expected["pick"].toObject();
         Obj parameters;
         for (const auto k:{"mu","stiffness","dampingRatio"}) if (expected.contains(k)) parameters[k]=expected.value(k);
-        const auto legacy=expected.contains("surfacePair") ? gt::model::contactFromFaces(model,
-            expected["rail"].toInt(),old["master"].toInt(),expected["roller"].toInt(),old["slave"].toInt(),
-            "ZY",false,expected["stiffness"].toDouble(1.e7),expected["mu"].toDouble()) : expected;
+        const auto reference=expected["surfacePair"].toObject();
+        const auto expectedMaster=reference["master"].toObject(), expectedSlave=reference["slave"].toObject();
+        if (expectedMaster["kind"]!="extrusion" || expectedSlave["kind"]!="cylinder") continue;
         for (bool reversed:{false,true}) {
             const auto result=pick(view,model,[&] {
                 auto* list=find<QComboBox>(view,"viewportContactFeature");
                 const auto select=[&](bool roller) {
-                    const int id=expected[roller?"roller":"rail"].toInt();
+                    const int id=expected[roller?"slaveBody":"masterBody"].toInt();
                     const auto* body=model.findGeneralizedNode(id);
                     const auto ids=gt::model::contactHighlight(*body,old[roller?"slave":"master"].toInt());
                     for(int j=1;j<list->count();++j) {
@@ -313,7 +313,7 @@ void guide(View& view,gt::io::ProjectWorkspace& workspace,const QString& path) {
                 };
                 select(reversed);
                 const int first=overlay(view)->property("firstBody").toInt();
-                check(first==expected[reversed?"roller":"rail"].toInt(),"first named surface");
+                check(first==expected[reversed?"slaveBody":"masterBody"].toInt(),"first named surface");
                 if (tested==0) {
                     select(reversed);
                     check(overlay(view)->property("firstBody").toInt()==first,"invalid second retains first");
@@ -323,14 +323,14 @@ void guide(View& view,gt::io::ProjectWorkspace& workspace,const QString& path) {
                 select(!reversed);
             },parameters);
             check(result.contains("surfacePair"),"default 3D contact for named surfaces");
-            for (const auto k:{"rail","roller","rollerSite","mu","stiffness","dampingRatio"})
+            for (const auto k:{"masterBody","slaveBody","mu","stiffness","dampingRatio"})
                 check(result.value(k)==expected.value(k),k);
             const auto pair=result["surfacePair"].toObject();
             const auto rail=pair["master"].toObject(), wheel=pair["slave"].toObject();
             check(rail["kind"]=="extrusion" && wheel["kind"]=="cylinder","automatic guide ordering");
-            for (auto k:{"points","plane","side"}) check(rail.value(k)==legacy.value(k),k);
-            check(wheel["radius"]==legacy["radius"],"exact named radius");
-            const auto* body=model.findGeneralizedNode(result["roller"].toInt());
+            for (auto k:{"points","plane","side"}) check(rail.value(k)==expectedMaster.value(k),k);
+            check(wheel["radius"]==expectedSlave["radius"],"exact named radius");
+            const auto* body=model.findGeneralizedNode(result["slaveBody"].toInt());
             const auto named=gt::model::namedContactFace(*body,old["slave"].toInt());
             check(wheel["center"]==named["center"],"exact CAD wheel centre");
             for (const auto& side:{rail,wheel}) {
@@ -339,7 +339,7 @@ void guide(View& view,gt::io::ProjectWorkspace& workspace,const QString& path) {
                 const auto coords=side["triangles"].toArray();
                 check(coords.size()>=3 && coords.size()%3==0 && coords.first().toArray().size()==3,"world-space triangles");
             }
-            check(gt::model::checkFaceReferences(model,{{"profileContacts",QJsonArray{result}}}).isEmpty(),
+            check(gt::model::checkFaceReferences(model,{{"surfaceContacts",QJsonArray{result}}}).isEmpty(),
                   "sample references");
             ++tested;
         }

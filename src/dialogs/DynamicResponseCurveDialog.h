@@ -1,5 +1,7 @@
 #pragma once
 
+#include "postprocessing/PlaybackCurve.h"
+
 #include <QDialog>
 #include <QVector>
 
@@ -22,6 +24,7 @@ public:
 
     explicit DynamicResponseCurveDialog(QWidget* parent = nullptr);
 
+    gt::ui::PlaybackCurve playbackCurve() const;
     void setTaskName(const QString& taskName);
     void setResult(const gt::analysis::DynamicAnalysisResult* result);
     void setReferenceModel(const gt::model::GuiModel* model);

@@ -5271,7 +5271,8 @@ QWidget* MainWindow::buildLeftInfoPanel() {
         const auto* task = findAnalysisTask(taskId);
         if (currentWorkspaceTab_ != AnalysisTab || !task || !task->hasResult) return;
         const auto* baseline = analysisBaselineModel();
-        gt::ui::showForceDisplacementDialog(this, *task, baseline ? *baseline : guiModel_);
+        auto curve = gt::ui::showForceDisplacementDialog(this, *task, baseline ? *baseline : guiModel_);
+        gt::ui::pinPlaybackCurve(viewportAnimationPanel_, taskTree_, taskId, std::move(curve));
     };
     const auto activateCurveItem = [showForceCurve](QTreeWidgetItem* item) {
         if (item && item->data(0, kTaskPreviewKindRole).toString() == QStringLiteral("force_displacement"))
@@ -6036,7 +6037,7 @@ QWidget* MainWindow::buildViewportPanel() {
 
     viewportAnimationPanel_ = new QWidget(viewportHost_);
     viewportAnimationPanel_->setObjectName(QStringLiteral("viewportAnimationPanelChrome"));
-    viewportAnimationPanel_->setFixedSize(gt::ui::dps(640, 44));
+    viewportAnimationPanel_->setFixedSize(gt::ui::dps(690, 44));
     viewportAnimationPanel_->setStyleSheet(QStringLiteral(R"(
         QWidget#viewportAnimationPanelChrome {
             background: rgba(13, 25, 34, 190);
@@ -11239,6 +11240,7 @@ void MainWindow::updateWorkspaceUi() {
     updateUtilityRailUi();
     updateTopSolverControls();
     refreshSceneModelBindings();
+    updateDrivenAnimationUi();
     updateWorkspaceChrome();
     updateViewportDisplayOptions();
     updateViewportExportButtonsUi();
@@ -15282,6 +15284,8 @@ void MainWindow::updateViewportOverlayLayout() {
 
     if (viewportAnimationPanel_ != nullptr && viewportAnimationPanel_->isVisible()) {
         const int panelMargin = 12;
+        const int available = std::max(1,hostRect.width()-2*panelMargin);
+        viewportAnimationPanel_->setFixedWidth(std::min(available,gt::ui::dp(690)));
         const QSize panelSize = viewportAnimationPanel_->size();
         viewportAnimationPanel_->move(hostRect.left() + panelMargin,
                                       hostRect.bottom() - panelSize.height() - panelMargin + 1);
@@ -15295,8 +15299,12 @@ void MainWindow::updateViewportOverlayLayout() {
         const int railInset = viewportViewToolRail_ != nullptr
                                   ? viewportViewToolRail_->width() + gt::ui::dp(8)
                                   : 0;
-        viewportExportPanel_->move(hostRect.right() - exportSize.width() - panelMargin - railInset + 1,
-                                   hostRect.bottom() - exportSize.height() - panelMargin + 1);
+        const int x = hostRect.right() - exportSize.width() - panelMargin - railInset + 1;
+        int y = hostRect.bottom() - exportSize.height() - panelMargin + 1;
+        if (viewportAnimationPanel_ && viewportAnimationPanel_->isVisible()
+            && x < viewportAnimationPanel_->geometry().right()+gt::ui::dp(8))
+            y = viewportAnimationPanel_->y()-exportSize.height()-gt::ui::dp(6);
+        viewportExportPanel_->move(x,y);
         viewportExportPanel_->raise();
     }
 

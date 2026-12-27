@@ -7,5 +7,5 @@ struct CasadiEquilibriumSystem;
 void validateDrivenContactOptions(const QJsonObject& options);
 void setDrivenContactReference(QJsonObject& options, const SolverTables& tables, const math::Vector& previous);
 void addDrivenContact(CasadiEquilibriumSystem& system, const SolverTables& tables);
-std::vector<FrameForce> profileReactions(const SolverTables& tables, const math::Vector& q);
+std::vector<FrameForce> surfaceReactions(const SolverTables& tables, const math::Vector& q);
 }

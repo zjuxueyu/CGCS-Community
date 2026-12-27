@@ -2,6 +2,8 @@
 // Optional CGCS_TEST_PROJECT points to the unmodified Rebound-8kg.cgcs demonstration.
 #include "MainWindow.h"
 #include "ai/AiNativeTools.h"
+#include "ai/AiNativeRouting.h"
+#include <QSet>
 #include "ui/UiScale.h"
 
 #include <QApplication>
@@ -52,6 +54,48 @@ Obj call(Registry& registry, const QString& name, const Obj& args = {}) {
 }
 Obj first(const Obj& response) { return response["items"].toArray().first().toObject(); }
 
+void checkNativeDefinitions(const Registry& registry) {
+    const auto specs=registry.specs();
+    for (bool responses:{false,true}) {
+        const auto definitions=gt::ai::nativeToolDefinitions(specs,responses);
+        std::cout << (responses?"Responses":"Chat") << " native " << definitions.size()
+                  << " registered " << specs.size() << std::endl;
+        check(definitions.size()<=128,"native tools limit");
+        QSet<QString> names;
+        Obj templates;
+        for (const auto& raw:definitions) {
+            const auto item=responses?raw.toObject():raw.toObject()["function"].toObject();
+            const auto name=item["name"].toString();
+            check(!name.isEmpty() && !names.contains(name),"unique native function name");
+            names.insert(name);
+            if (name=="template__create") {
+                templates=item["parameters"].toObject()["properties"].toObject();
+                check(!templates.isEmpty() && (!responses || item["strict"]==false),"optional template alternatives");
+            }
+        }
+        const Obj args{{"name","Example"}};
+        QString error;
+        for (const auto& spec:specs) {
+            if (names.contains(gt::ai::wireToolName(spec.name))) continue;
+            check(spec.name.startsWith("template.create_"),"every ungrouped tool is sent by original name");
+            const auto suffix=spec.name.mid(gt::ai::templatePrefix.size());
+            auto schema=templates[suffix].toObject();
+            check(schema.take("description").toString().contains(spec.name) &&
+                  schema==gt::ai::nativeToolDefinitions({spec},true).first().toObject()["parameters"].toObject(),
+                  "grouped template preserves tool name and full schema");
+            const auto call=gt::ai::unpackNativeCall("template__create",{{suffix,args}},error);
+            check(error.isEmpty() && call.tool==spec.name && call.parameters==args,"unpack original template parameters");
+            const auto direct=gt::ai::unpackNativeCall(spec.name,args,error);
+            check(error.isEmpty() && direct.tool==spec.name && direct.parameters==args,"original tool remains callable");
+        }
+        for (const Obj& bad:{Obj{},Obj{{"space_frame",1}},Obj{{"space_frame",Obj{}},{"cable_net",Obj{}}}}) {
+            error.clear();
+            gt::ai::unpackNativeCall("template__create",bad,error);
+            check(!error.isEmpty(),"invalid grouped call is not executed");
+        }
+    }
+}
+
 void replay(MainWindow& w, Registry& tools, Registry& geometry, const QString& path) {
     QString error;
     check(w.loadProjectFromPath(path,&error), "load example");
@@ -84,11 +128,26 @@ void replay(MainWindow& w, Registry& tools, Registry& geometry, const QString& p
     check(state["frame"] == 450 && state["result"] == "appearance" && !state["playing"].toBool(), "seek original color");
     check(call(tools,"view.export")["canExportMp4"].toBool(), "video available");
     QTemporaryDir dir;
+    const auto capture = [&](const QString& name) {
+        const auto image=dir.filePath(name);
+        call(tools,"view.export",{{"path",image},{"width",640},{"height",360}});
+        return QImage(image);
+    };
+    call(tools,"view.animation",{{"curve","off"}});
+    const auto clean=capture("clean.png");
+    const auto overlay=call(tools,"view.animation",{{"curve","overview"}})["curveState"].toObject();
+    check(overlay["visible"].toBool() && overlay["frame"]==450 && overlay["sampleValid"].toBool(),
+          "dynamic overview at the paused frame");
+    const auto chart=capture("overview.png");
+    check(!clean.isNull() && !chart.isNull() && chart!=clean,"PNG includes the same curve as the animation");
     const auto video = dir.filePath("replay.mp4");
     call(tools,"view.export",{{"path",video},{"fps",2},{"width",480},{"height",270}});
     QFile movie(video);
     check(movie.open(QIODevice::ReadOnly) && movie.read(16).contains("ftyp")
           && movie.size() > 1024 && call(tools,"view.animation")["frame"] == 450, "MP4 export and playback restoration");
+    check(call(tools,"view.animation")["curveState"]==overlay, "MP4 restores the current curve point");
+    check(!call(tools,"view.animation",{{"curve","off"}})["curveState"].toObject()["visible"].toBool(),
+          "hide dynamic curve without an extra dialog");
     check(!call(tools,"analysis.update_contact_settings",
                 {{"taskId",id},{"contactStiffness",contact["contactStiffness"]}})["changed"].toBool()
           && frames() == 2101, "unchanged physics keeps frames");
@@ -140,7 +199,8 @@ int main(int argc, char** argv) {
     const auto prompt = (agent->*member(Prompt{}))(true);
     check(prompt.contains("model.set_assets") && prompt.contains("analysis.update_contact_settings")
           && prompt.contains("view.render_settings") && !prompt.contains("{{STRUCTURE_TOOLS}}"), "shared agent prompt");
-    check(tools.specs().size() <= 128, "native tools limit");
+    checkNativeDefinitions(tools);
+    checkNativeDefinitions(geometry);
     for (const QString key : {"query.assets","model.set_assets","geometry.read_turned_part","geometry.set_turned_part",
                               "view.display_settings","view.render_settings","view.export","ground.get","ground.set",
                               "analysis.read_contact_settings","analysis.update_contact_settings"}) {

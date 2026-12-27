@@ -74,6 +74,16 @@ public:
         update();
     }
 
+    gt::ui::PlaybackCurve playbackCurve() const {
+        gt::ui::PlaybackCurve curve;
+        curve.xLabel = xLabel_;
+        curve.yLabel = yLabel_;
+        curve.points.reserve(points_.size());
+        for (auto point : points_) curve.points << QPointF(point.x,point.y);
+        for (auto point : reference_) curve.reference << QPointF(point.x,point.y);
+        return curve;
+    }
+
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter painter(this);
@@ -241,7 +251,28 @@ DynamicResponseCurveDialog::DynamicResponseCurveDialog(QWidget* parent)
     infoLabel_->setWordWrap(true);
     infoLabel_->setObjectName("dynamicSummary");
     infoLabel_->setStyleSheet(QStringLiteral("color:#8a97a4;"));
-    rootLayout->addWidget(infoLabel_);
+    auto* footer = new QHBoxLayout;
+    footer->addWidget(infoLabel_,1);
+    auto* pin = new QPushButton(motorText("同步到动画","Show in animation"),this);
+    pin->setObjectName("pinPlaybackCurve");
+    pin->setAutoDefault(false);
+    connect(pin,&QPushButton::clicked,this,[this] {
+        const auto curve = playbackCurve();
+        if (!result_ || curve.points.empty() || curve.points.size()!=int(result_->steps.size())) {
+            QMessageBox::information(this,"CGCS",motorText("响应序列与保存帧数不匹配。","Series and saved frames do not match."));
+            return;
+        }
+        for (int i=0; i<curve.points.size(); ++i) {
+            const double t = result_->steps[i].time;
+            if (std::abs(curve.points.at(i).x()-t)>1.e-9*std::max(1.,std::abs(t))) {
+                QMessageBox::information(this,"CGCS",motorText("响应时间与动画不匹配。","Sample times do not match playback."));
+                return;
+            }
+        }
+        accept();
+    });
+    footer->addWidget(pin);
+    rootLayout->addLayout(footer);
 
     setResult(nullptr);
     componentCombo_->setCurrentIndex(3); // 默认合量
@@ -586,4 +617,13 @@ void DynamicResponseCurveDialog::exportMotorCsv() {
     out.flush();
     if (out.status() != QTextStream::Ok || !file.commit())
         QMessageBox::warning(this, motorText("导出失败", "Export failed"), file.errorString());
+}
+
+gt::ui::PlaybackCurve DynamicResponseCurveDialog::playbackCurve() const {
+    auto curve = canvas_->playbackCurve();
+    const QString quantity=quantityCombo_->currentData().toString();
+    curve.title = quantity=="kinetic_energy" ? quantityCombo_->currentText()
+                  : quantity.startsWith("motor_") ? motorCombo_->currentText()
+                  : nodeCombo_->currentText();
+    return curve;
 }
