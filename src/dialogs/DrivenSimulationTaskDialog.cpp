@@ -309,6 +309,14 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     };
     timingCell(0,0,en ? "Leg (s)" : "单程时长 (s)", durationSpin_);
     timingCell(0,2,en ? "Step (ms)" : "步长 (ms)", timeStepMsSpin_);
+    autoContactTimeStepCheck_ = new QCheckBox(en ? "Auto subdivide" : "自动细分", timeline_);
+    autoContactTimeStepCheck_->setObjectName("drivenAutoContactTimeStep");
+    autoContactTimeStepCheck_->setChecked(true);
+    autoContactTimeStepCheck_->setToolTip(en
+        ? "Subdivide each step based on contact stiffness and effective mass without changing the output interval. "
+          "If disabled, use a sufficiently small step to resolve impacts."
+        : "根据接触刚度和有效质量细分积分步，输出间隔不变。关闭后请选用足够小的步长，以免漏掉冲击峰值。");
+    timing->addWidget(autoContactTimeStepCheck_, 0, 4);
     timingCell(1,0,en ? "Save every (steps)" : "输出间隔 (步)", outputEverySpin_);
     timingCell(1,2,en ? "Mass damping (1/s)" : "质量阻尼 (1/s)", massDampingSpin_);
     modeLayout->addWidget(timeline_);
@@ -316,6 +324,7 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     connect(returnToStartCheck_, &QCheckBox::toggled, this, &DrivenSimulationTaskDialog::updateDriveTimeline);
     connect(durationSpin_, &QDoubleSpinBox::valueChanged, this, &DrivenSimulationTaskDialog::updateDriveTimeline);
     connect(timeStepMsSpin_, &QDoubleSpinBox::valueChanged, this, &DrivenSimulationTaskDialog::updateDriveTimeline);
+    connect(autoContactTimeStepCheck_, &QCheckBox::toggled, this, &DrivenSimulationTaskDialog::updateDriveTimeline);
     updateDriveTimeline();
     rootLayout->addWidget(modeGroup);
 
@@ -599,6 +608,7 @@ void DrivenSimulationTaskDialog::setTask(const gt::analysis::AnalysisTask& task)
     const auto& timing = drivenOptions_.dynamicDrive;
     durationSpin_->setValue(timing.value("duration").toDouble(1.));
     timeStepMsSpin_->setValue(1000. * timing.value("timeStep").toDouble(.001));
+    autoContactTimeStepCheck_->setChecked(timing.value("autoContactTimeStep").toBool(true));
     outputEverySpin_->setValue(timing.value("outputEveryNSteps").toInt(1));
     massDampingSpin_->setValue(timing.value("massDamping").toDouble(0.));
     smoothCheck_->setChecked(timing.value("smooth").toBool(true));
@@ -1232,9 +1242,10 @@ void DrivenSimulationTaskDialog::updateDriveTimeline() {
     const double dt = timeStepMsSpin_->value() / 1000.;
     const double steps = std::max(1., std::ceil(seconds / dt - 1.e-10));
     timeSummary_->setText((en ? QString("Total %1 s") : QString("总时长 %1 s")).arg(legs * seconds, 0, 'g', 8));
-    timeSummary_->setToolTip((en ? QString("Integration steps %1 · Δt %2 ms") :
-                                  QString("积分步数 %1 · 实际步长 %2 ms"))
-        .arg(legs * steps, 0, 'f', 0).arg(1000. * seconds / steps, 0, 'g', 8));
+    const QString summary = autoContactTimeStepCheck_->isChecked()
+        ? (en ? "Before subdivision: %1 steps · Δt %2 ms" : "细分前 %1 步 · 步长 %2 ms")
+        : (en ? "Integration steps %1 · Δt %2 ms" : "积分步数 %1 · 实际步长 %2 ms");
+    timeSummary_->setToolTip(summary.arg(legs * steps, 0, 'f', 0).arg(1000. * seconds / steps, 0, 'g', 8));
 }
 
 void DrivenSimulationTaskDialog::tryAccept() {
@@ -1448,6 +1459,7 @@ gt::analysis::AnalysisTask DrivenSimulationTaskDialog::resultTask() const {
         task.drivenOptions.dynamicDrive = QJsonObject{
             {"enabled", dynamicCheck_->isChecked()}, {"duration", durationSpin_->value()},
             {"timeStep", timeStepMsSpin_->value() / 1000.}, {"outputEveryNSteps", outputEverySpin_->value()},
+            {"autoContactTimeStep", autoContactTimeStepCheck_->isChecked()},
             {"massDamping", massDampingSpin_->value()}, {"smooth", smoothCheck_->isChecked()}};
     }
     task.drivenOptions.driverMode =

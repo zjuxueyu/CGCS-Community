@@ -149,6 +149,7 @@ DrivenSimulationResult runDrivenTimeHistory(DrivenSimulationResult result,
     dyn.considerStaticLoads=true;
     dyn.considerGroundContact=opt.considerGroundContact;
     dyn.timeStep=duration/count;
+    dyn.autoContactTimeStep=config.value("autoContactTimeStep").toBool(true);
     dyn.totalTime=passes*duration;
     dyn.outputEveryNSteps=stride;
     dyn.rayleighAlphaM=damping;

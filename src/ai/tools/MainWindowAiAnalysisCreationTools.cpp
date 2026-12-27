@@ -84,7 +84,7 @@ gt::math::Matrix diagonalMatrix(int size, double diagonalValue) {
 }
 
 QJsonObject driveTimeDefaults() {
-    return {{"enabled", false}, {"duration", 1.}, {"timeStep", .001},
+    return {{"enabled", false}, {"duration", 1.}, {"timeStep", .001}, {"autoContactTimeStep", true},
             {"outputEveryNSteps", 1}, {"massDamping", 0.}, {"smooth", true}};
 }
 
@@ -384,7 +384,8 @@ void MainWindow::registerAiAnalysisCreationTools() {
                 "enabled":{"type":"boolean","description":"Default false for quasi-static equilibrium."},
                 "duration":{"type":"number","description":"One-way duration in seconds, positive. Default 1."},
                 "timeStep":{"type":"number","description":"Requested maximum integration step in seconds, > 0 and <= duration. Default 0.001."},
-                "outputEveryNSteps":{"type":"integer","description":"Save one result every N integration steps. Positive, default 1."},
+                "autoContactTimeStep":{"type":"boolean","description":"Automatically subdivide time steps for contact accuracy. Default true. Set false to disable refinement while retaining contact forces."},
+                "outputEveryNSteps":{"type":"integer","description":"Save every N outer time steps, independent of internal contact substeps. Positive, default 1."},
                 "massDamping":{"type":"number","description":"Nonnegative mass-proportional damping in 1/s. Default 0."},
                 "smooth":{"type":"boolean","description":"Use a quintic transition. Default true."}
             }},
@@ -490,6 +491,8 @@ void MainWindow::registerAiAnalysisCreationTools() {
         }
         if (!timing["enabled"].isBool() || !timing["smooth"].isBool())
             return invalid("dynamicDrive.enabled and smooth must be booleans.");
+        if (!timing["autoContactTimeStep"].isBool())
+            return invalid("dynamicDrive.autoContactTimeStep must be a boolean.");
         const auto duration = timing.value("duration").toDouble();
         const auto dt = timing.value("timeStep").toDouble();
         const auto damping = timing.value("massDamping").toDouble(-1.);
@@ -982,7 +985,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
 
     aiToolRegistry_.registerTool(
         {QStringLiteral("analysis.get_driven_task"),
-         QStringLiteral("Read a driven task in SI units including dynamicDrive timing and damping. Surface contacts use pick or existingPair."),
+         QStringLiteral("Read a driven task in SI units including dynamicDrive timing, contact substepping and damping. Surface contacts use pick or existingPair."),
          gt::ai::toolSchema(R"JSON({"type":"object","required":["taskId"],"additionalProperties":false,"properties":{"taskId":{"type":"integer"}}})JSON")},
         [this](const QJsonObject &input) {
             const auto *task = findAnalysisTask(input["taskId"].toVariant().toInt());

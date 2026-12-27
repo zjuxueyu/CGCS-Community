@@ -17,8 +17,9 @@
 
 - `enabled` 默认 false。仅更新 `{"dynamicDrive":{"enabled":false}}` 可关闭动力效应，其余子字段会保留。
 - `duration` 为单程时长，单位 s，默认 1。`returnToStart` 仅用于支座驱动，往返总时长为单程的两倍。
-- `stepCount`、`startStep` 及 `endStep` 定义驱动路径的区间。启用动力效应时须满足起始步小于结束步。时间积分步长由 `timeStep` 指定，单位 s，默认 0.001，须为正且不超过单程时长。求解器向上取整积分步数并调小实际步长以准确到达单程末端。每程最多 1,000,000 个积分步。
-- `outputEveryNSteps` 为正整数，默认 1。按该间隔保存积分结果，保留起点、换向点和终点，合计最多 100,000 帧。分析和导出按保存帧的实际秒数取值。
+- `stepCount`、`startStep` 及 `endStep` 定义驱动路径的区间。启用动力效应时须满足起始步小于结束步。时间积分步长由 `timeStep` 指定，单位 s，默认 0.001，须为正且不超过单程时长。求解器向上取整积分步数并调小实际步长以准确到达单程末端。每程最多 1,000,000 个基础积分步。
+- `autoContactTimeStep` 对应步长旁的“自动细分”，默认 true。求解器根据接触刚度和有效质量细分时间步，输出间隔不变。仅更新 `{"dynamicDrive":{"autoContactTimeStep":false}}` 可关闭自动细分，仍计算接触力。此时应选用足够小的时间步长以捕捉冲击峰值。
+- `outputEveryNSteps` 为正整数，默认 1。按该间隔保存基础积分步的结果，保留起点、换向点和终点，合计最多 100,000 帧。分析和导出按保存帧的实际秒数取值。
 - `massDamping` 为质量比例阻尼系数，单位 1/s，非负，默认 0。`smooth` 默认为 true，采用五次平滑过渡。
 - 启用动力效应时，分段滑索摩擦 `frictionMode` 须为 `disabled`。支座驱动可继续设置面面接触、各接触对的摩擦系数和有限半径滑轮。
 - 调用 `analysis.run_task` 运行，`post.read_result_steps` 读取保存帧。动力驱动每帧的 `time` 为秒，`kineticEnergy` 为 J。重开工程后仍可读取。

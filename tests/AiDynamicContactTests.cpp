@@ -259,7 +259,7 @@ void verifySupportSurfaces(const QString& path) {
     auto updated=get();
     check(updated.ok && updated.data["returnToStart"]==false && updated.data["contactOptions"]==contact,
           "unrelated options preserve complete contact settings");
-    const Obj defaults{{"enabled",false},{"duration",1.},{"timeStep",.001},
+    const Obj defaults{{"enabled",false},{"duration",1.},{"timeStep",.001},{"autoContactTimeStep",true},
                        {"outputEveryNSteps",1},{"massDamping",0.},{"smooth",true}};
     check(first.data["dynamicDrive"]==defaults,"legacy driven project defaults to quasi-static");
     const auto change=[&](const Obj& patch) {
@@ -267,14 +267,16 @@ void verifySupportSurfaces(const QString& path) {
     };
     check(change({{"enabled",true},{"duration",.5},{"massDamping",.15}}).ok,
           "enable inertia with four face pairs and a pulley");
+    check(change({{"autoContactTimeStep",false}}).ok,"disable automatic contact substeps");
     check(change({{"timeStep",.002},{"smooth",false},{"outputEveryNSteps",3}}).ok,
           "patch time step without replacing other dynamics settings");
-    Obj expected{{"enabled",true},{"duration",.5},{"timeStep",.002},
+    Obj expected{{"enabled",true},{"duration",.5},{"timeStep",.002},{"autoContactTimeStep",false},
                  {"outputEveryNSteps",3},{"massDamping",.15},{"smooth",false}};
     check(get().data["dynamicDrive"]==expected && get().data["contactOptions"]==contact,
           "partial edits preserve face pairs and other time fields");
     for (const Obj& bad : std::vector<Obj>{
             {{"enabled",1}}, {{"smooth","bad"}}, {{"duration",0}}, {{"timeStep",-.1}},
+            {{"autoContactTimeStep",0}}, {{"autoContactTimeStep","false"}},
             {{"timeStep",1.}}, {{"outputEveryNSteps",0}}, {{"outputEveryNSteps",1.4}},
             {{"massDamping",-.01}}, {{"massDamping","invalid"}}, {{"unknown",1.}},
             {{"timeStep",.0000001}}, {{"timeStep",.000001},{"outputEveryNSteps",1}}}) {
@@ -284,6 +286,9 @@ void verifySupportSurfaces(const QString& path) {
     check(change({{"enabled",false}}).ok,"disable inertia");
     expected["enabled"]=false;
     check(get().data["dynamicDrive"]==expected,"turning off dynamics keeps duration and damping");
+    expected["autoContactTimeStep"]=true;
+    check(change({{"autoContactTimeStep",true}}).ok && get().data["dynamicDrive"]==expected,
+          "restore automatic contact substeps independently of inertia");
 }
 
 void verifyTimedDrive(const QString& path) {
@@ -299,7 +304,7 @@ void verifyTimedDrive(const QString& path) {
     MainWindow window;
     check(window.loadProjectFromPath(path,&error),"load dynamic drive model");
     auto& tools=window.*member(Registry{});
-    const Obj timing{{"enabled",true},{"duration",.01},{"timeStep",.002},
+    const Obj timing{{"enabled",true},{"duration",.01},{"timeStep",.002},{"autoContactTimeStep",false},
                      {"outputEveryNSteps",2},{"massDamping",.1},{"smooth",true}};
     const Obj range{{"constraintId",drive},{"displacement",Arr{-.01,0.,0.}}};
     const Obj args{{"driverMode","support"},{"returnToStart",true},{"drivenSupportRanges",Arr{range}},

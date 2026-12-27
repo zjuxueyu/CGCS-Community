@@ -208,6 +208,7 @@ private:
     QWidget* timeline_ = nullptr;
     QDoubleSpinBox* durationSpin_ = nullptr;
     QDoubleSpinBox* timeStepMsSpin_ = nullptr;
+    QCheckBox* autoContactTimeStepCheck_ = nullptr;
     QSpinBox* outputEverySpin_ = nullptr;
     QDoubleSpinBox* massDampingSpin_ = nullptr;
     QCheckBox* smoothCheck_ = nullptr;

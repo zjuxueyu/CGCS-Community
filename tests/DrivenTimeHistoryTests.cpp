@@ -61,6 +61,46 @@ void massDrive() {
     check(q.completedStepCount==22 && q.steps[5].time<0.);
     std::cout<<"Prescribed inertia, spring, damping, exact turnaround OK\n";
 }
+void contactSubsteps() {
+    gt::model::GuiModel m;
+    m.addSingleNode("support",{0,0,2},1.f);
+    m.addSingleNode("mass",{0,0,1},1.f);
+    const int drive=m.addSupportConstraint("drive",1,{true,true,true},{0,0,2});
+    check(drive>0 && m.addSupportConstraint("slide",2,{true,true,false},{0,0,1})>0);
+    check(m.addElement("spring",1,2,1,"Cable",1000.,1.)>0);
+    // The free vertical mass limits the contact time step even before touchdown.
+    gt::model::GroundContactOptions ground;
+    ground.enabled=true;
+    ground.stiffness=1.e5;
+    m.setGroundContactOptions(ground);
+    DrivenSimulationOptions o;
+    o.driverMode="support";o.stepCount=5;o.returnToStart=true;
+    o.considerGroundContact=true;
+    o.drivenSupportRanges.push_back({drive,{0.,0.,.001},1,5});
+    o.dynamicDrive={{"enabled",true},{"duration",.004},{"timeStep",.001},{"outputEveryNSteps",2}};
+    const auto run=[&](DrivenSimulationOptions options) {
+        int steps=0,total=0;
+        options.statusCallback=[&](const DrivenSimulationStatus& status) {
+            if(status.stage=="dynamic_drive") {
+                ++steps;
+                check(status.currentStep==steps);
+                total=status.totalSteps;
+            }
+            return false;
+        };
+        const auto r=DrivenSimulationService::run(m,{},options);
+        check(steps==total && r.stepCount==5 && r.completedStepCount==5);
+        for(int i=0;i<5;++i) near(r.steps.at(i).time,.002*i,1.e-10);
+        return steps;
+    };
+    const int legacy=run(o);
+    check(legacy>8);
+    o.dynamicDrive["autoContactTimeStep"]=true;
+    check(run(o)==legacy);
+    o.dynamicDrive["autoContactTimeStep"]=false;
+    check(run(o)==8);
+    std::cout<<"Automatic contact substeps "<<legacy<<" vs 8, same output times\n";
+}
 void jointDrive(bool rotating) {
     gt::model::GuiModel model;
     std::vector<gt::model::GeneralizedNode> bodies(2);
@@ -119,7 +159,7 @@ void cableDrive() {
 }
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
-    try {massDrive();cableDrive();jointDrive(false);jointDrive(true);}
+    try {massDrive();contactSubsteps();cableDrive();jointDrive(false);jointDrive(true);}
     catch(const std::exception& e) {std::cerr<<e.what()<<std::endl;return 1;}
     return 0;
 }

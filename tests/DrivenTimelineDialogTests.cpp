@@ -52,6 +52,7 @@ void edit(MainWindow& window, Task& task, int phase) {
         auto* smooth=field<QCheckBox>(d,"drivenSmooth");
         auto* duration=field<QDoubleSpinBox>(d,"drivenDuration");
         auto* dt=field<QDoubleSpinBox>(d,"drivenTimeStepMs");
+        auto* subdivide=field<QCheckBox>(d,"drivenAutoContactTimeStep");
         auto* every=field<QSpinBox>(d,"drivenOutputEvery");
         auto* alpha=field<QDoubleSpinBox>(d,"drivenMassDamping");
         auto* back=field<QCheckBox>(d,"drivenReturnToStart");
@@ -62,6 +63,7 @@ void edit(MainWindow& window, Task& task, int phase) {
             expect(enable->isChecked() && duration->isVisible() &&
                    std::abs(duration->value()-data["duration"].toDouble(1.))<1.e-9 &&
                    std::abs(dt->value()-1000.*data["timeStep"].toDouble(.001))<1.e-8 &&
+                   subdivide->isVisible() && subdivide->isChecked()==data["autoContactTimeStep"].toBool(true) &&
                    every->value()==data["outputEveryNSteps"].toInt(1) &&
                    std::abs(alpha->value()-data["massDamping"].toDouble())<1.e-9 &&
                    smooth->isChecked()==data["smooth"].toBool(true),"Saved drive timeline");
@@ -72,12 +74,21 @@ void edit(MainWindow& window, Task& task, int phase) {
             return;
         }
         if (phase==0) {
-            expect(!enable->isChecked() && !smooth->isVisible() && !duration->isVisible(),"Default quasi-static");
+            expect(!enable->isChecked() && !smooth->isVisible() && !duration->isVisible() &&
+                   !subdivide->isVisible(),"Default quasi-static");
             enable->click();
             QApplication::processEvents();
             expect(duration->isVisible() && smooth->isVisible() && smooth->isChecked() &&
                    duration->value()==1. && dt->value()==1. && every->value()==1 && alpha->value()==0.,
                    "Default timing and units");
+            expect(subdivide->isVisible() && subdivide->isChecked() &&
+                   subdivide->geometry().left()>dt->geometry().right() &&
+                   subdivide->geometry().intersects(QRect(subdivide->x(),dt->y(),subdivide->width(),dt->height())),
+                   "Automatic subdivision beside time step");
+            const auto before=time->toolTip();
+            subdivide->click();
+            expect(time->toolTip()!=before && dt->value()==1. && every->value()==1,
+                   "Step summary reflects subdivision without changing the input timeline");
             duration->setValue(.75);
             dt->setValue(.25);
             every->setValue(5);
@@ -103,10 +114,11 @@ void edit(MainWindow& window, Task& task, int phase) {
             dt->setValue(.25);
         } else {
             expect(enable->isChecked()==(phase==1) && duration->isVisible()==(phase==1),"Reopen activation");
-            expect(!smooth->isChecked() && duration->value()==.75 && dt->value()==.25 &&
+            expect(!subdivide->isChecked() && !smooth->isChecked() && duration->value()==.75 && dt->value()==.25 &&
                    every->value()==5 && alpha->value()==2.5 && back->isChecked(),"Recover timing");
             enable->click();
-            expect(duration->isVisible()==(phase!=1),"Toggle timeline");
+            expect(duration->isVisible()==(phase!=1) && subdivide->isVisible()==(phase!=1),"Toggle timeline");
+            if (phase==2) subdivide->click();
         }
         visited=true;
         ok->click();
@@ -118,6 +130,7 @@ void edit(MainWindow& window, Task& task, int phase) {
     }
     expect(accepted && visited,"Commit edited settings");
     const auto& p=task.drivenOptions.dynamicDrive;
+    expect(p["autoContactTimeStep"]==(phase==2),"Save automatic contact subdivision");
     expect(p["enabled"].toBool()==(phase!=1) && p["duration"]==.75 && p["timeStep"]==.00025 &&
            p["outputEveryNSteps"]==5 && p["massDamping"]==2.5 && p["smooth"]==false,"Store SI units");
     expect(task.drivenOptions.returnToStart && task.drivenOptions.drivenSupportRanges.size()==1 &&
