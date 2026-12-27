@@ -2,6 +2,7 @@
 
 #include "model/ContactFaceGeometry.h"
 #include "analysis/MechanismPlane.h"
+#include "analysis/RigidContactGeometry.h"
 #include "model/FaceSelection.h"
 #include "model/GuiModel.h"
 #include "rendering/CompoundMesh.h"
@@ -25,6 +26,9 @@
 
 namespace {
 using Vec = QVector3D;
+Vec displayPoint(const gt::analysis::Vec3& v) {
+    return {float(v.x()),float(v.y()),float(v.z())};
+}
 
 QQuaternion orientation(const QString& plane) {
     const Vec x(1,0,0), y(0,1,0), z(0,0,1);
@@ -127,6 +131,9 @@ struct ContactFaceView::Scene {
     std::unordered_map<int,std::vector<int>> faceIds;
     Focus focus;
     bool focusing = false;
+    int collisionBody = -1;
+    QSet<int> enabledBodies;
+    std::shared_ptr<const gt::analysis::RigidContactShape> collisionShape;
     QVariantAnimation flight;
     ViewPose overview, from, to;
     std::vector<unsigned char> mask;
@@ -550,12 +557,20 @@ struct ContactFaceView::Scene {
         const Vec light = camera.conjugated().rotatedVector(Vec(-.35f, .55f, .76f));
         for (int id : visible) {
             const auto& f = faces[id];
-            const bool underCursor = patch[id] == hover;
-            const QRgb base = (f.selected & 1) ? qRgb(19,221,202) :
+            const bool bodies = collisionBody>=0;
+            const bool underCursor = bodies ? (f.body>0 && f.body==hover) : patch[id]==hover;
+            const bool current = bodies && f.body==collisionBody;
+            QRgb base = (f.selected & 1) ? qRgb(19,221,202) :
                               (f.selected & 2) ? qRgb(255,144,46) :
                               underCursor ? qRgb(255,221,107) : f.color;
+            if (bodies && f.body>0) {
+                base = enabledBodies.contains(f.body) ? qRgb(37,188,172) : qRgb(109,128,151);
+                if (underCursor) base = blend(base,qRgb(184,225,255),100);
+            }
             const float luminance = std::max(0.f, Vec::dotProduct(f.normal, light));
-            colors[id] = shade(base, (underCursor ? 1.f : f.selected ? .83f : .61f) + .48f * luminance);
+            colors[id] = shade(base, (underCursor ? 1.f : (current || f.selected) ? .83f : .61f) + .48f * luminance);
+            if (bodies && !current && !underCursor && !enabledBodies.contains(f.body))
+                colors[id] = blend(colors[id],qRgb(24,34,46),90);
             if (focusing && !underCursor && !f.selected) colors[id] = blend(colors[id],qRgb(24,34,46),108);
         }
         // Only draw silhouettes and sharp creases, never tessellation diagonals.
@@ -589,6 +604,65 @@ struct ContactFaceView::Scene {
         const Vec q = camera.rotatedVector(p-origin);
         const auto c = QPointF(image.width(),image.height())/(2*ratio)+pan;
         return c + QPointF(q.x(),-q.y())*(.93*std::min(image.width(),image.height())*zoom/(extent*ratio));
+    }
+
+    void drawCollision(QPainter& painter) const {
+        if (!collisionShape) return;
+        const auto& shape=*collisionShape;
+        QPainterPath fill, outline, front, back;
+        fill.setFillRule(Qt::WindingFill);
+        if (shape.sphereRadius>0.) {
+            const auto c=displayPoint(shape.sphereCenter);
+            const double radius=shape.sphereRadius*.93*std::min(image.width(),image.height())*zoom/(extent*ratio);
+            outline.addEllipse(project(c),radius,radius);
+            fill=outline;
+            // Great circles keep the size and orientation legible from any view.
+            for (int axis=0;axis<3;++axis) {
+                QPointF previous;
+                for (int i=0;i<=72;++i) {
+                    const double angle=i*6.283185307179586/72;
+                    Vec offset;
+                    offset[axis]=float(shape.sphereRadius*std::cos(angle));
+                    offset[(axis+1)%3]=float(shape.sphereRadius*std::sin(angle));
+                    const auto pt=project(c+offset);
+                    if (i) {
+                        auto& lines=camera.rotatedVector(offset).z()>=0 ? front : back;
+                        lines.moveTo(previous);
+                        lines.lineTo(pt);
+                    }
+                    previous=pt;
+                }
+            }
+        } else {
+            // Use the merged hull edges from the solver, without CAD triangulation seams.
+            std::vector<QPointF> points;
+            points.reserve(shape.vertices.size());
+            for (const auto& v:shape.vertices) points.push_back(project(displayPoint(v)));
+            std::vector<bool> facing;
+            facing.reserve(shape.faces.size());
+            for (const auto& face:shape.faces) {
+                facing.push_back(camera.rotatedVector(displayPoint(face.normal)).z()>0);
+                if (!facing.back() || face.vertices.empty()) continue;
+                fill.moveTo(points[face.vertices.front()]);
+                for (size_t i=1;i<face.vertices.size();++i) fill.lineTo(points[face.vertices[i]]);
+                fill.closeSubpath();
+            }
+            for (const auto& e:shape.edges) {
+                const bool silhouette=facing[e.faceA]!=facing[e.faceB];
+                if (!silhouette && shape.faces[e.faceA].normal.dot(shape.faces[e.faceB].normal)>.99) continue;
+                auto& lines=silhouette ? outline : facing[e.faceA] ? front : back;
+                lines.moveTo(points[e.a]);
+                lines.lineTo(points[e.b]);
+            }
+        }
+        painter.save();
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.fillPath(fill,QColor(255,182,65,26));
+        painter.strokePath(back,QPen(QColor(255,196,102,126),1.,Qt::DashLine));
+        painter.strokePath(front,QPen(QColor(255,201,115,208),1.35));
+        painter.strokePath(outline,QPen(QColor(27,25,24,170),3.8,Qt::SolidLine,Qt::RoundCap));
+        painter.strokePath(outline,QPen(QColor("#ffb64d"),2.,Qt::SolidLine,Qt::RoundCap));
+        painter.restore();
     }
 
     void drawFocus(QPainter& p) const {
@@ -642,6 +716,56 @@ ContactFaceView::ContactFaceView(const gt::model::GuiModel& model, QWidget* pare
 }
 
 ContactFaceView::~ContactFaceView() = default;
+
+void ContactFaceView::setCollisionShape(int bodyId,std::shared_ptr<const gt::analysis::RigidContactShape> shape) {
+    auto& s=*scene_;
+    s.collisionBody=bodyId;
+    s.collisionShape=std::move(shape);
+    s.colorsDirty=true;
+    update();
+}
+
+void ContactFaceView::setCollisionBodies(const QSet<int>& enabled) {
+    auto& s=*scene_;
+    s.enabledBodies=enabled;
+    s.colorsDirty=true;
+    update();
+}
+
+void ContactFaceView::frameCollisionBody(bool isolate,bool animate) {
+    auto& s=*scene_;
+    const auto found=s.faceIds.find(s.collisionBody);
+    if (found==s.faceIds.end()) return;
+    s.visible.clear();
+    Vec lo,hi;
+    bool started=false;
+    auto include=[&](Vec p) {
+        if (!started) { lo=hi=p; started=true; }
+        for (int j:{0,1,2}) { lo[j]=std::min(lo[j],p[j]); hi[j]=std::max(hi[j],p[j]); }
+    };
+    for (int id=0;id<int(s.faces.size());++id) {
+        const auto& face=s.faces[id];
+        if (!isolate || face.body==s.collisionBody) s.visible.push_back(id);
+        if (face.body==s.collisionBody)
+            for (int v:face.vertex) include(s.camera.rotatedVector(s.vertices[v]));
+    }
+    if (s.collisionShape) {
+        const auto& shape=*s.collisionShape;
+        if (shape.sphereRadius>0.) {
+            const auto c=s.camera.rotatedVector(displayPoint(shape.sphereCenter));
+            const float r=float(shape.sphereRadius);
+            include(c-Vec(r,r,r));
+            include(c+Vec(r,r,r));
+        } else for (const auto& v:shape.vertices) include(s.camera.rotatedVector(displayPoint(v)));
+    }
+    if (!started) return resetOverview(false);
+    const auto span=hi-lo;
+    const int w=std::max(width(),1),h=std::max(height(),1);
+    const double fit=std::max(double(span.x())/w,double(span.y())/h)*std::min(w,h);
+    s.to={s.camera.conjugated().rotatedVector((lo+hi)*.5f),s.camera,std::max(1.e-10,fit*1.24),{}};
+    s.moveToTarget(animate && isVisible());
+    update();
+}
 
 void ContactFaceView::focusContact(const QJsonObject& row, bool animate) {
     if (row.isEmpty()) return resetOverview(animate);
@@ -763,6 +887,7 @@ void ContactFaceView::paintEvent(QPaintEvent*) {
     painter.setRenderHint(QPainter::SmoothPixmapTransform);
     painter.drawImage(rect(), s.image);
     s.drawFocus(painter);
+    s.drawCollision(painter);
     drawAxes(painter, s.camera, height());
 }
 
@@ -781,7 +906,7 @@ void ContactFaceView::mouseMoveEvent(QMouseEvent* event) {
     if (s.button == Qt::NoButton) {
         s.render(size(), devicePixelRatioF());
         const int hit = s.hit(p);
-        const int id = hit < 0 ? -1 : s.patch[hit];
+        const int id = hit < 0 ? -1 : s.collisionBody>=0 ? s.faces[hit].body : s.patch[hit];
         if (s.hover == id) return;
         s.hover = id;
         s.colorsDirty = true;

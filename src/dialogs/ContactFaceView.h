@@ -3,10 +3,12 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QWidget>
+#include <QSet>
 #include <functional>
 #include <memory>
 
 namespace gt::model { class GuiModel; }
+namespace gt::analysis { struct RigidContactShape; }
 
 // A read-only snapshot of the initial rigid-body geometry. Triangle indices
 // always refer to contactMesh(body), including when isolating a mesh part.
@@ -17,6 +19,10 @@ public:
 
     std::function<void(int bodyId, int triangle)> onFacePicked;
     std::function<void()> onOverviewRequested;
+    // Body selection uses the same camera and hit buffer as the face picker.
+    void setCollisionShape(int bodyId, std::shared_ptr<const gt::analysis::RigidContactShape> shape);
+    void setCollisionBodies(const QSet<int>& enabled);
+    void frameCollisionBody(bool isolate, bool animate = true);
     void setHighlight(int slot, int bodyId, const QJsonArray& triangles);
     void setFilter(int bodyId, int firstVertex = -1, int count = -1);
     void setPlane(const QString& plane);

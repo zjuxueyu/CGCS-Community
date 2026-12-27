@@ -12,6 +12,7 @@ class QListWidget;
 class QPushButton;
 class QLabel;
 class QTableWidget;
+class QTabWidget;
 namespace gt::model { class GuiModel; }
 
 namespace gt::ui {
@@ -54,7 +55,8 @@ private:
 const QStringList& surfaceColumns();
 QJsonObject contactRow(const QTableWidget* table, int index, const QStringList& keys,
                         int* invalidColumn = nullptr);
-bool applyCollisionBodies(model::GuiModel& model, QPushButton* button);
-QPushButton* collisionBodiesButton(const model::GuiModel& draft, QCheckBox* automatic, QWidget* owner);
+QWidget* addCollisionBodiesPage(const model::GuiModel& draft, QCheckBox* automatic,
+                                QPushButton* shortcut, QTabWidget* tabs);
+bool applyCollisionBodies(model::GuiModel& model, QWidget* page);
 
 } // namespace gt::ui

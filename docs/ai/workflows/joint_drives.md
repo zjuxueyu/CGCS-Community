@@ -129,7 +129,7 @@
 {"tool":"model.set_contacts","parameters":{"unifiedContact":true,"contactRestitution":0.25}}
 ```
 
-- 当 `unifiedContact` 为 true，动力和考虑惯性的驱动会统一求解已启用的显式面接触、自动刚体碰撞和地面接触的法向与切向响应。切换模式不会新增接触或开启碰撞检测。需要时在左栏底部勾选「自动检测刚体碰撞」并选择碰撞体。找形、静力、拟静力与初始平衡始终沿用每对 `contactMethod`。
+- 当 `unifiedContact` 为 true，动力和考虑惯性的驱动会统一求解已启用的显式面接触、自动刚体碰撞和地面接触的法向与切向响应。切换模式不会新增接触或开启碰撞检测。需要时在「碰撞体」页勾选「启用碰撞」，直接点选列表或图中的刚体。找形、静力、拟静力与初始平衡始终沿用每对 `contactMethod`。
 - 统一模式下，「恢复系数」对应 `contactRestitution`，取值 0 到 1，省略时保留原值。指定后全局覆盖逐对法向阻尼比换算的恢复系数，清空后恢复自动换算。用 `{"clearContactRestitution":true}` 清除此项，不能同时指定数值。关闭 `unifiedContact` 也会保留已保存的系数。
 - 切换后重新求解对应任务。模型级字段不写入动力任务及各接触行。
 

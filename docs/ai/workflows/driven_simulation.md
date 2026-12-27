@@ -199,7 +199,7 @@
 
 用 `model.read_contacts` 读取结构页的全部面接触和滑轮，调用 `model.set_contacts` 更新。找形、静力、驱动与动力共用模型定义。`surfaceContacts` 和 `pulleys` 分别整组替换，传 `[]` 主动清空，省略保留。模型已定义的数组优先于各任务的同名数组，包括空数组。未在模型定义时，支座驱动可用 `analysis.get_driven_task` 读取该任务的 `contactOptions`，用 `analysis.update_driven_task` 写入完整的 `contactOptions`，传 `{}` 清空本任务的接触与滑轮。使用面接触或滑轮时，分段滑索摩擦 `frictionMode` 设为 `disabled`。
 
-「结构 → 接触」左侧「静力接触」下方的「动力接触（全模型）」下拉框对应 `model.set_contacts` 顶层字段 `unifiedContact`。默认「沿用静力设置」为 false。选择「统一接触（摩擦锥）」即设为 true，动力分析和勾选“考虑动力效应”的驱动对已启用的面接触、刚体碰撞及地面接触统一求解法向力和切向摩擦。找形、静力、拟静力和初始平衡始终使用各接触对的设置。单独切换时只提交 `{"unifiedContact":true}` 或 `{"unifiedContact":false}`，保留接触对、碰撞开关与滑轮。自动检测刚体碰撞的开关和碰撞体选择位于左栏底部。
+「结构 → 接触」左侧「静力接触」下方的「动力接触（全模型）」下拉框对应 `model.set_contacts` 顶层字段 `unifiedContact`。默认「沿用静力设置」为 false。选择「统一接触（摩擦锥）」即设为 true，动力分析和勾选“考虑动力效应”的驱动对已启用的面接触、刚体碰撞及地面接触统一求解法向力和切向摩擦。找形、静力、拟静力和初始平衡始终使用各接触对的设置。单独切换时只提交 `{"unifiedContact":true}` 或 `{"unifiedContact":false}`，保留接触对、碰撞开关与滑轮。在「碰撞体」页勾选「启用碰撞」后，点列表行或图中的刚体即可切换参与状态。
 
 统一模式下，「恢复系数」对应 `contactRestitution`，取值 0 到 1，全局覆盖逐对法向阻尼比换算的恢复系数，清空后恢复自动换算。`model.read_contacts` 返回中省略此值表示按阻尼比换算。传 `{"clearContactRestitution":true}` 恢复自动换算，不能同时传 `contactRestitution`。这些字段只写在模型级，驱动任务的 `contactOptions` 与 `dynamicDrive` 保持原样。
 

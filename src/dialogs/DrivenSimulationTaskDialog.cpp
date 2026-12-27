@@ -918,7 +918,9 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
         automatic->setChecked(data.value("rigidBodyContact").toBool());
         automatic->setToolTip(en ? "Use rigid collision shapes in addition to the pairs below."
                                  : "除下方指定的接触对外，还按刚体碰撞外形自动检测。");
-        bodyFilter = gt::ui::collisionBodiesButton(*draft,automatic,&dialog);
+        bodyFilter = new QPushButton(&dialog);
+        bodyFilter->setObjectName("contactBodyFilter");
+        bodyFilter->setAutoDefault(false);
         sources = new QComboBox(&dialog);
         sources->setObjectName("contactTaskSource");
         QJsonArray defaults;
@@ -1204,6 +1206,7 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
     };
     auto* surfaces = makePage(true);
     auto* cables = makePage(false);
+    auto* bodiesPage = bodyFilter ? gt::ui::addCollisionBodiesPage(*draft,automatic,bodyFilter,tabs) : nullptr;
     if (overview) {
         tabs->setCurrentWidget(overview);
         QObject::connect(tabs,&QTabWidget::currentChanged,overview,[=](int) {
@@ -1330,8 +1333,8 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
                 return;
             }
         }
-        if (draft && bodyFilter && bodiesChanged)
-            *bodiesChanged=gt::ui::applyCollisionBodies(*draft,bodyFilter);
+        if (draft && bodiesPage && bodiesChanged)
+            *bodiesChanged=gt::ui::applyCollisionBodies(*draft,bodiesPage);
         data = updated;
         dialog.accept();
     });

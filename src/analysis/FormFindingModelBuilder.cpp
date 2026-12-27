@@ -1,5 +1,7 @@
 #include "model/AxialSpring.h"
 #include "analysis/FormFindingModelBuilder.h"
+#include "analysis/CollisionProxyGeometry.h"
+#include "analysis/RigidContactGeometry.h"
 #include "analysis/ModelContactOptions.h"
 #include "model/FaceSelection.h"
 #include "analysis/BeamBending.h"
@@ -1738,12 +1740,22 @@ std::vector<SuperElementRecord> buildSuperElementRecords(
     return records;
 }
 
+} // namespace
+
+namespace gt::analysis {
+
 // Proxies live in the undeformed frame, relative to the same origin used by
 // rigid kinematics. They never replace meshVertices used for display or inertia.
-void prepareCollisionMesh(const GeneralizedNode& body, const Vector3& origin,
-                          gt::analysis::ContactMesh& mesh) {
+void prepareCollisionMesh(const gt::model::GeneralizedNode& body,
+                          const gt::model::CollisionProxy& proxy,
+                          const gt::math::Vector3& origin, ContactMesh& mesh) {
     using Shape = gt::model::CollisionProxy::Shape;
-    const auto& proxy = body.collision;
+    if (proxy.shape == Shape::Disabled) {
+        mesh.disabled = true;
+        return;
+    }
+    if (body.meshVertices.empty())
+        throw std::invalid_argument(QStringLiteral("刚体 #%1 缺少碰撞网格顶点。").arg(body.id).toStdString());
     const auto offset = [&](const QVector3D& point) -> Vector3 {
         return Vector3(point.x(), point.y(), point.z()) - origin;
     };
@@ -1787,9 +1799,36 @@ void prepareCollisionMesh(const GeneralizedNode& body, const Vector3& origin,
                       {0, 4, 6}, {0, 6, 2}, {1, 3, 7}, {1, 7, 5}};
 }
 
-} // namespace
-
-namespace gt::analysis {
+bool previewCollisionShape(const gt::model::GeneralizedNode& body,
+                           const gt::model::CollisionProxy& proxy,
+                           RigidContactShape& result) {
+    using Shape = gt::model::CollisionProxy::Shape;
+    result = {};
+    if (body.meshVertices.empty() || body.meshFaces.empty() ||
+        (proxy.shape != Shape::Automatic && proxy.shape != Shape::Box && proxy.shape != Shape::Sphere))
+        return false;
+    if (proxy.shape != Shape::Automatic) {
+        for (const auto& p : body.meshVertices)
+            if (!std::isfinite(p.x()) || !std::isfinite(p.y()) || !std::isfinite(p.z())) return false;
+    }
+    ContactMesh mesh;
+    try {
+        // A zero origin keeps vertices and fitted centres in the UI frame.
+        prepareCollisionMesh(body, proxy, Vector3::Zero(), mesh);
+    } catch (const std::invalid_argument&) {
+        return false;
+    }
+    if (mesh.sphereRadius > 0.) {
+        if (!std::isfinite(2. * mesh.sphereRadius)) return false;
+        result.sphereCenter = result.boxCenter = mesh.sphereCenter;
+        result.sphereRadius = mesh.sphereRadius;
+        result.boxHalfExtent = Vector3::Constant(mesh.sphereRadius);
+        result.radius = mesh.sphereCenter.norm() + mesh.sphereRadius;
+        result.minThickness = 2. * mesh.sphereRadius;
+        return true;
+    }
+    return buildRigidContactShape(mesh.vertices, mesh.triangles, result);
+}
 
 SolverTables FormFindingModelBuilder::build(const GuiModel& guiModel,
                                             const FormFindingOptions& input) {
@@ -1856,7 +1895,7 @@ SolverTables FormFindingModelBuilder::build(const GuiModel& guiModel,
             gt::math::Vector3 center = gt::math::Vector3::Zero();
             for (const auto& point : record.initialActiveCoords) center += point;
             center /= double(record.initialActiveCoords.size());
-            prepareCollisionMesh(*body, center, mesh);
+            prepareCollisionMesh(*body, body->collision, center, mesh);
         }
         for (const auto& joint : guiModel.constraints()) {
             const auto type = joint.type.trimmed().toLower();

@@ -1,5 +1,7 @@
 // tests/run_solid_modeling_integration_tests.py --source tests/ModelContactDialogTests.cpp
 #include "analysis/AnalysisTaskTypes.h"
+#include "analysis/CollisionProxyGeometry.h"
+#include "analysis/RigidContactGeometry.h"
 #include "analysis/ModelContactOptions.h"
 #include "dialogs/ContactSettingsDialog.h"
 #include "dialogs/DrivenSimulationTaskDialog.h"
@@ -19,6 +21,8 @@
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QMessageBox>
+#include <QMouseEvent>
+#include <QRegularExpression>
 #include <QPushButton>
 #include <QTableWidget>
 #include <QTabWidget>
@@ -55,10 +59,55 @@ void editFriction(const QString& value) {
     field->setText(value);
     emit field->textEdited(field->text());
 }
+QTabWidget* openCollisionPage(bool shortcut=true) {
+    auto* dialog=QApplication::activeModalWidget();
+    auto* tabs=widget<QTabWidget>("contactTabs");
+    auto* page=widget<QWidget>("collisionBodyPage");
+    check(tabs->count()==4 && tabs->widget(1)==page &&
+          tabs->widget(2)->isAncestorOf(widget<QTableWidget>("drivenSurfaceTable")) &&
+          tabs->widget(3)->isAncestorOf(widget<QTableWidget>("drivenPulleyTable")),
+          "model contact tabs contain pairs, bodies, parameters and pulleys");
+    if (shortcut) widget<QPushButton>("contactBodyFilter")->click();
+    else tabs->setCurrentWidget(page);
+    QApplication::processEvents(); // Let the lazily created preview enter the visible layout.
+    check(QApplication::activeModalWidget()==dialog && tabs->currentWidget()==page &&
+          page->isAncestorOf(widget<QListWidget>("contactBodyList")) &&
+          page->isAncestorOf(widget<QWidget>("collisionBodyPreview")) &&
+          widget<QListWidget>("contactBodyList")->isVisible() &&
+          widget<QWidget>("collisionBodyPreview")->isVisible(),
+          "body list and scene share the main contact dialog");
+    return tabs;
+}
+void checkCollisionCount(int expected) {
+    auto* list=widget<QListWidget>("contactBodyList");
+    int count=0;
+    for(int i=0;i<list->count();++i)
+        if (list->item(i)->checkState()==Qt::Checked) ++count;
+    auto* label=widget<QLabel>("collisionBodyCount");
+    const auto number=QRegularExpression("[0-9]+").match(label->text());
+    if (count!=expected || !number.hasMatch() || number.captured().toInt()!=expected)
+        std::cerr<<"expected "<<expected<<" bodies, list "<<count<<", label "<<number.captured().toStdString()<<std::endl;
+    check(count==expected && number.hasMatch() && number.captured().toInt()==expected,
+          "checked collision proxies agree with the live count");
+}
+void selectCollisionBodies(bool all) {
+    for(auto* button:widget<QWidget>("collisionBodyPage")->findChildren<QPushButton*>()) {
+        const auto text=button->text().remove('&').trimmed();
+        if (text==(all?"全选":"全不选") || text==(all?"All":"None")) {
+            button->click();
+            return;
+        }
+    }
+    check(false,"collision select all / none buttons");
+}
 void ok() {
-    auto* box = QApplication::activeModalWidget()->findChild<QDialogButtonBox*>();
-    check(box,"dialog buttons");
-    box->button(QDialogButtonBox::Ok)->click();
+    for(auto* box:QApplication::activeModalWidget()->findChildren<QDialogButtonBox*>()) {
+        if(auto* button=box->button(QDialogButtonBox::Ok); button && button->isVisible()) {
+            button->click();
+            return;
+        }
+    }
+    check(false,"dialog buttons");
 }
 }
 int main(int argc,char** argv) {
@@ -87,6 +136,32 @@ int main(int argc,char** argv) {
     gt::model::GuiModel model;
     const int rail=model.addCuboidNode("rail",{0,0,0},.2,.01,.02,1.);
     const int wheel=model.addCuboidNode("wheel",{0,.01f,0},.02,.02,.02,1.);
+    {
+        const auto& body=*model.findGeneralizedNode(wheel);
+        using Proxy=gt::model::CollisionProxy;
+        gt::analysis::RigidContactShape geometry;
+        Proxy proxy;
+        using gt::analysis::previewCollisionShape;
+        check(previewCollisionShape(body,proxy,geometry) && geometry.edges.size()==12,
+              "automatic preview uses merged solver hull edges");
+        const auto center=geometry.boxCenter.eval();
+        const auto half=geometry.boxHalfExtent.eval();
+        proxy.shape=Proxy::Shape::Box;
+        proxy.boxSize[0]=.037;
+        check(previewCollisionShape(body,proxy,geometry) && (geometry.boxCenter-center).norm()<1.e-9 &&
+              std::abs(geometry.boxHalfExtent[0]-.0185)<1.e-9 &&
+              std::abs(geometry.boxHalfExtent[1]-half[1])<1.e-9,
+              "box preview fits unset axes and uses full size for entered values");
+        proxy.shape=Proxy::Shape::Sphere;
+        check(previewCollisionShape(body,proxy,geometry) && (geometry.sphereCenter-center).norm()<1.e-9 &&
+              std::abs(geometry.sphereRadius-half.norm())<1.e-9,"sphere auto fit on translated mesh");
+        proxy.radius=.0295;
+        check(previewCollisionShape(body,proxy,geometry) && geometry.sphereRadius==.0295,
+              "manual sphere radius");
+        proxy.shape=Proxy::Shape::Disabled;
+        check(!previewCollisionShape(body,proxy,geometry) && geometry.sphereRadius==0.,
+              "disabled proxy does not leave stale preview geometry");
+    }
     using A=QJsonArray;
     auto contact=gt::model::surfaceFromFaces(model,rail,2,wheel,0,1.e7,0.);
     contact.remove("pick");
@@ -145,7 +220,7 @@ int main(int argc,char** argv) {
         widget<QComboBox>("modelDynamicContactMethod")->setCurrentIndex(1);
         auto* e=widget<QLineEdit>("modelContactRestitution");
         e->setText("1.05");
-        widget<QTabWidget>("contactTabs")->setCurrentIndex(1);
+        widget<QTabWidget>("contactTabs")->setCurrentIndex(2);
         bool warned=false;
         QTimer::singleShot(0,[&] {
             auto* m=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
@@ -330,13 +405,15 @@ int main(int argc,char** argv) {
     model.findGeneralizedNodeMutable(rail)->collision.shape=Shape::Sphere;
     for (bool commit:{false,true}) {
         QTimer::singleShot(0,[commit] {
-            QTimer::singleShot(0,[] {
-                auto* list=widget<QListWidget>("contactBodyList");
-                check(list->count()==2,"two collision candidates");
-                list->item(1)->setCheckState(Qt::Unchecked);
-                ok();
-            });
-            widget<QPushButton>("contactBodyFilter")->click();
+            auto* tabs=openCollisionPage();
+            auto* list=widget<QListWidget>("contactBodyList");
+            check(list->count()==2,"two collision candidates");
+            checkCollisionCount(2);
+            list->item(1)->setCheckState(Qt::Unchecked);
+            tabs->setCurrentIndex(0);
+            openCollisionPage(false);
+            check(list->item(1)->checkState()==Qt::Unchecked,"checks survive tab changes");
+            checkCollisionCount(1);
             if (commit) ok();
             else qobject_cast<QDialog*>(QApplication::activeModalWidget())->reject();
         });
@@ -346,16 +423,143 @@ int main(int argc,char** argv) {
               "preserve custom proxy and cancel");
     }
 
+    const auto savedContactSettings=model.modelContactOptions();
+    const auto savedRail=model.findGeneralizedNode(rail)->collision;
+    const auto savedWheel=model.findGeneralizedNode(wheel)->collision;
+    QTimer::singleShot(0,[rail,wheel] {
+        auto* tabs=openCollisionPage(false);
+        auto* list=widget<QListWidget>("contactBodyList");
+        auto* view=static_cast<ContactFaceView*>(widget<QWidget>("collisionBodyPreview"));
+        auto* shape=widget<QComboBox>("contactProxyShape");
+        auto* radius=widget<QDoubleSpinBox>("contactProxyR");
+        auto* isolate=widget<QCheckBox>("isolateCollisionBody");
+        check(view->isVisible() && view->onFacePicked && view->onOverviewRequested,
+              "collision preview supports picking and overview");
+        auto* enabled=widget<QCheckBox>("collisionEnabled");
+        auto* automatic=widget<QCheckBox>("modelRigidBodyContact");
+        check(enabled->isVisible() && enabled->isChecked()==automatic->isChecked(),
+              "both pages use the same collision switch");
+        tabs->setCurrentIndex(0);
+        automatic->setChecked(true);
+        check(enabled->isChecked(),"pair page enables collision body picking");
+        automatic->setChecked(false);
+        check(!enabled->isChecked(),"pair page disables collision body picking");
+        tabs->setCurrentIndex(1);
+        checkCollisionCount(1);
+        view->onFacePicked(wheel,0);
+        check(list->currentRow()==1 && list->item(1)->checkState()==Qt::Unchecked &&
+              shape->currentIndex()==0,"disabled collision preview only locates a body");
+        checkCollisionCount(1);
+        enabled->click();
+        check(automatic->isChecked(),"collision page enables the model switch");
+        enabled->click();
+        tabs->setCurrentIndex(0);
+        automatic->click();
+        check(tabs->currentIndex()==1 && enabled->isChecked(),"enabling collision opens the body tab");
+        QApplication::processEvents();
+        const auto click=[](QWidget* target,QPointF p) {
+            QMouseEvent press(QEvent::MouseButtonPress,p,target->mapToGlobal(p),Qt::LeftButton,
+                              Qt::LeftButton,Qt::NoModifier);
+            QApplication::sendEvent(target,&press);
+            QMouseEvent release(QEvent::MouseButtonRelease,p,target->mapToGlobal(p),Qt::LeftButton,
+                                Qt::NoButton,Qt::NoModifier);
+            QApplication::sendEvent(target,&release);
+        };
+        const auto second=list->visualItemRect(list->item(1));
+        const QPoint indicator(second.left()+gt::ui::dp(15),second.center().y());
+        click(list->viewport(),second.center());
+        checkCollisionCount(2);
+        click(list->viewport(),indicator);
+        checkCollisionCount(1);
+        click(list->viewport(),indicator);
+        checkCollisionCount(2);
+        click(list->viewport(),second.center());
+        checkCollisionCount(1);
+        const QPointF projected=view->trianglePosition(rail,2);
+        check(view->rect().contains(projected.toPoint()),"projected model body on screen");
+        click(view,projected);
+        check(list->currentRow()>=0,"picking updates current item");
+        const auto toggled=list->currentRow();
+        checkCollisionCount(toggled==0?0:2);
+        click(view,projected);
+        checkCollisionCount(1);
+        list->setCurrentRow(0);
+        checkCollisionCount(1);
+        view->onFacePicked(wheel,0);
+        check(list->currentRow()==1 && list->item(1)->checkState()==Qt::Checked,
+              "a single preview click both focuses and checks the body");
+        checkCollisionCount(2);
+        view->onFacePicked(wheel,0);
+        check(list->currentRow()==1 && list->item(1)->checkState()==Qt::Unchecked,
+              "a second preview click unchecks the current body");
+        checkCollisionCount(1);
+        shape->setCurrentIndex(1);
+        auto* x=widget<QDoubleSpinBox>("contactProxyX");
+        check(x->isVisible() && !radius->isVisible(),"box shape shows size fields");
+        x->setValue(37.);
+        checkCollisionCount(2);
+        list->setCurrentRow(0);
+        check(shape->currentIndex()==2 && radius->isVisible() && !x->isVisible(),
+              "list selection restores sphere controls");
+        checkCollisionCount(2);
+        view->onFacePicked(wheel,0);
+        check(list->currentRow()==1 && shape->currentIndex()==1 && x->value()==37. &&
+              list->item(1)->checkState()==Qt::Unchecked,"unchecking preserves edited box dimensions");
+        shape->setCurrentIndex(2);
+        radius->setValue(29.5);
+        view->onFacePicked(rail,2);
+        check(list->currentRow()==0 && radius->value()==0. && list->item(0)->checkState()==Qt::Unchecked,
+              "selection keeps sphere radii independent");
+        list->setCurrentRow(1);
+        check(radius->value()==29.5 && list->item(1)->checkState()==Qt::Checked,
+              "list selection restores radius without toggling the body");
+        checkCollisionCount(1);
+        widget<QPushButton>("focusCollisionBody")->click();
+        isolate->setChecked(true);
+        widget<QPushButton>("collisionOverview")->click();
+        check(!isolate->isChecked() && list->currentRow()==1,"overview clears isolation, keeps selection");
+        isolate->setChecked(true);
+        const auto pos=view->rect().center();
+        QMouseEvent dbl(QEvent::MouseButtonDblClick,QPointF(pos),QPointF(view->mapToGlobal(pos)),
+                        Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+        QApplication::sendEvent(view,&dbl);
+        check(!isolate->isChecked(),"double-click returns to all bodies");
+        selectCollisionBodies(false);
+        checkCollisionCount(0);
+        view->onFacePicked(rail,2);
+        check(list->currentRow()==0 && list->item(0)->checkState()==Qt::Checked,
+              "body can be picked again after clearing all");
+        checkCollisionCount(1);
+        view->onFacePicked(rail,2);
+        checkCollisionCount(0);
+        selectCollisionBodies(true);
+        checkCollisionCount(2);
+        list->item(0)->setCheckState(Qt::Unchecked);
+        checkCollisionCount(1);
+        tabs->setCurrentIndex(2);
+        tabs->setCurrentIndex(3);
+        tabs->setCurrentIndex(0);
+        openCollisionPage();
+        list->setCurrentRow(1);
+        check(shape->currentIndex()==2 && radius->value()==29.5 &&
+              list->item(0)->checkState()==Qt::Unchecked,"proxy draft survives all tabs");
+        enabled->click();
+        check(!automatic->isChecked(),"collision page disables the model switch");
+        qobject_cast<QDialog*>(QApplication::activeModalWidget())->reject();
+    });
+    check(!edit() && model.modelContactOptions()==savedContactSettings &&
+          model.findGeneralizedNode(rail)->collision==savedRail &&
+          model.findGeneralizedNode(wheel)->collision==savedWheel,
+          "cancel main contact editor discards dimensions, radius and checked states");
     QTimer::singleShot(0,[] {
-        QTimer::singleShot(0,[] {
-            auto* list=widget<QListWidget>("contactBodyList");
-            list->setCurrentRow(1);
-            widget<QComboBox>("contactProxyShape")->setCurrentIndex(2);
-            widget<QDoubleSpinBox>("contactProxyR")->setValue(29.5);
-            check(list->item(1)->checkState()==Qt::Checked,"setting an explicit shape enables its proxy");
-            ok();
-        });
-        widget<QPushButton>("contactBodyFilter")->click();
+        auto* tabs=openCollisionPage();
+        auto* list=widget<QListWidget>("contactBodyList");
+        list->setCurrentRow(1);
+        check(list->item(1)->checkState()==Qt::Unchecked,"reopen after cancel restores disabled body");
+        widget<QComboBox>("contactProxyShape")->setCurrentIndex(2);
+        widget<QDoubleSpinBox>("contactProxyR")->setValue(29.5);
+        check(list->item(1)->checkState()==Qt::Checked,"setting an explicit shape enables its proxy");
+        tabs->setCurrentIndex(0);
         ok();
     });
     check(edit(),"proxy radius edit");
@@ -461,6 +665,58 @@ int main(int argc,char** argv) {
                 check(QApplication::activeModalWidget()->grab().save(dir.filePath(name)),"save screenshot");
             }
         };
+        std::vector<gt::model::CollisionProxy> originalProxies;
+        for (const auto& body:ws.modellingModel.generalizedNodes()) originalProxies.push_back(body.collision);
+        QTimer::singleShot(80,[&] {
+            openCollisionPage();
+            QTimer::singleShot(550,[&] {
+                auto* bodies=widget<QListWidget>("contactBodyList");
+                auto* preview=static_cast<ContactFaceView*>(widget<QWidget>("collisionBodyPreview"));
+                check(bodies->count()==6 && preview->isVisible() &&
+                      !widget<QCheckBox>("isolateCollisionBody")->isChecked(),
+                      "show the complete six-body structure on entry");
+                widget<QCheckBox>("collisionEnabled")->setChecked(true);
+                selectCollisionBodies(false);
+                preview->onFacePicked(rows.at(0).toObject()["masterBody"].toInt(),0);
+                preview->onFacePicked(rows.at(0).toObject()["slaveBody"].toInt(),0);
+                checkCollisionCount(2);
+                widget<QPushButton>("collisionOverview")->click();
+                QTimer::singleShot(550,[&,bodies] {
+                    save("Bodies.png");
+                    bodies->setCurrentRow(5);
+                    widget<QComboBox>("contactProxyShape")->setCurrentIndex(2);
+                    widget<QDoubleSpinBox>("contactProxyR")->setValue(29.5);
+                    widget<QPushButton>("focusCollisionBody")->click();
+                    QTimer::singleShot(550,[&,bodies] {
+                        save("BodySphere.png");
+                        bodies->setCurrentRow(1);
+                        bodies->item(1)->setCheckState(Qt::Checked);
+                        widget<QComboBox>("contactProxyShape")->setCurrentIndex(1);
+                        for (const auto* dimension:{"contactProxyX","contactProxyY","contactProxyZ"})
+                            widget<QDoubleSpinBox>(dimension)->setValue(0.);
+                        widget<QPushButton>("focusCollisionBody")->click();
+                        QTimer::singleShot(550,[&,bodies] {
+                            save("BodyBox.png");
+                            bodies->setCurrentRow(0);
+                            bodies->item(0)->setCheckState(Qt::Checked);
+                            widget<QComboBox>("contactProxyShape")->setCurrentIndex(0);
+                            widget<QCheckBox>("isolateCollisionBody")->setChecked(true);
+                            widget<QPushButton>("focusCollisionBody")->click();
+                            QTimer::singleShot(550,[&] {
+                                save("BodyHull.png");
+                                qobject_cast<QDialog*>(QApplication::activeModalWidget())->reject();
+                            });
+                        });
+                    });
+                });
+            });
+        });
+        check(!gt::ui::editModelContacts(nullptr,ws.modellingModel,ws.analysisTaskState),
+              "cancel the sample collision preview session");
+        check(ws.modellingModel.modelContactOptions()==source,"preview leaves contact settings intact");
+        size_t bodyIndex=0;
+        for (const auto& body:ws.modellingModel.generalizedNodes())
+            check(body.collision==originalProxies.at(bodyIndex++),"preview leaves collision proxies intact");
         QTimer::singleShot(80,[&]{
             auto* list=widget<QListWidget>("contactPairList");
             check(list->count()==5 && list->isVisible(), "contact list visible");
@@ -480,13 +736,13 @@ int main(int argc,char** argv) {
             check(!damping->isEnabled() && widget<QComboBox>("pairContactMethod")->isEnabled(),
                   "only damping is bypassed");
             save("Unified.png");
-            tabs->setCurrentIndex(1);
+            tabs->setCurrentIndex(2);
             auto* table=widget<QTableWidget>("drivenSurfaceTable");
             check(table->horizontalHeader()->visualIndex(6)<table->horizontalHeader()->visualIndex(3),
                   "static method and stiffness grouped");
             save("Table.png");
             for (int col=0;col<3;++col) {
-                tabs->setCurrentIndex(1);
+                tabs->setCurrentIndex(2);
                 emit table->cellDoubleClicked(1+col,col);
                 check(tabs->currentIndex()==0 && list->currentRow()==1+col,
                       "double-click pair identity returns to the corresponding pair");
@@ -502,19 +758,9 @@ int main(int argc,char** argv) {
             d->resize(oldSize);
             method->setCurrentIndex(originalMode);
             e->setText(previousE);
-            tabs->setCurrentIndex(2);
+            tabs->setCurrentIndex(3);
             save("Pulleys.png");
             tabs->setCurrentIndex(0);
-            QTimer::singleShot(40,[&] {
-                auto* bodies=widget<QListWidget>("contactBodyList");
-                bodies->item(1)->setCheckState(Qt::Checked);
-                bodies->setCurrentRow(5);
-                widget<QComboBox>("contactProxyShape")->setCurrentIndex(2);
-                widget<QDoubleSpinBox>("contactProxyR")->setValue(29.5);
-                save("Bodies.png");
-                qobject_cast<QDialog*>(QApplication::activeModalWidget())->reject();
-            });
-            widget<QPushButton>("contactBodyFilter")->click();
             auto* view=static_cast<ContactFaceView*>(widget<QWidget>("contactFaceView"));
             const auto row=rows[2].toObject();
             view->onFacePicked(row["slaveBody"].toInt(),row["pick"].toObject()["slave"].toInt());
