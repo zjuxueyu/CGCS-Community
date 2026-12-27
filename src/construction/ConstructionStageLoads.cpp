@@ -341,7 +341,7 @@ GuiModel ConstructionStageLoads::modelWithLoads(const GuiModel& baseline, const 
                 load.id = lineId++; load.name = name; load.groupId = customGroup; load.targetElementId = target.id;
                 load.targetKind = target.beam ? LineLoadTargetKind::BeamElement : LineLoadTargetKind::LineElement;
                 load.referenceLength = target.beam ? (baseline.findBeamElement(target.id)->referenceEnd - baseline.findBeamElement(target.id)->referenceStart).norm()
-                                                   : baseline.sequenceLengthPrecise(baseline.findElement(target.id)->subnodeIds);
+                                                   : baseline.lineElementLengthPrecise(*baseline.findElement(target.id));
                 load.preciseLoad = force; load.load = displayVector(force); lines.push_back(load);
             }
         } else if (type == QStringLiteral("surface")) {

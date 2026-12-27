@@ -316,7 +316,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
             "upperMass":{"type":"number"},"lowerMass":{"type":"number"},"pulleyMm":{"type":"number"},"rollerMm":{"type":"number"},
             "input":{"type":"string","enum":["force","energy","center"]},"interpolation":{"type":"string","enum":["linear","pchip","spline"]},
             "points":{"type":"array","items":{"type":"array","items":{"type":"number"}}},"returnToStart":{"type":"boolean"},
-            "autoContacts":{"type":"boolean"},"fixedDofs":{"type":"array","items":{"type":"boolean"}},
+            "autoContacts":{"type":"boolean"},"initialTravelMm":{"type":"number","minimum":0},"fixedDofs":{"type":"array","items":{"type":"boolean"}},
             "driveDofs":{"type":"array","items":{"type":"boolean"}}
          }})JSON")},
         [](const QJsonObject& p)->gt::ai::ToolResult {
@@ -331,7 +331,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
                 gt::io::ProjectWorkspace ws;
                 auto task=gt::geometry::buildGuide(ws.modellingModel,t);
                 task.drivenOptions.returnToStart=p["returnToStart"].toBool(true);
-                if(!p["autoContacts"].toBool(true)) task.drivenOptions.contactOptions.remove("profileContacts");
+
                 ws.analysisTaskState.tasks={task};
                 QString error;
                 if(!gt::io::ProjectFileService::saveProjectWorkspace(path,ws,&error))
@@ -445,6 +445,12 @@ void MainWindow::registerAiAnalysisCreationTools() {
         const auto *model = analysisBaselineModel();
         if (!model)
             return invalid("No analysis model is available.");
+        const auto requestedContacts=changes.value("contactOptions").toObject();
+        for (const auto key : {"profileContacts","pulleys"}) {
+            if (model->modelContactOptions().contains(key) && changes.contains("contactOptions") &&
+                requestedContacts.value(key)!=model->modelContactOptions().value(key))
+                return invalid("模型已有对应的接触或滑轮定义，请用 model.set_contacts 修改，当前任务自动继承。");
+        }
         const QString driverMode = changes.value("driverMode").toString(parameters.value("driverMode").toString("line"))
                                        .trimmed().toLower();
         const QMap<QString, QString> rangeKeys{{"line", "drivenElementRanges"}, {"air", "drivenInflationRanges"},
@@ -926,7 +932,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
                 }
                 if (range.segmentIndex == 0) {
                     const double rest = drivenElement->restLength > 0. ? drivenElement->restLength
-                                      : model->sequenceLengthPrecise(drivenElement->subnodeIds);
+                                      : model->lineElementLengthPrecise(*drivenElement);
                     if (!(rest + std::min(range.startDelta, range.endDelta) > 0.))
                         return invalid("The driven line length must remain positive.");
                 }

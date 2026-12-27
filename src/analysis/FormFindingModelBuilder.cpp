@@ -1,5 +1,7 @@
 #include "model/AxialSpring.h"
 #include "analysis/FormFindingModelBuilder.h"
+#include "analysis/ModelContactOptions.h"
+#include "model/FaceSelection.h"
 #include "analysis/BeamBending.h"
 #include "analysis/BeamDistributedLoad.h"
 
@@ -11,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -718,7 +721,7 @@ Matrix buildLineElementRows(const GuiModel& guiModel,
                            : 0.0);
             const double length = element.restLength > 0.0
                                       ? element.restLength
-                                      : guiModel.sequenceLengthPrecise(element.subnodeIds);
+                                      : guiModel.lineElementLengthPrecise(element);
             lineElementMasses->push_back(massPerLength > 0.0 && length > 0.0 ? massPerLength * length : 0.0);
         }
         if (lineElementAreas != nullptr) {
@@ -1789,8 +1792,24 @@ void prepareCollisionMesh(const GeneralizedNode& body, const Vector3& origin,
 namespace gt::analysis {
 
 SolverTables FormFindingModelBuilder::build(const GuiModel& guiModel,
-                                            const FormFindingOptions& options) {
+                                            const FormFindingOptions& input) {
     SolverTables tables;
+    tables.modelContactOptions = model::modelContactOptions(guiModel);
+    // Resolve before collecting anchors and constructing body DOFs. Driven
+    // increments already carry the accepted reference and must retain it.
+    std::optional<FormFindingOptions> merged;
+    if (!input.resolvedContactOptions) {
+        auto contact = resolvedModelContactOptions(guiModel, input.contactOptions);
+        if (!contact.value("profileContacts").toArray().isEmpty()) {
+            const auto error = model::checkFaceReferences(guiModel, contact);
+            if (!error.isEmpty()) throw std::invalid_argument(error.toStdString());
+        }
+        if (contact != input.contactOptions) {
+            merged.emplace(input);
+            merged->contactOptions = std::move(contact);
+        }
+    }
+    const auto& options = merged ? *merged : input;
     tables.pulleys=options.contactOptions.value("pulleys").toArray();
     tables.profileContacts=options.contactOptions.value("profileContacts").toArray();
     const std::vector<PointLoad> selectedLoads = filterLoads(guiModel, options);

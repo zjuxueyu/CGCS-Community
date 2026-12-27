@@ -226,7 +226,7 @@ void test() {
     if(gui) {
         auto catalog=call(win,"analysis.contact_faces");
         check(catalog["bodies"].toArray().size()==4,"AI sees both primary bodies and both sliding ends");
-        auto settings=task.drivenOptions.contactOptions;
+        auto settings=workspace.modellingModel.modelContactOptions();
         auto rows=settings["profileContacts"].toArray();
         for(int i=0;i<rows.size();++i) {
             auto row=rows.at(i).toObject();
@@ -236,7 +236,11 @@ void test() {
             rows[i]=row;
         }
         settings["profileContacts"]=rows;
-        call(win,"analysis.update_driven_task",{{"taskId",1},{"contactOptions",settings}});
+        const auto saved=call(win,"model.set_contacts",settings);
+        check(saved["profileCount"]==4 && saved["pulleyCount"]==1,"AI edits contact faces in model");
+        const auto page=call(win,"model.read_contacts",{{"pointLimit",12}});
+        check(page["nextPointOffset"]==12 && !tool(win,"model.set_contacts",{{"profileContacts",page["profileContacts"]}}).ok,
+              "partial previews cannot overwrite contact geometry");
         call(win,"geometry.create_roller_guide",{{"upperFile",drawings+"/1010加工_上部.igs"},
               {"lowerFile",drawings+"/1215下半部分结构.igs"},{"path",root+"/AI.cgcs"},{"downward",false}});
     }

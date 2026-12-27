@@ -1,5 +1,6 @@
 #include "model/AxialSpring.h"
 #include "model/GuiModel.h"
+#include "model/LineElementLength.h"
 
 #include "analysis/BeamBending.h"
 #include "analysis/BeamDistributedLoad.h"
@@ -44,7 +45,7 @@ bool materialValueChanged(double currentValue, double nextValue) {
 void clearLineSection(gt::model::Element& element) {
     element.sectionLibraryKind.clear();
     element.sectionName.clear();
-    element.sectionParameters = QJsonObject();
+    element.sectionParameters = gt::model::retainPulleyParameters(element.sectionParameters, {});
 }
 
 void clearBeamSection(gt::model::BeamElement& beamElement) {
@@ -687,6 +688,7 @@ bool sameLineEquilibriumParameters(const gt::model::Element& before,
         && before.elasticModulus == after.elasticModulus
         && before.area == after.area
         && before.frictionEnabled == after.frictionEnabled
+        && gt::model::elementPulleyDefaults(before) == gt::model::elementPulleyDefaults(after)
         && before.frictionWrapAngles == after.frictionWrapAngles;
 }
 
@@ -2373,6 +2375,7 @@ void GuiModel::clear() {
     unitInputMetadata_.clear();
     membraneCuttingSettings_ = QJsonObject();
     gradientAnalysisState_ = QJsonObject();
+    modelContactOptions_ = QJsonObject();
     groundContactOptions_ = GroundContactOptions();
     clearSolutionGuess();
     invalidateLookupCache();
@@ -4079,7 +4082,7 @@ int GuiModel::addLineLoad(const QString& loadName,
             }
             return 0;
         }
-        referenceLength = sequenceLengthPrecise(element->subnodeIds);
+        referenceLength = lineElementLengthPrecise(*element);
     }
     if (!(referenceLength > kEpsilon)) {
         if (errorMessage != nullptr) {
@@ -4673,7 +4676,7 @@ bool GuiModel::updateElement(int elementId,
             element.rhoOverE = std::max(0.0, rhoOverE);
         }
         element.restLength = (analysisType == 1 && restLength <= 0.0)
-                                 ? sequenceLength(element.subnodeIds)
+                                 ? lineElementLengthPrecise(element)
                                  : restLength;
         element.forceValue = forceValue;
         normalizeLineElementMaterial(element);
@@ -4799,8 +4802,15 @@ int GuiModel::updateLineElementsBatch(const std::vector<int>& elementIds,
             continue;
         }
         if (update.overwriteInitialStrain) {
-            computedRestLength =
-                restLengthFromInitialStrain(sequenceLengthPrecise(element.subnodeIds), update.initialStrain);
+            double length;
+            if (update.overwriteSection && update.sectionParameters.contains("pulleyRadius")) {
+                auto candidate = element;
+                candidate.sectionParameters = update.sectionParameters;
+                length = lineElementLengthPrecise(candidate);
+            } else {
+                length = lineElementLengthPrecise(element);
+            }
+            computedRestLength = restLengthFromInitialStrain(length, update.initialStrain);
             if (computedRestLength <= 0.0) {
                 ++failed;
                 continue;
@@ -4839,7 +4849,7 @@ int GuiModel::updateLineElementsBatch(const std::vector<int>& elementIds,
         if (update.overwriteSection) {
             element.sectionLibraryKind = update.sectionLibraryKind.trimmed().toLower();
             element.sectionName = update.sectionName.trimmed();
-            element.sectionParameters = update.sectionParameters;
+            element.sectionParameters = retainPulleyParameters(element.sectionParameters, update.sectionParameters);
         } else if (clearStaleSection) {
             clearLineSection(element);
         }
@@ -4859,10 +4869,10 @@ int GuiModel::updateLineElementsBatch(const std::vector<int>& elementIds,
             element.restLength = computedRestLength;
         } else if (update.overwriteRestLength) {
             element.restLength = (element.analysisType == 1 && update.restLength <= 0.0)
-                                     ? sequenceLength(element.subnodeIds)
+                                     ? lineElementLengthPrecise(element)
                                      : update.restLength;
         } else if (element.analysisType == 1 && element.restLength <= 0.0) {
-            element.restLength = sequenceLength(element.subnodeIds);
+            element.restLength = lineElementLengthPrecise(element);
         }
         if (update.overwriteForceValue) {
             element.forceValue = update.forceValue;
@@ -5570,6 +5580,17 @@ double GuiModel::sequenceLength(const std::vector<int>& subnodeIds) const {
         lengthValue += distanceBetweenSubnodes(*this, subnodeIds[idx - 1], subnodeIds[idx]);
     }
     return lengthValue;
+}
+
+double GuiModel::lineElementLengthPrecise(const Element& element) const {
+    if (element.subnodeIds.size() < 3) return sequenceLengthPrecise(element.subnodeIds);
+    try {
+        return cableLengthForSettings(*this, element, linePulleySettings(*this, element));
+    } catch (const std::invalid_argument&) {
+        // A transient invalid edit must not crash the property inspector or
+        // produce an apparently valid prestress using a straight polyline.
+        return 0.;
+    }
 }
 
 double GuiModel::sequenceLengthPrecise(const std::vector<int>& subnodeIds) const {
@@ -7115,6 +7136,27 @@ int GuiModel::duplicateSelectionTranslated(const CopySelectionSpec& selection,
     return result.totalCreated();
 }
 
+void GuiModel::pruneRemovedContactReferences() {
+    if (modelContactOptions_.isEmpty()) return;
+    invalidateLookupCache();
+    for (const auto* key : {"profileContacts", "pulleys"}) {
+        if (!modelContactOptions_.contains(key)) continue;
+        QJsonArray kept;
+        for (const auto& entry : modelContactOptions_.value(key).toArray()) {
+            const auto row = entry.toObject();
+            if (row.contains("elementId")) {
+                if (!findElement(row.value("elementId").toInt())) continue;
+            } else if (!findGeneralizedNode(row.value("roller").toInt()) ||
+                       !findGeneralizedNode(row.value("rail").toInt()) ||
+                       (row.contains("rollerSite") && !findSubnode(row.value("rollerSite").toInt()))) {
+                continue;
+            }
+            kept.append(row);
+        }
+        modelContactOptions_[key] = kept;
+    }
+}
+
 bool GuiModel::removeGeneralizedNode(int nodeId) {
     return removeGeneralizedNodes(QVector<int>{nodeId}) > 0;
 }
@@ -7191,6 +7233,7 @@ int GuiModel::removeGeneralizedNodes(const QVector<int>& nodeIds) {
     // Erasing nodes and members shifts cached vector indices. Dependent-load
     // cleanup below must resolve references against the surviving objects.
     invalidateLookupCache();
+    pruneRemovedContactReferences();
     std::erase_if(lineLoads_, [this](const LineLoad& load) {
         return load.targetKind == LineLoadTargetKind::LineElement
                    ? findElement(load.targetElementId) == nullptr
@@ -7281,6 +7324,7 @@ void GuiModel::removeItemsReferencingSubnodes(const std::vector<int>& subnodeIds
     });
     // 元素表变了，按 id 的查找缓存需在下面的 find* 之前失效。
     invalidateLookupCache();
+    pruneRemovedContactReferences();
     std::erase_if(lineLoads_, [this](const LineLoad& load) {
         return load.targetKind == LineLoadTargetKind::LineElement
                    ? findElement(load.targetElementId) == nullptr
@@ -7327,6 +7371,7 @@ bool GuiModel::removeElement(int elementId) {
             });
             return load.targetMembraneElementIds.empty();
         });
+        pruneRemovedContactReferences();
         invalidateAutoGroups(false, true);
         clearSolutionGuess();
         syncSelfWeightLoads();
@@ -7376,6 +7421,7 @@ int GuiModel::removeElements(const QVector<int>& elementIds) {
         });
         return load.targetMembraneElementIds.empty();
     });
+    pruneRemovedContactReferences();
     invalidateAutoGroups(false, true);
     clearSolutionGuess();
     syncSelfWeightLoads();
@@ -7773,7 +7819,9 @@ bool GuiModel::setLineElementSection(int elementId,
     }
     element->sectionLibraryKind = sectionLibraryKind.trimmed().toLower();
     element->sectionName = sectionName.trimmed();
-    element->sectionParameters = sectionParameters;
+    const auto previousPulley = elementPulleyDefaults(*element);
+    element->sectionParameters = retainPulleyParameters(element->sectionParameters, sectionParameters);
+    if (previousPulley != elementPulleyDefaults(*element)) clearSolutionGuess();
     return true;
 }
 
@@ -8399,7 +8447,7 @@ void GuiModel::syncSelfWeightLoads() {
         if (element.subnodeIds.size() < 2) {
             continue;
         }
-        const double referenceLength = element.restLength > 0.0 ? element.restLength : sequenceLength(element.subnodeIds);
+        const double referenceLength = element.restLength > 0.0 ? element.restLength : lineElementLengthPrecise(element);
         if (!(referenceLength > 0.0)) {
             continue;
         }

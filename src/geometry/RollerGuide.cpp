@@ -1,4 +1,5 @@
 #include "RollerGuide.h"
+#include "model/ModelContact.h"
 #include "model/FaceSelection.h"
 #include "model/AxialSpring.h"
 #include "GuideAssemblyGeometry.h"
@@ -188,6 +189,7 @@ QJsonObject guideDefaults(bool bistable) {
     target["springKA"]=0.;target["springKB"]=0.; // auto, from measured series compliance
     target["endMass"]=.03;target["springMass"]=.052;
     target["upperMass"]=.639728;target["lowerMass"]=.690958;
+    target["initialTravelMm"]=0.;target["autoContacts"]=true;
     target["downward"]=true;target["stepCount"]=1001;
     target["fixedDofs"]=Arr{true,true,true,true,true,true};
     target["driveDofs"]=Arr{true,false,true,true,true,true};
@@ -212,7 +214,9 @@ analysis::AnalysisTask buildGuide(model::GuiModel& model,const Obj& target) {
     }
     constexpr double dx=gt::analysis::sliding::upper1010::dx,dy=gt::analysis::sliding::upper1010::dy;
     constexpr double seat=.011071067811865476;
-    const double x0=-sign*a.span*.5,y0=a.height(-a.span*.5);
+    const double start=target.contains("initialTravelMm")?finiteValue(target["initialTravelMm"])*.001:0.;
+    require(start>=0. && start<a.span,"起始行程应在轮廓范围内，且小于终点。");
+    const double x0=sign*(start-a.span*.5),y0=a.height(start-a.span*.5);
     V init(float(x0),float(y0),0);
     GuiModel m;
     // Ordered ZY plane: drive direction is independent of CAD orientation. This proper rotation
@@ -288,6 +292,9 @@ analysis::AnalysisTask buildGuide(model::GuiModel& model,const Obj& target) {
     fixed->subnodes[1].preciseLocalCoord.z()=-a.h;
     fixed->subnodes[2].preciseLocalCoord.z()=a.h;
     auto* moving=m.findGeneralizedNodeMutable(carriage);
+    // Do not quantize the pulley centre to the display mesh precision.
+    // With EA=1e8 N a few nanometres already shift the initial preload.
+    moving->subnodes[0].preciseLocalCoord=math::Vector3(0.,y0,x0);
     moving->subnodes[0].name="滑轮中心 C";
     for(int i=0;i<4;++i) moving->subnodes[i+4].name=QString("滚轮 %1 · %2").arg(i/2+1).arg(i%2?"+X":"−X");
     auto site=[&](int body,int i){return m.findGeneralizedNode(body)->subnodes.at(i).id;};
@@ -354,8 +361,8 @@ analysis::AnalysisTask buildGuide(model::GuiModel& model,const Obj& target) {
     o.driverMode="support";o.returnToStart=true;o.stepCount=count;
     o.solverAlgorithm="damped_newton";o.autoResidualTolerance=false;
     o.maxIterations=100;o.residualTolerance=1.e-5;o.stepTolerance=1.e-13;
-    o.startLength=0.;o.endLength=a.span;
-    o.drivenSupportRanges.push_back({drive,math::Vector3(0.,0.,sign*a.span),1,count});
+    o.startLength=0.;o.endLength=a.span-start;
+    o.drivenSupportRanges.push_back({drive,math::Vector3(0.,0.,sign*(a.span-start)),1,count});
     Arr contacts;
     // Tag each active strip, including its exact section before the common
     // end relief. Face selection can then reconstruct the full curve even
@@ -413,8 +420,10 @@ analysis::AnalysisTask buildGuide(model::GuiModel& model,const Obj& target) {
         const int slave=tag(moving,i<2?"rollerL":"rollerR",true);
         contacts.append(contactFromFaces(m,rail,master,carriage,slave,"ZY",false,contactK,mu));
     }
-    o.contactOptions={{"profileContacts",contacts},{"pulleys",Arr{Obj{{"elementId",cable},{"radius",a.R},
+    Obj contact={{"profileContacts",target["autoContacts"].toBool(true)?contacts:Arr()},{"pulleys",Arr{Obj{{"elementId",cable},{"radius",a.R},
                                                                   {"side",1},{"plane","ZY"}}}}};
+    if (!setModelContactOptions(m,contact,&error,false))
+        throw std::invalid_argument(error.toStdString());
     model=std::move(m);
     return task;
 }

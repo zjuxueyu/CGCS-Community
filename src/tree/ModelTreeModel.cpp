@@ -108,7 +108,7 @@ double displayedElementResponse(const gt::model::GuiModel& guiModel, const gt::m
         return guiModel.membraneStressValue(element);
     }
     if (element.analysisType == 1 && element.stiffness > 0.0 && element.restLength > 0.0) {
-        const double currentLength = guiModel.sequenceLengthPrecise(element.subnodeIds);
+        const double currentLength = guiModel.lineElementLengthPrecise(element);
         return element.stiffness / element.restLength * (currentLength - element.restLength);
     }
     return element.forceValue;
@@ -947,7 +947,7 @@ void ModelTreeModel::appendElementDetails(TreeNode* parent, const gt::model::Ele
     }
     const bool isMembrane = gt::model::isMembraneElement(element);
     const double currentLength = !isMembrane && guiModel_ != nullptr
-                                     ? guiModel_->sequenceLengthPrecise(element.subnodeIds)
+                                     ? guiModel_->lineElementLengthPrecise(element)
                                      : 0.0;
     const double currentArea = isMembrane && guiModel_ != nullptr
                                    ? guiModel_->membraneAreaPrecise(element.subnodeIds)

@@ -291,15 +291,24 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
         warning->setWordWrap(true);
         box->addWidget(warning);
         auto* mechanismHelp = new QLabel(en
-            ? "profileContacts uses initial world XY points and XYZ roller centres in metres. Adding a profile enables rigid contact. "
-              "pulleys uses one continuous cable A–centre–B. side is +1 for left or −1 for right."
-            : "profileContacts 使用初始全局 XY 轮廓和 XYZ 滚子中心，新增轮廓自动开启刚体碰撞。"
-              "pulleys 使用 A–轮心–B 或 D–A–轮心–B–E 连续索。长度用 m，side 沿点序或 A→B 左侧为 1，右侧为 -1。");
+            ? "profileContacts uses initial world coordinates in plane order (default XY). Use rollerSite for the roller centre "
+              "or override it with center [x,y,z]. Adding a profile enables rigid contact. "
+              "pulleys uses one continuous cable A–centre–B or D–A–centre–B–E. Lengths in metres. side is +1 for left or −1 for right."
+            : "profileContacts 按 plane 轴序填写初始全局轮廓坐标（默认 XY）。滚心可用 rollerSite 子节点，或用 center [x,y,z] 覆盖。"
+              "新增轮廓自动开启刚体碰撞。pulleys 使用 A–轮心–B 或 D–A–轮心–B–E 连续索。长度用 m，side 沿点序或 A→B 左侧为 1，右侧为 -1。");
         mechanismHelp->setWordWrap(true);
         box->addWidget(mechanismHelp);
         auto *text = new QPlainTextEdit;
         text->setObjectName("advancedDynamicsJson");
-        const QStringList editable{"bodies","motors","tensionOnly","profileContacts","pulleys"};
+        QStringList editable{"bodies","motors","tensionOnly","profileContacts","pulleys"};
+        const bool structureProfiles = contactSettings_->modelDefinesProfiles();
+        const bool structurePulleys = contactSettings_->modelDefinesPulleys();
+        if (structureProfiles) editable.removeAll("profileContacts");
+        if (structurePulleys) editable.removeAll("pulleys");
+        if (structureProfiles || structurePulleys) {
+            mechanismHelp->setText(en ? "Edit model contact pairs and pulleys in Structure → Contacts."
+                                      : "模型接触对与滑轮在结构页的“接触面”中编辑。");
+        }
         QJsonObject advanced;
         for (const auto& key : editable)
             if (task_.dynamicOptions.robotDynamics.contains(key))
@@ -319,6 +328,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
         connect(example, &QPushButton::clicked, &dlg, [=] { text->setPlainText(sample); });
         auto* mechanisms = buttons->addButton(en ? "Profile and pulley example" : "轮廓与滑轮示例",
                                              QDialogButtonBox::ActionRole);
+        mechanisms->setVisible(!structureProfiles && !structurePulleys);
         connect(mechanisms, &QPushButton::clicked, &dlg, [=] {
             const auto raw = text->toPlainText().trimmed().toUtf8();
             const auto existing = QJsonDocument::fromJson(raw.isEmpty() ? QByteArray("{}") : raw);
@@ -328,7 +338,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
             }
             auto object = existing.object();
             const auto examples = QJsonDocument::fromJson(R"JSON({
-                "profileContacts":[{"rail":1,"roller":2,"center":[0,0.0065,0],"radius":0.0065,
+                "profileContacts":[{"rail":1,"roller":2,"plane":"XY","center":[0,0.0065,0],"radius":0.0065,
                     "points":[[-0.07,0.002],[0,0],[0.07,0.002]],"side":1,"mu":0.00903,
                     "stiffness":40000000,"dampingRatio":0.65}],
                 "pulleys":[{"elementId":1,"radius":0.012,"side":1}]

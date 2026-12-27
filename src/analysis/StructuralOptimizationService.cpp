@@ -109,7 +109,7 @@ std::optional<double> initialStrainForElement(const gt::model::GuiModel& model, 
     if (element.analysisType != 1) {
         return std::nullopt;
     }
-    const double currentLength = model.sequenceLengthPrecise(element.subnodeIds);
+    const double currentLength = model.lineElementLengthPrecise(element);
     const double initialStrain = gt::model::initialStrainFromRestLength(currentLength, element.restLength);
     if (!std::isfinite(initialStrain) || initialStrain <= -1.0) {
         return std::nullopt;
@@ -176,7 +176,7 @@ bool refreshType1RestLengths(gt::model::GuiModel& model,
         if (element == nullptr || !gt::model::isLineElement(*element) || element->analysisType != 1) {
             continue;
         }
-        const double currentLength = model.sequenceLengthPrecise(element->subnodeIds);
+        const double currentLength = model.lineElementLengthPrecise(*element);
         const double restLength = gt::model::restLengthFromInitialStrain(currentLength, initialStrain);
         if (!(restLength > 0.0) || !std::isfinite(restLength)) {
             if (errorMessage != nullptr) {

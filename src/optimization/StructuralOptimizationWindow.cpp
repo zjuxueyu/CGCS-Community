@@ -548,7 +548,7 @@ void StructuralOptimizationWindow::Impl::loadBaseline() {
         double prestress = 0.0;
         const bool type1 = element.analysisType == 1 && element.stiffness > 0.0;
         if (type1) {
-            const double strain = gt::model::initialStrainFromRestLength(baseline.sequenceLengthPrecise(element.subnodeIds),
+            const double strain = gt::model::initialStrainFromRestLength(baseline.lineElementLengthPrecise(element),
                                                                          element.restLength);
             prestress = std::isfinite(strain) ? element.stiffness * strain : 0.0;
             type1ElementIds.push_back(element.id);

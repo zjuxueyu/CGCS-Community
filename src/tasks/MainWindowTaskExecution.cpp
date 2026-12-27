@@ -35,6 +35,8 @@
 #include "dialogs/DrivenSimulationTaskDialog.h"
 #include "dialogs/JointDriveDialog.h"
 #include "analysis/JointDriveTasks.h"
+#include "analysis/DrivenContact.h"
+#include "model/ModelContact.h"
 #include "dialogs/DynamicAnalysisTaskDialog.h"
 #include "dialogs/DynamicResponseCurveDialog.h"
 #include "dialogs/DrivenResponseCurveDialog.h"
@@ -612,6 +614,38 @@ gt::math::Vector rebaseFormFindingStateToCurrentTables(const gt::analysis::FormF
     return rebaseFormFindingStateToCurrentSystem(formResult, currentTables, system);
 }
 
+// Only a converged predecessor defines the direction of sliding. A single
+// equilibrium solve has no velocity or path and uses the normal law alone.
+void continueStaticContacts(gt::analysis::FormFindingOptions& step,
+                            const gt::analysis::SolverTables& base, int index) {
+    if (index<=0 || base.profileContacts.isEmpty()) return;
+    step.contactOptions={{"profileContacts",base.profileContacts},{"pulleys",base.pulleys}};
+    gt::analysis::setDrivenContactReference(step.contactOptions,base,step.initialGuess);
+    step.resolvedContactOptions=true;
+}
+
+// Baked coordinates reset the body frame. For a picked working surface that
+// would silently change its offset, normal and moment arms. Reuse the full
+// converged material state, including the rigid rotations, on the original mesh.
+gt::math::Vector dynamicEquilibriumState(const gt::analysis::FormFindingResult& solved,
+                                         const gt::analysis::SolverTables& tables,
+                                         const gt::analysis::CasadiEquilibriumSystem& system,
+                                         bool materialReference) {
+    auto state=rebaseFormFindingStateToCurrentSystem(solved,tables,system);
+    if (!materialReference) return state;
+    if (solved.dofNumber!=system.dofNumber || solved.solution.size()<system.dofNumber)
+        throw std::invalid_argument("静力与动力模型的自由度不一致，无法继承随体工作面。请核对刚体子节点及接触设置。");
+    state.head(system.dofNumber)=solved.solution.head(system.dofNumber);
+    const auto coords=system.coordinateFunction(state.head(system.dofNumber));
+    for (int i=0;i<coords.rows();++i) {
+        const auto it=solved.solvedSubnodeCoords.find(tables.solverNodeToSubnodeId.at(i));
+        if (it!=solved.solvedSubnodeCoords.end() &&
+            (coords.row(i).transpose()-it->second).norm()>1.e-7*(1.+it->second.norm()))
+            throw std::invalid_argument("静力结果与当前模型的工作面参考构形不一致，请重新求解静力任务。");
+    }
+    return state;
+}
+
 gt::math::Vector rebuildEquilibriumGuessForCurrentModel(const gt::model::GuiModel& workingModel,
                                                         const gt::analysis::FormFindingOptions& options,
                                                         const gt::analysis::FormFindingResult& formResult,
@@ -667,7 +701,7 @@ void populateFormFindingElementForces(const gt::model::GuiModel& workingModel,
             result->elementForces.push_back(element.forceValue);
             continue;
         }
-        const double currentLength = workingModel.sequenceLengthPrecise(element.subnodeIds);
+        const double currentLength = workingModel.lineElementLengthPrecise(element);
         if (gt::model::isAxialSpring(element)) {
             result->elementForces.push_back(gt::model::springForce(gt::model::springSettings(element),currentLength));
             continue;
@@ -1292,6 +1326,7 @@ BackgroundStaticSolveResult runBackgroundStaticSolve(
 
                 gt::analysis::FormFindingOptions stepOptions = options;
                 stepOptions.initialGuess = previousSolution;
+                continueStaticContacts(stepOptions,baseTables,stepIndex);
                 const QString stepSolverAlgorithm = stepOptions.solverAlgorithm;
                 stepOptions.iterationCallback =
                     [&progressCallback,
@@ -1659,6 +1694,8 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
 
     try {
         gt::model::GuiModel dynModel = baselineModel;
+        const bool materialReference=!dynOptions.startFromCurrentState && !dynOptions.considerCableFriction
+            && !gt::model::modelContactOptions(dynModel).value("profileContacts").toArray().isEmpty();
         gt::analysis::FormFindingResult equilibriumResult;
         if (dynOptions.startFromCurrentState) {
             // 以当前状态直接起步：跳过基准平衡求解，存储几何即初始状态。初始不平衡力
@@ -1675,7 +1712,7 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
             }
             // 连续索摩擦模型已在上游完成“应用平衡态 -> 拆段 -> 烘焙”。再次应用坐标会
             // 触发分段模型自重荷载重算，破坏所引用静力工况的初始平衡。
-            if (dynOptions.frictionalCables.empty()) {
+            if (!materialReference && dynOptions.frictionalCables.empty()) {
                 QString previewError;
                 if (!applyFormFindingResultForPreview(dynModel, equilibriumResult, &previewError)) {
                     throw std::runtime_error(
@@ -1723,12 +1760,12 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
             ensureVelocitySubnodeMapped(impulse.subnodeId);
         }
         // 当前状态起步：传空状态，动力服务回退到 system.initialGuess（存储几何）。
+        const gt::analysis::CasadiEquilibriumSystem system =
+            gt::analysis::CasadiEquilibriumSystemBuilder::build(tables);
         const gt::math::Vector rebasedState =
             dynOptions.startFromCurrentState
                 ? gt::math::Vector()
-                : rebaseFormFindingStateToCurrentTables(equilibriumResult, tables);
-        const gt::analysis::CasadiEquilibriumSystem system =
-            gt::analysis::CasadiEquilibriumSystemBuilder::build(tables);
+                : dynamicEquilibriumState(equilibriumResult,tables,system,materialReference);
 
         dynOptions.considerStaticLoads = true;
         dynOptions.storeDeformedNodeTables = false;
@@ -1765,6 +1802,11 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
                                         : QStringLiteral("disabled");
         staticResult.globalFrictionMu = dynOptions.cableFrictionMu;
         staticResult.referenceModel = dynModel;
+        if (materialReference) {
+            QString previewError;
+            if (!applyFormFindingResultForPreview(staticResult.referenceModel,equilibriumResult,&previewError))
+                throw std::runtime_error(previewError.toStdString());
+        }
         staticResult.responseXAxisLabel = QStringLiteral("时间 (s)");
         staticResult.responseCurveConfig = defaultStaticResponseCurveConfig();
         staticResult.responseCurveConfig.responseType = QStringLiteral("node_displacement");
@@ -5876,6 +5918,12 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
                            "请在分析页的关节驱动中启用至少一个轴，或添加索原长变化计划。"));
         return false;
     }
+    // A drop from rest starts with the unbalanced weight. Keep checking any
+    // explicit excitation, including pulses that fail to resolve to nodal forces.
+    const bool gravityRelease = task.dynamicOptions.startFromCurrentState
+                                && task.options.considerSelfWeight
+                                && task.dynamicOptions.loadCases.empty()
+                                && task.dynamicOptions.velocityImpacts.empty();
     if (task.dynamicOptions.analysisType == QStringLiteral("impact")) {
         bool hasImpactLoad = false;
         bool hasDuration = false;
@@ -5920,10 +5968,10 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
                                     && velocity.speed > 0.0 && std::isfinite(directionNorm)
                                     && directionNorm > 1.0e-12);
         }
-        if (!hasImpactLoad && !hasVelocityImpact) {
+        if (!hasImpactLoad && !hasVelocityImpact && !gravityRelease) {
             warn(QCoreApplication::translate("CGCS", "冲击模拟"),
                 QCoreApplication::translate("CGCS", "该冲击任务既没有冲击荷载，也没有非零初速度。\n"
-                               "请在冲击页至少设置一种激励；荷载冲击和速度冲击可以叠加。"));
+                               "请设置冲击荷载或速度冲击。自由落体可选从当前状态直接起步并开启自重。"));
             return false;
         }
         if (hasImpactLoad && !hasDuration) {
@@ -6407,7 +6455,7 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
             }
         }
         if (totalMagnitude <= 0.0) {
-            if (!hasResolvedVelocityImpact) {
+            if (!hasResolvedVelocityImpact && !gravityRelease) {
                 warn(QCoreApplication::translate("CGCS", "冲击模拟"),
                     QCoreApplication::translate("CGCS", "所选冲击荷载工况没有可解析的节点集中力，且没有有效初速度。\n"
                                    "请确认荷载工况内包含节点集中力，或添加速度冲击。"));
@@ -6938,6 +6986,7 @@ bool MainWindow::executeStaticAnalysisTask(gt::analysis::AnalysisTask& task) {
 
                 gt::analysis::FormFindingOptions stepOptions = options;
                 stepOptions.initialGuess = previousSolution;
+                continueStaticContacts(stepOptions,baseTables,stepIndex);
                 auto monitorThrottle = std::make_shared<MonitorUpdateThrottle>();
                 const QString stepSolverAlgorithm = stepOptions.solverAlgorithm;
                 stepOptions.iterationCallback =
@@ -8274,7 +8323,7 @@ QVector<MainWindow::DrivenElementOption> MainWindow::availableDrivenElements() c
         } else {
             option.defaultLength = element.restLength > 0.0
                                        ? element.restLength
-                                       : sourceModel->sequenceLengthPrecise(element.subnodeIds);
+                                       : sourceModel->lineElementLengthPrecise(element);
             option.label = QStringLiteral("Element %1 | %2 | L0 %3")
                                .arg(element.id)
                                .arg(roleText)
@@ -8300,7 +8349,7 @@ MainWindow::DrivenElementOption MainWindow::drivenElementOptionForId(int element
     }
     option.defaultLength = element->restLength > 0.0
                                ? element->restLength
-                               : sourceModel->sequenceLengthPrecise(element->subnodeIds);
+                               : sourceModel->lineElementLengthPrecise(*element);
     const QString roleText = element->role.isEmpty() ? QStringLiteral("member") : element->role;
     option.label = QStringLiteral("Element %1 | %2 | L0 %3")
                        .arg(element->id)
@@ -8874,6 +8923,8 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         if (equilibriumResult.exitFlag <= 0) {
             throw std::runtime_error("动力时程基准平衡求解未收敛。");
         }
+        const bool materialReference=!task.dynamicOptions.considerCableFriction
+            && !gt::model::modelContactOptions(baselineModel).value("profileContacts").toArray().isEmpty();
         QString previewError;
         if (!applyFormFindingResultForPreview(dynModel, equilibriumResult, &previewError)) {
             throw std::runtime_error(previewError.isEmpty()
@@ -8886,10 +8937,11 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         dynTableOptions.includeJointMotors =
             task.dynamicOptions.useJointMotors && task.dynamicOptions.analysisType == "driven";
         dynTableOptions.initialGuess = gt::math::Vector();
-        tables = gt::analysis::buildDynamicTables(dynModel, dynTableOptions, task.dynamicOptions);
-        const gt::math::Vector rebasedState =
-            rebaseFormFindingStateToCurrentTables(equilibriumResult, tables);
+        tables = gt::analysis::buildDynamicTables(materialReference ? baselineModel : dynModel,
+                                                   dynTableOptions, task.dynamicOptions);
         system = gt::analysis::CasadiEquilibriumSystemBuilder::build(tables);
+        const gt::math::Vector rebasedState =
+            dynamicEquilibriumState(equilibriumResult,tables,system,materialReference);
 
         gt::analysis::DynamicAnalysisOptions dynOptions = task.dynamicOptions;
         dynOptions.considerStaticLoads = true;

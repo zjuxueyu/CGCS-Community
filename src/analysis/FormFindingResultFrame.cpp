@@ -8,6 +8,7 @@
 #include "analysis/PulleyCableTables.h"
 #include "analysis/DrivenContact.h"
 #include "model/FormFindingResultApplier.h"
+#include "model/ModelContact.h"
 
 #include <algorithm>
 #include <array>
@@ -397,6 +398,13 @@ bool buildPreviewModelFromResultFrame(const gt::model::GuiModel& referenceModel,
     }
 
     *previewModel = result.remeshedModel ? *result.remeshedModel : referenceModel;
+    // A legacy task can carry its own pulley radii. Draw its solved route
+    // and report its strain without changing the reference model or L0.
+    if (!result.tables.pulleys.isEmpty() && !previewModel->modelContactOptions().contains("pulleys")) {
+        auto options = previewModel->modelContactOptions();
+        options.insert("pulleys", result.tables.pulleys);
+        if (!gt::model::setModelContactOptions(*previewModel, options, errorMessage, false)) return false;
+    }
     if (!result.solvedSubnodeCoords.empty()) {
         if (!previewModel->applySolvedSubnodeCoords(result.solvedSubnodeCoords)) {
             if (errorMessage != nullptr) {

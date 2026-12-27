@@ -99,9 +99,9 @@ bool presentationPicking(const SceneViewportWidget& view) {
            && view.pickMode() == SceneViewportWidget::PickMode::None;
 }
 
-bool shapedMember(const gt::model::Element& e) {
+bool shapedMember(const gt::model::GuiModel& m,const gt::model::Element& e) {
     return gt::model::isAxialSpring(e) || ((e.subnodeIds.size()==3 || e.subnodeIds.size()==5)
-        && gt::model::isCableRole(e.role) && e.sectionParameters["pulleyRadius"].toDouble()>0.);
+        && gt::model::linePulleySettings(m,e).value("radius").toDouble()>0.);
 }
 
 std::vector<gt::rendering::MemberLine> memberLines(const gt::model::GuiModel& model,
@@ -118,7 +118,7 @@ std::vector<gt::rendering::MemberLine> memberLines(const gt::model::GuiModel& mo
         return gt::rendering::springGeometry(e,a,b,false,solidPick).edges;
     }
     std::vector<gt::rendering::MemberLine> lines;
-    const auto path=gt::rendering::compound::route(e,point);
+    const auto path=gt::rendering::compound::route(model,e,point);
     for(size_t j=1;j<path.size();++j)
         lines.push_back({path[j-1],path[j],0.f,gt::rendering::compound::routeSegment(e,j,path.size())});
     if(path.empty()) for(size_t j=1;j<e.subnodeIds.size();++j)
@@ -4465,7 +4465,7 @@ void SceneViewportWidget::renderGeometryPainter(QPainter& painter,
                 if (subnodeA == nullptr || subnodeB == nullptr) {
                     continue;
                 }
-                if(shapedMember(element)) {
+                if(shapedMember(*referenceModel_,element)) {
                     for(const auto& line:memberLines(*referenceModel_,element))
                         painter.drawLine(projectPoint(line.a,safeRect,frame.scale,frame.center),
                                          projectPoint(line.b,safeRect,frame.scale,frame.center));
@@ -4645,7 +4645,7 @@ void SceneViewportWidget::renderGeometryPainter(QPainter& painter,
                             ++edgeIndex;
                             return highlighted;
                         });
-        if(shapedMember(element)) {
+        if(shapedMember(*guiModel_,element)) {
             const bool highlighted=emphasized || hasSegmentHighlight;
             painter.setPen(QPen(highlighted?QColor(255,245,80):style.color,
                                 style.lineWidth+(highlighted?2.f:0.f),Qt::SolidLine,Qt::RoundCap));
@@ -6128,7 +6128,7 @@ void SceneViewportWidget::ensureWireframeCache() {
                 }
                 continue;
             }
-            if (const auto path=gt::rendering::compound::route(element,worldOf); !path.empty()) {
+            if (const auto path=gt::rendering::compound::route(*guiModel_,element,worldOf); !path.empty()) {
                 for (size_t i=1;i<path.size();++i) {
                     batch.push_back(makeVertex(path[i-1],style.color));
                     batch.push_back(makeVertex(path[i],style.color));
@@ -6886,7 +6886,7 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
             for(unsigned i:shape.indices) mesh.indices.push_back(base+i);
             continue;
         }
-        if (const auto path=gt::rendering::compound::route(e,world); !path.empty()) {
+        if (const auto path=gt::rendering::compound::route(*guiModel_,e,world); !path.empty()) {
             for (size_t i=1;i<path.size();++i)
                 section(path[i-1],path[i],e,SectionRenderMaterial::Cable,{},color,selected ||
                         isElementSegmentHighlighted(e.id,gt::rendering::compound::routeSegment(e,i,path.size())));
@@ -7304,7 +7304,7 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
                 if (sa == nullptr || sb == nullptr) {
                     continue;
                 }
-                if(shapedMember(element)) {
+                if(shapedMember(*referenceModel_,element)) {
                     for(const auto& line:memberLines(*referenceModel_,element)) {
                         refWire.push_back(makeVertex(line.a,refColor));
                         refWire.push_back(makeVertex(line.b,refColor));
@@ -7493,7 +7493,7 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
                     bucket->accent.push_back(makeVertex(p,accentColor));
                     bucket->core.push_back(makeVertex(p,coreColor));
                 };
-                if (shapedMember(element)) {
+                if (shapedMember(*guiModel_,element)) {
                     for(const auto& segment:memberLines(*guiModel_,element)) if(segment.segment==edgeIndex) {
                         emphasize(segment.a);
                         emphasize(segment.b);
@@ -8098,7 +8098,7 @@ bool SceneViewportWidget::buildSectionGpuMesh(const QRectF& safeRect,
                 continue;
             }
             if (gt::model::isLineElement(element) && gt::model::isCableRole(element.role)) {
-                if (const auto path=gt::rendering::compound::route(element,subnodePoint); !path.empty()) {
+                if (const auto path=gt::rendering::compound::route(*guiModel_,element,subnodePoint); !path.empty()) {
                     for (size_t j=1;j<path.size();++j) {
                         if(gt::rendering::compound::routeSegment(element,j,path.size())!=edgeIndex) continue;
                         appendSectionSegmentGpuMesh(path[j-1],path[j],element.sectionParameters,element.area,
@@ -8632,7 +8632,7 @@ void SceneViewportWidget::renderActualSectionsGL(const QRectF& safeRect,
                 glEnd();
                 continue;
             }
-            if(const auto path=gt::rendering::compound::route(element,subnodePoint);!path.empty()) {
+            if(const auto path=gt::rendering::compound::route(*guiModel_,element,subnodePoint);!path.empty()) {
                 for(size_t j=1;j<path.size();++j) {
                     if(gt::rendering::compound::routeSegment(element,j,path.size())!=edgeIndex) continue;
                     renderActualSectionSegmentGL(path[j-1],path[j],element.sectionParameters,element.area,color,
@@ -9144,7 +9144,7 @@ void SceneViewportWidget::renderGeometryGL(const QRectF& canvasRect,
                 if (subnodeA == nullptr || subnodeB == nullptr) {
                     continue;
                 }
-                if(shapedMember(element)) {
+                if(shapedMember(*referenceModel_,element)) {
                     memberVertices(*referenceModel_,element,[&](const QPointF& p,double z){glVertex3d(p.x(),p.y(),z);});
                     continue;
                 }
@@ -9507,7 +9507,7 @@ void SceneViewportWidget::renderGeometryGL(const QRectF& canvasRect,
                 && (gt::model::isLineElement(element) || !shouldDrawElementLinework(element))) {
                 continue;
             }
-            if(shapedMember(element)) continue;
+            if(shapedMember(*guiModel_,element)) continue;
             const auto edges = elementEdgePairs(element);
             const bool segmentHighlighted =
                 std::any_of(edges.begin(),
@@ -9605,7 +9605,7 @@ void SceneViewportWidget::renderGeometryGL(const QRectF& canvasRect,
             style.color = QColor(255, 245, 80, 255);
             style.lineWidth = std::max(style.lineWidth, 2.8f);
         }
-        if(shapedMember(element)) {
+        if(shapedMember(*guiModel_,element)) {
             const bool active=isElementSelected(element.id) || isElementHighlighted(element.id)
                               || isElementSegmentHighlighted(element.id,0);
             auto& springBatch=acquireLineBatch(style.lineWidth+(active?2.f:0.f));
@@ -9674,7 +9674,7 @@ void SceneViewportWidget::renderGeometryGL(const QRectF& canvasRect,
                 && (gt::model::isLineElement(element) || !shouldDrawElementLinework(element))) {
                 continue;
             }
-            if(shapedMember(element)) continue;
+            if(shapedMember(*guiModel_,element)) continue;
             const auto edges = elementEdgePairs(element);
             const bool segmentHighlighted =
                 std::any_of(edges.begin(),
@@ -12805,7 +12805,7 @@ SceneViewportWidget::PickedElement SceneViewportWidget::nearestElementAt(
             }
         }
 
-        if(shapedMember(element)) {
+        if(shapedMember(*guiModel_,element)) {
             const bool solid=studioRendered_ || displayOptions_.showActualSections;
             for(const auto& edge:memberLines(*guiModel_,element,solid)) {
                 const auto a=projectPoint(edge.a,safeRect,frame.scale,frame.center);
@@ -13906,7 +13906,7 @@ SceneViewportWidget::BoxSelectionHits SceneViewportWidget::collectSelectionHits(
             }
         }
 
-        if(shapedMember(element)) {
+        if(shapedMember(*guiModel_,element)) {
             const bool solid=studioRendered_ || displayOptions_.showActualSections;
             const auto shape=memberLines(*guiModel_,element,solid);
             allPointsInside=!shape.empty();

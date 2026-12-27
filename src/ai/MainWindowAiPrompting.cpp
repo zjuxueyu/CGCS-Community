@@ -779,6 +779,8 @@ QStringList MainWindow::aiGuidePacksForTool(const QString& toolName) const {
         {QStringLiteral("analysis.create_static_task"), {QStringLiteral("static_analysis")}},
         {QStringLiteral("analysis.create_driven_task"), {QStringLiteral("driven_simulation")}},
         {QStringLiteral("analysis.get_driven_task"), {QStringLiteral("driven_simulation")}},
+        {QStringLiteral("model.read_contacts"), {QStringLiteral("driven_simulation"),QStringLiteral("line_elements")}},
+        {QStringLiteral("model.set_contacts"), {QStringLiteral("driven_simulation"),QStringLiteral("line_elements")}},
         {QStringLiteral("analysis.contact_faces"), {QStringLiteral("driven_simulation")}},
         {QStringLiteral("geometry.create_roller_guide"), {QStringLiteral("driven_simulation")}},
         {QStringLiteral("analysis.update_driven_task"), {QStringLiteral("driven_simulation")}},

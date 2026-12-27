@@ -106,7 +106,7 @@ void MainWindow::registerAiOptimizationTools() {
                 || newArea <= 0.0) {
                 return std::nullopt;
             }
-            const double currentLength = guiModel_.sequenceLengthPrecise(element.subnodeIds);
+            const double currentLength = guiModel_.lineElementLengthPrecise(element);
             const double currentInitialStrain =
                 gt::model::initialStrainFromRestLength(currentLength, element.restLength);
             if (!std::isfinite(currentInitialStrain)) {

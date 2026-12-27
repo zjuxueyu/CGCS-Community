@@ -134,7 +134,7 @@ struct JointDrivePreview::Scene {
     std::vector<Body> bodies;
     std::vector<Joint> joints;
     std::vector<Segment> segments;
-    std::vector<model::Element> shapedMembers;
+    std::vector<std::pair<model::Element,QJsonObject>> shapedMembers;
     QHash<int,Pin> shapePins;
     std::vector<Pin> supports;
     QHash<int, int> jointIndex;
@@ -220,10 +220,9 @@ struct JointDrivePreview::Scene {
         for (const auto& element : model.elements()) {
             if (!model::isLineElement(element))
                 continue;
-            if (model::isAxialSpring(element) || (model::isCableRole(element.role)
-                && (element.subnodeIds.size()==3 || element.subnodeIds.size()==5)
-                && element.sectionParameters["pulleyRadius"].toDouble()>0.)) {
-                shapedMembers.push_back(element);
+            const auto pulley = model::linePulleySettings(model,element);
+            if (model::isAxialSpring(element) || !pulley.isEmpty()) {
+                shapedMembers.emplace_back(element,pulley);
                 for(int id:element.subnodeIds) if(pins.contains(id)) shapePins.insert(id,pins.value(id));
                 continue;
             }
@@ -517,7 +516,7 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
         return true;
     };
     auto screen=[&](const QVector3D& v){return project(V(v.x(),v.y(),v.z()));};
-    for(const auto& e:s.shapedMembers) {
+    for(const auto& [e,pulley]:s.shapedMembers) {
         if(model::isAxialSpring(e)) {
             QVector3D a,b;
             if(e.subnodeIds.size()!=2 || !locate(e.subnodeIds[0],&a) || !locate(e.subnodeIds[1],&b)) continue;
@@ -526,7 +525,7 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
             for(const auto& edge:rendering::springGeometry(e,a,b).edges)
                 p.drawLine(screen(edge.a),screen(edge.b));
         } else {
-            auto path=rendering::compound::route(e,locate);
+            auto path=rendering::compound::route(e,locate,pulley);
             if(path.empty()) for(int id:e.subnodeIds) {
                 QVector3D v;
                 if(!locate(id,&v)) { path.clear(); break; }

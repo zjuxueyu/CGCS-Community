@@ -307,7 +307,7 @@ struct History {
             } else {
                 auto* e=model.findElement(l.targetElementId);
                 if(!e || !model::isLineElement(*e)) continue;
-                if(length<=0.) length=model.sequenceLengthPrecise(e->subnodeIds);
+                if(length<=0.) length=model.lineElementLengthPrecise(*e);
             }
             auto title=QString("#%1  %2").arg(l.id).arg(l.name);
             if(length>0.) loads.push_back({keyFor("line",l.id),"line",title,title,l.groupId,0,length*l.preciseLoad});

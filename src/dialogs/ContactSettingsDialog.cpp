@@ -4,6 +4,7 @@
 #include "ui/UiLanguage.h"
 
 #include <QCheckBox>
+#include <QJsonArray>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -43,6 +44,10 @@ ContactSettingsButton::ContactSettingsButton(QCheckBox* ground, QDoubleSpinBox* 
 }
 
 void ContactSettingsButton::setModel(const model::GuiModel& model) {
+    const auto& settings = model.modelContactOptions();
+    modelProfiles_ = settings.contains("profileContacts") ? int(settings["profileContacts"].toArray().size()) : -1;
+    modelRigid_ = settings["rigidBodyContact"].toBool();
+    modelPulleys_ = settings.contains("pulleys");
     hasPairs_ = hasRepulsion_ = false;
     for (const auto& e : model.elements()) {
         if (!gt::model::isContactElement(e)) continue;
@@ -68,17 +73,17 @@ void ContactSettingsButton::save(analysis::DynamicAnalysisOptions& o) const {
     o.considerGroundContact = ground_->isChecked();
     o.frictionMu = friction_->value();
     o.autoContactTimeStep = autoSteps_->isChecked();
-    o.rigidNodeContact = o.rigidBodyContact && o.rigidNodeContact;
+    o.rigidNodeContact = (o.rigidBodyContact || modelRigid_) && o.rigidNodeContact;
     // The compact editor also exposes kinetic friction. An explicit static
     // coefficient can only be raised to it; zero keeps its "follow" meaning.
     if (o.staticFrictionMu > 0.) o.staticFrictionMu = std::max(o.staticFrictionMu, o.frictionMu);
 }
 
 void ContactSettingsButton::refresh() {
-    const bool enabled = ground_->isChecked() || draft_.rigidBodyContact;
+    const bool enabled = ground_->isChecked() || draft_.rigidBodyContact || modelRigid_ || modelProfiles_>0;
     friction_->setEnabled(enabled || hasRepulsion_);
     autoSteps_->setEnabled(enabled || hasPairs_);
-    setText(draft_.rigidBodyContact ? textFor("刚体碰撞 · 开…", "Rigid contacts · On…")
+    setText((draft_.rigidBodyContact || modelRigid_) ? textFor("刚体碰撞 · 开…", "Rigid contacts · On…")
                                     : textFor("接触设置…", "Contact settings…"));
     setToolTip(textFor("刚体表面碰撞、结构节点接触和静动摩擦",
                        "Rigid surfaces, structural nodes and friction models"));
@@ -108,7 +113,14 @@ void ContactSettingsButton::edit() {
     auto* bodies = new QGroupBox(textFor("刚体接触", "Rigid contacts"), &dialog);
     auto* form = new QFormLayout(bodies);
     auto* rigid = check("rigidBodyContact", textFor("自动检测刚体表面碰撞", "Detect rigid surface collisions"),
-                        draft_.rigidBodyContact);
+                        draft_.rigidBodyContact || modelRigid_);
+    rigid->setEnabled(!modelRigid_);
+    if (modelRigid_) rigid->setText(textFor("结构已启用自动刚体碰撞", "Automatic collisions enabled in Structure"));
+    if (modelProfiles_>=0) {
+        auto* summary = new QLabel(textFor("结构 → 接触面  ·  %1 处接触", "Structure → Contacts  ·  %1 pairs").arg(modelProfiles_), bodies);
+        summary->setObjectName("modelContactSummary");
+        form->addRow(summary);
+    }
     auto* nodes = check("rigidNodeContact", textFor("检测刚体与非刚体结构节点", "Include non-rigid structural nodes"),
                         draft_.rigidNodeContact);
     nodes->setToolTip(textFor("仅检测独立结构单节点。索、杆、梁按端点检测，未覆盖构件中段。",
@@ -155,9 +167,9 @@ void ContactSettingsButton::edit() {
     auto update = [=, this] {
         nodes->setEnabled(rigid->isChecked());
         exclude->setEnabled(rigid->isChecked());
-        stiffness->setEnabled(rigid->isChecked());
-        damping->setEnabled(rigid->isChecked());
-        const bool active = rigid->isChecked() || ground_->isChecked() || hasRepulsion_;
+        stiffness->setEnabled(rigid->isChecked() || modelProfiles_>0);
+        damping->setEnabled(rigid->isChecked() || modelProfiles_>0);
+        const bool active = rigid->isChecked() || ground_->isChecked() || hasRepulsion_ || modelProfiles_>0;
         friction->setEnabled(active);
         muStatic->setEnabled(stick->isChecked());
         const bool bad = active && stick->isChecked() && muStatic->value() > 0. && muStatic->value() < mu->value();
@@ -171,7 +183,7 @@ void ContactSettingsButton::edit() {
     update();
     dialog.setMinimumWidth(dp(395));
     if (dialog.exec() != QDialog::Accepted) return;
-    draft_.rigidBodyContact = rigid->isChecked();
+    if (!modelRigid_) draft_.rigidBodyContact = rigid->isChecked();
     draft_.rigidNodeContact = rigid->isChecked() && nodes->isChecked();
     draft_.excludeJointContacts = exclude->isChecked();
     draft_.contactStiffness = stiffness->value();

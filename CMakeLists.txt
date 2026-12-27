@@ -620,6 +620,8 @@ add_executable(general_tensegrity_native
     src/model/GeneralizedNodeMeshBuilder.cpp
     src/model/GeneralizedNodeMeshBuilder.h
     src/model/GuiModel.cpp
+    src/model/ModelContact.cpp
+    src/model/ModelContact.h
     src/model/GuiModel.h
     src/model/RealJointBuilder.cpp
     src/model/RealJointBuilder.h
@@ -855,6 +857,7 @@ qt_add_resources(general_tensegrity_native cgcs_i18n PREFIX "/i18n" FILES "${cgc
 if(MSVC)
     set_source_files_properties(
         src/model/GuiModel.cpp
+        src/model/ModelContact.cpp
         src/model/GroupingService.cpp
         src/io/ProjectFileService.cpp
         src/analysis/FormFindingModelBuilder.cpp

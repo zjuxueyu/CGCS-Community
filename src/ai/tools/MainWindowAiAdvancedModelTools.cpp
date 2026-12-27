@@ -2,6 +2,9 @@
 
 #include "ai/tools/AiToolSharedHelpers.h"
 #include "model/AxialSpring.h"
+#include "model/ModelContact.h"
+#include "model/LineElementLength.h"
+#include "model/FaceSelection.h"
 
 #include "ai/AiToolHelpers.h"
 #include "analysis/SectionOptimizationService.h"
@@ -535,7 +538,7 @@ void MainWindow::registerAiAdvancedModelTools() {
         }
         activeInput.insert(QStringLiteral("kind"), QStringLiteral("initialStrain"));
         activeInput.insert(QStringLiteral("initialStrain"),
-                           gt::model::initialStrainFromRestLength(guiModel_.sequenceLengthPrecise(element.subnodeIds),
+                           gt::model::initialStrainFromRestLength(guiModel_.lineElementLengthPrecise(element),
                                                                   element.restLength));
         return activeInput;
     };
@@ -612,7 +615,7 @@ void MainWindow::registerAiAdvancedModelTools() {
                 || newArea <= 0.0) {
                 return std::nullopt;
             }
-            const double currentLength = guiModel_.sequenceLengthPrecise(element.subnodeIds);
+            const double currentLength = guiModel_.lineElementLengthPrecise(element);
             const double currentInitialStrain =
                 gt::model::initialStrainFromRestLength(currentLength, element.restLength);
             if (!std::isfinite(currentInitialStrain)) {
@@ -1126,6 +1129,92 @@ void MainWindow::registerAiAdvancedModelTools() {
         return item;
     };
 
+    const auto contactSummary = [](const gt::model::GuiModel& source,int offset,int limit) {
+        auto data=gt::model::withElementPulleys(source,source.modelContactOptions());
+        auto rows=data.value("profileContacts").toArray();
+        bool more=false;
+        for(int i=0;i<rows.size();++i) {
+            auto row=rows.at(i).toObject();
+            const auto points=row.value("points").toArray();
+            if(!points.isEmpty() && (points.size()>limit || offset)) {
+                QJsonArray preview;
+                for(int j=offset;j<points.size() && preview.size()<limit;++j) preview.append(points.at(j));
+                row["points"]=preview;row["pointCount"]=points.size();row["pointOffset"]=offset;
+                more=more || offset+preview.size()<points.size();
+                rows[i]=row;
+            }
+        }
+        data["modelProfilesDefined"]=source.modelContactOptions().contains("profileContacts");
+        data["profileContacts"]=rows;
+        data["profileCount"]=rows.size();
+        data["pulleyCount"]=data.value("pulleys").toArray().size();
+        if(more) data["nextPointOffset"]=offset+limit;
+        return data;
+    };
+    aiToolRegistry_.registerTool(
+        {"model.read_contacts","读取结构级接触面、滑轮索和自动刚体碰撞。轮廓点可分页，单位 m。",
+         gt::ai::toolSchema(R"JSON({"type":"object","properties":{"pointOffset":{"type":"integer","minimum":0},
+          "pointLimit":{"type":"integer","minimum":1,"maximum":2000}}})JSON")},
+        [this,contactSummary](const QJsonObject& p){
+            return gt::ai::ToolResult{true,"模型接触",contactSummary(guiModel_,
+                std::clamp(p.value("pointOffset").toInt(),0,10000000),std::clamp(p.value("pointLimit").toInt(24),1,2000))};
+        });
+    aiToolRegistry_.registerTool(
+        {"model.set_contacts","设置结构级接触。按字段替换整组，保留未传字段。profileContacts 传 [] 清除旧任务接触。选择面索引先查 analysis.contact_faces。修改滑轮默认保持初应变，迁移旧任务时可选保留原长。",
+         gt::ai::toolSchema(R"JSON({"type":"object","additionalProperties":false,"properties":{
+          "preserveStrain":{"type":"boolean"},"rigidBodyContact":{"type":"boolean","description":"动力中启用自动凸包接触"},
+          "profileContacts":{"type":"array","items":{"type":"object","required":["rail","roller"],"properties":{
+           "rail":{"type":"integer"},"roller":{"type":"integer"},"rollerSite":{"type":"integer"},"plane":{"type":"string"},
+           "center":{"type":"array","items":{"type":"number"}},"radius":{"type":"number"},"side":{"type":"integer"},
+           "points":{"type":"array","items":{"type":"array","items":{"type":"number"}}},
+           "pick":{"type":"object","properties":{"master":{"type":"integer"},"slave":{"type":"integer"},"reverse":{"type":"boolean"},"planar":{"type":"boolean"}}},
+           "stiffness":{"type":"number"},"mu":{"type":"number"},"dampingRatio":{"type":"number"}}}},
+          "pulleys":{"type":"array","items":{"type":"object","required":["elementId","radius"],"properties":{
+           "elementId":{"type":"integer"},"radius":{"type":"number"},"side":{"type":"integer"},"plane":{"type":"string"}}}}
+         }})JSON")},
+        [this,contactSummary,finishStructuralMutation](const QJsonObject& p) {
+            auto invalid=[](const QString& msg){return gt::ai::toolError(msg,"invalid_model_contact",true);};
+            auto opts=guiModel_.modelContactOptions();
+            if (p.contains("preserveStrain") && !p.value("preserveStrain").isBool())
+                return invalid("preserveStrain 必须为布尔值。");
+            for (auto it=p.begin();it!=p.end();++it) {
+                if (it.key()=="preserveStrain") continue;
+                opts[it.key()]=it.value();
+            }
+            if(p.value("profileContacts").isArray()) {
+                auto rows=p.value("profileContacts").toArray();
+                for(int i=0;i<rows.size();++i) {
+                    const auto row=rows.at(i).toObject();
+                    if(row.contains("pointCount") || row.contains("pointOffset"))
+                        return invalid("不可保存分页预览。请提交完整记录或仅提供 pick 选面编号。");
+                    if(!row.contains("pick")) continue;
+                    const auto pick=row.value("pick").toObject();
+                    try {
+                        auto spec=gt::model::contactFromFaces(guiModel_,row["rail"].toInt(),pick["master"].toInt(-1),
+                            row["roller"].toInt(),pick["slave"].toInt(-1),row["plane"].toString("ZY"),
+                            pick["planar"].toBool(row.contains("facePair")),row["stiffness"].toDouble(1.e5),
+                            row["mu"].toDouble(),pick["reverse"].toBool());
+                        if(row.contains("dampingRatio")) spec["dampingRatio"]=row["dampingRatio"];
+                        rows[i]=spec;
+                    } catch(const std::exception& ex) {return invalid(QString::fromUtf8(ex.what()));}
+                }
+                opts["profileContacts"]=rows;
+            }
+            auto draft=guiModel_;
+            QString error=gt::model::checkFaceReferences(draft,opts);
+            if(!error.isEmpty() || !gt::model::setModelContactOptions(draft,opts,&error,p.value("preserveStrain").toBool(true)))
+                return invalid(error);
+            const bool changed=guiModel_.modelContactOptions()!=opts;
+            if(changed) {
+                if(!prepareModellingMutation(ModellingMutationImpact::StructuralInvalidating,
+                                              QStringLiteral("AI 设置接触面和滑轮"),true))
+                    return gt::ai::toolError("操作已取消。","user_cancelled",false);
+                guiModel_=std::move(draft);
+                finishStructuralMutation();
+            }
+            auto data=contactSummary(guiModel_,0,8);data["changed"]=changed;
+            return gt::ai::ToolResult{true,"模型接触已检查",data};
+        });
     aiToolRegistry_.registerTool(
         {QStringLiteral("model.list_springs"),
          QStringLiteral("读取当前建模模型中的轴向弹簧和阻尼器。返回设置、安装长度、初伸长、静止时轴力和弹性势能，均用 SI 单位。可按 elementId 查一根。"),

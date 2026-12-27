@@ -1,4 +1,5 @@
 #include "model/AxialSpring.h"
+#include "model/LineElementLength.h"
 #include "analysis/InitialLagrangeEstimator.h"
 
 #include <Eigen/SVD>
@@ -31,7 +32,8 @@ double elapsedMs(const Clock::time_point& start, const Clock::time_point& end) {
     return std::chrono::duration<double, std::milli>(end - start).count();
 }
 
-Vector buildElementResponseVector(const gt::model::GuiModel& guiModel) {
+Vector buildElementResponseVector(const gt::model::GuiModel& guiModel, const SolverTables& tables) {
+    const QJsonObject resolved{{"pulleys", tables.pulleys}};
     Vector values = Vector::Zero(static_cast<int>(guiModel.elements().size()));
     for (int idx = 0; idx < static_cast<int>(guiModel.elements().size()); ++idx) {
         const gt::model::Element& element = guiModel.elements()[static_cast<std::size_t>(idx)];
@@ -50,9 +52,11 @@ Vector buildElementResponseVector(const gt::model::GuiModel& guiModel) {
             continue;
         }
         if (element.analysisType == 1 && element.stiffness > 0.0 && element.restLength > 0.0) {
-            const double currentLength = guiModel.sequenceLengthPrecise(element.subnodeIds);
-            if (std::isfinite(currentLength)) {
+            const auto pulley = gt::model::linePulleySettings(resolved, element);
+            const double currentLength = gt::model::cableLengthForSettings(guiModel, element, pulley);
+            if (std::isfinite(currentLength) && currentLength > 0.) {
                 values(idx) = element.stiffness / element.restLength * (currentLength - element.restLength);
+                if (!pulley.isEmpty()) values(idx) = std::max(0., values(idx));
             }
         }
     }
@@ -384,7 +388,7 @@ InitialLagrangeEstimateResult InitialLagrangeEstimator::estimate(
     }
 
     const auto elementResponseStart = Clock::now();
-    result.memberForces = buildElementResponseVector(guiModel);
+    result.memberForces = buildElementResponseVector(guiModel, tables);
     const auto elementResponseEnd = Clock::now();
     result.elementResponseTimeMs = elapsedMs(elementResponseStart, elementResponseEnd);
     if (options.stageCallback) {

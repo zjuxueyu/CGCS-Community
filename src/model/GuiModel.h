@@ -537,6 +537,7 @@ public:
     const ItemGroup* findElementGroup(int groupId) const noexcept;
     const ItemGroup* findBeamElementGroup(int groupId) const noexcept;
     int ownerNodeIdForSubnode(int subnodeId) const noexcept;
+    const QJsonObject& modelContactOptions() const noexcept { return modelContactOptions_; }
     const GroundContactOptions& groundContactOptions() const noexcept { return groundContactOptions_; }
 
     void clear();
@@ -969,6 +970,7 @@ public:
     std::pair<int, int> firstTwoSubnodeIds() const noexcept;
     double sequenceLength(const std::vector<int>& subnodeIds) const;
     double sequenceLengthPrecise(const std::vector<int>& subnodeIds) const;
+    double lineElementLengthPrecise(const Element& element) const;
     double membraneArea(const std::vector<int>& subnodeIds) const;
     double membraneAreaPrecise(const std::vector<int>& subnodeIds) const;
     bool membraneReferenceMetricFromCurrent(const std::vector<int>& subnodeIds,
@@ -1024,6 +1026,8 @@ public:
     void scaleLoadGroupForPreview(int groupId, double loadFactor);
 
 private:
+    friend bool setModelContactOptions(GuiModel&,const QJsonObject&,QString*,bool);
+    void pruneRemovedContactReferences();
     friend int setAxialSpring(GuiModel&,int,const QString&,int,int,const QJsonObject&,QString*);
     struct SubnodeIndexEntry {
         std::size_t nodeIndex = 0;
@@ -1091,6 +1095,7 @@ private:
     std::vector<BeamElement> beamElements_;
     std::vector<ItemGroup> nodeGroups_;
     std::vector<ItemGroup> elementGroups_;
+    QJsonObject modelContactOptions_;
     GroundContactOptions groundContactOptions_;
     SolutionGuess solutionGuess_ = emptySolutionGuess();
     QHash<QString, UnitInputRecord> unitInputMetadata_;

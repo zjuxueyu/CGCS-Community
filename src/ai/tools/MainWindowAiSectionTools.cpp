@@ -142,7 +142,7 @@ std::optional<double> initialStrainPreservingLineAxialRigidity(const gt::model::
         || newArea <= 0.0) {
         return std::nullopt;
     }
-    const double currentLength = model.sequenceLengthPrecise(element.subnodeIds);
+    const double currentLength = model.lineElementLengthPrecise(element);
     const double currentInitialStrain =
         gt::model::initialStrainFromRestLength(currentLength, element.restLength);
     if (!std::isfinite(currentInitialStrain)) {

@@ -2357,7 +2357,7 @@ void MainWindow::openModelHealthCheckTool() {
                          QStringLiteral("膜弹性模量 E 和厚度 h 必须大于 0。"));
             }
         } else {
-            if (!(guiModel_.sequenceLengthPrecise(element.subnodeIds) > 0.0)) {
+            if (!(guiModel_.lineElementLengthPrecise(element) > 0.0)) {
                 addIssue(QStringLiteral("error"),
                          QStringLiteral("degenerate_line_length"),
                          objectType,

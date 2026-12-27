@@ -653,7 +653,7 @@ void appendElementFeature(const gt::model::GuiModel& guiModel,
         center /= static_cast<float>(validPointCount);
     }
 
-    const double currentLength = guiModel.sequenceLength(element.subnodeIds);
+    const double currentLength = guiModel.lineElementLengthPrecise(element);
     const double parameterPrimary = extractElementPrimaryParameter(element);
     const std::vector<double> roleOneHot = encodeRole(element.role);
     const std::vector<double> modeOneHot = encodeControlMode(element.analysisType);

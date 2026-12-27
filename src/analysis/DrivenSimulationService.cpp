@@ -2,6 +2,7 @@
 #include "analysis/DrivenSimulationService.h"
 #include "analysis/DrivenTimeHistory.h"
 #include "analysis/DrivenContact.h"
+#include "analysis/ModelContactOptions.h"
 #include "model/FaceSelection.h"
 #include "analysis/PressureFrameForces.h"
 
@@ -558,7 +559,7 @@ double baseRestLengthForElement(const gt::model::GuiModel& model, int elementId)
     }
     const double restLength = element->restLength > 0.0
                                   ? element->restLength
-                                  : model.sequenceLengthPrecise(element->subnodeIds);
+                                  : model.lineElementLengthPrecise(*element);
     if (!std::isfinite(restLength) || !(restLength > 0.0)) {
         throw std::runtime_error("Driven element requires a positive reference length.");
     }
@@ -1927,7 +1928,11 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
     }
 
     FormFindingOptions baseSettings;
-    if (supportDriven) {
+    options.contactOptions = resolvedModelContactOptions(baseModel, options.contactOptions);
+    const bool autoContact = options.contactOptions.take("rigidBodyContact").toBool()
+                          && options.dynamicDrive.value("enabled").toBool();
+    baseSettings.includeRigidContact = autoContact;
+    if (!options.contactOptions.isEmpty()) {
         validateDrivenContactOptions(options.contactOptions);
         const auto problem=model::checkFaceReferences(baseModel,options.contactOptions);
         if(!problem.isEmpty()) throw std::invalid_argument(problem.toStdString());
@@ -1935,6 +1940,7 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
             || !options.contactOptions.value("pulleys").toArray().empty()))
             throw std::invalid_argument("请关闭分段滑索摩擦，轮廓摩擦由接触参数单独定义。");
         baseSettings.contactOptions=options.contactOptions;
+        baseSettings.resolvedContactOptions=true;
     }
     const SolverTables baseTables = FormFindingModelBuilder::build(baseModel,baseSettings);
     if (lineDriven && (baseTables.elementTable.rows() <= 0 || baseTables.lineElementIds.empty())) {
@@ -2421,6 +2427,9 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
             }
         } else {
             FormFindingOptions tableOptions;
+            tableOptions.includeRigidContact=autoContact;
+            tableOptions.contactOptions=options.contactOptions;
+            tableOptions.resolvedContactOptions=true;
             if (timed) {
                 // A revolute link can have only its two axial sites in the
                 // constraint table. Keep its other active sites in the mass
@@ -2454,7 +2463,6 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
             tableOptions.transientSupportDriveConstraints = stepSupportDriveConstraints;
             int substeps=1;
             if (supportDriven && !options.contactOptions.isEmpty()) {
-                tableOptions.contactOptions=options.contactOptions;
                 QJsonArray tracks;
                 for (const auto& raw:options.contactOptions.value("profileContacts").toArray()) {
                     auto p=raw.toObject();
@@ -2503,6 +2511,8 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
             stepOptions.transientJointDriveConstraints = tableOptions.transientJointDriveConstraints;
             stepOptions.transientSupportDriveConstraints = tableOptions.transientSupportDriveConstraints;
             stepOptions.contactOptions=tableOptions.contactOptions;
+            stepOptions.resolvedContactOptions=true;
+            stepOptions.includeRigidContact=autoContact;
             stepOptions.additionalReferencedSubnodeIds=tableOptions.additionalReferencedSubnodeIds;
             stepOptions.iterationCallback =
                 [&options, stepIndex, &result, targetLength, targetDelta, airPressureDriven, jointDriven, supportDriven](const FormFindingIteration& iteration) {
@@ -2548,7 +2558,8 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
                             stepOptions.transientSupportDriveConstraints.at(3*i+d).targetCoordinate=coord[d];
                     }
                 }
-                if (supportDriven && !stepOptions.contactOptions.isEmpty())
+                if (!stepOptions.contactOptions.value("profileContacts").toArray().isEmpty()
+                    && stepOptions.initialGuess.size()>0)
                     setDrivenContactReference(stepOptions.contactOptions,baseTables,stepOptions.initialGuess);
                 stepResult=FormFindingService::run(workingModel,stepOptions);
                 if(stepResult.exitFlag<=0 || sub==substeps) break;
@@ -2682,7 +2693,7 @@ std::vector<std::pair<int, double>> drivenElementRestLengthsAtStep(const gt::mod
         }
         lengths.emplace_back(elementId,
                              element->restLength > 0.0 ? element->restLength
-                                                       : baseModel.sequenceLengthPrecise(element->subnodeIds));
+                                                       : baseModel.lineElementLengthPrecise(*element));
         return &lengths.back().second;
     };
     // 整根驱动的目标值就是整根原长；索段驱动只改那一段，滑移只在段间转移材料，

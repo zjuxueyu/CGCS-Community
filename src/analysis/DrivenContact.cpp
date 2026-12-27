@@ -98,7 +98,8 @@ casadi::Function affineKernel() {
 
 V3 rollerArm(const Obj& spec,const BodyRecord& body) {
     const auto site=std::find(body.activeSubnodeIds.begin(),body.activeSubnodeIds.end(),spec["rollerSite"].toInt());
-    require(site!=body.activeSubnodeIds.end(),"从面或滚轮子节点必须属于指定刚体。");
+    require(site!=body.activeSubnodeIds.end() || (!spec.contains("rollerSite") && spec.contains("center")),
+            "从面或滚轮子节点必须属于指定刚体。");
     const V3 center=spec.contains("center") ? V3(plane_contact::coordinates(spec["center"]))
                                             : body.initialActiveCoords.at(site-body.activeSubnodeIds.begin());
     return center-origin(body);
@@ -141,7 +142,7 @@ std::vector<Patch> patches(const SolverTables& tables) {
         p.first=a.baseIndex;p.second=b.baseIndex;
         p.arm=rollerArm(s,a);
         p.ref=origin(b);
-        p.k=s["stiffness"].toDouble();p.mu=s["mu"].toDouble();p.radius=s["radius"].toDouble();
+        p.k=s["stiffness"].toDouble(1.e5);p.mu=s["mu"].toDouble();p.radius=s["radius"].toDouble();
         p.slipWidth=s.value("_slipWidth").toDouble(std::max(1.e-10,1.e-5*p.radius));
         auto& track=cache[p.index];
         if(s.contains("facePair")) {
@@ -298,16 +299,20 @@ void validateDrivenContactOptions(const Obj& options) {
         mechanismAxes(s.value("plane"));
         for(auto it=s.begin();it!=s.end();++it)
             require(QStringList{"roller","rail","rollerSite","plane","points","radius","side","mu","stiffness",
-                                "center","facePair","pick"}.contains(it.key()),
+                                "center","facePair","pick","dampingRatio"}.contains(it.key()),
                     "未知轮廓字段。");
         const auto a=s["roller"].toInt(),b=s["rail"].toInt();
         const int side=s.contains("side")?s["side"].toInt():1;
-        require(a>0 && b>0 && a!=b && s["rollerSite"].toInt()>0 &&
-                s["stiffness"].toDouble()>0. && (!s.contains("pick") || s["pick"].isObject()) &&
+        const bool hasCenter=s.contains("rollerSite") ? s["rollerSite"].toInt()>0 : s.contains("center");
+        const double ratio=s.contains("dampingRatio") ? s["dampingRatio"].toDouble(-1.) : 0.;
+        require(a>0 && b>0 && a!=b && hasCenter && ratio>=0. && ratio<=5. &&
+                (!s.contains("stiffness") || s["stiffness"].toDouble()>0.) &&
+                (!s.contains("pick") || s["pick"].isObject()) &&
                 (!s.contains("mu") || s["mu"].toDouble(-1.)>=0.) && (side==1 || side==-1),
                 "请检查轮廓两侧的刚体、滚轮子节点、工作面方向及接触参数。");
         if(s.contains("center")) (void)plane_contact::coordinates(s["center"]);
         if(s.contains("facePair")) {
+            require(ratio==0.,"面面接触不支持法向阻尼比，请使用滚轮轮廓接触或删除 dampingRatio。");
             (void)plane_contact::Pair(s["facePair"].toObject(),V3::Zero(),V3::Zero());
         } else {
             require(s["radius"].toDouble()>0.,"滚轮半径应为正数。");

@@ -4,6 +4,8 @@
 #include "dialogs/RollerGuideDialog.h"
 #include "dialogs/ContactFaceView.h"
 #include "dialogs/DrivenSimulationTaskDialog.h"
+#include "dialogs/ModelContactDialog.h"
+#include "analysis/ModelContactOptions.h"
 #include "model/FaceSelection.h"
 #include <iostream>
 #include <QApplication>
@@ -43,13 +45,10 @@ inline void exercise(gt::io::ProjectWorkspace& ws,const QString& drawings,const 
     });
     verify(gt::ui::createRollerGuide(nullptr,ws),"create guide through GUI");
     auto& task=ws.analysisTaskState.tasks[0];
-    auto& c=task.drivenOptions.contactOptions;
-    const auto expected=c["profileContacts"].toArray();
-    c.remove("profileContacts");c.remove("pulleys");
-    DrivenSimulationTaskDialog edit;
-    edit.setContactModel(&ws.modellingModel);
-    edit.setSupportOptions({{1,"S1","S1",{true,true,true}},{2,"S2","S2",{true,false,true}}});
-    edit.setTask(task);
+    const auto expected=ws.modellingModel.modelContactOptions()["profileContacts"].toArray();
+    verify(expected.size()==4,"four contacts in structure");
+    QString error;
+    verify(gt::model::setModelContactOptions(ws.modellingModel,{},&error,false),"start without explicit contacts");
     QTimer::singleShot(50,[&] {
         auto* w=QApplication::activeModalWidget();
         auto* table=get<QTableWidget>(w,"drivenProfileTable");
@@ -126,13 +125,18 @@ inline void exercise(gt::io::ProjectWorkspace& ws,const QString& drawings,const 
         w->grab().save(folder+"/Pairs.png");
         w->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
     });
-    get<QPushButton>(&edit,"drivenContactOptions")->click();
+    verify(gt::ui::editModelContacts(nullptr,ws.modellingModel,ws.analysisTaskState),"edit structure contacts");
+    DrivenSimulationTaskDialog edit;
+    edit.setContactModel(&ws.modellingModel);
+    edit.setSupportOptions({{1,"S1","S1",{true,true,true}},{2,"S2","S2",{true,false,true}}});
+    edit.setTask(task);
+    verify(!get<QPushButton>(&edit,"drivenContactOptions")->isEnabled(),"managed by structure");
     const auto result=edit.resultTask();
     verify(result.drivenOptions.drivenSupportRanges.size()==1 &&
         std::abs(result.drivenOptions.drivenSupportRanges.front().displacement.z()+.14)<1.e-9,"preserve downward stroke");
-    c=result.drivenOptions.contactOptions;
+    const auto c=gt::analysis::resolvedModelContactOptions(ws.modellingModel);
     auto rows=c["profileContacts"].toArray();
-    verify(rows.size()==4 && c["pulleys"].toArray().size()==1,"drive round trip");
+    verify(rows.size()==4 && c["pulleys"].toArray().size()==1,"structure round trip");
     for(int i=0;i<4;++i) {
         auto actual=rows[i].toObject(),ref=expected[i].toObject();
         actual.remove("pick");ref.remove("pick");

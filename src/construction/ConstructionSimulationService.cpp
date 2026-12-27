@@ -1,6 +1,7 @@
 #include <QCoreApplication>
 #include "construction/ConstructionSimulationService.h"
 #include "construction/ConstructionStageLoads.h"
+#include "model/LineElementLength.h"
 
 #include <QJsonArray>
 #include <QSet>
@@ -215,6 +216,9 @@ Vector3 currentCoord(const GuiModel& model, int id, const std::unordered_map<int
 }
 
 double currentLength(const GuiModel& model, const Element& element, const std::unordered_map<int, BodyState>& states) {
+    const auto pulley = gt::model::linePulleySettings(model, element);
+    if (!pulley.isEmpty())
+        return gt::model::routedCableLength(element, pulley, [&](int id) { return currentCoord(model, id, states); });
     double length = 0.0;
     for (std::size_t index = 1; index < element.subnodeIds.size(); ++index)
         length += (currentCoord(model, element.subnodeIds[index], states) - currentCoord(model, element.subnodeIds[index - 1], states)).norm();
@@ -503,7 +507,7 @@ ConstructionRunResult ConstructionSimulationService::run(
         std::vector<BeamElement> beams = baseline.beamElements();
         for (auto& element : elements) {
             if (isLineElement(element) && element.analysisType == 1 && !(element.restLength > 0.0))
-                element.restLength = baseline.sequenceLengthPrecise(element.subnodeIds);
+                element.restLength = baseline.lineElementLengthPrecise(element);
         }
         QSet<QString> inactive;
         // An explicit list is the APP's complete initial installation state;

@@ -7,6 +7,7 @@
 #include "analysis/DynamicAnalysisService.h"
 #include "analysis/DriveTimePath.h"
 #include "analysis/DrivenContact.h"
+#include "analysis/ModelContactOptions.h"
 
 #include <algorithm>
 #include <array>
@@ -310,10 +311,50 @@ void applyMotorOverrides(SolverTables& tables, const QJsonArray& overrides) {
 } // namespace
 
 static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTables,
-        const Vector& equilibriumState, const DynamicAnalysisOptions& options,
+        const Vector& equilibriumState, const DynamicAnalysisOptions& supplied,
         const std::unordered_set<int>* stressRuptureCableIds,
         const CableTrajectoryDerivative* requested, const DriveTimePath* path=nullptr) {
     DynamicAnalysisResult result;
+    const auto& modelSettings=inputTables.modelContactOptions;
+    const bool fromModel=modelSettings.contains("profileContacts");
+    const bool legacyTracks=path && !fromModel && !inputTables.profileContacts.isEmpty();
+    auto settings=mergeModelContactOptions(modelSettings,supplied.robotDynamics);
+    if (legacyTracks) settings.remove("profileContacts"); // already in the incremental operator
+    settings.remove("rigidBodyContact"); // stored on DynamicAnalysisOptions, not a mass override
+    // Task-only pulleys must not discard other elements' default sheaves.
+    if (!modelSettings.contains("pulleys") && settings.contains("pulleys") && !inputTables.pulleys.isEmpty()) {
+        if (!settings.value("pulleys").isArray())
+            throw std::invalid_argument("robotDynamics.pulleys must be an array.");
+        settings.insert("pulleys",mergedPulleyRows(settings.value("pulleys").toArray(),inputTables.pulleys));
+    }
+    const bool automatic=supplied.rigidBodyContact || modelSettings.value("rigidBodyContact").toBool();
+    std::optional<DynamicAnalysisOptions> effective;
+    if (automatic!=supplied.rigidBodyContact || settings!=supplied.robotDynamics) {
+        effective.emplace(supplied);
+        effective->rigidBodyContact=automatic;
+        effective->robotDynamics=std::move(settings);
+    }
+    const auto& options=effective ? *effective : supplied;
+    const auto patches=options.robotDynamics.value("profileContacts");
+    if (!patches.isUndefined() && !patches.isArray())
+        throw std::invalid_argument("robotDynamics.profileContacts must be an array.");
+    // A roller uses the velocity-dependent contact law. Integrated plane pairs
+    // use the same incremental contact operator as displacement loading.
+    QJsonArray incremental;
+    std::vector<int> profileRows;
+    bool rollers=false;
+    if (legacyTracks) {
+        incremental=inputTables.profileContacts; // legacy displacement-drive tracks
+    } else if (fromModel || automatic) {
+        int index=0;
+        for (const auto& patch:patches.toArray()) {
+            if (patch.toObject().contains("facePair")) {
+                incremental.append(patch);
+                profileRows.push_back(index);
+            } else rollers=true;
+            ++index;
+        }
+    }
     if (!std::isfinite(options.timeStep) || !(options.timeStep > 0.0)
         || !std::isfinite(options.totalTime) || options.totalTime < options.timeStep
         || options.maxNewtonIterations < 1 || options.outputEveryNSteps < 1) {
@@ -323,18 +364,20 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         !std::isfinite(options.staticFrictionMu) || options.staticFrictionMu<0. ||
         (options.contactStickSlip && options.staticFrictionMu>0. && options.staticFrictionMu<options.frictionMu) ||
         !std::isfinite(options.frictionRegularizationVelocity) || options.frictionRegularizationVelocity<=0. ||
-        (options.rigidBodyContact && (!std::isfinite(options.contactStiffness) || options.contactStiffness<=0.
+        ((automatic || rollers) && (!std::isfinite(options.contactStiffness) || options.contactStiffness<=0.
          || !std::isfinite(options.contactDampingRatio) || options.contactDampingRatio<0. || options.contactDampingRatio>5.)))
         throw std::invalid_argument("接触参数无效，请检查刚度、阻尼比、摩擦系数及摩擦正则化速度。");
-    if (requested && (options.rigidBodyContact || (options.contactStickSlip && (options.frictionMu>0. || options.staticFrictionMu>0.))))
+    if (requested && (automatic || rollers || !incremental.isEmpty() || (options.contactStickSlip && (options.frictionMu>0. || options.staticFrictionMu>0.))))
         throw std::invalid_argument("索长轨迹梯度暂不包含碰撞特征切换和切向历史，请使用正则摩擦与节点接触。");
     std::optional<SolverTables> preparedTables;
     std::unique_ptr<DynamicSurfaceContact> surfaces;
     const auto pulleyOptions = options.robotDynamics.value("pulleys");
-    if (options.rigidBodyContact || (!pulleyOptions.isUndefined() && pulleyOptions != inputTables.pulleys)) {
+    if (automatic || rollers || incremental!=inputTables.profileContacts ||
+        (!pulleyOptions.isUndefined() && pulleyOptions!=inputTables.pulleys)) {
         preparedTables.emplace(inputTables);
+        preparedTables->profileContacts=incremental;
         applyPulleyOptions(*preparedTables, options.robotDynamics);
-        if (options.rigidBodyContact)
+        if (automatic || rollers)
             surfaces=std::make_unique<DynamicSurfaceContact>(*preparedTables,options,result.warnings);
     }
     const SolverTables& tables=preparedTables ? *preparedTables : inputTables;
@@ -469,8 +512,15 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                                      cableFrictionOptions)
                                : 0;
     const auto buildEquilibriumSystem = [&](const SolverTables& sourceTables) {
+        // The frictional builder calls the static wrapper. Its reference
+        // contact must not be stacked on the incremental one below.
+        std::optional<SolverTables> stripped;
+        if (useCableFriction && !sourceTables.profileContacts.isEmpty()) {
+            stripped.emplace(sourceTables);
+            stripped->profileContacts={};
+        }
         auto base = useCableFriction
-                   ? FrictionalCasadiEquilibriumSystemBuilder::build(sourceTables,
+                   ? FrictionalCasadiEquilibriumSystemBuilder::build(stripped ? *stripped : sourceTables,
                                                                      cableFrictionOptions)
                    : detail::buildParametric(sourceTables,tensionOnly,requested ? &partials : nullptr);
         if (idealCount)
@@ -479,14 +529,16 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     };
     CasadiEquilibriumSystem system = buildEquilibriumSystem(tables);
     const bool timedConstraints=path && bool(path->constraintOffset);
-    const bool timedProfiles=path && !tables.profileContacts.isEmpty();
+    const bool timedProfiles=!tables.profileContacts.isEmpty();
     std::optional<SolverTables> scheduled;
     std::optional<CasadiEquilibriumSystem> plain;
-    if(path && (path->updatePotential || timedProfiles)) scheduled.emplace(tables);
-    if(timedProfiles) {
+    if((path && path->updatePotential) || timedProfiles) scheduled.emplace(tables);
+    const auto bindProfiles=[&]() {
+        if (!timedProfiles) return;
         plain=system;
         addDrivenContact(system,*scheduled);
-    }
+    };
+    bindProfiles();
     const int dofNumber = system.dofNumber;
     const int constraintNumber = system.constraintNumber;
     const int unknownNumber = system.unknownNumber;
@@ -623,7 +675,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     // when loading a model with inactive motor definitions. Native motors,
     // explicit robot settings and driven cable histories opt into M(q), h(q,v).
     // The nominal trajectory and sensitivity runs must make the same choice.
-    massOptions.buildDynamics = path || options.rigidBodyContact || !springs.empty() ||
+    massOptions.buildDynamics = path || surfaces || timedProfiles || !springs.empty() ||
         (massOptions.enableJointMotors && !activeTables.jointMotors.empty()) ||
         !massOptions.robotDynamics.value("motors").toArray().isEmpty() ||
         !massOptions.robotDynamics.value("bodies").toArray().isEmpty() || !tensionOnly.empty() || !pulleys.empty() ||
@@ -668,8 +720,14 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     const bool movingMass = static_cast<bool>(massSystem.velocityBias);
     const bool motorKinematics = timedConstraints || bool(massSystem.motorResponse) ||
                                  !massOptions.robotDynamics.value("motors").toArray().isEmpty();
+    // Passive guides have the same dependent reaction rows as actuated guides.
+    // Project the initial acceleration with the same gauge as the step tangent.
+    // An unconstrained predictor can rotate the nominally parallel guide axes,
+    // change the numerical rank of G and invalidate planar cable paths.
+    const bool jointProjection = motorKinematics || surfaces ||
+        (tables.constraintTable.cols() > 1 && (tables.constraintTable.col(1).array() >= 2.).any());
     const auto fixJointGauge = [&](SparseMatrix& matrix) {
-        if (motorKinematics || surfaces)
+        if (jointProjection)
             fixJointReactionGauge(matrix, tables.constraintTable, dofNumber);
     };
     const auto constrainedMassMatrix = [&](const SparseMatrix& jacobian, int count,
@@ -1699,7 +1757,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             return true;
         };
         gt::math::SparseLUSolver solver;
-        if (motorKinematics) {
+        if (jointProjection) {
             SparseMatrix gauged = kkt;
             fixJointGauge(gauged);
             solver.compute(gauged);
@@ -1714,7 +1772,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         // Two coincident axis points impose six scalar equations on a five-constraint
         // hinge. Reactions can be nonunique while acceleration remains unique.
         // Keep all rows and verify both force balance and acceleration compatibility.
-        if (motorKinematics) {
+        if (jointProjection) {
             Eigen::SparseQR<SparseMatrix, Eigen::COLAMDOrdering<int>> qr;
             qr.compute(kkt);
             if (qr.info() == Eigen::Success) {
@@ -1722,7 +1780,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 if (qr.info() == Eigen::Success && accept(solution))
                     return true;
             }
-            throw std::runtime_error("Motor acceleration is incompatible with the joint constraints. "
+            throw std::runtime_error("Initial acceleration is incompatible with the joint constraints. "
                                      "Check joint axes, initial velocity, masses and inertia.");
         }
         result.warnings.push_back(QStringLiteral("约束质量矩阵求解失败，加速度回退到未投影的质量矩阵近似，请检查冗余约束。"));
@@ -1994,6 +2052,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             }
         }
         system = buildEquilibriumSystem(workTables);
+        bindProfiles();
         invalidateJacobianCache();
         const Vector rAfter = system.residualFunction(x).head(dofNumber);
         // 用缩减系统的刚度重算阻尼矩阵/有效雅可比常量项，使被断索的刚度不再残留在阻尼中。
@@ -2225,6 +2284,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 driveSlowPathWarned = true;
             }
             system = buildEquilibriumSystem(workTables);
+            bindProfiles();
         }
         if (anyChanged) {
             invalidateJacobianCache();
@@ -2331,7 +2391,9 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             }
         }
         if(timedProfiles) {
-            const auto contact=profileReactions(*scheduled,x);
+            auto contact=profileReactions(*scheduled,x);
+            if (!profileRows.empty())
+                for (auto& force:contact) force.profile=profileRows.at(force.profile);
             state.frameForces.insert(state.frameForces.end(),contact.begin(),contact.end());
         }
         if (surfaces) {
@@ -2623,12 +2685,15 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             }
 
             if(scheduled) {
-                if(path->updatePotential) {
+                if(path && path->updatePotential) {
                     path->updatePotential(*scheduled,piece.tEnd);
                     bool rebuild=path->restLengthRows.empty() || !system.setLineRestLength;
                     for(int row:path->restLengthRows)
                         if(!rebuild && !system.setLineRestLength(row,scheduled->elementTable(row,4))) rebuild=true;
-                    if(rebuild) system=buildEquilibriumSystem(*scheduled);
+                    if(rebuild) {
+                        system=buildEquilibriumSystem(*scheduled);
+                        if (timedProfiles) plain=system;
+                    }
                 }
                 if(timedProfiles) {
                     // Reference the last accepted configuration on each trial

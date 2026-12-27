@@ -301,7 +301,7 @@ void MainWindow::registerAiAssetTools() {
 void MainWindow::registerAiGeometryBridge() {
     auto& tools = geometryWorkbench_->aiAgent()->tools();
     for (const auto* key : {"query.assets","model.set_assets","geometry.read_turned_part","geometry.set_turned_part",
-                             "model.set_spring","model.list_springs",
+                             "model.set_spring","model.list_springs","model.read_contacts","model.set_contacts","analysis.contact_faces",
                              "view.display_settings","view.render_settings","view.export","ground.get","ground.set","analysis.query_tasks",
                              "analysis.read_contact_settings","analysis.update_contact_settings"}) {
         if (const auto* spec = aiToolRegistry_.find(key))

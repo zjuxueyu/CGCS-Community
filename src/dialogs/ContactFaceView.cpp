@@ -185,7 +185,7 @@ struct ContactFaceView::Scene {
                 const auto& ix=coil.indices;
                 for(size_t i=0;i+2<ix.size();i+=3) face(base+ix[i],base+ix[i+1],base+ix[i+2]);
             } else {
-                const auto path=gt::rendering::compound::route(e,locate);
+                const auto path=gt::rendering::compound::route(model,e,locate);
                 const float r=float(e.appearance.diameter*.5);
                 if(!(r>0.f)) continue;
                 for(size_t j=1;j<path.size();++j) {

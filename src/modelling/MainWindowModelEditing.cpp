@@ -702,7 +702,7 @@ ElementCreationDialog::Result lineElementDialogValueFromElement(const gt::model:
                            ? element.restLength
                            : 0.0;
     value.initialStrain =
-        gt::model::initialStrainFromRestLength(model.sequenceLengthPrecise(element.subnodeIds),
+        gt::model::initialStrainFromRestLength(model.lineElementLengthPrecise(element),
                                                value.restLength);
     value.rhoOverE = (std::isfinite(element.rhoOverE) && element.rhoOverE > 0.0)
                          ? element.rhoOverE
@@ -6052,7 +6052,7 @@ void MainWindow::handleEditSelection() {
     }
         const double restLength = editResult.analysisType == 1
                                       ? gt::model::restLengthFromInitialStrain(
-                                            guiModel_.sequenceLengthPrecise(element->subnodeIds),
+                                            guiModel_.lineElementLengthPrecise(*element),
                                             editResult.initialStrain)
                                       : 0.0;
         if (editResult.analysisType == 1 && restLength <= 0.0) {

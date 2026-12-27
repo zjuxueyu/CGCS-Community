@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QSet>
+#include <algorithm>
 
 namespace gt::analysis {
 
@@ -25,7 +26,7 @@ inline QString validateMechanismSettings(const QJsonObject& settings, const mode
         if (!settings[key].isArray()) return QStringLiteral("%1 需要数组。").arg(key);
         const bool profile=QString::fromLatin1(key)=="profileContacts";
         const QStringList fields=profile
-            ? QStringList{"rail","roller","radius","center","points","side","mu","stiffness","dampingRatio"}
+            ? QStringList{"rail","roller","rollerSite","radius","center","plane","points","side","mu","stiffness","dampingRatio"}
             : QStringList{"elementId","radius","side","plane"};
         int index=0;
         for (const auto& entry:settings[key].toArray()) {
@@ -38,6 +39,7 @@ inline QString validateMechanismSettings(const QJsonObject& settings, const mode
             if (!(radius>0.) || !std::isfinite(radius) || (side!=1 && side!=-1))
                 return prefix+"radius 必须为正，side 取 1 或 -1。";
             try {
+                const auto axes=mechanismAxes(spec.value("plane"));
                 if (profile) {
                     const int rail=spec["rail"].toInt(), roller=spec["roller"].toInt();
                     if (rail<=0 || roller<=0 || rail==roller)
@@ -47,7 +49,17 @@ inline QString validateMechanismSettings(const QJsonObject& settings, const mode
                         if (!body || body->subnodes.size()<3)
                             return prefix+QStringLiteral("刚体 #%1 需要三个不共线的有效子节点。").arg(id);
                     }
-                    if (!vector(spec["center"],3)) return prefix+"center 应为初始全局坐标 [x,y,z]。";
+                    if (spec.contains("rollerSite")) {
+                        const int site=spec["rollerSite"].toInt();
+                        if (site<=0) return prefix+"rollerSite 应为正整数子节点 ID。";
+                        if (model) {
+                            const auto& sites=model->findGeneralizedNode(roller)->subnodes;
+                            if (std::none_of(sites.begin(),sites.end(),[&](const auto& s){ return s.active && s.id==site; }))
+                                return prefix+"rollerSite 应为滚子刚体的有效子节点。";
+                        }
+                    } else if (!spec.contains("center")) return prefix+"需要 rollerSite 或 center 指定滚心。";
+                    if (spec.contains("center") && !vector(spec["center"],3))
+                        return prefix+"center 应为初始全局坐标 [x,y,z]。";
                     const auto range=[&](const QString& name,double lo,double hi) {
                         return !spec.contains(name) || (numeric(spec[name]) && spec[name].toDouble()>=lo &&
                                                         spec[name].toDouble()<=hi);
@@ -57,13 +69,12 @@ inline QString validateMechanismSettings(const QJsonObject& settings, const mode
                         return prefix+"mu 范围 0 至 10，dampingRatio 范围 0 至 5，stiffness 范围 1e-6 至 1e15 N/m。";
                     std::vector<Eigen::Vector2d> points;
                     for (const auto& point:spec["points"].toArray()) {
-                        if (!vector(point,2)) return prefix+"points 应为有序的 [x,y] 数组。";
+                        if (!vector(point,2)) return prefix+"points 应为按 plane 轴序给出的 [u,v] 数组。";
                         const auto xy=point.toArray();
                         points.emplace_back(xy[0].toDouble(),xy[1].toDouble());
                     }
                     (void)ProfileContactGeometry(points,side);
                 } else {
-                    const auto axes=mechanismAxes(spec.value("plane"));
                     const int id=spec["elementId"].toInt();
                     if (id<=0 || seen.contains(id)) return prefix+"elementId 应为不重复的索单元 ID。";
                     seen.insert(id);

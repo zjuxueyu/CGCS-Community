@@ -92,7 +92,7 @@ void MainWindow::registerAiDiagnosticTools() {
                         addIssue(QStringLiteral("error"), QStringLiteral("degenerate_membrane_area"), objectType, element.id,
                                  QStringLiteral("膜单元当前面积无效或接近 0。"));
                     }
-                    if (includeGeometry && !membrane && !(guiModel_.sequenceLengthPrecise(element.subnodeIds) > 0.0)) {
+                    if (includeGeometry && !membrane && !(guiModel_.lineElementLengthPrecise(element) > 0.0)) {
                         addIssue(QStringLiteral("error"), QStringLiteral("degenerate_line_length"), objectType, element.id,
                                  QStringLiteral("索/杆当前长度无效或接近 0。"));
                     }

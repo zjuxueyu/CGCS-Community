@@ -56,7 +56,7 @@ std::vector<int> cableIdsForRoles(const std::vector<int>& memberElementIds,
 
 double currentLengthForElement(const gt::model::GuiModel& guiModel,
                                const gt::model::Element& element) {
-    return guiModel.sequenceLength(element.subnodeIds);
+    return guiModel.lineElementLengthPrecise(element);
 }
 
 double initialLengthFromForce(double currentLength,

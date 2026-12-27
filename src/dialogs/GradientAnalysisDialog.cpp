@@ -2392,7 +2392,7 @@ double GradientAnalysisDialog::parameterBaseValue(const QString& kind, int targe
         if (element == nullptr) {
             return kNaN;
         }
-        const double currentLength = model_->sequenceLengthPrecise(element->subnodeIds);
+        const double currentLength = model_->lineElementLengthPrecise(*element);
         return gt::model::initialStrainFromRestLength(currentLength, element->restLength);
     }
     if (isBeamParameterKind(k)) {

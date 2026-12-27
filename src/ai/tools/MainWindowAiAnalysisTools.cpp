@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "analysis/ModelContactOptions.h"
 #include "AiDynamicAnalysis.h"
 #include "analysis/CableJumpProject.h"
 #include "analysis/JointDriveTasks.h"
@@ -223,6 +224,13 @@ void MainWindow::registerAiAnalysisTools() {
                          {"effectiveStaticFrictionMu", o.staticFrictionMu > 0. ? o.staticFrictionMu : o.frictionMu},
                          {"hasResult", task.hasResult}, {"needsSolve", !task.hasResult || !task.dynamicResult.completed}};
         gt::ai::dynamic::describeContact(data, o);
+        const auto* activeModel=analysisBaselineModel();
+        if (!activeModel) activeModel=&guiModel_;
+        const auto resolved=gt::analysis::resolvedModelContactOptions(*activeModel,o.robotDynamics);
+        data["modelProfilesDefined"]=activeModel->modelContactOptions().contains("profileContacts");
+        data["effectiveAutomaticRigidContact"]=o.rigidBodyContact || resolved.value("rigidBodyContact").toBool();
+        data["effectiveProfileCount"]=resolved.value("profileContacts").toArray().size();
+        data["effectivePulleyCount"]=resolved.value("pulleys").toArray().size();
         if (task.hasResult) {
             data["timeStepUsed"] = task.dynamicResult.timeStepUsed;
             data["recommendedContactTimeStep"] = task.dynamicResult.recommendedContactTimeStep;
@@ -298,6 +306,9 @@ void MainWindow::registerAiAnalysisTools() {
             const auto* model=analysisBaselineModel();
             if(!model || !current || current->typeKey!="dynamic")
                 return gt::ai::toolError("请指定动力任务。","invalid_drive_task",true);
+            for (const auto key : {"profileContacts","pulleys"})
+                if (model->modelContactOptions().contains(key) && p.contains(key))
+                    return gt::ai::toolError("请用 model.set_contacts 修改模型接触和滑轮。","model_contact_override",true);
             if(current->runtimeStatus=="running" || constructionSimulationRunning())
                 return gt::ai::toolError("请在计算结束后修改驱动。","task_running",false);
             auto revised=gt::analysis::makeDynamicTask(current->id,current->name);

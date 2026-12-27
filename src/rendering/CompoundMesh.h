@@ -1,6 +1,7 @@
 #pragma once
 
 #include "model/GuiModel.h"
+#include "model/LineElementLength.h"
 #include "analysis/PulleyCable.h"
 #include "analysis/MechanismPlane.h"
 #include <algorithm>
@@ -43,17 +44,18 @@ inline void springs(const model::GeneralizedNode& node, const model::GuiModel& m
     const auto* c=m.findSubnode(e->subnodeIds[1]);
     const auto* b=m.findSubnode(e->subnodeIds[2]);
     if(!a || !b || !c) return;
-    const auto& section=e->sectionParameters;
-    const int side=settings.value("side").toInt(section["pulleySide"].toInt(1));
+    const auto spec=model::linePulleySettings(m,*e);
+    if(m.modelContactOptions().contains("pulleys") && spec.isEmpty()) return;
+    const int side=spec.value("side").toInt(spec.isEmpty()?settings.value("side").toInt(1):1);
     std::array<int,3> axes;
     double length;
     try {
-        axes=analysis::mechanismAxes(settings.contains("plane") ? settings.value("plane") : section.value("pulleyPlane"));
+        axes=analysis::mechanismAxes(spec.isEmpty()?settings.value("plane"):spec.value("plane"));
         const auto vec=[&](const QVector3D& p) {
             return std::array<double,3>{p[axes[0]],p[axes[1]],p[axes[2]]};
         };
         length=analysis::pulleyCableLength(vec(a->localCoord),vec(c->localCoord),vec(b->localCoord),
-                                            settings["radius"].toDouble(),side);
+                                            spec.value("radius").toDouble(settings["radius"].toDouble()),side);
     } catch(const std::invalid_argument&) { return; }
     const double initial=settings["springLength"].toDouble();
     const double current=settings.value("springFreeLength").toDouble(.055)-.5*std::max(0.,length-e->restLength);
@@ -81,10 +83,10 @@ inline void springs(const model::GeneralizedNode& node, const model::GuiModel& m
 // The original A-C-B route may have two straight tails, D-A and B-E.
 // The tangent and wrap always use the same *middle* three attachment sites.
 template<class Locate>
-std::vector<QVector3D> route(const model::Element& e, const Locate& locate) {
+std::vector<QVector3D> route(const model::Element& e, const Locate& locate, const QJsonObject& spec) {
     const bool tails=e.subnodeIds.size()==5;
     if((e.subnodeIds.size()!=3 && !tails) || !model::isCableRole(e.role)) return {};
-    const double radius=e.sectionParameters["pulleyRadius"].toDouble();
+    const double radius=spec.value("radius").toDouble();
     if(radius<=0.) return {};
     const int i=tails?1:0;
     QVector3D a,c,b,d,end;
@@ -92,9 +94,9 @@ std::vector<QVector3D> route(const model::Element& e, const Locate& locate) {
     if(tails && (!locate(e.subnodeIds.front(),&d) || !locate(e.subnodeIds.back(),&end))) return {};
     std::array<int,3> axes;
     try {
-        axes=analysis::mechanismAxes(e.sectionParameters.value("pulleyPlane"));
+        axes=analysis::mechanismAxes(spec.value("plane"));
     } catch(const std::invalid_argument&) { return {}; }
-    const int side=e.sectionParameters["pulleySide"].toInt(1);
+    const int side=spec.value("side").toInt(1);
     if((side!=1 && side!=-1) || std::abs((c-a)[axes[2]])>1.e-6 || std::abs((b-c)[axes[2]])>1.e-6) return {};
     // Use A -> C as the angular reference. The signed turn then agrees
     // with the energy expression even when C projects beyond either end.
@@ -116,6 +118,16 @@ std::vector<QVector3D> route(const model::Element& e, const Locate& locate) {
     points.push_back(b);
     if(tails) points.push_back(end);
     return points;
+}
+
+template<class Locate>
+std::vector<QVector3D> route(const model::Element& e, const Locate& locate) {
+    return route(e,locate,model::elementPulleyDefaults(e));
+}
+
+template<class Locate>
+std::vector<QVector3D> route(const model::GuiModel& m, const model::Element& e, const Locate& locate) {
+    return route(e,locate,model::linePulleySettings(m,e));
 }
 
 // Map each drawn chord [j-1,j] to its zero-based topological segment.

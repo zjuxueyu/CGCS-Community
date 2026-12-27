@@ -22,7 +22,7 @@ inline QJsonObject baseSchema() {
             "baseStaticTaskId":{"type":"integer","description":"已完成且收敛的静力任务，与直接起步二选一"},
             "startFromCurrentState":{"type":"boolean","description":"从当前构形直接起步，不能同时指定静力基准。关节驱动默认 true。"},
             "activeLoadGroupIds":{"type":"array","items":{"type":"integer"}},
-            "considerSelfWeight":{"type":"boolean"},
+            "considerSelfWeight":{"type":"boolean","description":"计入自重。模拟自由落体时选 impact，startFromCurrentState 和 considerSelfWeight 均设 true，可省略 impactLoad 和 velocityImpacts。"},
             "totalTime":{"type":"number","description":"秒，取步长的整数倍"},
             "timeStep":{"type":"number","description":"秒"},
             "outputEveryNSteps":{"type":"integer"},
@@ -33,14 +33,16 @@ inline QJsonObject baseSchema() {
             "dampingModel":{"type":"string","enum":["rayleigh","stiffness"]},
             "considerGroundContact":{"type":"boolean"},
             "profileContacts":{"type":"array","description":"滚子与随体轮廓接触，数组整组替换。非空自动启用刚体碰撞。长度用 m。","items":{
-                "type":"object","required":["rail","roller","radius","center","points"],"additionalProperties":false,"properties":{
+                "type":"object","required":["rail","roller","radius","points"],"additionalProperties":false,"properties":{
                     "rail":{"type":"integer","description":"轨道刚体 ID"},"roller":{"type":"integer","description":"滚子刚体 ID"},
-                    "center":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"},"description":"滚子初始全局球心 [x,y,z]"},
+                    "rollerSite":{"type":"integer","minimum":1,"description":"滚子刚体上作为滚心的有效子节点 ID，和 center 至少提供一项"},
+                    "center":{"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"},"description":"初始全局滚心 [x,y,z]，优先于 rollerSite 坐标"},
+                    "plane":{"type":"string","enum":["XY","XZ","YX","YZ","ZX","ZY"],"description":"初始轮廓的有序全局坐标轴，默认 XY"},
                     "radius":{"type":"number","description":"滚子半径，正值"},
-                    "points":{"type":"array","minItems":2,"description":"真实工作面初始全局 XY 轮廓点序，沿 Z 延伸。首尾相同为闭合。","items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}},
+                    "points":{"type":"array","minItems":2,"description":"工作面初始全局坐标按 plane 轴序给出 [u,v]，沿余轴延伸，随轨道运动。首尾相同为闭合。","items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}},
                     "side":{"type":"integer","enum":[1,-1],"description":"按点序左法向 1（默认），右法向 -1"},
                     "mu":{"type":"number","minimum":0,"maximum":10,"description":"覆盖该面静、动摩擦系数，省略时沿用任务值"},
-                    "stiffness":{"type":"number","minimum":1e-6,"maximum":1e15},"dampingRatio":{"type":"number","minimum":0,"maximum":5}
+                    "stiffness":{"type":"number","minimum":1e-6,"maximum":1e15,"description":"法向接触刚度 N/m"},"dampingRatio":{"type":"number","minimum":0,"maximum":5,"description":"法向接触阻尼比，0 表示无阻尼"}
                 }}},
             "pulleys":{"type":"array","description":"有限半径绕索，整组替换。A、轮心 C、B 位于选定的同一平面。","items":{
                 "type":"object","required":["elementId","radius"],"additionalProperties":false,"properties":{
@@ -351,7 +353,8 @@ inline QString configure(const QJsonObject& p, const model::GuiModel& model,
                 return QStringLiteral("脉冲须在时域内，起点对齐步长，持续至少两个步长，幅值非零。");
             o.loadCases.push_back(pulse);
         }
-        if (o.loadCases.empty() && o.velocityImpacts.empty()) return QStringLiteral("请提供速度冲击或荷载脉冲。");
+        if (o.loadCases.empty() && o.velocityImpacts.empty() && !(o.startFromCurrentState && task.options.considerSelfWeight))
+            return QStringLiteral("请提供速度冲击或荷载脉冲。自由落体可选从当前状态直接起步并开启自重。");
     } else {
 
         if (p.contains("ruptureStressMPa")) {

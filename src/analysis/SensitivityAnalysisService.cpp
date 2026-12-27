@@ -1,5 +1,6 @@
 #include "analysis/MembraneConstitutive.h"
 #include "analysis/SensitivityAnalysisService.h"
+#include "analysis/PulleyCableTables.h"
 #include "model/AxialSpringPotential.h"
 
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -821,9 +823,23 @@ double coordinateBaseValue(const SolverTables& tables, int solverNodeId, int com
     return tables.nodeTable(solverNodeId - 1, 1 + component);
 }
 
-double lineInitialStrainBaseValue(const SolverTables& tables, int row) {
+using Pulley = std::optional<gt::analysis::PulleyCableRow>;
+
+Pulley pulleyForLine(const SolverTables& tables, int row) {
+    if (tables.pulleys.isEmpty() || tables.elementTable(row, 5) < 3.) return {};
+    const auto rows = gt::analysis::pulleyCableRows(tables);
+    const auto it = rows.find(row);
+    return it == rows.end() ? Pulley{} : Pulley{it->second};
+}
+
+double referenceLengthForLineRow(const SolverTables& tables, int row) {
     if (row < 0 || row >= tables.elementTable.rows()) {
         return 0.0;
+    }
+    if (const auto pulley = pulleyForLine(tables, row)) {
+        return pulley->length([&](int i) {
+            return std::array<double, 3>{tables.nodeTable(i, 1), tables.nodeTable(i, 2), tables.nodeTable(i, 3)};
+        });
     }
     const std::vector<int> sequence = getNodeSequence(tables.elementTable, row);
     if (sequence.size() < 2) {
@@ -840,8 +856,12 @@ double lineInitialStrainBaseValue(const SolverTables& tables, int row) {
         const Vector3 pb(tables.nodeTable(b, 1), tables.nodeTable(b, 2), tables.nodeTable(b, 3));
         length += (pa - pb).norm();
     }
-    const double restLength = tables.elementTable(row, 4);
-    return restLength > 0.0 ? length / restLength - 1.0 : 0.0;
+    return length;
+}
+
+double lineInitialStrainBaseValue(const SolverTables& tables, int row) {
+    if (row < 0 || row >= tables.elementTable.rows()) return 0.;
+    return gt::model::initialStrainFromRestLength(referenceLengthForLineRow(tables, row), tables.elementTable(row, 4));
 }
 
 ParameterBinding bindParameter(const SolverTables& tables,
@@ -1115,7 +1135,13 @@ casadi::SX parametricReferenceCoordForBase(const std::vector<ParameterBinding>& 
 casadi::SX parametricReferenceLength(const SolverTables& tables,
                                      const std::vector<ParameterBinding>& bindings,
                                      const casadi::SX& p,
-                                     const std::vector<int>& sequence) {
+                                     const std::vector<int>& sequence, const Pulley& pulley) {
+    if (pulley) {
+        return pulley->length([&](int i) {
+            const auto xyz = parametricReferenceCoord(tables, bindings, p, i + 1);
+            return std::array<casadi::SX, 3>{xyz(0), xyz(1), xyz(2)};
+        });
+    }
     casadi::SX length = casadi::SX(0);
     for (std::size_t idx = 0; idx + 1 < sequence.size(); ++idx) {
         const casadi::SX a = parametricReferenceCoord(tables, bindings, p, sequence[idx]);
@@ -1123,6 +1149,12 @@ casadi::SX parametricReferenceLength(const SolverTables& tables,
         length = length + norm3(a - b);
     }
     return length;
+}
+
+casadi::SX routedLength(const gt::analysis::PulleyCableRow& pulley, const casadi::SX& modifiedNodeC) {
+    return pulley.length([&](int i) {
+        return std::array<casadi::SX, 3>{modifiedNodeC(i, 0), modifiedNodeC(i, 1), modifiedNodeC(i, 2)};
+    });
 }
 
 casadi::SX parametricConstraintValue(const SolverTables& tables,
@@ -1433,8 +1465,9 @@ casadi::SX buildEnergy(const SolverTables& tables,
             nodeCoords(3 * idx + 1) = modifiedNodeC(solverNodeId, 1);
             nodeCoords(3 * idx + 2) = modifiedNodeC(solverNodeId, 2);
         }
-        const casadi::SX currentLength =
-            buildLengthExpression(nodeCoords, static_cast<int>(sequence.size()));
+        const auto pulley = pulleyForLine(tables, row);
+        const casadi::SX currentLength = pulley ? routedLength(*pulley, modifiedNodeC)
+                                                 : buildLengthExpression(nodeCoords, static_cast<int>(sequence.size()));
         const double forceValue = tables.elementTable(row, 3);
         const int lineIndex=row-int(tables.elementTable.rows())+int(tables.lineElementIds.size());
         if(auto it=tables.axialSprings.constFind(lineIndex); it!=tables.axialSprings.cend()) {
@@ -1452,9 +1485,10 @@ casadi::SX buildEnergy(const SolverTables& tables,
                                ParameterBinding::Kind::LineInitialStrain,
                                row,
                                lineInitialStrainBaseValue(tables, row));
-            const casadi::SX referenceLength = parametricReferenceLength(tables, bindings, p, sequence);
+            const casadi::SX referenceLength = parametricReferenceLength(tables, bindings, p, sequence, pulley);
             const casadi::SX restLength = referenceLength / (1.0 + initialStrain);
-            const casadi::SX deltaLength = currentLength - restLength;
+            casadi::SX deltaLength = currentLength - restLength;
+            if (pulley) deltaLength = fmax(deltaLength, 0.);
             energy = energy + 0.5 * axialRigidity / restLength * deltaLength * deltaLength;
         }
     }
@@ -1696,8 +1730,10 @@ casadi::SX lineForceExpression(const SolverTables& tables,
                        ParameterBinding::Kind::LineInitialStrain,
                        row,
                        lineInitialStrainBaseValue(tables, row));
-    const casadi::SX referenceLength = parametricReferenceLength(tables, bindings, p, sequence);
+    const auto pulley = pulleyForLine(tables, row);
+    const casadi::SX referenceLength = parametricReferenceLength(tables, bindings, p, sequence, pulley);
     const casadi::SX restLength = referenceLength / (1.0 + initialStrain);
+    if (pulley) return axialRigidity / restLength * fmax(routedLength(*pulley, modifiedNodeC) - restLength, 0.);
     const casadi::SX currentLength = buildLengthExpression(nodeCoords, static_cast<int>(sequence.size()));
     return axialRigidity / restLength * (currentLength - restLength);
 }
@@ -1879,25 +1915,6 @@ casadi::DM gatherLocalDm(const Vector& xValue, const std::array<int, N>& globalD
         local(idx) = xValue(globalDofs[static_cast<std::size_t>(idx)]);
     }
     return local;
-}
-
-double referenceLengthForLineRow(const SolverTables& tables, int row) {
-    const std::vector<int> sequence = getNodeSequence(tables.elementTable, row);
-    if (sequence.size() < 2) {
-        return 0.0;
-    }
-    double length = 0.0;
-    for (std::size_t idx = 0; idx + 1 < sequence.size(); ++idx) {
-        const int a = sequence[idx] - 1;
-        const int b = sequence[idx + 1] - 1;
-        if (a < 0 || b < 0 || a >= tables.nodeTable.rows() || b >= tables.nodeTable.rows()) {
-            continue;
-        }
-        const Vector3 pa(tables.nodeTable(a, 1), tables.nodeTable(a, 2), tables.nodeTable(a, 3));
-        const Vector3 pb(tables.nodeTable(b, 1), tables.nodeTable(b, 2), tables.nodeTable(b, 3));
-        length += (pa - pb).norm();
-    }
-    return length;
 }
 
 casadi::DM lineLocalFpParams(const SolverTables& tables, const ParameterBinding& binding) {

@@ -1,4 +1,6 @@
 ﻿#include "dialogs/ContactFaceDialog.h"
+#include "dialogs/ModelContactDialog.h"
+#include "analysis/ModelContactOptions.h"
 #include "model/FaceSelection.h"
 #include <QCoreApplication>
 #include "dialogs/DrivenSimulationTaskDialog.h"
@@ -810,7 +812,7 @@ QString DrivenSimulationTaskDialog::contactError(const QJsonObject& options, con
         const int rail = row["rail"].toInt(), roller = row["roller"].toInt(), site = row["rollerSite"].toInt();
         if (!model->findGeneralizedNode(rail) || !model->findGeneralizedNode(roller))
             return gt::ui::isEnglish() ? "Unknown track or roller body." : "找不到轨道或滚轮所在刚体。";
-        if (model->ownerNodeIdForSubnode(site) != roller)
+        if (row.contains("rollerSite") && model->ownerNodeIdForSubnode(site) != roller)
             return (gt::ui::isEnglish() ? QString("Site #%1 does not belong to body #%2.") :
                                          QString("轮心子节点 #%1 不属于滚轮刚体 #%2。")).arg(site).arg(roller);
     }
@@ -825,32 +827,105 @@ QString DrivenSimulationTaskDialog::contactError(const QJsonObject& options, con
     return {};
 }
 
+namespace {
+QJsonObject driveContactDraft(const gt::model::GuiModel* model, QJsonObject task) {
+    if (!model) return task;
+    task = gt::analysis::resolvedModelContactOptions(*model, task);
+    task.remove("rigidBodyContact"); // The convex hull switch belongs to dynamics.
+    return task;
+}
+} // namespace
+
 void DrivenSimulationTaskDialog::syncContactOptions() {
     const bool support = driverMode() == "support";
     updateDriveTimeline();
     returnToStartCheck_->setVisible(support);
     contactButton_->setVisible(support);
-    const auto& data = drivenOptions_.contactOptions;
+    const auto data = driveContactDraft(contactModel_, drivenOptions_.contactOptions);
+    const bool managed = contactModel_ && (contactModel_->modelContactOptions().contains("profileContacts") ||
+                        contactModel_->modelContactOptions().contains("pulleys"));
+    contactButton_->setEnabled(!managed);
     const int contacts = int(data["profileContacts"].toArray().size());
     const int pulleys = int(data["pulleys"].toArray().size());
     frictionEnabledCheck_->setText(support ? (gt::ui::isEnglish() ? "Cable slip" : "索段摩擦") :
                                              QCoreApplication::translate("CGCS", "考虑摩擦"));
     const QString title = gt::ui::isEnglish() ? "Contacts / pulleys" : "接触面 / 滑轮";
-    contactButton_->setText(title + QStringLiteral("…"));
-    contactButton_->setToolTip((gt::ui::isEnglish() ? QString("%1 profiles, %2 pulleys") :
+    contactButton_->setText(managed
+        ? (gt::ui::isEnglish() ? QString("Structure · %1 contacts / %2 pulleys")
+                               : QString("结构 · %1 处接触 / %2 个滑轮")).arg(contacts).arg(pulleys)
+        : title + QStringLiteral("…"));
+    contactButton_->setToolTip(managed
+        ? (gt::ui::isEnglish() ? QString("Edit in Structure > Contacts") : QString("在结构页的接触面中编辑"))
+        : (gt::ui::isEnglish() ? QString("%1 profiles, %2 pulleys") :
                                                      QString("%1 处轮廓接触，%2 个滑轮")).arg(contacts).arg(pulleys));
 }
 
-void DrivenSimulationTaskDialog::editContactOptions() {
+namespace {
+// Task and structure editors share a contact-pair table and a face picker.
+// Only the accepted model draft enters the main window's undo transaction.
+bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, QJsonObject& data,
+                      gt::model::GuiModel* draft = nullptr, const gt::analysis::AnalysisTaskState* tasks = nullptr) {
     const bool en = gt::ui::isEnglish();
-    QDialog dialog(this);
+    QDialog dialog(owner);
+    dialog.setObjectName(draft ? "modelContactDialog" : "taskContactDialog");
     dialog.setWindowTitle(en ? "Contact faces and pulleys" : "接触面与滑轮");
-    dialog.resize(gt::ui::dp(920), gt::ui::dp(420));
+    dialog.resize(gt::ui::dp(1020), gt::ui::dp(470));
     auto* layout = new QVBoxLayout(&dialog);
+    QCheckBox* automatic = nullptr;
+    QCheckBox* strain = nullptr;
+    QComboBox* sources = nullptr;
+    QPushButton* extract = nullptr;
+    const auto visible = draft ? gt::model::withElementPulleys(*draft,data) : data;
+    bool imported = false;
+    bool changedProfiles = false;
+    bool changedPulleys = false;
+    if (draft && tasks) {
+        auto* row = new QHBoxLayout;
+        automatic = new QCheckBox(en ? "Automatic rigid-body collisions (dynamics)" : "动力自动检测刚体碰撞", &dialog);
+        automatic->setObjectName("modelRigidBodyContact");
+        automatic->setChecked(data.value("rigidBodyContact").toBool());
+        automatic->setToolTip(en ? "Use rigid collision shapes in addition to the pairs below."
+                                 : "除下方指定的接触对外，还按刚体碰撞外形自动检测。");
+        row->addWidget(automatic);
+        row->addStretch();
+        sources = new QComboBox(&dialog);
+        sources->setObjectName("contactTaskSource");
+        QJsonArray defaults;
+        for (const auto& element : draft->elements()) {
+            const auto spec = gt::model::elementPulleyDefaults(element);
+            if (!spec.isEmpty()) defaults.append(spec);
+        }
+        for (const auto& task : tasks->tasks) {
+            const bool dynamic = task.typeKey == "dynamic";
+            if (!dynamic && task.typeKey != "drivensimulation") continue;
+            const auto& legacy = dynamic ? task.dynamicOptions.robotDynamics : task.drivenOptions.contactOptions;
+            QJsonObject entry;
+            for (const auto key : {"profileContacts", "pulleys"})
+                if (!legacy[key].toArray().isEmpty()) entry[key] = legacy[key];
+            if (dynamic && task.dynamicOptions.rigidBodyContact) entry["rigidBodyContact"] = true;
+            if (entry.empty()) continue;
+            // The currently saved model must not hide the selected task's old pulley geometry.
+            if (!defaults.isEmpty()) entry["pulleys"]=gt::analysis::mergedPulleyRows(entry.value("pulleys").toArray(),defaults);
+            sources->addItem(QString("#%1  %2").arg(task.id).arg(task.name), entry);
+        }
+        row->addWidget(sources);
+        extract = new QPushButton(en ? "Load from task" : "从任务提取", &dialog);
+        extract->setObjectName("importTaskContacts");
+        extract->setToolTip(en ? "Replace this draft with settings from the selected task"
+                               : "用所选任务的接触与滑轮替换当前草稿，确定后保存");
+        row->addWidget(extract);
+        sources->setVisible(sources->count()>0);
+        extract->setVisible(sources->count()>0);
+        layout->addLayout(row);
+        QObject::connect(extract, &QPushButton::clicked, &dialog, [&] {
+            imported = true;
+            automatic->setChecked(sources->currentData().toJsonObject()["rigidBodyContact"].toBool());
+            strain->setChecked(false);
+        });
+    }
     auto* tabs = new QTabWidget(&dialog);
     layout->addWidget(tabs, 1);
-    const auto& data = drivenOptions_.contactOptions;
-    const QStringList profileKeys{"rail","roller","rollerSite","plane","radius","side","stiffness","mu","points"};
+    const QStringList profileKeys{"rail","roller","rollerSite","plane","radius","side","stiffness","mu","points","dampingRatio"};
     const QStringList cableKeys{"elementId","plane","radius","side"};
     auto makePage = [&](bool profile) {
         auto* page = new QWidget(tabs);
@@ -864,11 +939,17 @@ void DrivenSimulationTaskDialog::editContactOptions() {
         const auto fields = profile ? profileKeys : cableKeys;
         table->setColumnCount(fields.size());
         const QStringList headers = profile
-            ? (en ? QStringList{"Track ID","Roller ID","Site ID","Plane","R (m)","Side","K (N/m)","μ","Points"}
-                  : QStringList{"主刚体","从刚体","参考子节点","平面","半径 (m)","方向","刚度 (N/m)","μ","轮廓点"})
+            ? (en ? QStringList{"Track ID","Roller ID","Site ID","Plane","R (m)","Side","K (N/m)","μ","Points","Damping ratio"}
+                  : QStringList{"主刚体","从刚体","参考子节点","平面","半径 (m)","方向","刚度 (N/m)","μ","轮廓点","阻尼比"})
             : (en ? QStringList{"Cable ID","Plane","R (m)","Side"}
                   : QStringList{"连续索单元","平面","半径 (m)","方向"});
         table->setHorizontalHeaderLabels(headers);
+        if (profile) {
+            table->horizontalHeaderItem(9)->setToolTip(en ? "Normal damping for roller contacts. Leave blank for the task default."
+                                                        : "滚轮接触的法向阻尼比，留空沿用动力任务设置。");
+            table->horizontalHeaderItem(2)->setToolTip(en ? "Site ID or explicit centre x,y,z in metres"
+                                                        : "轮心子节点编号，或以逗号分隔的轮心坐标 x,y,z（m）");
+        }
         table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
         table->horizontalHeader()->setMinimumSectionSize(gt::ui::dp(75));
         table->verticalHeader()->setDefaultSectionSize(gt::ui::dp(34));
@@ -951,16 +1032,27 @@ void DrivenSimulationTaskDialog::editContactOptions() {
                         box->addItems({"+1","-1"});
                         box->setCurrentIndex(value.toInt(1)<0 ? 1 : 0);
                     }
+                    box->setProperty("initialValue",box->currentText());
                     if(linked) box->setEnabled(false);
                     if(paired) box->hide();
                     table->setCellWidget(i,j,box);
                 } else {
-                    auto* item = new QTableWidgetItem(value.isDouble() ? QString::number(value.toDouble(),'g',10) :
-                                                      key=="mu" ? "0" : "");
+                    auto* item = new QTableWidgetItem(value.isDouble() ? QString::number(value.toDouble(),'g',10) : QString());
+                    if (key=="rollerSite" && row.contains("center") && !linked) {
+                        QStringList xyz;
+                        for (const auto v : row["center"].toArray()) xyz << QString::number(v.toDouble(),'g',17);
+                        item->setText(xyz.join(","));
+                        item->setToolTip(item->text());
+                    }
+                    if (key=="dampingRatio" && paired) {
+                        item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+                        item->setText("—");
+                        item->setToolTip(en ? "Not used by plane pairs" : "平面对不使用滚轮法向阻尼");
+                    }
                     // Keep the exact stored parameter if only another cell was edited.
                     if (value.isDouble()) item->setData(Qt::UserRole, value.toDouble());
                     if(j==0) item->setData(Qt::UserRole+1,row);
-                    if(linked && key!="stiffness" && key!="mu") {
+                    if(linked && key!="stiffness" && key!="mu" && key!="dampingRatio") {
                         item->setFlags(item->flags() & ~Qt::ItemIsEditable);
                         item->setToolTip(en?"Linked to a picked face":"已关联几何面");
                         if(paired && key=="radius") item->setText("—");
@@ -969,18 +1061,27 @@ void DrivenSimulationTaskDialog::editContactOptions() {
                 }
             }
         };
-        for (const auto& row : data[profile ? "profileContacts" : "pulleys"].toArray())
-            append(row.toObject());
+        auto populate = [table,append,profile](const QJsonObject& settings) {
+            table->setRowCount(0);
+            for (const auto& row : settings[profile ? "profileContacts" : "pulleys"].toArray())
+                append(row.toObject());
+            if (table->rowCount()) table->setCurrentCell(0,0);
+        };
+        populate(visible);
+        if (extract) QObject::connect(extract, &QPushButton::clicked, table, [populate,sources] {
+            populate(sources->currentData().toJsonObject());
+        });
         panel->addWidget(table,1);
         auto* actions = new QHBoxLayout;
         auto* add = new QPushButton(en ? "Add" : "添加", page);
         auto* remove = new QPushButton(en ? "Remove" : "删除", page);
+        remove->setObjectName(profile ? "removeContactPair" : "removeContactPulley");
         if(profile) {
             add->setText(en?"Manual":"手动添加");
             auto* pick=new QPushButton(en?"Pick faces…":"点选接触面…",page);
             auto* edit=new QPushButton(en?"Review faces…":"查看 / 重选…",page);
             pick->setObjectName("newContactPair"); edit->setObjectName("editContactPair");
-            pick->setEnabled(contactModel_);edit->setEnabled(contactModel_);
+            pick->setEnabled(contactModel);edit->setEnabled(contactModel);
             actions->addWidget(pick);actions->addWidget(edit);
             auto* unlink=new QPushButton(en?"Detach":"转为手动",page);
             unlink->setToolTip(en?"Edit the sampled profile independently of the mesh":
@@ -992,20 +1093,21 @@ void DrivenSimulationTaskDialog::editContactOptions() {
                 auto row=item?item->data(Qt::UserRole+1).toJsonObject():QJsonObject{};
                 unlink->setEnabled(row.contains("pick") && !row.contains("center") && !row.contains("facePair"));
             };
-            connect(table,&QTableWidget::currentCellChanged,table,canDetach);
-            connect(unlink,&QPushButton::clicked,table,[table,append,canDetach]{
+            QObject::connect(table,&QTableWidget::currentCellChanged,table,canDetach);
+            canDetach();
+            QObject::connect(unlink,&QPushButton::clicked,table,[table,append,canDetach]{
                 int i=table->currentRow();
                 if(i<0) return;
                 auto row=table->item(i,0)->data(Qt::UserRole+1).toJsonObject();
                 if(!row.contains("pick") || row.contains("facePair") || row.contains("center")) return;
                 row.remove("pick");
-                auto k=table->item(i,6)->text(),mu=table->item(i,7)->text();
+                auto k=table->item(i,6)->text(),mu=table->item(i,7)->text(),damping=table->item(i,9)->text();
                 table->removeRow(i);append(row,i);
-                table->item(i,6)->setText(k);table->item(i,7)->setText(mu);
+                table->item(i,6)->setText(k);table->item(i,7)->setText(mu);table->item(i,9)->setText(damping);
                 table->setCurrentCell(i,0);canDetach();
             });
-            auto invoke=[this,table,append](int index) {
-                if(!contactModel_) return;
+            auto invoke=[contactModel,table,append](int index) {
+                if(!contactModel) return;
                 QJsonObject current;
                 if(index>=0) {
                     current=table->item(index,0)->data(Qt::UserRole+1).toJsonObject();
@@ -1023,25 +1125,30 @@ void DrivenSimulationTaskDialog::editContactOptions() {
                     }
                     current["plane"]=static_cast<QComboBox*>(table->cellWidget(ref,3))->currentText();
                 }
-                auto row=gt::ui::pickContactFaces(table->window(),*contactModel_,current);
+                auto row=gt::ui::pickContactFaces(table->window(),*contactModel,current);
                 if(row.isEmpty()) return;
+                if (!row.contains("facePair") && index>=0) {
+                    bool numeric=false;
+                    const auto d=table->item(index,9)->text().toDouble(&numeric);
+                    if (numeric) row["dampingRatio"]=d;
+                }
                 if(index>=0) table->removeRow(index);
                 else index=table->rowCount();
                 append(row,index);
                 table->setCurrentCell(index,0);
             };
-            connect(pick,&QPushButton::clicked,table,[invoke]{invoke(-1);});
-            connect(edit,&QPushButton::clicked,table,[table,invoke]{
+            QObject::connect(pick,&QPushButton::clicked,table,[invoke]{invoke(-1);});
+            QObject::connect(edit,&QPushButton::clicked,table,[table,invoke]{
                 if(table->currentRow()>=0) invoke(table->currentRow());
                 else if(table->rowCount()) invoke(0);
             });
-            connect(table,&QTableWidget::cellDoubleClicked,table,[table,invoke](int i,int j){
+            QObject::connect(table,&QTableWidget::cellDoubleClicked,table,[table,invoke](int i,int j){
                 if(j<6 && table->item(i,0)->data(Qt::UserRole+1).toJsonObject().contains("pick")) invoke(i);
             });
-        } else if(contactModel_) {
+        } else if(contactModel) {
             auto* list=new QComboBox(page);
             list->setObjectName("pulleyCablePicker");
-            for(const auto& e:contactModel_->elements()) {
+            for(const auto& e:contactModel->elements()) {
                 if(!gt::model::isLineElement(e) || !gt::model::isCableRole(e.role) || (e.subnodeIds.size()!=3 && e.subnodeIds.size()!=5)) continue;
                 auto section=e.sectionParameters;
                 list->addItem(QString("#%1  %2").arg(e.id).arg(e.name),QJsonObject{{"elementId",e.id},
@@ -1051,7 +1158,7 @@ void DrivenSimulationTaskDialog::editContactOptions() {
             auto* fromCable=new QPushButton(en?"Use cable":"选用连续索",page);
             fromCable->setEnabled(list->count()>0);
             actions->addWidget(list);actions->addWidget(fromCable);
-            connect(fromCable,&QPushButton::clicked,table,[table,list,append]{
+            QObject::connect(fromCable,&QPushButton::clicked,table,[table,list,append]{
                 auto row=list->currentData().toJsonObject();
                 for(int i=0;i<table->rowCount();++i) if(table->item(i,0)->text().toInt()==row["elementId"].toInt()) {
                     table->setCurrentCell(i,0);return;
@@ -1061,28 +1168,48 @@ void DrivenSimulationTaskDialog::editContactOptions() {
         }
         actions->addWidget(add);
         actions->addWidget(remove);
+        if (draft) {
+            auto* clear = new QPushButton(en ? "Clear" : "清空", page);
+            clear->setObjectName(profile ? "clearContactPairs" : "clearContactPulleys");
+            actions->addWidget(clear);
+            QObject::connect(clear, &QPushButton::clicked, table, [table,profile,&changedProfiles,&changedPulleys] {
+                (profile ? changedProfiles : changedPulleys) = true;
+                table->setRowCount(0);
+            });
+        }
         actions->addStretch();
         actions->addWidget(new QLabel(profile ? (en ? "Side +1 is left of the ordered profile." :
                                                       "方向 +1 为沿轮廓点序的左侧。")
                                              : (en ? "Cable A–centre–B. +1 wraps to the left of A→B." :
                                                      "连续索按 A–轮心–B 排列，方向 +1 沿 A→B 左侧绕行。")));
         panel->addLayout(actions);
-        connect(add, &QPushButton::clicked, table, [append, table] {
+        QObject::connect(add, &QPushButton::clicked, table, [append, table] {
             append({});
             table->setCurrentCell(table->rowCount()-1,0);
             table->editItem(table->currentItem());
         });
-        connect(remove, &QPushButton::clicked, table, [table] {
-            if (table->currentRow()>=0) table->removeRow(table->currentRow());
+        QObject::connect(remove, &QPushButton::clicked, table, [table,profile,&changedProfiles,&changedPulleys] {
+            if (table->currentRow()<0) return;
+            (profile ? changedProfiles : changedPulleys) = true;
+            table->removeRow(table->currentRow());
         });
         return table;
     };
     auto* profiles = makePage(true);
     auto* cables = makePage(false);
+    if (draft) {
+        strain = new QCheckBox(en ? "Preserve cable strain on pulley changes" : "修改滑轮时保持索应变", &dialog);
+        strain->setObjectName("preservePulleyStrain");
+        strain->setChecked(true);
+        strain->setToolTip(en ? "Clear to retain the original stress-free length." : "取消勾选后保留原无应力长度。");
+        layout->addWidget(strain);
+        strain->setVisible(false);
+        QObject::connect(tabs, &QTabWidget::currentChanged, strain, [strain](int i){ strain->setVisible(i==1); });
+    }
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     layout->addWidget(buttons);
-    connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
-    connect(buttons,&QDialogButtonBox::accepted,&dialog,[&] {
+    QObject::connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    QObject::connect(buttons,&QDialogButtonBox::accepted,&dialog,[&] {
         QJsonObject updated;
         for (auto* table : {profiles,cables}) {
             const auto& fields = table==profiles ? profileKeys : cableKeys;
@@ -1090,23 +1217,46 @@ void DrivenSimulationTaskDialog::editContactOptions() {
             for (int i=0; i<table->rowCount(); ++i) {
                 QJsonObject row=table->item(i,0)->data(Qt::UserRole+1).toJsonObject();
                 for (int j=0; j<fields.size(); ++j) {
-                    if((row.contains("pick") || row.contains("facePair")) && j!=6 && j!=7) continue;
+                    if((row.contains("pick") || row.contains("facePair")) && j!=6 && j!=7 &&
+                       (j!=9 || row.contains("facePair"))) continue;
                     const auto& key = fields[j];
                     if (key == "points") row[key] = table->cellWidget(i,j)->property("points").toJsonArray();
                     else if (auto* combo=qobject_cast<QComboBox*>(table->cellWidget(i,j))) {
+                        if (!row.empty() && !row.contains(key) && combo->currentText()==combo->property("initialValue").toString())
+                            continue;
                         if (key=="plane") row[key]=combo->currentText();
                         else row[key]=combo->currentText().toInt();
                     } else {
                         bool ok=false;
                         const auto* item=table->item(i,j);
                         const auto original=item->data(Qt::UserRole);
-                        const auto number=item->text().toDouble(&ok);
+                        const QString cell = item->text().trimmed();
+                        if (key=="rollerSite" && cell.contains(',')) {
+                            QJsonArray xyz;
+                            for (const auto& part : cell.split(',')) {
+                                const double v=part.toDouble(&ok);
+                                if (!ok || !std::isfinite(v)) { xyz = {}; break; }
+                                xyz.append(v);
+                            }
+                            if (xyz.size()==3) {
+                                if (!row.contains("center") || row["center"].toArray()!=xyz)
+                                    row.remove("rollerSite");
+                                row["center"]=xyz;
+                                continue;
+                            }
+                        }
+                        if (cell.isEmpty() && (key=="dampingRatio" || key=="stiffness" || key=="mu")) {
+                            row.remove(key);
+                            continue;
+                        }
+                        const auto number=cell.toDouble(&ok);
                         if (!ok || !std::isfinite(number)) {
                             tabs->setCurrentIndex(table==profiles ? 0 : 1);
                             table->setCurrentCell(i,j);
                             table->editItem(table->currentItem());
                             return;
                         }
+                        if (key=="rollerSite") row.remove("center");
                         row[key]=original.isValid() && item->text()==QString::number(original.toDouble(),'g',10)
                                    ? original.toDouble() : number;
                     }
@@ -1115,17 +1265,45 @@ void DrivenSimulationTaskDialog::editContactOptions() {
             }
             if (!rows.empty()) updated[table==profiles ? "profileContacts" : "pulleys"]=rows;
         }
-        const auto error=contactError(updated,contactModel_);
-        if (!error.isEmpty()) {
-            QMessageBox::warning(&dialog,dialog.windowTitle(),error);
-            return;
+        if (draft) {
+            if ((changedProfiles || imported || data.contains("profileContacts")) && !updated.contains("profileContacts"))
+                updated["profileContacts"] = QJsonArray{};
+            if (!changedPulleys && updated.value("pulleys").toArray()==visible.value("pulleys").toArray()) {
+                // Opening the structure editor must not freeze inherited element radii.
+                updated.insert("pulleys",data.value("pulleys"));
+            } else if (!updated.contains("pulleys") && (changedPulleys || data.contains("pulleys"))) {
+                updated["pulleys"] = QJsonArray{};
+            }
+            if (automatic->isChecked() || data.contains("rigidBodyContact") || imported)
+                updated["rigidBodyContact"] = automatic->isChecked();
+            auto error = gt::model::checkFaceReferences(*draft,updated);
+            if (!error.isEmpty() || (updated!=data && !gt::model::setModelContactOptions(*draft,updated,&error,strain->isChecked()))) {
+                QMessageBox::warning(&dialog,dialog.windowTitle(),error);
+                return;
+            }
+        } else {
+            const auto error=DrivenSimulationTaskDialog::contactError(updated,contactModel);
+            if (!error.isEmpty()) {
+                QMessageBox::warning(&dialog,dialog.windowTitle(),error);
+                return;
+            }
         }
-        drivenOptions_.contactOptions = updated;
-        syncContactOptions();
+        data = updated;
         dialog.accept();
     });
     gt::ui::localizeWidgetTree(&dialog);
-    dialog.exec();
+    return dialog.exec()==QDialog::Accepted;
+}
+} // namespace
+
+bool gt::ui::editModelContacts(QWidget* owner, gt::model::GuiModel& draft, const gt::analysis::AnalysisTaskState& tasks) {
+    const auto original = gt::model::modelContactOptions(draft);
+    QJsonObject data = original;
+    return editContactDraft(owner,&draft,data,&draft,&tasks) && data!=original;
+}
+
+void DrivenSimulationTaskDialog::editContactOptions() {
+    if (editContactDraft(this, contactModel_, drivenOptions_.contactOptions)) syncContactOptions();
 }
 
 void DrivenSimulationTaskDialog::updateDriveTimeline() {
@@ -1182,10 +1360,10 @@ void DrivenSimulationTaskDialog::tryAccept() {
         }
     }
     if (error.isEmpty() && driverMode() == "support") {
-        error = contactError(drivenOptions_.contactOptions, contactModel_);
+        const auto effective = driveContactDraft(contactModel_, drivenOptions_.contactOptions);
+        error = contactError(effective, contactModel_);
         if (error.isEmpty() && frictionEnabled() &&
-            (!drivenOptions_.contactOptions["profileContacts"].toArray().isEmpty() ||
-             !drivenOptions_.contactOptions["pulleys"].toArray().isEmpty()))
+            (!effective["profileContacts"].toArray().isEmpty() || !effective["pulleys"].toArray().isEmpty()))
             error = gt::ui::isEnglish() ? "Disable cable slip friction when using profiles or pulleys." :
                                           "使用轮廓接触或滑轮时，请关闭连续索分段摩擦。轮廓摩擦在各接触行中设置。";
     }

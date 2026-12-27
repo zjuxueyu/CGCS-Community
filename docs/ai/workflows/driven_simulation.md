@@ -195,21 +195,28 @@
 
 在驱动模拟选择支座位移，通过 analysis.create_driven_task 或 analysis.update_driven_task 传 driverMode=support。drivenSupportRanges 中的 constraintId 为已有支座编号，displacement 为世界坐标 X、Y、Z 三个分量，单位 m。只有支座约束的方向参与加载，其他方向保持自由。准静态时 stepCount 是单程点数，returnToStart=true 时返回原路，含两个换向极限共 2×stepCount 帧。启用 dynamicDrive 时按实际积分时间保存结果。
 
-contactOptions 是同一任务的可选字段。profileContacts 和 pulleys 可单独或共同设置，含轮廓或滑轮时将分段索摩擦 frictionMode 设为 disabled。plane 是有序平面 XY、YZ、ZX、YX、ZY 或 XZ，默认 XY。轮廓 points 每行为基准构形下该平面的两个世界坐标，单位 m，随 rail 刚体运动。side=1 为沿点序的左侧，-1 为右侧。roller、rail 是刚体编号，rollerSite 是 roller 上已有的轮心子节点编号。radius 为半径 m，stiffness 为该处的法向罚刚度 N/m，mu 为该接触处的滑动摩擦系数。并联接触各自给定刚度。pulleys 关联 A–C–B 或 D–A–C–B–E 连续索。C 为轮心，五点索的 D–A 和 B–E 是直线段，全索共用一份原长和 EA。滑轮的，radius 为有效半径，side 相对 A→B 定向，A、C、B 必须在同一指定平面。沿 Z 运动、向 Y 偏移的轮廓可用 ZY。
+用 model.read_contacts 读取结构页的面接触与滑轮。用 model.set_contacts 设置，找形、静力、驱动与动力从同一模型继承。模型中显式保存的数组优先于旧任务同名数组，传 [] 主动清空，省略则不修改。旧工程可从任务提取至模型。profileContacts 和 pulleys 可单独或共同设置，含轮廓或滑轮时将分段索摩擦 frictionMode 设为 disabled。plane 是有序平面 XY、YZ、ZX、YX、ZY 或 XZ，默认 XY。轮廓 points 每行为基准构形下该平面的两个世界坐标，单位 m，随 rail 刚体运动。side=1 为沿点序的左侧，-1 为右侧。roller、rail 是刚体编号，rollerSite 是 roller 上已有的轮心子节点编号。radius 为半径 m，stiffness 为该处的法向罚刚度 N/m，mu 为该接触处的滑动摩擦系数。并联接触各自给定刚度。pulleys 关联 A–C–B 或 D–A–C–B–E 连续索。C 为轮心，五点索的 D–A 和 B–E 是直线段，全索共用一份原长和 EA。滑轮的 radius 为有效半径，side 相对 A→B 定向，A、C、B 必须在同一指定平面。沿 Z 运动、向 Y 偏移的轮廓可用 ZY。
 
 例如在已经具备相应节点、支座和索的模型中可调用以下工具。对象编号需先通过查询确定。
 ```json
-{"tool":"analysis.create_driven_task","parameters":{"driverMode":"support","stepCount":101,"returnToStart":true,"drivenSupportRanges":[{"constraintId":2,"displacement":[0,0,0.14]}],"contactOptions":{"profileContacts":[{"rail":1,"roller":2,"rollerSite":9,"plane":"ZY","radius":0.0065,"stiffness":10000000,"mu":0.01806,"side":1,"points":[[-0.16,0.0735],[0,0.0735],[0.16,0.0735]]}],"pulleys":[{"elementId":1,"radius":0.012,"side":1,"plane":"ZY"}]}}}
+[{"tool":"model.set_contacts","parameters":{"profileContacts":[{"rail":1,"roller":2,"rollerSite":9,"plane":"ZY","radius":0.0065,"stiffness":10000000,"mu":0.01806,"side":1,"points":[[-0.16,0.0735],[0,0.0735],[0.16,0.0735]]}],"pulleys":[{"elementId":1,"radius":0.012,"side":1,"plane":"ZY"}]}},{"tool":"analysis.create_driven_task","parameters":{"driverMode":"support","stepCount":101,"returnToStart":true,"drivenSupportRanges":[{"constraintId":2,"displacement":[0,0,0.14]}]}}]
 ```
 
-使用 analysis.get_driven_task 的 pointOffset、pointLimit 和 nextPointOffset 读取完整轮廓，修改其他设置时省略 contactOptions 可保留原轮廓。使用 analysis.run_task 求解，再用 post.read_result_steps 读取 forceDisplacement=catalog 和 curve。支座位移默认选被驱动子节点的主位移分量和同轴支座对结构的反力。
+使用 model.read_contacts 的 pointOffset、pointLimit 和 nextPointOffset 读取完整轮廓。不可将带 pointCount 或 pointOffset 的预览片段写回。使用 analysis.run_task 求解，再用 post.read_result_steps 读取 forceDisplacement=catalog 和 curve。支座位移默认选被驱动子节点的主位移分量和同轴支座对结构的反力。
 
 ## 从图纸装配和点选接触面
 
-用 geometry.create_roller_guide 从 upperFile（1010 移动件）、lowerFile（1215 固定件）两份 IGES 生成新工程 path，再用 project.open 打开。默认 downward=true，从上向下加载，Z 位移为负。两个支座的 fixedDofs 和 driveDofs 按 X、Y、Z、Rx、Ry、Rz 排列，true 表示约束，驱动端 Z 必须约束。可选 bistable、points（行程 mm 与力 N、能量 J 或轮心高度 mm）、input（force、energy、center）、mu、contactK、stepCount、autoContacts。
+用 geometry.create_roller_guide 从 upperFile（1010 移动件）、lowerFile（1215 固定件）两份 IGES 生成新工程 path，再用 project.open 打开。默认 downward=true，从上向下加载，Z 位移为负。两个支座的 fixedDofs 和 driveDofs 按 X、Y、Z、Rx、Ry、Rz 排列，true 表示约束，驱动端 Z 必须约束。可选 bistable、points（行程 mm 与力 N、能量 J 或轮心高度 mm）、input（force、energy、center）、mu、contactK、stepCount、autoContacts、initialTravelMm（起始行程，默认 0）。
 
-对现有模型先用 analysis.contact_faces 获取 bodyId 和工作面的 triangle（从 0 开始），也可用 bodyId、triangle、plane 查询单面。用 analysis.update_driven_task 或 analysis.create_driven_task 设置 contactOptions.profileContacts。每行给 rail、roller、plane、stiffness、mu 和 pick 对象，pick.master 是主刚体的三角形编号，pick.slave 是从刚体的三角形编号。pick.planar 为 true 时选有限平面对，默认使用导轨与滚轮。pick.reverse 反转主面法线。使用模型中的实际编号，选择几何面时省略 points、radius 和 rollerSite。contactOptions 整组替换时应同时保留其它接触对和 pulleys。改动网格后必须重新核对所选面。
+对现有模型先用 analysis.contact_faces 获取 bodyId 和工作面的 triangle（从 0 开始），也可用 bodyId、triangle、plane 查询单面。用 model.set_contacts 设置 profileContacts。每行给 rail、roller、plane、stiffness、mu 和 pick 对象，pick.master 是主刚体的三角形编号，pick.slave 是从刚体的三角形编号。pick.planar 为 true 时选有限平面对，默认使用导轨与滚轮。pick.reverse 反转主面法线。使用模型中的实际编号，选择几何面时省略 points、radius 和 rollerSite。profileContacts 整组替换时应同时保留其他接触对。改动网格后必须重新核对所选面。
 
 导轨装配生成两个独立压簧与两个沿轴向运动的压盘。cableEA 以 N 输入，springKA、springKB 以 N/m 输入，0 表示由串联设计刚度 stiffness 和钢索柔度按左右等分反算。endMass 和 springMass 分别为单端压盘含螺杆、单只压簧的质量，单位 kg。弹簧为被动单元，请用支座或关节驱动端点。
 
 含时间戳的驱动动画使用结果时间，view.animation 的 speed 可用 0.05 到 20 之间的任意数字。无时间戳的拟静力结果仍按帧播放。
+
+
+## 滑轮索的预紧与接触动力
+
+弹性索初应变 ε₀ = L / L₀ − 1，L 由两段切线、包角弧长和五点索可选的两段端直线组成。给定拉力 T 时取 ε₀ = T / EA。修改滑轮默认保持初应变，保留原长时传 preserveStrain=false。旧任务迁移时应保留原长。受压松弛的索不输出负拉力。
+
+动力的自动刚体碰撞由 rigidBodyContact 开启。显式轮廓独立生效。静力和找形按显式接触对计算，单次平衡使用法向作用，多步静力按相邻收敛构形计算相对滑移。纯重力落锤用 analysis.create_dynamic_task 设置 analysisType=impact、startFromCurrentState=true、considerSelfWeight=true，保留初始间隙，无需附加冲击脉冲。

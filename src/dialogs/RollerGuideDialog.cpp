@@ -1,4 +1,5 @@
 #include "dialogs/RollerGuideDialog.h"
+#include "model/ModelContact.h"
 #include "dialogs/ContactFaceView.h"
 #include "dialogs/ContactFaceDialog.h"
 #include "geometry/RollerGuide.h"
@@ -198,12 +199,15 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
         if(i<0) return;
         auto p=pickContactFaces(&d,workspace.modellingModel,pairs->currentData().toJsonObject());
         if(p.isEmpty()) return;
-        auto& c=workspace.analysisTaskState.tasks[0].drivenOptions.contactOptions;
+        auto c=workspace.modellingModel.modelContactOptions();
         auto copy=c;auto all=c["profileContacts"].toArray();
         all[i]=p;copy["profileContacts"]=all;
         auto error=model::checkFaceReferences(workspace.modellingModel,copy);
         if(!error.isEmpty()){status->setText(error);return;}
-        c=copy;pairs->setItemData(i,p);highlight();status->clear();
+        if(!model::setModelContactOptions(workspace.modellingModel,copy,&error)) {
+            status->setText(error);return;
+        }
+        pairs->setItemData(i,p);highlight();status->clear();
     });
     auto dirty=[&]{valid(false);};
     for(auto& line:locks) for(auto* b:line) QObject::connect(b,&QCheckBox::toggled,&d,dirty);
@@ -236,9 +240,9 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
                 values.append(Arr{u,v});
             }
             def["points"]=values;
+            def["autoContacts"]=automatic->isChecked();
             auto task=geometry::buildGuide(workspace.modellingModel,def);
-            auto& c=task.drivenOptions.contactOptions;
-            if(!automatic->isChecked()) c.remove("profileContacts");
+            const auto& c=workspace.modellingModel.modelContactOptions();
             task.drivenOptions.returnToStart=back->isChecked();
             workspace.analysisTaskState.tasks={task};
             placeholder->hide();delete view;

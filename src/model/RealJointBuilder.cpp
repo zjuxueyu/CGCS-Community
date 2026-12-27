@@ -1,4 +1,5 @@
 #include "model/RealJointBuilder.h"
+#include "model/LineElementLength.h"
 #include "model/SectionGeometry.h"
 #include "model/SectionTorsion.h"
 
@@ -3994,7 +3995,7 @@ RealJointBuildResult createBasicRealJoints(GuiModel *model, const std::vector<in
     std::map<int, std::map<int, double>> oldWrapAngles;
     for (auto &e : elements)
         if (isLineElement(e)) {
-            oldLength[e.id] = sequenceLength(coords, e.subnodeIds);
+            oldLength[e.id] = model->lineElementLengthPrecise(e);
             oldStrain[e.id] = initialStrainFromRestLength(oldLength[e.id], e.restLength);
             for (size_t i = 1; i + 1 < e.subnodeIds.size(); ++i)
                 oldWrapAngles[e.id][e.subnodeIds[i]] =
@@ -4354,7 +4355,16 @@ RealJointBuildResult createBasicRealJoints(GuiModel *model, const std::vector<in
             Element e = original;
             e.id = i == 0 ? original.id : nextLine++;
             e.subnodeIds = paths[i];
-            const double length = sequenceLength(coords, e.subnodeIds);
+            const auto pulley = linePulleySettings(*model, original);
+            if (!pulley.isEmpty() && (paths.size() != 1 || e.subnodeIds.size() != original.subnodeIds.size()))
+                return fail(QStringLiteral("构件 %1 的滑轮索绕行路径需要保留原来的导向点。").arg(original.id));
+            double length;
+            try {
+                length = pulley.isEmpty() ? sequenceLength(coords, e.subnodeIds)
+                    : routedCableLength(e, pulley, [&](int id) { return coords.at(id); });
+            } catch (const std::invalid_argument& ex) {
+                return fail(QString::fromUtf8(ex.what()));
+            }
             if (e.subnodeIds.size() < 2 || length <= o.minimumClearance)
                 return fail(QStringLiteral("构件 %1 转换后长度无效。").arg(original.id));
             if (e.analysisType == 1)

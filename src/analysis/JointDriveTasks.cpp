@@ -1,6 +1,6 @@
 #include "analysis/JointDriveTasks.h"
 #include "analysis/FormFindingModelBuilder.h"
-#include "analysis/PulleyCableTables.h"
+#include "analysis/ModelContactOptions.h"
 
 #include <QJsonArray>
 #include <QMap>
@@ -177,11 +177,14 @@ model::GuiModel jointDriveModel(const model::GuiModel& model, const DynamicAnaly
 SolverTables buildDynamicTables(const model::GuiModel& model, FormFindingOptions form,
                                 const DynamicAnalysisOptions& options) {
     form.includeJointMotors = options.useJointMotors && options.analysisType == "driven";
-    form.includeRigidContact = options.rigidBodyContact;
+    form.includeRigidContact = options.rigidBodyContact || model::modelContactOptions(model).value("rigidBodyContact").toBool();
+    if (form.includeRigidContact && options.robotDynamics.contains("profileContacts"))
+        form.contactOptions.insert("profileContacts", options.robotDynamics.value("profileContacts"));
+    if (options.robotDynamics.contains("pulleys"))
+        form.contactOptions.insert("pulleys", options.robotDynamics.value("pulleys"));
     auto tables = form.includeJointMotors && options.robotDynamics.contains("jointDrives")
         ? FormFindingModelBuilder::build(jointDriveModel(model, options), form)
         : FormFindingModelBuilder::build(model, form);
-    applyPulleyOptions(tables, options.robotDynamics);
     for (const auto& spec : tables.pulleys) {
         const auto* cable = model.findElement(spec.toObject().value("elementId").toInt());
         if (!cable || !model::isCableRole(cable->role) || (cable->subnodeIds.size() != 3 && cable->subnodeIds.size() != 5))

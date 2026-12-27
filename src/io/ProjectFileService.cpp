@@ -1,4 +1,5 @@
 #include "io/ProjectFileService.h"
+#include "model/ModelContact.h"
 
 #include <QByteArray>
 #include <QFile>
@@ -1076,6 +1077,8 @@ QJsonObject serializeGuiModelObject(const gt::model::GuiModel& guiModel) {
     root.insert(QStringLiteral("nodeGroups"), groupArrayToJson(guiModel.nodeGroups()));
     root.insert(QStringLiteral("elementGroups"), groupArrayToJson(guiModel.elementGroups()));
     root.insert(QStringLiteral("groundContact"), groundContactOptionsToJson(guiModel.groundContactOptions()));
+    if (!guiModel.modelContactOptions().isEmpty())
+        root.insert(QStringLiteral("modelContact"), guiModel.modelContactOptions());
 
     QJsonObject solutionGuessObject;
     const gt::model::SolutionGuess& solutionGuess = guiModel.solutionGuess();
@@ -1454,6 +1457,12 @@ bool deserializeGuiModelObject(const QJsonObject& root,
                          std::move(beamElements),
                          std::move(temperatureLoads),
                          std::move(inflationLoads));
+    if (root.contains("modelContact") && !root.value("modelContact").isObject()) {
+        if (errorMessage) *errorMessage = QStringLiteral("模型接触定义应为对象。");
+        return false;
+    }
+    if (!gt::model::setModelContactOptions(guiModel,root.value("modelContact").toObject(),errorMessage,false))
+        return false;
     const QJsonObject solutionGuessObject = root.value(QStringLiteral("solutionGuess")).toObject();
     gt::model::SolutionGuess solutionGuess;
     solutionGuess.values = doubleVectorFromJson(solutionGuessObject.value(QStringLiteral("values")));

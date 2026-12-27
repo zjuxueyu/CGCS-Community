@@ -289,7 +289,7 @@ void MainWindow::registerAiQueryTools() {
                         } else {
                             activeInput.insert(QStringLiteral("kind"), QStringLiteral("initialStrain"));
                             activeInput.insert(QStringLiteral("initialStrain"),
-                                               gt::model::initialStrainFromRestLength(guiModel_.sequenceLengthPrecise(element.subnodeIds),
+                                               gt::model::initialStrainFromRestLength(guiModel_.lineElementLengthPrecise(element),
                                                                                       element.restLength));
                         }
                         item.insert(QStringLiteral("activeInput"), activeInput);
@@ -297,7 +297,7 @@ void MainWindow::registerAiQueryTools() {
                             item.insert(QStringLiteral("forceValue"), element.forceValue);
                         } else {
                             item.insert(QStringLiteral("initialStrain"),
-                                        gt::model::initialStrainFromRestLength(guiModel_.sequenceLengthPrecise(element.subnodeIds),
+                                        gt::model::initialStrainFromRestLength(guiModel_.lineElementLengthPrecise(element),
                                                                                element.restLength));
                         }
                     }
@@ -1100,7 +1100,7 @@ void MainWindow::registerAiQueryTools() {
                     }
                     const double length = wantMembrane
                                               ? 0.0
-                                              : guiModel_.sequenceLengthPrecise(element.subnodeIds);
+                                              : guiModel_.lineElementLengthPrecise(element);
                     if (!wantMembrane && !lengthPasses(length)) {
                         continue;
                     }

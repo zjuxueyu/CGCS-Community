@@ -215,6 +215,7 @@ double lineElementForceRms(const SolverTables& tables) {
                 auto it=tables.axialSprings.constFind(row-lineStartRow);
                 force = it!=tables.axialSprings.cend() ? gt::model::springForce(it.value(),currentLength)
                                                       : axialRigidity / restLength * (currentLength - restLength);
+                if (pulley != pulleys.end()) force = std::max(0., force);
             }
         }
 

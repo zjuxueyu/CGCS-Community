@@ -166,7 +166,7 @@ double sectionOptimizationMassKg(const gt::model::GuiModel& model,
             continue;
         }
         const double density = element->density > 0.0 ? element->density : 7850.0;
-        mass += element->area * model.sequenceLengthPrecise(element->subnodeIds) * density;
+        mass += element->area * model.lineElementLengthPrecise(*element) * density;
     }
     return mass;
 }
@@ -440,7 +440,7 @@ bool applyLineSectionPreservingCurrentType1Strain(gt::model::GuiModel& model,
                                    ? circularSolidParametersFromArea(update.area)
                                    : circularTubeParametersFromSection(section);
     if (element->analysisType == 1) {
-        const double currentLength = model.sequenceLengthPrecise(element->subnodeIds);
+        const double currentLength = model.lineElementLengthPrecise(*element);
         const double currentInitialStrain =
             gt::model::initialStrainFromRestLength(currentLength, element->restLength);
         if (!std::isfinite(currentInitialStrain) || currentInitialStrain <= -1.0) {
@@ -1693,7 +1693,7 @@ SectionOptimizationService::Result SectionOptimizationService::run(
     };
     auto strutContext = [&](const gt::model::Element& element) {
         SteelMemberContext context;
-        context.length = workingModel.sequenceLengthPrecise(element.subnodeIds);
+        context.length = workingModel.lineElementLengthPrecise(element);
         context.effectiveLengthFactor = codeActive ? strutLengthFactor : 1.0;
         context.designStrength = lineAllowableStress;
         context.maxSlenderness = library.maxSlenderness;
@@ -1842,7 +1842,7 @@ SectionOptimizationService::Result SectionOptimizationService::run(
                     const CableSection current = currentCableSection(*element, library);
                     check.memberType = QStringLiteral("cable");
                     check.sectionName = current.name;
-                    check.length = workingModel.sequenceLengthPrecise(element->subnodeIds);
+                    check.length = workingModel.lineElementLengthPrecise(*element);
                     check.breakingForce = current.breakingForce;
                     fillCheckFromEvaluation(&check,
                                             evaluateCableMember(current.breakingForce, cases, cableSafetyFactor, 1.0),
@@ -1973,7 +1973,7 @@ SectionOptimizationService::Result SectionOptimizationService::run(
                 ? circularSolidParametersFromArea(plan.update.area)
                 : circularTubeParametersFromSection(section);
         if (element.analysisType == 1) {
-            const double currentLength = workingModel.sequenceLengthPrecise(element.subnodeIds);
+            const double currentLength = workingModel.lineElementLengthPrecise(element);
             const double currentInitialStrain =
                 gt::model::initialStrainFromRestLength(currentLength, element.restLength);
             const double oldElasticModulus =
@@ -2286,7 +2286,7 @@ SectionOptimizationService::Result SectionOptimizationService::run(
                 LinePlan plan;
                 plan.elementId = elementId;
                 plan.axial = maxAbsAxial(cases);
-                plan.length = workingModel.sequenceLengthPrecise(element->subnodeIds);
+                plan.length = workingModel.lineElementLengthPrecise(*element);
                 plan.cableSection = lineUsesCableSection(*element);
                 plan.currentArea = element->area;
                 plan.sectionName = currentLineSectionName(*element);

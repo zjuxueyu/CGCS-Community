@@ -5,6 +5,7 @@
 #include "dialogs/AssetAppearanceDialog.h"
 #include "dialogs/RenderSettingsDialog.h"
 #include "dialogs/RollerGuideDialog.h"
+#include "dialogs/ModelContactDialog.h"
 
 #include <QActionGroup>
 
@@ -4603,12 +4604,30 @@ QWidget* MainWindow::buildModellingToolbarPage() {
     addToolToSection(conditionLayout,
                      conditionSection,
                      QStringLiteral("contact"),
-                     QStringLiteral("接触"),
+                     gt::ui::isEnglish() ? QStringLiteral("Point") : QStringLiteral("点接触"),
                      QSize(54, 50),
                      QSize(52, 36),
                      QSize(30, 26),
                      &MainWindow::handleAddContactElement,
                      QStringLiteral("在两个节点间创建球面接触单元"));
+    QToolButton* contactFaces = nullptr;
+    const bool english = gt::ui::isEnglish();
+    const QString contactTitle = english ? QStringLiteral("Contacts") : QStringLiteral("接触面");
+    conditionLayout->addWidget(createToolbarSingleTool(conditionSection, QStringLiteral("contact_faces"),
+        contactTitle, QSize(60, 50), QSize(54, 36), QSize(30, 26),
+        english ? QStringLiteral("Contact pairs, rigid collisions and pulleys") : QStringLiteral("点选接触面、设置刚体碰撞与滑轮"),
+        &contactFaces), 0, Qt::AlignVCenter);
+    contactFaces->setProperty("modelContactTool", true);
+    contactFaces->setAccessibleName(contactTitle);
+    connect(contactFaces, &QToolButton::clicked, this, [this, contactTitle] {
+        auto draft = guiModel_;
+        if (!gt::ui::editModelContacts(this, draft, analysisTaskState_)) return;
+        if (!confirmAndPrepareModellingMutation(contactTitle)) return;
+        guiModel_ = std::move(draft);
+        markProjectDirty();
+        refreshModelTreeView();
+        setStatusOverrideText(gt::ui::isEnglish() ? QStringLiteral("Model contacts updated") : QStringLiteral("已更新模型接触设置"));
+    });
     addToolToSection(conditionLayout,
                      conditionSection,
                      QStringLiteral("ground"),
@@ -5594,7 +5613,7 @@ void MainWindow::refreshContextInspector() {
                     }
                 } else {
                     const bool prescribedForce = element->analysisType == 0;
-                    const double currentLength = guiModel_.sequenceLengthPrecise(element->subnodeIds);
+                    const double currentLength = guiModel_.lineElementLengthPrecise(*element);
                     const double initialStrain =
                         gt::model::initialStrainFromRestLength(currentLength, element->restLength);
                     properties = {
@@ -9963,7 +9982,7 @@ void MainWindow::handleFormatBrush() {
         } else {
             update.overwriteInitialStrain = true;
             update.initialStrain = gt::model::initialStrainFromRestLength(
-                guiModel_.sequenceLengthPrecise(element->subnodeIds), element->restLength);
+                guiModel_.lineElementLengthPrecise(*element), element->restLength);
         }
         formatBrushLineUpdate_ = update;
         formatBrushBeamSource_ = false;

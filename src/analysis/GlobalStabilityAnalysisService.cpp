@@ -268,8 +268,8 @@ void preserveLineElementStrains(const gt::model::GuiModel& perfect, gt::model::G
         if (!gt::model::isLineElement(element) || !(element.restLength > 0.0)) {
             continue;
         }
-        const double oldLength = perfect.sequenceLengthPrecise(element.subnodeIds);
-        const double newLength = imperfect->sequenceLengthPrecise(element.subnodeIds);
+        const double oldLength = perfect.lineElementLengthPrecise(element);
+        const double newLength = imperfect->lineElementLengthPrecise(element);
         if (!(oldLength > 1.0e-12) || !(newLength > 1.0e-12)
             || !std::isfinite(oldLength) || !std::isfinite(newLength)) {
             continue;

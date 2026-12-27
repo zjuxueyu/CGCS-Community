@@ -7,6 +7,7 @@
 #include <QAction>
 #include "CommunityStart.h"
 #include "model/MembraneMesher.h"
+#include "model/LineElementLength.h"
 #ifdef GT_HAS_MKL_PARDISO
 #include <Eigen/PardisoSupport>
 #endif
@@ -8698,7 +8699,7 @@ DiagnosticSectionQuantities diagnosticSectionQuantities(const gt::model::GuiMode
         if (!gt::model::isLineElement(element) || !(element.area > 0.0) || !std::isfinite(element.area)) {
             continue;
         }
-        const double length = model.sequenceLengthPrecise(element.subnodeIds);
+        const double length = model.lineElementLengthPrecise(element);
         if (!(length > 0.0) || !std::isfinite(length)) {
             continue;
         }
@@ -9844,7 +9845,7 @@ bool updateDiagnosticLineParameter(gt::model::GuiModel& model,
             }
             return false;
         }
-        const double currentLength = model.sequenceLengthPrecise(element.subnodeIds);
+        const double currentLength = model.lineElementLengthPrecise(element);
         const double restLength = gt::model::restLengthFromInitialStrain(currentLength, value);
         if (!(restLength > 0.0) || !std::isfinite(restLength)) {
             if (errorMessage != nullptr) {
@@ -10003,7 +10004,7 @@ bool updateDiagnosticCoordinateParameter(gt::model::GuiModel& model,
             || !std::isfinite(element.restLength)) {
             continue;
         }
-        const double currentLength = model.sequenceLengthPrecise(element.subnodeIds);
+        const double currentLength = model.lineElementLengthPrecise(element);
         if (currentLength > 0.0 && std::isfinite(currentLength)) {
             initialStrainByLineId[element.id] = currentLength / element.restLength - 1.0;
         }
@@ -10046,7 +10047,17 @@ bool updateDiagnosticCoordinateParameter(gt::model::GuiModel& model,
             continue;
         }
         const double strainScale = 1.0 + strainIt->second;
-        const double currentLength = diagnosticSequenceLengthFromNodes(nodes, element.subnodeIds);
+        const auto pulley = gt::model::linePulleySettings(model, element);
+        double currentLength = 0.;
+        try {
+            currentLength = pulley.isEmpty() ? diagnosticSequenceLengthFromNodes(nodes, element.subnodeIds)
+                : gt::model::routedCableLength(element, pulley, [&](int id) {
+                      return diagnosticSubnodeCoordFromNodes(nodes, id);
+                  });
+        } catch (const std::invalid_argument& ex) {
+            if (errorMessage) *errorMessage = QString::fromUtf8(ex.what());
+            return false;
+        }
         if (strainScale > 1.0e-12 && currentLength > 0.0 && std::isfinite(currentLength)) {
             element.restLength = currentLength / strainScale;
         }

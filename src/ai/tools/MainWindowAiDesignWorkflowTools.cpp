@@ -410,7 +410,7 @@ void MainWindow::registerAiDesignWorkflowTools() {
         }
         activeInput.insert(QStringLiteral("kind"), QStringLiteral("initialStrain"));
         activeInput.insert(QStringLiteral("initialStrain"),
-                           gt::model::initialStrainFromRestLength(guiModel_.sequenceLengthPrecise(element.subnodeIds),
+                           gt::model::initialStrainFromRestLength(guiModel_.lineElementLengthPrecise(element),
                                                                   element.restLength));
         return activeInput;
     };
@@ -492,7 +492,7 @@ void MainWindow::registerAiDesignWorkflowTools() {
                 || newArea <= 0.0) {
                 return std::nullopt;
             }
-            const double currentLength = guiModel_.sequenceLengthPrecise(element.subnodeIds);
+            const double currentLength = guiModel_.lineElementLengthPrecise(element);
             const double currentInitialStrain =
                 gt::model::initialStrainFromRestLength(currentLength, element.restLength);
             if (!std::isfinite(currentInitialStrain)) {

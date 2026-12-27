@@ -2,6 +2,7 @@
 #include "analysis/RigidContactGeometry.h"
 #include "analysis/ContactLaw.h"
 #include "analysis/ProfileContactGeometry.h"
+#include "analysis/MechanismPlane.h"
 #include <QJsonArray>
 #include <QJsonObject>
 #include <Eigen/Geometry>
@@ -39,7 +40,7 @@ casadi::Function buildKernel(const DynamicAnalysisOptions& o, bool profile=false
     // node) are eliminated on scatter. The two tractions act at the SAME
     // spatial point so their resultant force and moment cancel exactly.
     const SX q=SX::sym("q",12), b=SX::sym("velocity_intercept",12);
-    const SX p=SX::sym("point_data",profile ? 22 : 18);
+    const SX p=SX::sym("point_data",profile ? 25 : 18);
     const SX a=q(Slice(0,3)), rail=q(Slice(6,9));
     const SX ra=q(Slice(3,6)), rb=q(Slice(9,12));
     const SX k=p(10), width=p(11);
@@ -51,10 +52,10 @@ casadi::Function buildKernel(const DynamicAnalysisOptions& o, bool profile=false
     } else {
         // Reproject the centre at every trial pose. At this point the following
         // jet has the exact value, gradient and curvature of the signed distance
-        // to the active spline branch. Its z derivative in the rail frame is zero.
+        // to the active spline branch. Its extrusion-axis derivative is zero.
         const SX center=a+rotate(ra,p(Slice(0,3)));
         const SX dx=rotate(rb,center-rail,true)-p(Slice(3,6));
-        const SX tangent=SX::vertcat({-n(1),n(0),SX(0.)});
+        const SX tangent=p(Slice(22,25));
         const SX ds=SX::dot(tangent,dx), dn=p(19);
         gap=p(9)+SX::dot(n,dx)+.5*dn*ds*ds;
         n=rotate(rb,n+dn*ds*tangent);
@@ -113,6 +114,7 @@ struct Profile {
     Object roller, rail;
     Vec3 center; // initial local offset from the roller reference point
     double radius, stiffness, dampingRatio, mu, staticMu;
+    std::array<int,3> plane;
     std::vector<ProfileContactHit> accepted;
 };
 
@@ -125,12 +127,20 @@ Profile readProfile(const QJsonObject& data, int index, const SolverTables& tabl
         if (!value.isDouble() || !std::isfinite(value.toDouble())) fail("expected a finite number");
         return value.toDouble();
     };
-    auto body=[&](int id, Vec3& reference) {
+    auto body=[&](int id, Vec3& reference,Vec3* siteCenter=nullptr) {
         const auto record=std::find_if(tables.bodyRecords.begin(),tables.bodyRecords.end(),
             [&](const auto& b){ return b.nodeId==id; });
         if (id<=0 || record==tables.bodyRecords.end() || record->baseIndex<0 ||
             record->solverType!=3 || record->initialActiveCoords.size()<3)
             fail("rail and roller must be existing 6-DOF bodies with three non-collinear active anchors");
+        if (siteCenter && data.contains("rollerSite")) {
+            const int idSite=data["rollerSite"].toInt();
+            const auto& ids=record->activeSubnodeIds;
+            const auto site=std::find(ids.cbegin(),ids.cend(),idSite);
+            if (idSite<=0 || site==ids.cend() || std::size_t(site-ids.cbegin())>=record->initialActiveCoords.size())
+                fail("rollerSite must be an active site on the roller body");
+            *siteCenter=record->initialActiveCoords.at(site-ids.cbegin());
+        }
         reference.setZero();
         for (const auto& point:record->initialActiveCoords) reference+=point;
         reference/=double(record->initialActiveCoords.size());
@@ -140,9 +150,9 @@ Profile readProfile(const QJsonObject& data, int index, const SolverTables& tabl
         result.solid=true;
         return result;
     };
-    Vec3 railOrigin, rollerOrigin;
+    Vec3 railOrigin, rollerOrigin, center=Vec3::Zero();
     auto rail=body(data["rail"].toInt(),railOrigin);
-    auto roller=body(data["roller"].toInt(),rollerOrigin);
+    auto roller=body(data["roller"].toInt(),rollerOrigin,&center);
     if (rail.id==roller.id) fail("rail and roller must be different bodies");
     const double radius=number(data["radius"]);
     const int side=data.contains("side") ? data["side"].toInt() : 1;
@@ -152,24 +162,31 @@ Profile readProfile(const QJsonObject& data, int index, const SolverTables& tabl
     const double staticMu=data.contains("mu") || options.staticFrictionMu<=0. ? mu : options.staticFrictionMu;
     if (radius<=0. || k<=0. || ratio<0. || ratio>5. || mu<0. || mu>10. || (side!=1 && side!=-1))
         fail("invalid radius, stiffness, dampingRatio, mu or side");
-    const auto c=data["center"].toArray();
-    if (c.size()!=3) fail("center must contain three coordinates in metres");
-    const Vec3 offset=Vec3(number(c[0]),number(c[1]),number(c[2]))-rollerOrigin;
+    const auto plane=mechanismAxes(data.value("plane"));
+    // An explicit center may be offset from the referenced material site.
+    if (data.contains("center")) {
+        const auto c=data["center"].toArray();
+        if (c.size()!=3) fail("center must contain three coordinates in metres");
+        center=Vec3(number(c[0]),number(c[1]),number(c[2]));
+    } else if (!data.contains("rollerSite")) {
+        fail("provide rollerSite or center");
+    }
+    const Vec3 offset=center-rollerOrigin;
     roller.shape.radius=offset.norm()+radius;
     const auto samples=data["points"].toArray();
     std::vector<Eigen::Vector2d> points;
     points.reserve(samples.size());
     for (const auto& value:samples) {
-        const auto xy=value.toArray();
-        if (xy.size()!=2) fail("points must contain XY pairs in metres");
-        points.emplace_back(number(xy[0])-railOrigin.x(),number(xy[1])-railOrigin.y());
+        const auto uv=value.toArray();
+        if (uv.size()!=2) fail("points must contain ordered plane coordinates in metres");
+        points.emplace_back(number(uv[0])-railOrigin[plane[0]],number(uv[1])-railOrigin[plane[1]]);
         rail.shape.radius=std::max(rail.shape.radius,points.back().norm());
     }
-    // The profile extends along the rail's local Z axis. Include the initial
+    // The profile extends along the rail's third local axis. Include the initial
     // out-of-plane arm when bounding its rotational contribution to mobility.
-    rail.shape.radius=std::hypot(rail.shape.radius,number(c[2])-railOrigin.z());
+    rail.shape.radius=std::hypot(rail.shape.radius,center[plane[2]]-railOrigin[plane[2]]);
     return {index,ProfileContactGeometry(points,side),std::move(roller),std::move(rail),offset,
-            radius,k,ratio,mu,staticMu,{}};
+            radius,k,ratio,mu,staticMu,plane,{}};
 }
 
 struct Anchor {
@@ -218,8 +235,18 @@ DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalys
     const auto profiles=o.robotDynamics.value("profileContacts");
     if (!profiles.isUndefined() && !profiles.isArray())
         throw std::invalid_argument("robotDynamics.profileContacts must be an array");
+    // Face pairs and time-driven tracks already enter through the equilibrium
+    // operator. Never add an automatic hull response for the same two bodies.
+    for (const auto& value:t.profileContacts) {
+        const auto row=value.toObject();
+        p->exclude.insert(ordered(row["roller"].toInt(),row["rail"].toInt()));
+    }
+    int index=0;
     for (const auto& value:profiles.toArray()) {
-        auto& profile=p->profiles.emplace_back(readProfile(value.toObject(),int(p->profiles.size()),t,o));
+        const auto row=value.toObject();
+        const int profileIndex=index++;
+        if (row.contains("facePair")) continue;
+        auto& profile=p->profiles.emplace_back(readProfile(row,profileIndex,t,o));
         p->exclude.insert(ordered(profile.roller.id,profile.rail.id));
         p->minLength=std::min(p->minLength,2.*profile.radius);
     }
@@ -227,6 +254,8 @@ DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalys
         p->profileKernel=buildKernel(o,true);
         warnings.push_back(QStringLiteral("启用 %1 个随体平面轮廓接触，已排除同对刚体的自动凸包碰撞。").arg(p->profiles.size()));
     }
+    // Model-defined profiles work even when automatic collision is off.
+    if (!o.rigidBodyContact) return;
     if (o.excludeJointContacts)
         p->exclude.insert(t.jointBodyPairs.begin(),t.jointBodyPairs.end());
     std::set<int> solidSites;
@@ -273,7 +302,7 @@ DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalys
     }
     if (disabledCount>0)
         warnings.push_back(QStringLiteral("已按对象设置排除 %1 个刚体的自动碰撞和外形接地。").arg(disabledCount));
-    if (p->solids.empty() && p->profiles.empty() && disabledCount==0)
+    if (p->solids.empty() && p->profiles.empty() && t.profileContacts.isEmpty() && disabledCount==0)
         throw std::invalid_argument("已启用刚体接触，但模型中没有可参与动力分析的实体网格。请先将实体生成带子节点的结构刚体。");
     // An explicitly specified contact element takes precedence over the
     // automatic interaction of the same two owners (including adhesion).
@@ -380,7 +409,7 @@ Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,dou
         const Vec3 point=b && a.solid ? Vec3(0.5*(pair.pointA+pair.pointB)) : pair.pointA;
         std::array<int,12> indices;
         indices.fill(-1);
-        std::vector<double> q(12), intercept(12), params(profile ? 22 : 18);
+        std::vector<double> q(12), intercept(12), params(profile ? 25 : 18);
         Vector dir=Vector::Zero(p->size);
         const auto bind=[&](const Object& obj,int start,int offset,double sign)->Vec3 {
             const Vec3 arm=point-obj.pose.center;
@@ -432,6 +461,9 @@ Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,dou
             params[19]=dn;
             params[20]=profile->mu;
             params[21]=profile->staticMu;
+            const auto& plane=profile->plane;
+            params[22+plane[0]]=-localNormal[plane[1]];
+            params[22+plane[1]]= localNormal[plane[0]];
         }
         const auto& kernel=profile ? p->profileKernel : p->kernel;
         const auto out=kernel(std::vector<DM>{DM(q),DM(intercept),DM(params)});
@@ -477,10 +509,17 @@ Vector DynamicSurfaceContact::force(const Vector& x,const Vector& v,double h,dou
         b.update(x);
         const Vec3 center=a.pose.center+a.pose.rotation*profile.center;
         const Vec3 local=b.pose.rotation.transpose()*(center-b.pose.center);
-        auto hits=profile.curve.continuingContacts(local.head<2>(),profile.radius,profile.accepted);
+        const int first=profile.plane[0], second=profile.plane[1];
+        const Eigen::Vector2d uv(local[first],local[second]);
+        auto hits=profile.curve.continuingContacts(uv,profile.radius,profile.accepted);
         for (const auto& hit:hits) {
-            const Vec3 n=b.pose.rotation*Vec3(hit.normal.x(),hit.normal.y(),0.);
-            const Vec3 surface=b.pose.center+b.pose.rotation*Vec3(hit.point.x(),hit.point.y(),local.z());
+            Vec3 normal=Vec3::Zero(), localPoint=local;
+            normal[first]=hit.normal.x();
+            normal[second]=hit.normal.y();
+            localPoint[first]=hit.point.x();
+            localPoint[second]=hit.point.y();
+            const Vec3 n=b.pose.rotation*normal;
+            const Vec3 surface=b.pose.center+b.pose.rotation*localPoint;
             process(a,&b,{center-profile.radius*n,surface,n},&profile,hit.normalDerivative(profile.radius));
         }
         if (commit) profile.accepted=std::move(hits);

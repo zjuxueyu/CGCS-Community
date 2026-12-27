@@ -160,7 +160,7 @@ bool DesignBaselineService::applyType1Baseline(GuiModel& guiModel,
             continue;
         }
 
-        const double currentLength = guiModel.sequenceLength(element.subnodeIds);
+        const double currentLength = guiModel.lineElementLengthPrecise(element);
         if (!std::isfinite(currentLength) || currentLength <= 0.0) {
             if (errorMessage != nullptr) {
                 *errorMessage = QStringLiteral("Element %1 has an invalid current length.").arg(element.id);

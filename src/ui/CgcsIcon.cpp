@@ -845,6 +845,17 @@ bool drawGlyph(GlyphPainter& painter, const QString& rawKey,
         drawArrow(painter, QPointF(12, 3), QPointF(12, 15), accent, 1.8);
     } else if (key == QStringLiteral("constraint")) {
         drawConstraintSymbol(painter, ink);
+    } else if (key == QStringLiteral("contact_faces")) {
+        setStroke(painter, ink, 1.6);
+        painter.drawEllipse(QPointF(12, 8), 5.2, 5.2);
+        drawNode(painter, QPointF(12, 8), accent, 1.25);
+        QPainterPath rail;
+        rail.moveTo(2, 19);
+        rail.cubicTo(9, 12, 15, 19, 22, 12);
+        setStroke(painter, accent, 2.);
+        painter.drawPath(rail);
+        setStroke(painter, ink, 1.2);
+        painter.drawPath(rail.translated(0, 3));
     } else if (key == QStringLiteral("contact")) {
         // 两节点相向而行，中间背靠背双弧表示接触界面。
         drawNode(painter, QPointF(5, 12), ink, 1.9);

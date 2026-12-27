@@ -2915,7 +2915,7 @@ TopologyFindingResult TopologyFindingService::run(const GuiModel& guiModel,
                         .toStdString());
             }
             const gt::model::Element element = *designModel.findElement(kept.elementId);
-            const double modelLength = designModel.sequenceLengthPrecise(element.subnodeIds);
+            const double modelLength = designModel.lineElementLengthPrecise(element);
             const double restLength =
                 element.analysisType == 1 ? kept.axialRigidity * modelLength / (kept.axialRigidity + force) : element.restLength;
             designModel.updateElement(kept.elementId,

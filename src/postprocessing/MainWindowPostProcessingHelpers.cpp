@@ -776,7 +776,7 @@ double elementForceForPreview(const gt::model::Element& element,
         return element.forceValue;
     }
 
-    const double currentLength = sceneModel.sequenceLengthPrecise(element.subnodeIds);
+    const double currentLength = sceneModel.lineElementLengthPrecise(element);
     if (gt::model::isAxialSpring(element))
         return gt::model::springForce(gt::model::springSettings(element),currentLength);
     if (element.analysisType == 1
@@ -1106,7 +1106,7 @@ double elementMeasureForList(const gt::model::GuiModel& model, const gt::model::
     if (gt::model::isMembraneElement(element)) {
         return model.membraneAreaPrecise(element.subnodeIds);
     }
-    return model.sequenceLengthPrecise(element.subnodeIds);
+    return model.lineElementLengthPrecise(element);
 }
 
 QString elementMeasureHeader(const gt::model::Element& element) {

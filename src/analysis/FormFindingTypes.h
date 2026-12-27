@@ -135,6 +135,8 @@ struct SolverTables {
     std::vector<BodyRecord> bodyRecords;
     std::vector<ContactMesh> contactMeshes;
     QHash<int,QJsonObject> axialSprings; // index into lineElementIds, excluding body rows
+    // Unmodified model overrides, needed when dynamics also has legacy task settings.
+    QJsonObject modelContactOptions;
     QJsonArray profileContacts; // Reference tracks for the active equilibrium step.
     QJsonArray pulleys; // Optional finite-radius sheaves on three-site cable elements.
     std::vector<std::pair<int,int>> jointBodyPairs;
@@ -278,6 +280,8 @@ struct FormFindingOptions {
     std::vector<TransientJointDriveConstraint> transientJointDriveConstraints;
     std::vector<TransientSupportDriveConstraint> transientSupportDriveConstraints;
     QJsonObject contactOptions; // Task-local geometry, including the accepted slip reference.
+    // A driven increment carries the merged settings plus its own slip state.
+    bool resolvedContactOptions = false;
     std::function<bool(const FormFindingIteration&)> iterationCallback;
     std::function<void(const LmXWeakTrialDiagnostic&)> lmxWeakTrialCallback;
     std::function<void(const QString& stage, double elapsedMs)> stageCallback;
