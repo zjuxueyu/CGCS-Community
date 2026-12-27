@@ -1,3 +1,4 @@
+#include "model/AxialSpringPotential.h"
 #include "analysis/ContactLaw.h"
 #include "analysis/CableTrajectoryDerivative.h"
 #include "analysis/MembraneConstitutive.h"
@@ -732,7 +733,12 @@ std::pair<casadi::SX, Vector> buildEnergy(const SolverTables& tables,
         } else {
             currentLength = buildLengthExpression(nodeCoords, nodeCount);
         }
-        if (elemType == 0) {
+        const int lineIndex=row-(int(tables.elementTable.rows())-int(tables.lineElementIds.size()));
+        if(auto it=tables.axialSprings.constFind(lineIndex);it!=tables.axialSprings.cend()) {
+            lengthSlot.emplace(row,int(lengths.size()));
+            lengths.push_back(casadi::SX::sym("spring_L"+std::to_string(row)));
+            energy+=gt::model::axialSpringPotential(it.value(),currentLength,lengths.back());
+        } else if (elemType == 0) {
             energy = energy + forceValue * currentLength;
         } else if (elemType == 1 && axialRigidity > 0.0 && restLength > 0.0) {
             // Global AD rows (e.g. two different rigid bodies) keep a parameter
@@ -1929,7 +1935,7 @@ ElementAdPlan buildElementAdPlan(const SolverTables& tables,
         // The cross derivative dR/dL is assembled from the global graph.
         // Include ordinary two-point elastic cables there on gradient runs,
         // even when both endpoints would otherwise use element-local AD.
-        if (!differentiateLengths && !tensionRows.contains(row) &&
+        if (!differentiateLengths && !tensionRows.contains(row) && !tables.axialSprings.contains(lineIdx) &&
             makeElementAdLineFunction(tables, freeNodes, row, &lineFunction)) {
             data.lineFunctions.push_back(std::move(lineFunction));
             plan.skipPlan.lineRows.insert(row);

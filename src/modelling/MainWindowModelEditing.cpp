@@ -3,6 +3,9 @@
 // 单元：同一 MainWindow 类，仅定义分文件；块内独占助手在下方匿名命名空间，
 // 梁对话框助手保持原有的独立匿名命名空间（在成员函数之间，随块原样搬入）。
 #include "MainWindow.h"
+#include "dialogs/AxialSpringDialog.h"
+#include "model/AxialSpring.h"
+#include "ui/AxialSpringUi.h"
 
 #include "util/ExceptionText.h"
 #include "postprocessing/MainWindowPostProcessingHelpers.h"
@@ -281,7 +284,7 @@ bool isOrthogonalCableClampCandidate(const gt::model::GuiModel& model, int subno
         if (!touches) {
             continue;
         }
-        if (gt::model::isStrutRole(element.role)) {
+        if (gt::model::isStrutRole(element.role) || gt::model::isAxialSpring(element)) {
             return false;
         }
         ++cableCount;
@@ -1002,6 +1005,7 @@ SceneViewportWidget::PlacementPreview buildMoveGhost(const gt::model::GuiModel& 
 } // namespace
 
 void MainWindow::handleAddNode() {
+    if (axialSpringDialog_) axialSpringDialog_->close();
     if (constraintCreationManager_ != nullptr) {
         constraintCreationManager_->close();
     }
@@ -1024,6 +1028,7 @@ void MainWindow::handleAddNode() {
 }
 
 void MainWindow::handleEditRigidSubnodes() {
+    if (axialSpringDialog_) axialSpringDialog_->close();
     if (subnodeEditManager_ == nullptr) {
         return;
     }
@@ -1136,6 +1141,7 @@ int MainWindow::importNodesFromFile(NodeCreationDialog& dialog) {
 }
 
 void MainWindow::handleAddElement() {
+    if (axialSpringDialog_) axialSpringDialog_->close();
     if (!guiModel_.canCreateTwoPointElement()) {
         QMessageBox::information(this,
                                  QStringLiteral("Create Element"),
@@ -1940,6 +1946,7 @@ void MainWindow::handleRealJointDialogGenerate() {
 }
 
 void MainWindow::handleAddMembrane() {
+    if (axialSpringDialog_) axialSpringDialog_->close();
     if (currentWorkspaceTab_ != ModellingTab) {
         currentWorkspaceTab_ = ModellingTab;
         if (workspaceTabGroup_ != nullptr) {
@@ -2156,6 +2163,7 @@ void MainWindow::handleMembraneCuttingPattern() {
 }
 
 void MainWindow::handleAddLoad() {
+    if (axialSpringDialog_) axialSpringDialog_->close();
     if (guiModel_.totalInteractiveSubnodeCount() <= 0) {
         QMessageBox::information(this,
                                  QStringLiteral("Create Load"),
@@ -2200,6 +2208,7 @@ void MainWindow::handleAddLoad() {
 }
 
 void MainWindow::handleAddConstraint() {
+    if (axialSpringDialog_) axialSpringDialog_->close();
     if (guiModel_.totalInteractiveSubnodeCount() <= 0) {
         QMessageBox::information(this,
                                  QStringLiteral("Create Constraint"),
@@ -2238,11 +2247,121 @@ void MainWindow::handleAddConstraint() {
     }
 }
 
+void MainWindow::handleAddAxialSpring() {
+    openAxialSpringDialog(0);
+}
+
+void MainWindow::openAxialSpringDialog(int editId) {
+    const QString title = gt::ui::isEnglish() ? QStringLiteral("Spring / damper") : QStringLiteral("弹簧 / 阻尼器");
+    if (currentWorkspaceTab_ != ModellingTab) {
+        if (workspaceTabGroup_ && workspaceTabGroup_->button(ModellingTab))
+            workspaceTabGroup_->button(ModellingTab)->setChecked(true);
+        handleWorkspaceTabChanged(ModellingTab);
+    }
+    if (!guiModel_.canCreateTwoPointElement()) {
+        QMessageBox::information(this, title, gt::ui::isEnglish() ? QStringLiteral("Create at least two nodes first.")
+                                                                 : QStringLiteral("请先建立至少两个可选节点。"));
+        return;
+    }
+    const auto* existing = editId ? guiModel_.findElement(editId) : nullptr;
+    if (editId && (!existing || !gt::model::isAxialSpring(*existing) || existing->subnodeIds.size() != 2))
+        return;
+
+    QVector<int> ids;
+    if (existing) ids = {existing->subnodeIds[0], existing->subnodeIds[1]};
+    else {
+        for (int id : selectedSubnodeIds_ + selectedTreeSubnodeIds())
+            if (guiModel_.isInteractiveSubnode(id) && !ids.contains(id)) ids.append(id);
+        if (ids.size() > 2) ids.clear();
+    }
+    closeModellingCreationManagers();
+    if (beamElementDialog_) beamElementDialog_->close();
+    if (contactElementDialog_) contactElementDialog_->close();
+    if (superElementDialog_) superElementDialog_->close();
+    if (formatBrushActive_) deactivateFormatBrush(false);
+
+    auto* dialog = new AxialSpringDialog(guiModel_, editId, this);
+    axialSpringDialog_ = dialog;
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->applyChanges = [this, dialog, editId, title, version = modellingModelVersion_]
+            (const QString& name, int a, int b, const QJsonObject& settings) {
+        if (version != modellingModelVersion_) {
+            QMessageBox::warning(dialog, title,
+                gt::ui::isEnglish() ? QStringLiteral("Model changed. Reopen this editor before saving.")
+                                    : QStringLiteral("模型已更改，请重新打开弹簧编辑窗口。"));
+            return false;
+        }
+        if (!confirmAndPrepareModellingMutation(title)) return false;
+        QString error;
+        const int id = gt::model::setAxialSpring(guiModel_, editId, name, a, b, settings, &error);
+        if (id <= 0) {
+            discardLatestModellingUndoSnapshot();
+            QMessageBox::warning(dialog, title, error);
+            return false;
+        }
+        resetTopologyDesignState();
+        resetParameterDesignState();
+        resetShapeDesignState();
+        refreshModelTreeView();
+        markProjectDirty();
+        setStatusOverrideText(QStringLiteral("%1 #%2 · %3 ↔ %4")
+                                  .arg(gt::ui::springModeLabel(settings["mode"].toString())).arg(id).arg(a).arg(b));
+        return true;
+    };
+    if (viewport_) {
+        const auto prompt = gt::ui::isEnglish() ? QStringLiteral("Spring · Pick endpoints A and B")
+                                                : QStringLiteral("弹簧 · 点选端点 A、B");
+        viewport_->beginSubnodePick(prompt);
+        setStatusOverrideText(prompt);
+        connect(viewport_, &SceneViewportWidget::subnodePicked, dialog, [this, dialog](int id) {
+            if (axialSpringDialog_ == dialog && viewport_->pickMode() == SceneViewportWidget::PickMode::Subnode)
+                dialog->pick(id);
+        });
+        dialog->onEndpointsChanged = [this](const QVector<int>& endpoints) {
+            QVector<SceneViewportWidget::PreviewMarker> markers;
+            QVector<SceneViewportWidget::PreviewSegment> segments;
+            const QColor color(233, 173, 57);
+            for (int id : endpoints) {
+                SceneViewportWidget::PreviewMarker marker;
+                marker.subnodeId = id;
+                marker.label = markers.isEmpty() ? QStringLiteral("A") : QStringLiteral("B");
+                marker.color = color;
+                markers.push_back(marker);
+            }
+            if (endpoints.size() == 2) {
+                SceneViewportWidget::PreviewSegment line;
+                line.startSubnodeId = endpoints.front();
+                line.endSubnodeId = endpoints.back();
+                line.color = color;
+                line.style = Qt::DashLine;
+                segments.push_back(line);
+            }
+            viewport_->setConstraintPreview(markers, segments);
+            setEndpointPickGuide(viewport_, endpoints);
+        };
+    }
+    connect(dialog, &QDialog::finished, this, [this, dialog](int result) {
+        if (axialSpringDialog_ != dialog) return;
+        axialSpringDialog_.clear();
+        if (viewport_) {
+            viewport_->setConstraintPreview({}, {});
+            if (viewport_->pickMode() == SceneViewportWidget::PickMode::Subnode) viewport_->endPickMode();
+        }
+        if (result != QDialog::Accepted) clearStatusOverrideText();
+    });
+    dialog->setEndpoints(ids.value(0), ids.value(1));
+    gt::ui::UiScale::instance().applyToWidgetTree(dialog);
+    gt::ui::localizeWidgetTree(dialog);
+    gt::ui::placeDialogTopRight(dialog, this);
+    dialog->show();
+}
+
 void MainWindow::handleAddContactElement() {
     openContactElementDialog(0);
 }
 
 void MainWindow::openContactElementDialog(int editContactElementId) {
+    if (axialSpringDialog_) axialSpringDialog_->close();
     if (currentWorkspaceTab_ != ModellingTab) {
         currentWorkspaceTab_ = ModellingTab;
         if (workspaceTabGroup_ != nullptr) {
@@ -3267,6 +3386,7 @@ QVector<int> MainWindow::currentValidBeamEndpointSelection() const {
 }
 
 void MainWindow::openBeamElementDialog(int editBeamElementId) {
+    if (axialSpringDialog_) axialSpringDialog_->close();
     if (currentWorkspaceTab_ != ModellingTab) {
         currentWorkspaceTab_ = ModellingTab;
         if (workspaceTabGroup_ != nullptr) {
@@ -3819,6 +3939,7 @@ void MainWindow::clearBeamElementDialogState() {
 }
 
 void MainWindow::openSuperElementDialog(int editSuperElementId) {
+    if (axialSpringDialog_) axialSpringDialog_->close();
     if (currentWorkspaceTab_ != ModellingTab) {
         currentWorkspaceTab_ = ModellingTab;
         if (workspaceTabGroup_ != nullptr) {
@@ -4429,6 +4550,7 @@ void MainWindow::clearSuperElementDialogState() {
 }
 
 void MainWindow::handleClearModel() {
+    if (axialSpringDialog_) axialSpringDialog_->close();
     if (constraintCreationManager_ != nullptr) {
         constraintCreationManager_->close();
     }
@@ -4471,6 +4593,7 @@ void MainWindow::handleClearModel() {
 }
 
 void MainWindow::closeViewportPickTools() {
+    if (axialSpringDialog_) axialSpringDialog_->close();
     if (constraintCreationManager_ != nullptr) {
         constraintCreationManager_->close();
     }
@@ -5058,6 +5181,12 @@ void MainWindow::handleEditSelection() {
             const gt::model::Element* element = guiModel_.findElement(elementId);
             if (element == nullptr) {
                 continue;
+            }
+            if (gt::model::isAxialSpring(*element)) {
+                QMessageBox::information(this, QStringLiteral("Edit"),
+                    gt::ui::isEnglish() ? QStringLiteral("Edit springs one at a time.")
+                                        : QStringLiteral("请一次编辑一个弹簧或阻尼器。"));
+                return;
             }
             if (gt::model::isContactElement(*element)) {
                 ++contactCount;
@@ -5823,6 +5952,10 @@ void MainWindow::handleEditSelection() {
     case ModelTreeModel::ItemKind::Element: {
         const gt::model::Element* element = guiModel_.findElement(itemRef.id);
         if (element == nullptr) {
+            return;
+        }
+        if (gt::model::isAxialSpring(*element)) {
+            openAxialSpringDialog(itemRef.id);
             return;
         }
         if (gt::model::isContactElement(*element)) {
@@ -6778,6 +6911,7 @@ bool MainWindow::redoModellingStep() {
 }
 
 void MainWindow::restoreModellingUndoEntry(ModellingUndoEntry&& entry) {
+    if (axialSpringDialog_) axialSpringDialog_->close();
     if (entry.appearanceOnly) {
         synchronizeAssetAppearances(guiModel_, entry.model);
         return;

@@ -18,3 +18,5 @@
 ## 荷载–位移
 
 通过 post.read_result_steps 传 taskId 和 forceDisplacement=catalog，读取 nodes、forces、defaults。按用户要求区分施加外力、支座反力、驱动力、单元内力或接触力。沿用返回的 key 和对应 components，传 forceDisplacement=curve 和 selection 取 rows。横轴 nodeId、可选 referenceId、component 取位移或相对位移，纵轴 forceKey、forceComponent 取力或力矩。xSign、ySign 分别允许 1 或 -1。按 nextOffset 续取，保留循环加载原顺序，不合并同位移数据。检查 columns、warnings、frameCount，缺少历史时不要捏造曲线。只有一帧的静力结果需设分步加载后重算才能得到路径。
+
+在 post.read_result_steps 的 forceDisplacement=catalog 中查看 springs 和 forces。选择弹簧横轴时，用 selection.springId 和 springMeasure（extension、length、compression）替代节点分量。轴力 element:编号 拉正压负，springElastic、springEnergy、springLength、springExtension、springCompression 也按同样格式拼接编号。动力结果可有 springSpeed、springViscous、springDissipation。取压缩为正的压簧图时可传 {"springId":2,"springMeasure":"compression","forceKey":"element:2","ySign":-1}。

@@ -195,7 +195,7 @@
 
 在驱动模拟选择支座位移，通过 analysis.create_driven_task 或 analysis.update_driven_task 传 driverMode=support。drivenSupportRanges 中的 constraintId 为已有支座编号，displacement 为世界坐标 X、Y、Z 三个分量，单位 m。只有支座约束的方向参与加载，其他方向保持自由。准静态时 stepCount 是单程点数，returnToStart=true 时返回原路，含两个换向极限共 2×stepCount 帧。启用 dynamicDrive 时按实际积分时间保存结果。
 
-contactOptions 是同一任务的可选字段。profileContacts 和 pulleys 可单独或共同设置，含轮廓或滑轮时将分段索摩擦 frictionMode 设为 disabled。plane 是有序平面 XY、YZ、ZX、YX、ZY 或 XZ，默认 XY。轮廓 points 每行为基准构形下该平面的两个世界坐标，单位 m，随 rail 刚体运动。side=1 为沿点序的左侧，-1 为右侧。roller、rail 是刚体编号，rollerSite 是 roller 上已有的轮心子节点编号。radius 为半径 m，stiffness 为该处的法向罚刚度 N/m，mu 为该接触处的滑动摩擦系数。并联接触各自给定刚度。pulleys 关联 A–C–B 三子节点连续索，radius 为有效半径，side 相对 A→B 定向，三节点必须在同一指定平面。沿 Z 运动、向 Y 偏移的轮廓可用 ZY。
+contactOptions 是同一任务的可选字段。profileContacts 和 pulleys 可单独或共同设置，含轮廓或滑轮时将分段索摩擦 frictionMode 设为 disabled。plane 是有序平面 XY、YZ、ZX、YX、ZY 或 XZ，默认 XY。轮廓 points 每行为基准构形下该平面的两个世界坐标，单位 m，随 rail 刚体运动。side=1 为沿点序的左侧，-1 为右侧。roller、rail 是刚体编号，rollerSite 是 roller 上已有的轮心子节点编号。radius 为半径 m，stiffness 为该处的法向罚刚度 N/m，mu 为该接触处的滑动摩擦系数。并联接触各自给定刚度。pulleys 关联 A–C–B 或 D–A–C–B–E 连续索。C 为轮心，五点索的 D–A 和 B–E 是直线段，全索共用一份原长和 EA。滑轮的，radius 为有效半径，side 相对 A→B 定向，A、C、B 必须在同一指定平面。沿 Z 运动、向 Y 偏移的轮廓可用 ZY。
 
 例如在已经具备相应节点、支座和索的模型中可调用以下工具。对象编号需先通过查询确定。
 ```json
@@ -209,3 +209,7 @@ contactOptions 是同一任务的可选字段。profileContacts 和 pulleys 可�
 用 geometry.create_roller_guide 从 upperFile（1010 移动件）、lowerFile（1215 固定件）两份 IGES 生成新工程 path，再用 project.open 打开。默认 downward=true，从上向下加载，Z 位移为负。两个支座的 fixedDofs 和 driveDofs 按 X、Y、Z、Rx、Ry、Rz 排列，true 表示约束，驱动端 Z 必须约束。可选 bistable、points（行程 mm 与力 N、能量 J 或轮心高度 mm）、input（force、energy、center）、mu、contactK、stepCount、autoContacts。
 
 对现有模型先用 analysis.contact_faces 获取 bodyId 和工作面的 triangle（从 0 开始），也可用 bodyId、triangle、plane 查询单面。用 analysis.update_driven_task 或 analysis.create_driven_task 设置 contactOptions.profileContacts。每行给 rail、roller、plane、stiffness、mu 和 pick 对象，pick.master 是主刚体的三角形编号，pick.slave 是从刚体的三角形编号。pick.planar 为 true 时选有限平面对，默认使用导轨与滚轮。pick.reverse 反转主面法线。使用模型中的实际编号，选择几何面时省略 points、radius 和 rollerSite。contactOptions 整组替换时应同时保留其它接触对和 pulleys。改动网格后必须重新核对所选面。
+
+导轨装配生成两个独立压簧与两个沿轴向运动的压盘。cableEA 以 N 输入，springKA、springKB 以 N/m 输入，0 表示由串联设计刚度 stiffness 和钢索柔度按左右等分反算。endMass 和 springMass 分别为单端压盘含螺杆、单只压簧的质量，单位 kg。弹簧为被动单元，请用支座或关节驱动端点。
+
+含时间戳的驱动动画使用结果时间，view.animation 的 speed 可用 0.05 到 20 之间的任意数字。无时间戳的拟静力结果仍按帧播放。

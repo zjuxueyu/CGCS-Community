@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDateTime>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
@@ -133,6 +134,7 @@ struct SolverTables {
     std::vector<int> referencedSubnodeIds;
     std::vector<BodyRecord> bodyRecords;
     std::vector<ContactMesh> contactMeshes;
+    QHash<int,QJsonObject> axialSprings; // index into lineElementIds, excluding body rows
     QJsonArray profileContacts; // Reference tracks for the active equilibrium step.
     QJsonArray pulleys; // Optional finite-radius sheaves on three-site cable elements.
     std::vector<std::pair<int,int>> jointBodyPairs;
@@ -312,7 +314,8 @@ struct LevenbergMarquardtResult {
 // Compact, accepted physical reactions. Components are world frame forces
 // acting on body A (node id for contacts, subnode id for a support).
 struct FrameForce {
-    enum class Kind { Support=0, Surface=1, JointForce=2, JointTorque=3, SupportMoment=4, Pressure=5 };
+    enum class Kind { Support=0, Surface=1, JointForce=2, JointTorque=3, SupportMoment=4, Pressure=5, Spring=6 };
+    // Spring: a=element id, value=(viscous force, rate, cumulative dissipation), normal=total force.
     Kind kind = Kind::Support;
     int a = 0;
     int b = 0;        // Opposite body id (0 for ground), joint row or inflation load id.

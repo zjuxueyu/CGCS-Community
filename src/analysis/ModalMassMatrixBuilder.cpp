@@ -969,6 +969,7 @@ ModalElementMassSystemData buildModalElementMassPlan(const SolverTables& tables,
     const FreeSingleNodeRecordIndex freeNodes(tables);
     const int bodyRowCount = lineBodyRowCount(tables);
     for (int lineIdx = 0; lineIdx < static_cast<int>(tables.lineElementIds.size()); ++lineIdx) {
+        if (tables.axialSprings.contains(lineIdx)) continue; // Dedicated endpoint kinetic energy below.
         const int row = bodyRowCount + lineIdx;
         const double mass = lineIdx < static_cast<int>(tables.lineElementMasses.size())
                                 ? tables.lineElementMasses[static_cast<std::size_t>(lineIdx)]
@@ -1439,6 +1440,7 @@ casadi::SX buildRemainingKineticEnergy(const SolverTables& tables,
 
     const int bodyRowCount = lineBodyRowCount(tables);
     for (int lineIdx = 0; lineIdx < static_cast<int>(tables.lineElementIds.size()); ++lineIdx) {
+        if (tables.axialSprings.contains(lineIdx)) continue; // Dedicated endpoint kinetic energy below.
         const int row = bodyRowCount + lineIdx;
         if (row < 0 || row >= tables.elementTable.rows()) {
             continue;
@@ -1707,6 +1709,56 @@ ModalMassSystem ModalMassMatrixBuilder::build(const SolverTables& tables,
             throw std::invalid_argument("Invalid or duplicate body inertia id.");
         kinetic += bodyKinetic(bodies, id, spec, q, qdot, tables.selfWeightAcceleration, weightCorrection);
     }
+    // Both translational and body-attached endpoints use the actual node
+    // velocities in the current coordinate chart. Split spring mass equally
+    // even when ordinary line elements use a consistent mass matrix.
+    SX springDissipation = 0;
+    if (!tables.axialSprings.isEmpty()) {
+        auto rows = tables.axialSprings.keys();
+        std::sort(rows.begin(), rows.end());
+        std::vector<SX> channels;
+        for (int idx : rows) {
+            const int row = lineBodyRowCount(tables) + idx;
+            const auto nodes = getNodeSequence(tables.elementTable, row);
+            if (idx < 0 || idx >= static_cast<int>(tables.lineElementIds.size()) ||
+                nodes.size() != 2 || nodes[0] > system.solverNodeCount || nodes[1] > system.solverNodeCount)
+                throw std::invalid_argument("Invalid axial spring endpoints.");
+            const auto spec = tables.axialSprings.value(idx);
+            const double mass = idx < static_cast<int>(tables.lineElementMasses.size())
+                ? tables.lineElementMasses[idx] : spec["mass"].toDouble();
+            const double rest = tables.elementTable(row, 4);
+            const double damping = spec["damping"].toDouble();
+            if (!std::isfinite(mass) || mass < 0 || !std::isfinite(rest) || rest <= 0 ||
+                !std::isfinite(damping) || damping < 0)
+                throw std::invalid_argument("Invalid spring mass, free length or damping.");
+            if (!options.buildDynamics && mass == 0) continue;
+            const SX a = nodeVector(nodeCoords, nodes[0]), b = nodeVector(nodeCoords, nodes[1]);
+            const SX va = SX::jtimes(a, q, qdot), vb = SX::jtimes(b, q, qdot);
+            if (mass > 0) kinetic += 0.25 * mass * (dotSelf(va) + dotSelf(vb));
+            if (!options.buildDynamics) continue;
+            const SX span = b - a;
+            const SX length = sqrt(dotSelf(span) + 1e-30);
+            const SX rate = SX::dot(span, vb - va) / length;
+            channels.push_back(SX::vertcat({length, rate}));
+            if (damping <= 0) continue;
+            // Rayleigh dissipation: dD/d(qdot) contributes to the residual.
+            // The slack side and the free-length boundary have no dashpot.
+            SX loss = 0.5 * damping * rate * rate;
+            const auto mode = spec["mode"].toString();
+            if (mode == "tension") loss = SX::if_else(length > rest, loss, 0.);
+            if (mode == "compression") loss = SX::if_else(length < rest, loss, 0.);
+            springDissipation += loss;
+        }
+        if (!channels.empty()) {
+            auto response = std::make_shared<casadi::Function>(
+                "cgcs_spring_response", std::vector<SX>{q, qdot},
+                std::vector<SX>{SX::densify(SX::horzcat(channels))});
+            system.springResponse = [response](const Vector& pos, const Vector& velocity) -> Matrix {
+                auto values = (*response)(std::vector<casadi::DM>{vectorToDm(pos), vectorToDm(velocity)});
+                return dmToMatrix(values.at(0));
+            };
+        }
+    }
     const casadi::SX remainingKineticEnergy =
         kinetic + buildRemainingKineticEnergy(tables, q, qdot, nodeCoords, skipPlan, consistent, &warnings);
     const casadi::SX remainingMassMatrix = gt::analysis::lagrangian::mass(remainingKineticEnergy, qdot);
@@ -1714,11 +1766,13 @@ ModalMassSystem ModalMassMatrixBuilder::build(const SolverTables& tables,
     // configuration-dependent kinetic energy contributes to the bias term.
     const bool useJoints = options.enableJointMotors && !tables.jointMotors.empty();
     if (options.buildDynamics &&
-        (SX::depends_on(remainingMassMatrix, q) || !config["motors"].toArray().isEmpty() || useJoints)) {
+        (SX::depends_on(remainingMassMatrix, q) || !config["motors"].toArray().isEmpty() ||
+         useJoints || system.springResponse)) {
         const SX acc = SX::sym("acc", system.dofNumber);
         const SX time = SX::sym("time"), dv = SX::sym("dv");
         SX bias = gt::analysis::lagrangian::bias(remainingKineticEnergy, q, qdot) +
                   SX::gradient(weightCorrection, q);
+        if (system.springResponse) bias += SX::gradient(springDissipation, qdot);
         checkMotorOverlap(tables, useJoints, config["motors"].toArray());
         for (const QJsonValue &item : config["motors"].toArray())
             bias -= actuatorWork(legacyHingeAngle(bodies, item.toObject(), q), legacyMotor(item.toObject()), q,

@@ -140,7 +140,7 @@
 
 - 轮廓的 `points` 是按顺序排列的实际工作面初始全局 XY 坐标。相邻点不能重合，闭合时重复首点。曲面沿初始 Z 轴延伸并随轨道刚体运动。`center` 是滚子的初始全局 XYZ 中心，`radius` 是滚子半径，均使用 m。沿点序左法向为 `side=1`，右法向为 `-1`。
 - 轨道和滚子是不同刚体，各需至少三个不共线的有效子节点。同对刚体可配置多条工作面，自动凸包碰撞会对该对排除。提交非空轮廓会开启刚体接触，不可同时传 `rigidBodyContact=false`。省略 `mu`、`stiffness`、`dampingRatio` 时沿用任务的摩擦、刚度和阻尼。单面 `mu` 同时覆盖静、动摩擦系数。
-- 滑轮索的 `elementId` 指同一根 A、轮心 C、B 三节点连续索。三点需始终共用同一 XY 平面，两锚点必须在滑轮之外。滑轮 `radius` 用 m，沿 A 到 B 左侧绕行用 `side=1`，右侧用 `-1`。同一索不能同时使用分段滑移摩擦。索原长须按两段切线和包络圆弧的总长度核算。
+- 滑轮索的 `elementId` 指同一根 A–C–B 或 D–A–C–B–E 连续索。A、轮心 C、B 三点需始终位于指定的平面，两锚点必须在滑轮之外。滑轮 `radius` 用 m，沿 A 到 B 左侧绕行用 `side=1`，右侧用 `-1`。同一索不能同时使用分段滑移摩擦。索原长须按两段切线和包络圆弧以及可选的 D–A、B–E 两端直线段核算。
 - `analysis.read_drives` 加 `taskId` 后，按 `nextOffset` 逐页读取全部对象。每条轮廓按 `pointOffset`、`pointLimit` 和返回的 `nextPointOffset` 取全轨面点。用 `elementId` 可筛选滑轮索。
 - `analysis.update_drives` 传 `taskId` 和需修改的完整数组。省略保留，空数组清除。先合并所有分页并移除只读的 `pointCount` 和 `nextPointOffset`，避免将部分轮廓写回。冲击等非驱动动力任务也可在这里更新这两组参数，其他碰撞选项用 `analysis.update_contact_settings`。修改后用 `analysis.run_task` 重算。
 - 准静态位移加载用驱动模拟（driverMode=support）。可在任务的 contactOptions 设轮廓接触和滑轮。往返与二维轮廓的定义见 driven_simulation 指南。动力任务的轮廓仍用全局 XY，滑轮可单独设置 plane。

@@ -26,12 +26,23 @@ struct PulleyCableRow {
     std::array<int, 3> nodes; // zero-based solver rows in A, C, B order
 
     std::array<int, 3> axes{0,1,2};
+    std::array<int, 2> ends{-1,-1}; // optional straight runs D-A, B-E
 
     template<class PointAt>
     auto length(PointAt pointAt) const {
         try {
             const auto local = [&](int id) { return mechanismCoordinates(pointAt(id), axes); };
-            return pulleyCableLength(local(nodes[0]), local(nodes[1]), local(nodes[2]), radius, side);
+            auto total = pulleyCableLength(local(nodes[0]), local(nodes[1]), local(nodes[2]), radius, side);
+            for (int i : {0,1}) if (ends[i]>=0) {
+                using std::sqrt;
+                const auto a=pointAt(ends[i]), b=pointAt(nodes[2*i]);
+                const auto x=a[0]-b[0], y=a[1]-b[1], z=a[2]-b[2];
+                const auto d=sqrt(x*x+y*y+z*z);
+                if constexpr (std::is_floating_point_v<decltype(total)>)
+                    if (!(d>1.e-12) || !std::isfinite(d)) throw std::invalid_argument("Invalid cable end span.");
+                total += d;
+            }
+            return total;
         } catch (const std::invalid_argument& e) {
             throw std::invalid_argument("Cable #" + std::to_string(elementId) + ": " + e.what());
         }
@@ -54,7 +65,7 @@ struct PulleyCableRow {
     }
 };
 
-// Only explicitly configured three-node rows are redirected. All ordinary
+// Only explicitly configured three- or five-node rows are redirected. All ordinary
 // continuous cables keep the existing polyline expression and force law.
 inline std::unordered_map<int, PulleyCableRow> pulleyCableRows(const SolverTables& tables) {
     std::unordered_map<int, PulleyCableRow> rows;
@@ -76,8 +87,9 @@ inline std::unordered_map<int, PulleyCableRow> pulleyCableRows(const SolverTable
             throw std::invalid_argument(prefix + "duplicate definition.");
         if (!(radius > 0.) || !std::isfinite(radius) || (side != 1 && side != -1))
             throw std::invalid_argument(prefix + "expected radius > 0 and side +1 or -1.");
-        if (elements.cols() < 9 || elements(row, 5) != 3.)
-            throw std::invalid_argument(prefix + "expected exactly three nodes A, C, B.");
+        const bool tails = elements.cols() >= 11 && elements(row,5)==5.;
+        if (elements.cols() < 9 || (!tails && elements(row,5)!=3.))
+            throw std::invalid_argument(prefix + "expected A-C-B or D-A-C-B-E.");
         const int nodeCount = tables.nodeTable.rows() ? static_cast<int>(tables.nodeTable.rows())
                             : static_cast<int>(tables.solverNodeToSubnodeId.size());
         if (elements(row, 1) == 0.) {
@@ -88,11 +100,13 @@ inline std::unordered_map<int, PulleyCableRow> pulleyCableRows(const SolverTable
             throw std::invalid_argument(prefix + "invalid elastic cable stiffness or rest length.");
         }
         PulleyCableRow pulley{id, radius, side, {}, mechanismAxes(spec.value("plane"))};
-        for (int j = 0; j < 3; ++j) {
+        for (int j = 0; j < (tails ? 5 : 3); ++j) {
             const double node = elements(row, 6 + j);
             if (!(node >= 1 && node <= nodeCount) || node != std::floor(node))
                 throw std::invalid_argument(prefix + "invalid solver node.");
-            pulley.nodes[j] = static_cast<int>(node) - 1;
+            const int site=static_cast<int>(node)-1;
+            if (tails && (j==0 || j==4)) pulley.ends[j/4]=site;
+            else pulley.nodes[j-int(tails)]=site;
         }
         const auto& n = pulley.nodes;
         if (n[0] == n[1] || n[0] == n[2] || n[1] == n[2])

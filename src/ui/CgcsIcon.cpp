@@ -748,6 +748,12 @@ bool drawGlyph(GlyphPainter& painter, const QString& rawKey,
         painter.drawLine(QPointF(5, 18), QPointF(19, 6));
         drawNode(painter, QPointF(5, 18), accent, 1.8);
         drawNode(painter, QPointF(19, 6), accent, 1.8);
+    } else if (key == QStringLiteral("axial_spring")) {
+        setStroke(painter, ink, 1.55);
+        painter.drawPolyline(QPolygonF{{3, 12}, {6, 12}, {7.5, 7}, {10.5, 17}, {13.5, 7},
+                                       {16.5, 17}, {18, 12}, {21, 12}});
+        drawNode(painter, QPointF(3, 12), accent, 1.7);
+        drawNode(painter, QPointF(21, 12), accent, 1.7);
     } else if (key == QStringLiteral("beam") || key == QStringLiteral("super_element")) {
         painter.drawLine(QPointF(4, 6), QPointF(20, 6));
         painter.drawLine(QPointF(4, 18), QPointF(20, 18));

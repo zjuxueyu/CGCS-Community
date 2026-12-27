@@ -818,9 +818,9 @@ QString DrivenSimulationTaskDialog::contactError(const QJsonObject& options, con
         const int id = raw.toObject()["elementId"].toInt();
         const auto* e = model->findElement(id);
         if (!e || !gt::model::isLineElement(*e) || !gt::model::isCableRole(e->role) ||
-            e->subnodeIds.size() != 3)
-            return (gt::ui::isEnglish() ? QString("Select a three-site cable for pulley #%1.") :
-                                         QString("滑轮索 #%1 须为三节点连续索。")).arg(id);
+            (e->subnodeIds.size() != 3 && e->subnodeIds.size() != 5))
+            return (gt::ui::isEnglish() ? QString("Select an A-C-B or D-A-C-B-E cable for pulley #%1.") :
+                                         QString("滑轮索 #%1 须为 A–C–B 或 D–A–C–B–E 连续索。")).arg(id);
     }
     return {};
 }
@@ -1042,7 +1042,7 @@ void DrivenSimulationTaskDialog::editContactOptions() {
             auto* list=new QComboBox(page);
             list->setObjectName("pulleyCablePicker");
             for(const auto& e:contactModel_->elements()) {
-                if(!gt::model::isLineElement(e) || !gt::model::isCableRole(e.role) || e.subnodeIds.size()!=3) continue;
+                if(!gt::model::isLineElement(e) || !gt::model::isCableRole(e.role) || (e.subnodeIds.size()!=3 && e.subnodeIds.size()!=5)) continue;
                 auto section=e.sectionParameters;
                 list->addItem(QString("#%1  %2").arg(e.id).arg(e.name),QJsonObject{{"elementId",e.id},
                     {"plane",section["pulleyPlane"].toString("ZY")},{"side",section["pulleySide"].toInt(1)},

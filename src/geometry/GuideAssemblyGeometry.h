@@ -25,6 +25,7 @@ struct SlidingAssemblySpec {
     QJsonArray points;
     QString cadDirectory; // Optional offline mesh directory for batch tests.
     QString upperFile, lowerFile; // Native IGES input in mm.
+    double springLengthB=0.;
 };
 
 struct SlidingPart {

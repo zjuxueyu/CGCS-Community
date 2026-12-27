@@ -2,6 +2,8 @@
 
 #include "analysis/IdealJointDrive.h"
 #include "model/GuiModel.h"
+#include "rendering/AxialSpringGeometry.h"
+#include "rendering/CompoundMesh.h"
 #include "ui/UiLanguage.h"
 #include "ui/UiScale.h"
 
@@ -132,6 +134,8 @@ struct JointDrivePreview::Scene {
     std::vector<Body> bodies;
     std::vector<Joint> joints;
     std::vector<Segment> segments;
+    std::vector<model::Element> shapedMembers;
+    QHash<int,Pin> shapePins;
     std::vector<Pin> supports;
     QHash<int, int> jointIndex;
     std::vector<std::pair<int, bool>> order;
@@ -216,6 +220,13 @@ struct JointDrivePreview::Scene {
         for (const auto& element : model.elements()) {
             if (!model::isLineElement(element))
                 continue;
+            if (model::isAxialSpring(element) || (model::isCableRole(element.role)
+                && (element.subnodeIds.size()==3 || element.subnodeIds.size()==5)
+                && element.sectionParameters["pulleyRadius"].toDouble()>0.)) {
+                shapedMembers.push_back(element);
+                for(int id:element.subnodeIds) if(pins.contains(id)) shapePins.insert(id,pins.value(id));
+                continue;
+            }
             for (size_t i = 1; i < element.subnodeIds.size(); ++i)
                 segment(element.subnodeIds[i - 1], element.subnodeIds[i],
                         model::isCableRole(element.role) ? Member::Cable : Member::Rod);
@@ -388,6 +399,7 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
     }
     for (const auto& a : s.supports)
         includePin(a);
+    for (const auto& a : std::as_const(s.shapePins)) includePin(a);
     for (const auto& j : s.joints)
         includePin({j.a, j.origin});
     if (reference.isEmpty())
@@ -496,6 +508,33 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
         const QColor color = beam ? QColor("#eb9437") : cable ? cableColor : ink;
         p.setPen(QPen(color, dp(beam ? 4 : cable ? 1.5 : 2.5), Qt::SolidLine, Qt::RoundCap));
         p.drawLine(pin(link.a), pin(link.b));
+    }
+    auto locate=[&](int id,QVector3D* out) {
+        const auto it=s.shapePins.constFind(id);
+        if(it==s.shapePins.constEnd()) return false;
+        const V point=s.bodies[it->body].pose*it->point;
+        *out=QVector3D(float(point.x()),float(point.y()),float(point.z()));
+        return true;
+    };
+    auto screen=[&](const QVector3D& v){return project(V(v.x(),v.y(),v.z()));};
+    for(const auto& e:s.shapedMembers) {
+        if(model::isAxialSpring(e)) {
+            QVector3D a,b;
+            if(e.subnodeIds.size()!=2 || !locate(e.subnodeIds[0],&a) || !locate(e.subnodeIds[1],&b)) continue;
+            p.setPen(QPen(e.appearance.color.isValid()?e.appearance.color:QColor("#e9ad39"),dp(1.8),
+                          Qt::SolidLine,Qt::RoundCap));
+            for(const auto& edge:rendering::springGeometry(e,a,b).edges)
+                p.drawLine(screen(edge.a),screen(edge.b));
+        } else {
+            auto path=rendering::compound::route(e,locate);
+            if(path.empty()) for(int id:e.subnodeIds) {
+                QVector3D v;
+                if(!locate(id,&v)) { path.clear(); break; }
+                path.push_back(v);
+            }
+            p.setPen(QPen(cableColor,dp(1.5),Qt::SolidLine,Qt::RoundCap));
+            for(size_t i=1;i<path.size();++i) p.drawLine(screen(path[i-1]),screen(path[i]));
+        }
     }
     p.setPen(QPen(ink, dp(1)));
     p.setBrush(paper);

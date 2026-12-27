@@ -294,7 +294,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
             ? "profileContacts uses initial world XY points and XYZ roller centres in metres. Adding a profile enables rigid contact. "
               "pulleys uses one continuous cable A–centre–B. side is +1 for left or −1 for right."
             : "profileContacts 使用初始全局 XY 轮廓和 XYZ 滚子中心，新增轮廓自动开启刚体碰撞。"
-              "pulleys 使用 A–轮心–B 三节点连续索。长度用 m，side 沿点序或 A→B 左侧为 1，右侧为 -1。");
+              "pulleys 使用 A–轮心–B 或 D–A–轮心–B–E 连续索。长度用 m，side 沿点序或 A→B 左侧为 1，右侧为 -1。");
         mechanismHelp->setWordWrap(true);
         box->addWidget(mechanismHelp);
         auto *text = new QPlainTextEdit;

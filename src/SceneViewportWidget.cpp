@@ -62,6 +62,7 @@
 #include "rendering/MeshShading.h"
 #include "rendering/SurfaceAppearance.h"
 #include "rendering/CompoundMesh.h"
+#include "rendering/AxialSpringGeometry.h"
 
 namespace {
 
@@ -96,6 +97,33 @@ void drawSelectionBox(QPainter& painter, const QRectF& box, bool crossing, doubl
 bool presentationPicking(const SceneViewportWidget& view) {
     return view.studioRendered() && view.renderSettings().mode == gt::rendering::RenderMode::Presentation
            && view.pickMode() == SceneViewportWidget::PickMode::None;
+}
+
+bool shapedMember(const gt::model::Element& e) {
+    return gt::model::isAxialSpring(e) || ((e.subnodeIds.size()==3 || e.subnodeIds.size()==5)
+        && gt::model::isCableRole(e.role) && e.sectionParameters["pulleyRadius"].toDouble()>0.);
+}
+
+std::vector<gt::rendering::MemberLine> memberLines(const gt::model::GuiModel& model,
+                                                  const gt::model::Element& e,bool solidPick=false) {
+    auto point=[&](int id,QVector3D* out) {
+        const auto* node=model.findSubnode(id);
+        if(!node) return false;
+        *out=node->localCoord;
+        return true;
+    };
+    QVector3D a,b;
+    if(gt::model::isAxialSpring(e)) {
+        if(e.subnodeIds.size()!=2 || !point(e.subnodeIds[0],&a) || !point(e.subnodeIds[1],&b)) return {};
+        return gt::rendering::springGeometry(e,a,b,false,solidPick).edges;
+    }
+    std::vector<gt::rendering::MemberLine> lines;
+    const auto path=gt::rendering::compound::route(e,point);
+    for(size_t j=1;j<path.size();++j)
+        lines.push_back({path[j-1],path[j],0.f,gt::rendering::compound::routeSegment(e,j,path.size())});
+    if(path.empty()) for(size_t j=1;j<e.subnodeIds.size();++j)
+        if(point(e.subnodeIds[j-1],&a) && point(e.subnodeIds[j],&b)) lines.push_back({a,b,0.f,j-1});
+    return lines;
 }
 
 struct ElementVisualStyle {
@@ -4437,6 +4465,12 @@ void SceneViewportWidget::renderGeometryPainter(QPainter& painter,
                 if (subnodeA == nullptr || subnodeB == nullptr) {
                     continue;
                 }
+                if(shapedMember(element)) {
+                    for(const auto& line:memberLines(*referenceModel_,element))
+                        painter.drawLine(projectPoint(line.a,safeRect,frame.scale,frame.center),
+                                         projectPoint(line.b,safeRect,frame.scale,frame.center));
+                    continue;
+                }
                 const QPointF a = projectPoint(subnodeA->localCoord, safeRect, frame.scale, frame.center);
                 const QPointF b = projectPoint(subnodeB->localCoord, safeRect, frame.scale, frame.center);
                 painter.drawLine(a, b);
@@ -4611,6 +4645,15 @@ void SceneViewportWidget::renderGeometryPainter(QPainter& painter,
                             ++edgeIndex;
                             return highlighted;
                         });
+        if(shapedMember(element)) {
+            const bool highlighted=emphasized || hasSegmentHighlight;
+            painter.setPen(QPen(highlighted?QColor(255,245,80):style.color,
+                                style.lineWidth+(highlighted?2.f:0.f),Qt::SolidLine,Qt::RoundCap));
+            for(const auto& edge:memberLines(*guiModel_,element))
+                painter.drawLine(projectPoint(edge.a,safeRect,frame.scale,frame.center),
+                                 projectPoint(edge.b,safeRect,frame.scale,frame.center));
+            continue;
+        }
         if ((emphasized || hasSegmentHighlight) && !largeElementSelection) {
             // 闪烁高亮用呼吸脉冲光晕；普通选中保持常亮。
             const bool pulsing = isElementHighlighted(element.id) || hasSegmentHighlight;
@@ -6078,6 +6121,13 @@ void SceneViewportWidget::ensureWireframeCache() {
             }
             std::vector<SceneBatchVertex>& batch =
                 byWidth[static_cast<int>(std::lround(style.lineWidth * 100.0f))];
+            if (gt::model::isAxialSpring(element)) {
+                for(const auto& segment:memberLines(*guiModel_,element)) {
+                    batch.push_back(makeVertex(segment.a,style.color));
+                    batch.push_back(makeVertex(segment.b,style.color));
+                }
+                continue;
+            }
             if (const auto path=gt::rendering::compound::route(element,worldOf); !path.empty()) {
                 for (size_t i=1;i<path.size();++i) {
                     batch.push_back(makeVertex(path[i-1],style.color));
@@ -6825,9 +6875,21 @@ bool SceneViewportWidget::renderStudio(const QRectF& canvas, const QRectF& safeR
         QColor color = cable ? (displayStyle_.useDefaultCableColor ? QColor("#16f5df") : displayStyle_.cableColor)
                              : (displayStyle_.useDefaultRodColor ? QColor("#829fcb") : displayStyle_.rodColor);
         if (interactive && groupPreviewStyle_.elementColors.count(e.id)) color=colorForElement(e);
+        if (gt::model::isAxialSpring(e)) {
+            QVector3D a,b;
+            if(e.subnodeIds.size()!=2 || !world(e.subnodeIds[0],&a) || !world(e.subnodeIds[1],&b)) continue;
+            auto shape=gt::rendering::springGeometry(e,a,b,true);
+            StudioMaterial material(interactive?colorForElement(e):baseColorForElement(e),.62f,.33f,e.appearance);
+            if(selected || (highlightElements && isElementSegmentHighlighted(e.id,0))) material=highlightMaterial;
+            const unsigned base=unsigned(mesh.vertices.size());
+            for(const auto& v:shape.vertices) mesh.vertices.push_back({v.centre+v.offset,v.normal,material});
+            for(unsigned i:shape.indices) mesh.indices.push_back(base+i);
+            continue;
+        }
         if (const auto path=gt::rendering::compound::route(e,world); !path.empty()) {
             for (size_t i=1;i<path.size();++i)
-                section(path[i-1],path[i],e,SectionRenderMaterial::Cable,{},color,selected);
+                section(path[i-1],path[i],e,SectionRenderMaterial::Cable,{},color,selected ||
+                        isElementSegmentHighlighted(e.id,gt::rendering::compound::routeSegment(e,i,path.size())));
             continue;
         }
         size_t segmentIndex=0;
@@ -7242,6 +7304,13 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
                 if (sa == nullptr || sb == nullptr) {
                     continue;
                 }
+                if(shapedMember(element)) {
+                    for(const auto& line:memberLines(*referenceModel_,element)) {
+                        refWire.push_back(makeVertex(line.a,refColor));
+                        refWire.push_back(makeVertex(line.b,refColor));
+                    }
+                    continue;
+                }
                 refWire.push_back(makeVertex(sa->localCoord, refColor));
                 refWire.push_back(makeVertex(sb->localCoord, refColor));
             }
@@ -7419,12 +7488,20 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
                     bucket = &emphasisByWidth[static_cast<int>(std::lround(style.lineWidth * 100.0f))];
                     bucket->lineWidth = style.lineWidth;
                 }
-                bucket->glow.push_back(makeVertex(wa, glowColor));
-                bucket->glow.push_back(makeVertex(wb, glowColor));
-                bucket->accent.push_back(makeVertex(wa, accentColor));
-                bucket->accent.push_back(makeVertex(wb, accentColor));
-                bucket->core.push_back(makeVertex(wa, coreColor));
-                bucket->core.push_back(makeVertex(wb, coreColor));
+                auto emphasize=[&](const QVector3D& p) {
+                    bucket->glow.push_back(makeVertex(p,glowColor));
+                    bucket->accent.push_back(makeVertex(p,accentColor));
+                    bucket->core.push_back(makeVertex(p,coreColor));
+                };
+                if (shapedMember(element)) {
+                    for(const auto& segment:memberLines(*guiModel_,element)) if(segment.segment==edgeIndex) {
+                        emphasize(segment.a);
+                        emphasize(segment.b);
+                    }
+                } else {
+                    emphasize(wa);
+                    emphasize(wb);
+                }
             }
         }
     }
@@ -8002,11 +8079,32 @@ bool SceneViewportWidget::buildSectionGpuMesh(const QRectF& safeRect,
                     stressMpa = stressIt->second;
                 }
             }
+            if(gt::model::isAxialSpring(element)) {
+                auto shape=gt::rendering::springGeometry(element,start,end,true);
+                const auto base=unsigned(verticesOut->size());
+                const auto tint=selected?metalBaseColor(color,true):color;
+                GpuSectionVertex vertex;
+                vertex.color={tint.redF(),tint.greenF(),tint.blueF(),tint.alphaF()};
+                vertex.cableCoord.setZ(2.f);
+                vertex.renderFlags.setY(float(element.sectionParameters["wireDiameter"].toDouble()));
+                vertex.renderFlags.setW(selected?1.f:0.f);
+                for(const auto& v:shape.vertices) {
+                    vertex.basePosition=v.centre;
+                    vertex.sectionOffset=v.offset;
+                    vertex.normal=v.normal;
+                    verticesOut->push_back(vertex);
+                }
+                for(unsigned i:shape.indices) indicesOut->push_back(base+i);
+                continue;
+            }
             if (gt::model::isLineElement(element) && gt::model::isCableRole(element.role)) {
                 if (const auto path=gt::rendering::compound::route(element,subnodePoint); !path.empty()) {
-                    if (edgeIndex==0) for (size_t j=1;j<path.size();++j)
+                    for (size_t j=1;j<path.size();++j) {
+                        if(gt::rendering::compound::routeSegment(element,j,path.size())!=edgeIndex) continue;
                         appendSectionSegmentGpuMesh(path[j-1],path[j],element.sectionParameters,element.area,
-                            color,SectionRenderMaterial::Cable,QVector3D(),nullptr,stressMpa,selected,verticesOut,indicesOut);
+                            color,SectionRenderMaterial::Cable,QVector3D(),nullptr,stressMpa,
+                            selected || isElementSegmentHighlighted(element.id,edgeIndex),verticesOut,indicesOut);
+                    }
                     continue;
                 }
                 const double diameter = sectionDisplayDiameter(element.sectionParameters, element.area);
@@ -8517,6 +8615,32 @@ void SceneViewportWidget::renderActualSectionsGL(const QRectF& safeRect,
                     stressMpa = stressIt->second;
                 }
             }
+            if(gt::model::isAxialSpring(element)) {
+                auto shape=gt::rendering::springGeometry(element,start,end,true);
+                const auto tint=selected?metalBaseColor(color,true):color;
+                glColor4f(tint.redF(),tint.greenF(),tint.blueF(),tint.alphaF());
+                glTexCoord3f(0,0,2);
+                glBegin(GL_TRIANGLES);
+                for(unsigned i:shape.indices) {
+                    const auto& vertex=shape.vertices[i];
+                    const auto normal=applyViewRotation(vertex.normal,{});
+                    const auto p=applyViewRotation(vertex.centre+vertex.offset,frame.center);
+                    const auto screen=rotatedPointToScreenWithPan(p,safeRect,frame.scale,effectivePanOffset);
+                    glNormal3f(normal.x(),normal.z(),-normal.y());
+                    glVertex3d(screen.x(),screen.y(),normalizedDepth(p,frame.extent));
+                }
+                glEnd();
+                continue;
+            }
+            if(const auto path=gt::rendering::compound::route(element,subnodePoint);!path.empty()) {
+                for(size_t j=1;j<path.size();++j) {
+                    if(gt::rendering::compound::routeSegment(element,j,path.size())!=edgeIndex) continue;
+                    renderActualSectionSegmentGL(path[j-1],path[j],element.sectionParameters,element.area,color,
+                        SectionRenderMaterial::Cable,QVector3D(),nullptr,stressMpa,
+                        selected || isElementSegmentHighlighted(element.id,edgeIndex),safeRect,frame,effectivePanOffset);
+                }
+                continue;
+            }
             renderActualSectionSegmentGL(start,
                                          end,
                                          element.sectionParameters,
@@ -8989,6 +9113,16 @@ void SceneViewportWidget::renderGeometryGL(const QRectF& canvasRect,
         }
     }
 
+    auto memberVertices=[&](const gt::model::GuiModel& m,const gt::model::Element& e,auto submit) {
+        auto point=[&](const QVector3D& p) {
+            const auto r=applyViewRotation(p,frame.center);
+            submit(rotatedPointToScreenWithPan(r,safeRect,frame.scale,effectivePanOffset),normalizedDepth(r,frame.extent));
+        };
+        for(const auto& line:memberLines(m,e)) {
+            point(line.a);
+            point(line.b);
+        }
+    };
     if (!selectionOnlyActive() && displayOptions_.showReference && referenceModel_ != nullptr) {
         glLineWidth(1.0f);
         glColor4f(255.0f / 255.0f, 255.0f / 255.0f, 255.0f / 255.0f, 90.0f / 255.0f);
@@ -9008,6 +9142,10 @@ void SceneViewportWidget::renderGeometryGL(const QRectF& canvasRect,
                 const gt::model::Subnode* subnodeA = referenceModel_->findSubnode(edge.first);
                 const gt::model::Subnode* subnodeB = referenceModel_->findSubnode(edge.second);
                 if (subnodeA == nullptr || subnodeB == nullptr) {
+                    continue;
+                }
+                if(shapedMember(element)) {
+                    memberVertices(*referenceModel_,element,[&](const QPointF& p,double z){glVertex3d(p.x(),p.y(),z);});
                     continue;
                 }
                 rotatedA = applyViewRotation(subnodeA->localCoord, frame.center);
@@ -9369,6 +9507,7 @@ void SceneViewportWidget::renderGeometryGL(const QRectF& canvasRect,
                 && (gt::model::isLineElement(element) || !shouldDrawElementLinework(element))) {
                 continue;
             }
+            if(shapedMember(element)) continue;
             const auto edges = elementEdgePairs(element);
             const bool segmentHighlighted =
                 std::any_of(edges.begin(),
@@ -9466,6 +9605,15 @@ void SceneViewportWidget::renderGeometryGL(const QRectF& canvasRect,
             style.color = QColor(255, 245, 80, 255);
             style.lineWidth = std::max(style.lineWidth, 2.8f);
         }
+        if(shapedMember(element)) {
+            const bool active=isElementSelected(element.id) || isElementHighlighted(element.id)
+                              || isElementSegmentHighlighted(element.id,0);
+            auto& springBatch=acquireLineBatch(style.lineWidth+(active?2.f:0.f));
+            memberVertices(*guiModel_,element,[&](const QPointF& p,double z){
+                pushLineVertex(springBatch,p,z,active?QColor(255,245,80):style.color);
+            });
+            continue;
+        }
         BatchedLineGroup& batch = acquireLineBatch(style.lineWidth);
         for (std::size_t edgeIdx = 0; edgeIdx < edges.size(); ++edgeIdx) {
             const auto& edge = edges[edgeIdx];
@@ -9526,6 +9674,7 @@ void SceneViewportWidget::renderGeometryGL(const QRectF& canvasRect,
                 && (gt::model::isLineElement(element) || !shouldDrawElementLinework(element))) {
                 continue;
             }
+            if(shapedMember(element)) continue;
             const auto edges = elementEdgePairs(element);
             const bool segmentHighlighted =
                 std::any_of(edges.begin(),
@@ -12656,6 +12805,23 @@ SceneViewportWidget::PickedElement SceneViewportWidget::nearestElementAt(
             }
         }
 
+        if(shapedMember(element)) {
+            const bool solid=studioRendered_ || displayOptions_.showActualSections;
+            for(const auto& edge:memberLines(*guiModel_,element,solid)) {
+                const auto a=projectPoint(edge.a,safeRect,frame.scale,frame.center);
+                const auto b=projectPoint(edge.b,safeRect,frame.scale,frame.center);
+                const double radius=solid?edge.radius*frame.scale*zoomScale_:0.;
+                const double distance=std::max(0.,pointToSegmentDistance(screenPoint,a,b)-radius);
+                if(distance<best.distance) {
+                    best.elementId=element.id;
+                    best.segmentIndex=element.subnodeIds.size()==2?0:int(edge.segment)+1;
+                    best.subnodeIds=QVector<int>(element.subnodeIds.begin(),element.subnodeIds.end());
+                    best.distance=distance;
+                }
+            }
+            continue;
+        }
+
         int edgeIndex = 0;
         for (const auto& edge : elementEdgePairs(element)) {
             ++edgeIndex;
@@ -12955,6 +13121,8 @@ bool SceneViewportWidget::pointInTriangle(const QPointF& point,
 }
 
 QColor SceneViewportWidget::baseColorForElement(const gt::model::Element& element) const {
+    if (gt::model::isAxialSpring(element))
+        return element.appearance.color.isValid()?element.appearance.color:QColor("#eab142");
     return elementVisualStyle(element, displayStyle_).color;
 }
 
@@ -13736,6 +13904,31 @@ SceneViewportWidget::BoxSelectionHits SceneViewportWidget::collectSelectionHits(
             } else {
                 continue;
             }
+        }
+
+        if(shapedMember(element)) {
+            const bool solid=studioRendered_ || displayOptions_.showActualSections;
+            const auto shape=memberLines(*guiModel_,element,solid);
+            allPointsInside=!shape.empty();
+            for(const auto& edge:shape) {
+                const auto a=projectPoint(edge.a,safeRect,frame.scale,frame.center);
+                const auto b=projectPoint(edge.b,safeRect,frame.scale,frame.center);
+                const double radius=solid?edge.radius*frame.scale*zoomScale_:0.;
+                if(useCrossing) {
+                    if(segmentHitsRect(a,b,box.adjusted(-radius,-radius,radius,radius))) {
+                        hitElement=true;
+                        break;
+                    }
+                } else {
+                    const auto inner=box.adjusted(radius,radius,-radius,-radius);
+                    if(inner.isEmpty() || !inner.contains(a) || !inner.contains(b)) {
+                        allPointsInside=false;
+                        break;
+                    }
+                }
+            }
+            if(useCrossing?hitElement:allPointsInside) hits.elementIds.push_back(element.id);
+            continue;
         }
 
         for (const auto& edge : elementEdgePairs(element)) {

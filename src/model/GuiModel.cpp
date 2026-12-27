@@ -1,3 +1,4 @@
+#include "model/AxialSpring.h"
 #include "model/GuiModel.h"
 
 #include "analysis/BeamBending.h"
@@ -530,6 +531,7 @@ bool nearlyEqual(double a, double b, double relTol = 1.0e-8, double absTol = 1.0
 }
 
 void normalizeLineElementMaterial(gt::model::Element& element) {
+    if (gt::model::isAxialSpring(element)) return;
     if (!gt::model::isLineElement(element)) {
         return;
     }
@@ -4649,7 +4651,7 @@ bool GuiModel::updateElement(int elementId,
         if (element.id != elementId) {
             continue;
         }
-        if (!isLineElement(element)) {
+        if (!isLineElement(element) || isAxialSpring(element) || role.trimmed()=="Spring") {
             return false;
         }
         const QString normalizedRole = normalizedLineElementRole(role);
@@ -4700,7 +4702,7 @@ bool GuiModel::updateElementMaterial(int elementId,
                                      double area,
                                      double density) {
     Element* found = findElementMutable(elementId);
-    if (found == nullptr || !isLineElement(*found)) {
+    if (found == nullptr || !isLineElement(*found) || isAxialSpring(*found)) {
         return false;
     }
     Element& element = *found;
@@ -4778,7 +4780,7 @@ int GuiModel::updateLineElementsBatch(const std::vector<int>& elementIds,
         }
 
         Element& element = elements_[it->second];
-        if (!isLineElement(element)) {
+        if (!isLineElement(element) || isAxialSpring(element) || (update.overwriteRole && update.role.trimmed()=="Spring")) {
             ++failed;
             continue;
         }
@@ -7766,7 +7768,7 @@ bool GuiModel::setLineElementSection(int elementId,
     // Indexed lookup: templates call this once per member, and a linear scan
     // made a 300x300 cable net with a chosen section take ~40 s.
     Element* element = findElementMutable(elementId);
-    if (element == nullptr || !isLineElement(*element)) {
+    if (element == nullptr || !isLineElement(*element) || isAxialSpring(*element)) {
         return false;
     }
     element->sectionLibraryKind = sectionLibraryKind.trimmed().toLower();
@@ -8362,6 +8364,12 @@ void GuiModel::syncSelfWeightLoads() {
     }
 
     for (const Element& element : elements_) {
+        if (isAxialSpring(element)) {
+            const double mass=element.sectionParameters.value("mass").toDouble();
+            if(mass>0. && element.subnodeIds.size()==2)
+                for(int id:element.subnodeIds) accumulateForce(id,-.5*gravityMagnitude*mass);
+            continue;
+        }
         if (element.rhoOverE <= 0.0 || element.stiffness <= 0.0) {
             continue;
         }

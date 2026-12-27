@@ -2,6 +2,7 @@
 // 求解 runner）。从 MainWindow.cpp 拆出的编译单元：同一个 MainWindow 类，仅
 // 定义分文件；本块独占的旧匿名命名空间助手随块搬入下方匿名命名空间。
 #include "MainWindow.h"
+#include "model/AxialSpring.h"
 
 
 #include "util/ExceptionText.h"
@@ -425,16 +426,15 @@ QVector<DrivenSimulationTaskDialog::SupportOption> toDialogSupportOptions(
     return options;
 }
 
+bool isRestLengthDriveTarget(const gt::model::Element& element) {
+    return gt::model::isLineElement(element) && !gt::model::isAxialSpring(element)
+           && element.subnodeIds.size() >= 2;
+}
+
 QSet<int> availableDrivenElementIdSet(const gt::model::GuiModel& sourceModel) {
     QSet<int> ids;
     for (const auto& element : sourceModel.elements()) {
-        if (!gt::model::isLineElement(element)) {
-            continue;
-        }
-        if (element.subnodeIds.size() < 2) {
-            continue;
-        }
-        ids.insert(element.id);
+        if (isRestLengthDriveTarget(element)) ids.insert(element.id);
     }
     return ids;
 }
@@ -668,6 +668,10 @@ void populateFormFindingElementForces(const gt::model::GuiModel& workingModel,
             continue;
         }
         const double currentLength = workingModel.sequenceLengthPrecise(element.subnodeIds);
+        if (gt::model::isAxialSpring(element)) {
+            result->elementForces.push_back(gt::model::springForce(gt::model::springSettings(element),currentLength));
+            continue;
+        }
         if (element.analysisType == 1
             && std::isfinite(currentLength)
             && currentLength > 0.0
@@ -8290,7 +8294,7 @@ MainWindow::DrivenElementOption MainWindow::drivenElementOptionForId(int element
         return option;
     }
     const gt::model::Element* element = sourceModel->findElement(elementId);
-    if (element == nullptr || !gt::model::isLineElement(*element) || element->subnodeIds.size() < 2) {
+    if (element == nullptr || !isRestLengthDriveTarget(*element)) {
         option.id = 0;
         return option;
     }
@@ -8320,7 +8324,7 @@ MainWindow::DrivenElementOption MainWindow::drivenElementOptionForSegment(int el
     }
     const gt::model::Element* element = sourceModel->findElement(elementId);
     if (element == nullptr
-        || !gt::model::isLineElement(*element)
+        || !isRestLengthDriveTarget(*element)
         || segmentIndex >= static_cast<int>(element->subnodeIds.size())) {
         option.id = 0;
         return option;
@@ -8544,7 +8548,7 @@ bool MainWindow::editDynamicAnalysisTask(gt::analysis::AnalysisTask& task,
             velocityTargets.push_back({node.id, label});
         }
         for (const gt::model::Element& element : model->elements()) {
-            if (gt::model::isLineElement(element)) {
+            if (gt::model::isLineElement(element) && !gt::model::isAxialSpring(element)) {
                 cables.emplace_back(element.id, QCoreApplication::translate("CGCS", "单元 %1").arg(element.id));
                 cableIds.push_back(element.id);
             }
@@ -9206,8 +9210,11 @@ bool MainWindow::editDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
         const bool validDrivenElement =
             baselineModel != nullptr
             && pickedElement != nullptr
-            && gt::model::isLineElement(*pickedElement)
-            && pickedElement->subnodeIds.size() >= 2;
+            && isRestLengthDriveTarget(*pickedElement);
+        if (pickedElement && gt::model::isAxialSpring(*pickedElement)) {
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "弹簧或阻尼器通过端点运动受力，请驱动支座或关节。"));
+            return;
+        }
         if (!validDrivenElement) {
             setStatusOverrideText(QStringLiteral("Please pick a valid line element in the analysis baseline."));
             return;
@@ -9447,8 +9454,7 @@ bool MainWindow::editDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
                                                    baselineModel != nullptr ? baselineModel->findElement(elementId)
                                                                             : nullptr;
                                                if (element == nullptr
-                                                   || !gt::model::isLineElement(*element)
-                                                   || element->subnodeIds.size() < 2) {
+                                                   || !isRestLengthDriveTarget(*element)) {
                                                    continue;
                                                }
                                                if (frictionSegmentsOnly

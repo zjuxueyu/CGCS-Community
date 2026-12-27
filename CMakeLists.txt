@@ -716,6 +716,8 @@ add_executable(general_tensegrity_native
     src/dialogs/CopyDialog.h
     src/dialogs/CurveGridFrameTemplateDialog.cpp
     src/dialogs/CurveGridFrameTemplateDialog.h
+    src/model/AxialSpring.cpp
+    src/dialogs/AxialSpringDialog.cpp
     src/model/ContactFaceGeometry.cpp
     src/model/FaceSelection.cpp
     src/geometry/GuideAssemblyGeometry.cpp

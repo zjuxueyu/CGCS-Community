@@ -138,6 +138,34 @@ bool isDisplayableDrivenStep(const gt::analysis::DrivenSimulationStepResult& ste
     return step.success || step.exitFlag > 0;
 }
 
+// Only successful frames have slider positions. A quasi-static result has
+// no physical time axis, so use the original per-frame controls in that case.
+QList<double> drivenSeconds(const gt::analysis::AnalysisTask& task,int expected) {
+    QList<double> times;
+    if (task.typeKey != "drivensimulation" || expected < 2) return times;
+    times.reserve(expected);
+    for (const auto& step : task.drivenResult.steps) {
+        if (!isDisplayableDrivenStep(step)) continue;
+        if (!std::isfinite(step.time) || step.time < 0. ||
+            (!times.isEmpty() && step.time < times.back())) return {};
+        times.append(step.time);
+    }
+    if (times.size() != expected || times.back() <= times.front()) return {};
+    return times;
+}
+
+double playbackSpan(const gt::analysis::AnalysisTask& task, int expected) {
+    const auto& steps=task.staticResult.steps;
+    if (task.typeKey=="dynamic" && steps.size()>1) return steps.back().loadFactor-steps.front().loadFactor;
+    const auto times=drivenSeconds(task,expected);
+    return times.isEmpty() ? 0. : times.last()-times.first();
+}
+
+int drivenIndexAt(const QList<double>& times,double t) {
+    if (t <= times.first()) return 0;
+    return int(std::upper_bound(times.cbegin(),times.cend(),t)-times.cbegin())-1;
+}
+
 int displayableDrivenStepCount(const gt::analysis::DrivenSimulationResult& result) {
     return static_cast<int>(std::count_if(result.steps.begin(),
                                           result.steps.end(),
@@ -2760,6 +2788,8 @@ QImage MainWindow::renderMovieFrame(const ViewportExportSettings& settings, cons
         const auto frame = gt::movie::frameAt(steps, std::lerp(steps.front().loadFactor,
                                                               steps.back().loadFactor, simulation));
         displayDynamicFrame(frame.index + 1, frame.fraction);
+    } else if (const auto times=drivenSeconds(*task,viewportAnimationSlider_->maximum()); !times.isEmpty()) {
+        viewportAnimationSlider_->setValue(1+drivenIndexAt(times,std::lerp(times.first(),times.last(),simulation)));
     } else {
         viewportAnimationSlider_->setValue(qRound(std::lerp(double(viewportAnimationSlider_->minimum()),
                                                             double(viewportAnimationSlider_->maximum()), simulation)));
@@ -2779,10 +2809,7 @@ bool MainWindow::exportViewportAnimationMp4(const QString& filePath,
     const auto* task = selectedAnalysisTask();
     if (!task) return false;
     int count = maximum - minimum + 1;
-    const auto& steps = task->staticResult.steps;
-    if (task->typeKey == QStringLiteral("dynamic") && steps.size() > 1) {
-        const double duration = (steps.back().loadFactor - steps.front().loadFactor)
-                                / viewportAnimationSpeedMultiplier();
+    if (const double duration = playbackSpan(*task,count)/viewportAnimationSpeedMultiplier(); duration>0.) {
         const double frames = duration * settings.fps;
         if (!std::isfinite(frames) || frames > std::numeric_limits<int>::max() - 1.) {
             if (errorMessage) *errorMessage = tr("动画过长，请提高播放速度或降低帧率。");
@@ -2906,17 +2933,16 @@ void MainWindow::handleExportContourMp4() {
     const bool playing = viewportAnimationTimer_ && viewportAnimationTimer_->isActive();
     const int previous = viewportAnimationSlider_->value();
     const double fraction = dynamicFrameFraction_;
+    const double drivenFraction=drivenPlaybackFraction_;
     const auto camera = viewport_->cameraState();
     stopDrivenAnimation();
     auto restore = qScopeGuard([&] {
         if (dynamic) displayDynamicFrame(previous, fraction);
-        else viewportAnimationSlider_->setValue(previous);
+        else { viewportAnimationSlider_->setValue(previous); drivenPlaybackFraction_=drivenFraction; }
         viewport_->setCameraState(camera);
         if (playing) handleDrivenAnimationPlayPause();
     });
-    const auto& steps = task->staticResult.steps;
-    const double duration = dynamic && steps.size() > 1
-        ? (steps.back().loadFactor - steps.front().loadFactor) / viewportAnimationSpeedMultiplier() : 0.;
+    const double duration = playbackSpan(*task,viewportAnimationSlider_->maximum())/viewportAnimationSpeedMultiplier();
     ViewportExportDialog dialog(*viewport_, true, [this](const auto& s, const QSize& size, double t) {
         return renderMovieFrame(s, size, t);
     }, this, duration, viewportAnimationSlider_->maximum() - viewportAnimationSlider_->minimum() + 1);
@@ -2946,6 +2972,22 @@ void MainWindow::stopDrivenAnimation() {
     }
 }
 
+void MainWindow::setPlaybackSpeed(double speed) {
+    auto* box = viewportAnimationSpeedCombo_;
+    if (!box) return;
+    if (!(speed >= .05 && speed <= 20.)) speed = viewportAnimationSpeedMultiplier();
+    // Keep a single custom entry, so a partially typed number never changes playback.
+    int i = box->findData(speed);
+    if (i < 0) {
+        QSignalBlocker guard(box);
+        if (box->count() > 10) box->removeItem(10);
+        box->addItem(QString::number(speed, 'g', 10) + "x", speed);
+        i = box->count()-1;
+    }
+    box->setCurrentIndex(i);
+    box->setEditText(box->itemText(i));
+}
+
 double MainWindow::viewportAnimationSpeedMultiplier() const {
     if (viewportAnimationSpeedCombo_ == nullptr) {
         return 1.0;
@@ -2955,7 +2997,7 @@ double MainWindow::viewportAnimationSpeedMultiplier() const {
     if (!ok || !std::isfinite(speed) || speed <= 0.0) {
         return 1.0;
     }
-    return std::clamp(speed, 0.05, 10.0);
+    return std::clamp(speed, 0.05, 20.0);
 }
 
 bool MainWindow::viewportAnimationReverseEnabled() const {
@@ -2967,10 +3009,11 @@ void MainWindow::updateViewportAnimationTimerInterval() {
         return;
     }
     const auto* task = currentWorkspaceTab_ == AnalysisTab ? selectedAnalysisTask() : nullptr;
-    const bool dynamic = task && task->typeKey == QStringLiteral("dynamic");
+    const bool dynamic = task && (task->typeKey == QStringLiteral("dynamic")
+        || (task->typeKey == "drivensimulation" && drivenPlaybackTimes_.size() > 1));
     viewportAnimationTimer_->setTimerType(dynamic ? Qt::PreciseTimer : Qt::CoarseTimer);
     viewportAnimationTimer_->setInterval(dynamic ? 16 : std::clamp(
-        int(std::lround(350. / viewportAnimationSpeedMultiplier())), 5, 5000));
+        int(std::lround(350. / viewportAnimationSpeedMultiplier())), 5, 7000));
 }
 
 void MainWindow::displayDynamicFrame(int sliderValue, double fraction) {
@@ -3001,6 +3044,8 @@ void MainWindow::handleDrivenAnimationStepChanged(int value) {
 
     if (task->typeKey == QStringLiteral("drivensimulation")) {
         drivenAnimationStepIndex_ = value - 1;
+        drivenPlaybackFraction_ = 0.;
+        if (dynamicPlaybackClock_.isValid()) dynamicPlaybackClock_.restart();
     } else if (gt::analysis::taskUsesStaticPostProcessing(task->typeKey)) {
         // 含 dynamic：动力时程逐帧也走静力动画载体，滑块/定时器须更新此索引才会换帧。
         dynamicFrameFraction_ = 0.;
@@ -3087,8 +3132,11 @@ void MainWindow::handleDrivenAnimationPlayPause() {
     if (maximum <= minimum) {
         return;
     }
+    const auto* task = currentWorkspaceTab_ == AnalysisTab ? selectedAnalysisTask() : nullptr;
+    drivenPlaybackTimes_ = task ? drivenSeconds(*task,maximum) : QList<double>{};
     if (viewportAnimationReverseEnabled()) {
-        if (viewportAnimationSlider_->value() <= minimum && dynamicFrameFraction_ == 0.) {
+        const double fraction = drivenPlaybackTimes_.isEmpty() ? dynamicFrameFraction_ : drivenPlaybackFraction_;
+        if (viewportAnimationSlider_->value() <= minimum && fraction == 0.) {
             viewportAnimationSlider_->setValue(maximum);
         }
     } else if (viewportAnimationSlider_->value() >= maximum) {
@@ -3116,6 +3164,27 @@ void MainWindow::advanceDrivenAnimationFrame() {
     const bool reverse = viewportAnimationReverseEnabled();
     const int currentValue = viewportAnimationSlider_->value();
     const auto* task = currentWorkspaceTab_ == AnalysisTab ? selectedAnalysisTask() : nullptr;
+    if (task && task->typeKey == "drivensimulation" && dynamicPlaybackClock_.isValid()
+        && drivenPlaybackTimes_.size() == maximum) {
+        const auto& times = std::as_const(drivenPlaybackTimes_);
+        const double elapsed = dynamicPlaybackClock_.nsecsElapsed() * 1.e-9 * viewportAnimationSpeedMultiplier();
+        dynamicPlaybackClock_.restart();
+        const double now = std::lerp(times[currentValue-1], times[std::min(currentValue, maximum-1)], drivenPlaybackFraction_);
+        const double next = std::clamp(now + (reverse ? -elapsed : elapsed), times.first(), times.last());
+        const int ix = drivenIndexAt(times,next);
+        // Hold the actual solved pose between timestamps. Never invent intermediate contact forces.
+        drivenPlaybackFraction_ = ix+1 < maximum && times[ix+1] > times[ix]
+            ? (next-times[ix])/(times[ix+1]-times[ix]) : 0.;
+        if (ix+1 != currentValue) {
+            QSignalBlocker guard(viewportAnimationSlider_);
+            viewportAnimationSlider_->setValue(ix+1);
+            drivenAnimationStepIndex_ = ix;
+            refreshViewportPreviewOnly();
+            updateDrivenAnimationUi();
+        }
+        if (reverse ? next <= times.first() : next >= times.last()) stopDrivenAnimation();
+        return;
+    }
     if (task && task->typeKey == QStringLiteral("dynamic") && dynamicPlaybackClock_.isValid()
         && maximum == int(task->staticResult.steps.size())) {
         const auto& steps = task->staticResult.steps;

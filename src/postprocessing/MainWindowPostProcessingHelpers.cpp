@@ -1,3 +1,4 @@
+#include "model/AxialSpring.h"
 #include "postprocessing/MainWindowPostProcessingHelpers.h"
 
 #include "analysis/FormFindingModelBuilder.h"
@@ -776,6 +777,8 @@ double elementForceForPreview(const gt::model::Element& element,
     }
 
     const double currentLength = sceneModel.sequenceLengthPrecise(element.subnodeIds);
+    if (gt::model::isAxialSpring(element))
+        return gt::model::springForce(gt::model::springSettings(element),currentLength);
     if (element.analysisType == 1
         && std::isfinite(currentLength)
         && currentLength > 0.0

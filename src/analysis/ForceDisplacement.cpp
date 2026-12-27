@@ -1,6 +1,7 @@
 #include "analysis/ForceDisplacement.h"
 #include "analysis/DynamicLoadScale.h"
 #include "analysis/FrameReactions.h"
+#include "model/AxialSpring.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,6 +39,28 @@ struct Sample {
         return pos->second;
     }
 };
+
+// Line rows follow the rigid-body rows. Compact archives can omit the
+// element table, in which case the task's saved reference is authoritative.
+struct SpringState {
+    Obj settings;
+    double length;
+    double extension() const { return length-settings["freeLength"].toDouble(); }
+};
+SpringState springState(const model::Element& e,const Sample& s) {
+    auto settings=model::springSettings(e);
+    const auto& t=s.frame->tables;
+    const auto& ids=t.lineElementIds;
+    auto pos=std::find(ids.begin(),ids.end(),e.id);
+    if(pos!=ids.end()) {
+        const auto row=t.elementTable.rows()-(ids.end()-pos);
+        if(row>=0 && t.elementTable.cols()>4 && t.elementTable(row,4)>0.)
+            settings["freeLength"]=t.elementTable(row,4);
+        else if(auto it=t.axialSprings.constFind(int(pos-ids.begin()));it!=t.axialSprings.cend())
+            settings["freeLength"]=it.value()["freeLength"].toDouble(e.restLength);
+    }
+    return {settings,(s.position(e.subnodeIds[0])-s.position(e.subnodeIds[1])).norm()};
+}
 
 using Evaluate=std::function<V(const Sample&)>;
 struct Source {
@@ -117,7 +140,7 @@ struct History {
     std::vector<Pattern> patterns;
     std::vector<StaticLoad> loads;
     std::vector<Source> sources;
-    Arr nodes,warnings,warningsEn;
+    Arr nodes,springs,warnings,warningsEn;
     Obj defaults;
     std::set<int> nodeIds;
     int defaultNode=0;
@@ -414,11 +437,17 @@ struct History {
                  "Applied forces include nodal loads and time histories, excluding pressure and seismic inertia.");
     }
 
+    static bool hasReactionRecords(const FormFindingResult& frame) {
+        return std::any_of(frame.frameForces.begin(),frame.frameForces.end(),
+                           [](const auto& f){return f.kind!=Kind::Spring;});
+    }
+
     void reactions() {
         using Tag=std::tuple<Kind,int,int,int>;
         auto tag=[](const FrameForce& f){return Tag(f.kind,f.a,f.b,f.profile);};
         std::set<Tag> all;
-        for(const auto& s:samples) for(const auto& f:s.frame->frameForces) all.insert(tag(f));
+        for(const auto& s:samples) for(const auto& f:s.frame->frameForces)
+            if(f.kind!=Kind::Spring) all.insert(tag(f));
         if(all.empty() && !dynamic && !samples.empty()) {
             auto* fr=samples.front().frame;
             for(const auto& f:frameReactions(fr->tables,fr->solution,fr->dofNumber)) all.insert(tag(f));
@@ -434,8 +463,10 @@ struct History {
                 const auto& fr=*s.frame;
                 for(const auto& f:fr.frameForces) if(tag(f)==t) return f;
                 if(std::get<0>(t)==Kind::Surface) return FrameForce{};
-                if(fr.frameForces.empty()) for(const auto& f:frameReactions(fr.tables,fr.solution,fr.dofNumber))
-                    if(tag(f)==t) return f;
+                if(!hasReactionRecords(fr)) {
+                    for(const auto& f:frameReactions(fr.tables,fr.solution,fr.dofNumber))
+                        if(tag(f)==t) return f;
+                }
                 fail(QString("帧 %1 没有选定的反力记录。").arg(s.index));
             };
             auto vector=[value](const Sample& s){return value(s).value;};
@@ -505,7 +536,7 @@ struct History {
                 const auto& f=*s.frame;
                 V sum=V::Zero();
                 auto sumRows=[&](const auto& rows){for(const auto& q:rows) if(q.kind==Kind::Support) sum+=q.value;};
-                if(f.frameForces.empty()) sumRows(frameReactions(f.tables,f.solution,f.dofNumber));
+                if(!hasReactionRecords(f)) sumRows(frameReactions(f.tables,f.solution,f.dofNumber));
                 else sumRows(f.frameForces);
                 return sum;
             });
@@ -529,6 +560,41 @@ struct History {
                     if(pos==list.end() || list.size()!=f.elementForces.size()) fail("缺少单元轴力记录。");
                     return scalar(f.elementForces.at(pos-list.begin()));
                 },true);
+        }
+        for(const auto& e:model.elements()) {
+            if(!model::isAxialSpring(e) || e.subnodeIds.size()!=2 ||
+               !nodeIds.contains(e.subnodeIds[0]) || !nodeIds.contains(e.subnodeIds[1])) continue;
+            const int id=e.id;
+            const auto label=QString("#%1  %2").arg(id).arg(e.name);
+            springs.append(Obj{{"id",id},{"label",label},{"labelEn",label}});
+            auto measure=[&](const char* key,const QString& cn,const QString& en,const char* unit,auto value) {
+                add(keyFor(key,id),key,cn,en,label,label,[p=&e,value](const Sample& s){
+                    return scalar(value(springState(*p,s)));
+                },true,unit);
+            };
+            measure("springLength","弹簧长度","Spring length","m",[](const SpringState& r){return r.length;});
+            measure("springExtension","弹簧伸长量","Spring extension","m",[](const SpringState& r){return r.extension();});
+            measure("springCompression","弹簧压缩量","Spring compression","m",[](const SpringState& r){return -r.extension();});
+            measure("springElastic","弹簧弹性力","Spring elastic force","N",[](const SpringState& r){
+                return model::springForce(r.settings,r.length);
+            });
+            measure("springEnergy","弹簧变形能","Spring strain energy","J",[](const SpringState& r){
+                return model::springEnergy(r.settings,r.length);
+            });
+            auto matches=[id](const FrameForce& f){return f.kind==Kind::Spring && f.a==id;};
+            if(std::none_of(first.frameForces.begin(),first.frameForces.end(),matches)) continue;
+            auto record=[matches](const Sample& s) {
+                const auto& forces=s.frame->frameForces;
+                const auto it=std::find_if(forces.begin(),forces.end(),matches);
+                if(it==forces.end()) fail(QString("帧 %1 没有弹簧动力记录。").arg(s.index));
+                return it->value;
+            };
+            add(keyFor("springViscous",id),"springViscous","弹簧阻尼力","Spring damping force",label,label,
+                [record](const Sample& s){return scalar(record(s).x());},true);
+            add(keyFor("springSpeed",id),"springSpeed","弹簧伸长速度","Spring extension rate",label,label,
+                [record](const Sample& s){return scalar(record(s).y());},true,"m/s");
+            add(keyFor("springDissipation",id),"springDissipation","弹簧累计耗散","Spring dissipated energy",label,label,
+                [record](const Sample& s){return scalar(record(s).z());},true,"J");
         }
         for(const auto& [id,segments]:first.elementSegmentForces) {
             if(segments.size()<2) continue;
@@ -624,7 +690,7 @@ QJsonObject catalog(const AnalysisTask& task,const model::GuiModel& baseline) {
     History h(task,baseline);
     Arr forces;
     for(const auto& source:h.sources) forces.append(source.info);
-    return {{"nodes",h.nodes},{"forces",forces},{"defaults",h.defaults},{"frameCount",int(h.samples.size())},
+    return {{"nodes",h.nodes},{"springs",h.springs},{"forces",forces},{"defaults",h.defaults},{"frameCount",int(h.samples.size())},
             {"warnings",h.warnings},{"warningsEn",h.warningsEn}};
 }
 
@@ -633,6 +699,27 @@ QJsonObject curve(const AnalysisTask& task,const model::GuiModel& baseline,const
     if(h.samples.empty() || h.sources.empty() || h.nodes.empty())
         fail(h.warnings.empty()?QString("没有可用的结果。"):h.warnings.last().toString());
     Obj params=h.defaults;
+    const model::Element* spring=nullptr;
+    QString measure, xTitle="位移", xTitleEn="Displacement";
+    if(selection.contains("springId")) {
+        const int id=selection["springId"].toInt(-1);
+        spring=h.model.findElement(id);
+        if(!spring || !model::isAxialSpring(*spring) || spring->subnodeIds.size()!=2 ||
+           !h.nodeIds.contains(spring->subnodeIds[0]) || !h.nodeIds.contains(spring->subnodeIds[1]))
+            fail("所选弹簧无可用的位移数据。");
+        measure=selection.contains("springMeasure")?selection.value("springMeasure").toString():QString("extension");
+        if(measure=="extension") { xTitle="弹簧伸长量"; xTitleEn="Spring extension"; }
+        else if(measure=="compression") { xTitle="弹簧压缩量"; xTitleEn="Spring compression"; }
+        else if(measure=="length") { xTitle="弹簧长度"; xTitleEn="Spring length"; }
+        else fail("弹簧横轴应为 extension、compression 或 length。");
+        // Match the dialog when a caller selects just a spring.
+        params["forceKey"]=keyFor("element",id);
+        params["springId"]=id;
+        params["springMeasure"]=measure;
+        params.remove("nodeId");
+        params.remove("referenceId");
+        params.remove("component");
+    }
     if(selection.contains("forceKeys")) {
         if(selection.contains("forceKey") || selection.value("forceKeys").toArray().empty())
             fail("请给出单一力源或非空的求和列表。");
@@ -643,9 +730,10 @@ QJsonObject curve(const AnalysisTask& task,const model::GuiModel& baseline,const
         if(!params.contains(it.key())) fail("未知曲线参数 "+it.key());
         params[it.key()]=it.value();
     }
-    const auto node=params["nodeId"].toInt(-1),ref=params["referenceId"].toInt(-1);
+    const auto node=spring?h.defaultNode:params.value("nodeId").toInt(-1);
+    const auto ref=spring?0:params.value("referenceId").toInt(-1);
     if(!h.nodeIds.contains(node) || (ref && !h.nodeIds.contains(ref))) fail("位移节点不存在。");
-    const auto comp=params["component"].toString();
+    const auto comp=spring?h.defaultComponent:params.value("component").toString();
     if(!vectorComponents.contains(comp)) fail("位移分量应为 x、y、z 或 norm。");
     const Arr keys=params.contains("forceKeys")?params.value("forceKeys").toArray():Arr{params.value("forceKey")};
     std::map<QString,const Source*> byKey;
@@ -678,21 +766,30 @@ QJsonObject curve(const AnalysisTask& task,const model::GuiModel& baseline,const
     const auto* other=ref?h.model.findSubnode(ref):nullptr;
     Arr rows;
     for(const auto& sample:h.samples) {
-        V u=sample.position(node)-start;
-        if(other) u-=sample.position(ref)-other->preciseLocalCoord;
+        double displacement;
+        if(spring) {
+            const auto state=springState(*spring,sample);
+            displacement=measure=="length"?state.length:measure=="compression"?-state.extension():state.extension();
+        } else {
+            V u=sample.position(node)-start;
+            if(other) u-=sample.position(ref)-other->preciseLocalCoord;
+            displacement=component(u,comp);
+        }
         V resultant=V::Zero();
         for(const auto* entry:selected) resultant+=entry->evaluate(sample);
-        const double x=xs*component(u,comp),y=ys*component(resultant,forceComp);
+        const double x=xs*displacement,y=ys*component(resultant,forceComp);
         if(!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(sample.parameter))
             fail(QString("帧 %1 数据无效。").arg(sample.index));
         rows.append(Arr{x,y,sample.parameter,sample.index});
     }
     const auto unit=source->info.value("unit").toString();
-    const bool rotation=unit==torque;
+    const bool springValue=source->info["kind"].toString().startsWith("spring");
+    const QString yTitle=springValue?source->info["kindLabel"].toString():unit==torque?"力矩":"力";
+    const QString yTitleEn=springValue?source->info["kindLabelEn"].toString():unit==torque?"Moment":"Force";
     const QString step=h.timed?"时间 (s)":h.driven?"驱动步":h.quasi?"伪时间 (s)":h.dynamic?"时间 (s)":"荷载系数";
     const QString stepEn=h.timed?"Time (s)":h.driven?"Drive step":h.quasi?"Pseudo-time (s)":h.dynamic?"Time (s)":"Load factor";
-    return {{"columns",Arr{"位移 (m)",rotation?"力矩 (N·m)":"力 (N)",step,"帧"}},
-            {"columnsEn",Arr{"Displacement (m)",rotation?"Moment (N·m)":"Force (N)",stepEn,"Frame"}},
+    return {{"columns",Arr{xTitle+" (m)",yTitle+" ("+unit+")",step,"帧"}},
+            {"columnsEn",Arr{xTitleEn+" (m)",yTitleEn+" ("+unit+")",stepEn,"Frame"}},
             {"rows",rows},{"xUnit","m"},{"yUnit",unit},{"selection",params},
             {"warnings",h.warnings},{"warningsEn",h.warningsEn}};
 }

@@ -1,4 +1,5 @@
 #include "ui/UiLanguage.h"
+#include "ui/AxialSpringUi.h"
 #include <QCoreApplication>
 #include "tree/ModelTreeModel.h"
 
@@ -206,6 +207,15 @@ QString elementTreeLabel(const gt::model::Element& element) {
     if (gt::model::isMembraneElement(element)) {
         return QCoreApplication::translate("CGCS", "膜%1").arg(element.id);
     }
+    if (gt::model::isAxialSpring(element)) {
+        const bool damper = element.sectionParameters["mode"] == "damper";
+        const QString prefix = damper ? (gt::ui::isEnglish() ? "Damper" : "阻尼器")
+                                      : (gt::ui::isEnglish() ? "Spring" : "弹簧");
+        const QString name = element.name.trimmed();
+        const QString label = QStringLiteral("%1 %2").arg(prefix).arg(element.id);
+        if (name.isEmpty() || name == label || name == QStringLiteral("弹簧 %1").arg(element.id)) return label;
+        return label + QStringLiteral(" · ") + name;
+    }
     if (gt::model::isContactElement(element)) {
         const QString name = element.name.trimmed();
         return !gt::ui::isEnglish() && isCompactTypedName(name, QStringLiteral("接触")) ? name
@@ -242,6 +252,7 @@ QString elementGroupTreeLabel(const gt::model::GuiModel* guiModel, const gt::mod
     int validCount = 0;
     int membraneCount = 0;
     int boundaryCableCount = 0;
+    int springCount = 0;
     for (int memberId : group.memberIds) {
         const gt::model::Element* element = guiModel->findElement(memberId);
         if (element == nullptr) {
@@ -250,6 +261,8 @@ QString elementGroupTreeLabel(const gt::model::GuiModel* guiModel, const gt::mod
         ++validCount;
         if (gt::model::isMembraneElement(*element)) {
             ++membraneCount;
+        } else if (gt::model::isAxialSpring(*element)) {
+            ++springCount;
         } else if (element->membraneBoundarySegment) {
             ++boundaryCableCount;
         }
@@ -257,6 +270,10 @@ QString elementGroupTreeLabel(const gt::model::GuiModel* guiModel, const gt::mod
 
     if (validCount > 0 && membraneCount == validCount) {
         return QStringLiteral("Membrane group %1 (%2)").arg(group.id).arg(memberCount);
+    }
+    if (validCount > 0 && springCount == validCount) {
+        return (gt::ui::isEnglish() ? QStringLiteral("Spring group %1 (%2)") : QStringLiteral("弹簧组 %1 (%2)"))
+            .arg(group.id).arg(memberCount);
     }
     if (validCount > 0 && boundaryCableCount == validCount) {
         return QStringLiteral("Boundary cable group %1 (%2)").arg(group.id).arg(memberCount);
@@ -893,6 +910,14 @@ void ModelTreeModel::appendNodeGroupMembers(TreeNode* parent, const gt::model::I
 }
 
 void ModelTreeModel::appendElementDetails(TreeNode* parent, const gt::model::Element& element) {
+    if (gt::model::isAxialSpring(element)) {
+        const double length = guiModel_ ? guiModel_->sequenceLengthPrecise(element.subnodeIds) : 0.;
+        const auto rows = gt::ui::springProperties(element, length);
+        for (const auto& row : rows) appendChild(parent, row.first + QStringLiteral("  ") + row.second);
+        const auto ids = elementSubnodeIds(element);
+        if (ids.size() == 2) appendChild(parent, QStringLiteral("A %1 ↔ B %2").arg(ids[0]).arg(ids[1]), ids);
+        return;
+    }
     if (gt::model::isContactElement(element)) {
         const double currentLength = guiModel_ != nullptr
                                          ? guiModel_->sequenceLengthPrecise(element.subnodeIds)

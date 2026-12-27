@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 
 #include "ai/tools/AiToolSharedHelpers.h"
+#include "model/AxialSpring.h"
 
 #include "ai/AiToolHelpers.h"
 #include "analysis/SectionOptimizationService.h"
@@ -1108,6 +1109,154 @@ void MainWindow::registerAiAdvancedModelTools() {
         return gt::ai::ToolResult{true, QStringLiteral("接触单元设置完成。"), data};
     };
 
+    const auto springInfo = [](const gt::model::GuiModel& model, const gt::model::Element& e) {
+        const auto settings = gt::model::springSettings(e);
+        const double length = model.sequenceLengthPrecise(e.subnodeIds);
+        auto item = settings;
+        item["elementId"] = e.id;
+        item["name"] = e.name;
+        item["subnodeIds"] = gt::ai::tools::intContainerToJson(e.subnodeIds);
+        item["installedLength"] = length;
+        item["initialExtension"] = length - e.restLength;
+        const auto error = gt::model::validateSpringSettings(settings);
+        if (error.isEmpty()) {
+            item["initialForce"] = gt::model::springForce(settings, length);
+            item["energy"] = gt::model::springEnergy(settings, length);
+        } else item["error"] = error;
+        return item;
+    };
+
+    aiToolRegistry_.registerTool(
+        {QStringLiteral("model.list_springs"),
+         QStringLiteral("读取当前建模模型中的轴向弹簧和阻尼器。返回设置、安装长度、初伸长、静止时轴力和弹性势能，均用 SI 单位。可按 elementId 查一根。"),
+         gt::ai::toolSchema(R"JSON({"type":"object","additionalProperties":false,"properties":{
+             "elementId":{"type":"integer","minimum":1},"offset":{"type":"integer","minimum":0},
+             "limit":{"type":"integer","minimum":1,"maximum":100}}})JSON")},
+        [this, springInfo, intFromJsonValue](const QJsonObject& p) {
+            for (const auto& key : p.keys())
+                if (key != "elementId" && key != "offset" && key != "limit")
+                    return gt::ai::toolError("未知查询字段 " + key, "invalid_parameters", false);
+            const int id = intFromJsonValue(p["elementId"]);
+            const int start = p.contains("offset") ? intFromJsonValue(p["offset"]) : 0;
+            const int limit = p.contains("limit") ? intFromJsonValue(p["limit"]) : 25;
+            if ((p.contains("elementId") && id <= 0) || start < 0 || limit <= 0 || limit > 100)
+                return gt::ai::toolError("请核对 elementId、offset 和 limit。", "invalid_parameters", false);
+            QJsonArray items;
+            int count = 0;
+            for (const auto& e : guiModel_.elements()) {
+                if (!gt::model::isAxialSpring(e) || (id && e.id != id)) continue;
+                if (count++ >= start && items.size() < limit) items.append(springInfo(guiModel_, e));
+            }
+            return gt::ai::ToolResult{true, QStringLiteral("共 %1 个弹簧或阻尼器。").arg(count),
+                {{"total", count}, {"offset", start}, {"hasMore", count > start + items.size()}, {"springs", items}}};
+        });
+
+    aiToolRegistry_.registerTool(
+        {QStringLiteral("model.set_spring"),
+         QStringLiteral("新建或编辑一根轴向弹簧/阻尼器。新建须给 subnodeIds 两端，编辑传 elementId 和要改的字段。"
+                        "SI 单位。自由长度默认取安装长度，或指定初伸长（压缩为负）。非线性曲线传 [伸长 m,拉力 N] 各行，含原点。"),
+         gt::ai::toolSchema(R"JSON({"type":"object","additionalProperties":false,"properties":{
+             "elementId":{"type":"integer","minimum":1,"description":"仅编辑已有弹簧时传入。"},
+             "subnodeIds":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"integer","minimum":1}},
+             "name":{"type":"string"},"mode":{"type":"string","enum":["bilateral","tension","compression","damper"]},
+             "stiffness":{"type":"number","description":"线性刚度 N/m，默认 1000。"},
+             "freeLength":{"type":"number","description":"自由长度 m，与 initialExtension 二选一。"},
+             "initialExtension":{"type":"number","description":"安装长度减自由长度，m。"},
+             "damping":{"type":"number","description":"N·s/m，纯阻尼器须为正。"},
+             "mass":{"type":"number","description":"kg"},
+             "solidLength":{"type":"number","description":"压并长度 m，零关闭。"},
+             "stopStiffness":{"type":"number","description":"压并限位刚度 N/m。"},
+             "coilDiameter":{"type":"number","description":"外径 m。"},
+             "wireDiameter":{"type":"number","description":"丝径或轴向厚度 m。"},
+             "wireWidth":{"type":"number","description":"矩形丝径向宽度 m，零为圆丝。"},
+             "turns":{"type":"integer","minimum":1,"maximum":500},
+             "curve":{"type":"array","description":"按伸长递增的分段线性曲线，清空传 []。",
+                      "items":{"type":"array","minItems":2,"maxItems":2,"items":{"type":"number"}}}
+         }})JSON")},
+        [this, springInfo, intFromJsonValue, finishStructuralMutation](const QJsonObject& p) {
+            auto invalid = [](const QString& message) {
+                return gt::ai::toolError(message, "invalid_spring", false);
+            };
+            const int id = intFromJsonValue(p["elementId"]);
+            const auto* old = id > 0 ? guiModel_.findElement(id) : nullptr;
+            if (p.contains("elementId") && (!old || !gt::model::isAxialSpring(*old)))
+                return invalid("elementId 必须指向已有弹簧或阻尼器。新建时请省略 elementId。");
+            auto args = p;
+            args.remove("elementId");
+            const auto name = args.take("name").toString(old ? old->name : QString());
+            auto ids = old ? old->subnodeIds : std::vector<int>{};
+            if (args.contains("subnodeIds")) {
+                ids.clear();
+                for (const auto& v : args.take("subnodeIds").toArray()) ids.push_back(intFromJsonValue(v));
+            }
+            if (ids.size() != 2 || ids[0] == ids[1] || !guiModel_.isInteractiveSubnode(ids[0])
+                || !guiModel_.isInteractiveSubnode(ids[1]))
+                return invalid("subnodeIds 需要两个不同的有效子节点编号。");
+            if (args.contains("freeLength") && args.contains("initialExtension"))
+                return invalid("freeLength 与 initialExtension 只传一个。");
+
+            // Numeric strings are legal at the tool registry boundary. Never coerce a malformed
+            // value to zero, which would silently switch off a stop or change the preload.
+            const auto number = [](QJsonValue raw) {
+                if (raw.isDouble()) return raw.toDouble();
+                bool ok = false;
+                const double x = raw.toString().toDouble(&ok);
+                return ok ? x : std::numeric_limits<double>::quiet_NaN();
+            };
+            for (auto it = args.begin(); it != args.end(); ++it) {
+                if (it.key() == "mode" || it.key() == "curve") continue;
+                const double value = number(it.value());
+                if (!std::isfinite(value)) return invalid(it.key() + " 需要有限数值。");
+                it.value() = value;
+            }
+            if (args.contains("curve")) {
+                if (!args["curve"].isArray()) return invalid("curve 需要两列数值。");
+                QJsonArray points;
+                for (auto row : args["curve"].toArray()) {
+                    const auto pair = row.toArray();
+                    if (pair.size() != 2 || !std::isfinite(number(pair.at(0))) || !std::isfinite(number(pair.at(1))))
+                        return invalid("curve 每行需要有限的伸长和拉力。");
+                    points.append(QJsonArray{number(pair.at(0)), number(pair.at(1))});
+                }
+                args["curve"] = points;
+            }
+            const double length = guiModel_.sequenceLengthPrecise(ids);
+            if (args.contains("initialExtension")) {
+                const double extension = args.take("initialExtension").toDouble();
+                args["freeLength"] = length - extension;
+            }
+            auto data = old ? gt::model::springSettings(*old) : gt::model::defaultSpringSettings(length);
+            if (args.value("mode") == "damper") {
+                // Conversion mirrors the dialog: discard prior elastic settings, reject conflicts
+                // explicitly requested by the caller in the same patch.
+                data["stiffness"] = 0.;
+                data["solidLength"] = 0.;
+                data["stopStiffness"] = 0.;
+                data["curve"] = QJsonArray{};
+                data["freeLength"] = length;
+            }
+            for (auto it = args.constBegin(); it != args.constEnd(); ++it) data[it.key()] = it.value();
+            if (data["mode"] == "damper" && (data["stiffness"].toDouble() != 0.
+                || data["stopStiffness"].toDouble() != 0. || args.contains("freeLength")))
+                return invalid("纯阻尼器不能设置弹性刚度、限位刚度、初伸长或自由长度。");
+            auto working = guiModel_;
+            QString error;
+            const int savedId = gt::model::setAxialSpring(working, id, name, ids[0], ids[1], data, &error);
+            if (savedId <= 0) return invalid(error);
+            const auto* saved = working.findElement(savedId);
+            const auto info = springInfo(working, *saved);
+            if (!old || old->name != saved->name || old->subnodeIds != saved->subnodeIds ||
+                gt::model::springSettings(*old) != gt::model::springSettings(*saved)) {
+                if (!prepareModellingMutation(ModellingMutationImpact::StructuralInvalidating,
+                                               QStringLiteral("AI 设置弹簧或阻尼器"), true))
+                    return gt::ai::toolError("操作已取消。", "user_cancelled", false);
+                guiModel_ = std::move(working);
+                finishStructuralMutation();
+            }
+            return gt::ai::ToolResult{true, QStringLiteral("已设置单元 %1。").arg(savedId),
+                                       {{"elementId", savedId}, {"created", id == 0}, {"spring", info}}};
+        });
+
     aiToolRegistry_.registerTool(
         {QStringLiteral("model.create_line_elements"),
          QStringLiteral("按 elements 逐项创建索或杆，允许混批。每项最多传一个控制字段，另一键必须省略，不能用 0 或 null 占位。例：analysisType=1 传 initialStrain=0.001，analysisType=0 传 forceValue=10000。禁传 restLength。接触单元单独一批，每项只传 subnodeIds 两端和 contact（distance、activationDistance、smoothWidth 用 m，stiffness 用 N/m，mode 为 repulsion 或 adhesion）。"),
@@ -1921,6 +2070,11 @@ void MainWindow::registerAiAdvancedModelTools() {
                     false,
                     QStringLiteral("model.update_line_elements requires top-level lineElementIds as a non-empty array. Do not use elementId, elementIds, ids, selected, or selection."),
                     data};
+            }
+            for (int id : ids) {
+                const auto* e = guiModel_.findElement(id);
+                if (e && gt::model::isAxialSpring(*e))
+                    return gt::ai::toolError("弹簧和阻尼器请使用 model.set_spring 修改。", "invalid_element_type", false);
             }
             const QString validationError = validateLineElementMutationInput(ids, parameters, QStringLiteral("updates"));
             if (!validationError.isEmpty()) {

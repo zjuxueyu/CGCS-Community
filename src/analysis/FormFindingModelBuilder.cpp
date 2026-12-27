@@ -1,3 +1,4 @@
+#include "model/AxialSpring.h"
 #include "analysis/FormFindingModelBuilder.h"
 #include "analysis/BeamBending.h"
 #include "analysis/BeamDistributedLoad.h"
@@ -1875,6 +1876,18 @@ SolverTables FormFindingModelBuilder::build(const GuiModel& guiModel,
                                                  &tables.lineElementIds,
                                                  &tables.lineElementMasses,
                                                  &tables.lineElementAreas);
+    for (int i=0;i<int(tables.lineElementIds.size());++i) {
+        const auto* e=guiModel.findElement(tables.lineElementIds[i]);
+        if(!e || !model::isAxialSpring(*e)) continue;
+        auto settings=model::springSettings(*e);
+        settings["freeLength"]=lineRows(i,4);
+        const auto error=model::validateSpringSettings(settings);
+        if(!error.isEmpty() || e->subnodeIds.size()!=2 || e->analysisType!=1)
+            throw std::invalid_argument(QString("弹簧 #%1 参数无效。%2").arg(e->id).arg(error).toStdString());
+        tables.axialSprings.insert(i,settings);
+        tables.lineElementMasses.at(i)=settings["mass"].toDouble();
+        tables.lineElementAreas.at(i)=0.;
+    }
     tables.membraneTable = buildMembraneElementRows(guiModel,
                                                     tables.subnodeIdToSolverId,
                                                     &tables.membraneElementIds,

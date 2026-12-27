@@ -1,3 +1,4 @@
+#include "model/AxialSpring.h"
 #include "analysis/DrivenSimulationService.h"
 #include "analysis/DrivenTimeHistory.h"
 #include "analysis/DrivenContact.h"
@@ -950,7 +951,10 @@ std::vector<double> computeElementForcesLocal(
         const double restLength = tables.elementTable(row, 4);
         const double currentLength = sequenceLengthFromSolvedCoords(solvedSubnodeCoords, subnodeSequence);
         double force = 0.0;
-        if (elemType == 0) {
+        if(auto it=tables.axialSprings.constFind(lineIdx);it!=tables.axialSprings.cend()) {
+            auto s=it.value();s["freeLength"]=restLength;
+            force=gt::model::springForce(s,currentLength);
+        } else if (elemType == 0) {
             force = forceValue;
         } else if (elemType == 1 && restLength > 0.0) {
             force = axialRigidity / restLength * (currentLength - restLength);
@@ -1819,6 +1823,8 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
         resolvedRanges.reserve(options.drivenElementRanges.size());
         for (DrivenElementDriveRange range : options.drivenElementRanges) {
             const gt::model::Element* element = baseModel.findElement(range.elementId);
+            if (element && gt::model::isAxialSpring(*element))
+                throw std::invalid_argument("弹簧为被动单元，请通过支座或关节驱动弹簧端点。");
             if (element != nullptr && isDrivenContinuousType1Cable(*element)) {
                 if (range.segmentIndex <= 0) {
                     noteWholeCable(range.elementId);

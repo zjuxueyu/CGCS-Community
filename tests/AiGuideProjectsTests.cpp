@@ -11,6 +11,10 @@
 #include <QMessageBox>
 #include <QFile>
 #include <QTimer>
+#include <QComboBox>
+#include <QLineEdit>
+#include <QThread>
+#include "model/AxialSpring.h"
 #include "ui/UiScale.h"
 
 #include <QApplication>
@@ -39,6 +43,8 @@ template <class Tag, typename Tag::type Member> struct Access {
     template struct Access<Name, &Field>;
 ACCESS(SetFrame, void (MainWindow::*)(int), MainWindow::handleDrivenAnimationStepChanged)
 ACCESS(Viewport, SceneViewportWidget* MainWindow::*, MainWindow::viewport_)
+ACCESS(Speed, QComboBox* MainWindow::*, MainWindow::viewportAnimationSpeedCombo_)
+ACCESS(Tick, void (MainWindow::*)(), MainWindow::advanceDrivenAnimationFrame)
 ACCESS(Registry, gt::ai::ToolRegistry MainWindow::*, MainWindow::aiToolRegistry_)
 ACCESS(Save, bool (MainWindow::*)(const QString&), MainWindow::saveProjectToPath)
 ACCESS(Route, QStringList (MainWindow::*)(const QString&, const QStringList&) const,
@@ -76,11 +82,61 @@ const QString run = "analysis.run_task";
 using Obj = QJsonObject;
 
 
+void testPlayback(MainWindow& w,int n,bool timed,double duration) {
+        w.setAttribute(Qt::WA_DontShowOnScreen);
+        w.resize(1280,900);w.show();
+        QApplication::processEvents();
+        call(w,"post.show_result",{{"taskId",1},{"previewKind","driven_animation"}});
+        QApplication::processEvents();
+        auto* speed=w.*member(Speed{});
+        if(speed) std::cout<<"combo "<<speed->objectName().toStdString()<<" editable "<<speed->isEditable()<<std::endl;
+        check(speed && speed->isEditable(),"editable animation speed");
+        auto enter=[&](QString text,double v){
+            speed->setEditText(text);
+            speed->lineEdit()->editingFinished();
+            check(call(w,"view.animation")["speed"]==v,"manual speed "+text.toStdString());
+        };
+        enter("1/20",.05);enter("1.37x",1.37);enter("20",20.);enter("21",20.);enter("0.01",20.);
+        check(!tool(w,"view.animation",{{"speed",20.01}}).ok,"AI speed rejection");
+        if(timed && duration>.15) {
+            auto start=call(w,"view.animation",{{"speed",1.25},{"frame",1},{"playing",true}});
+            check(start["playing"].toBool(),"time-based playback started");
+            QElapsedTimer timer;timer.start();
+            QThread::msleep(75);
+            (w.*member(Tick{}))();
+            double elapsed=timer.nsecsElapsed()*1.e-9;
+            auto pos=call(w,"view.animation",{{"playing",false}});
+            const int frame=pos["frame"].toInt();
+            check(frame>1 && std::abs((frame-1)*duration/(n-1)-elapsed*1.25)<.04,"elapsed time to slider");
+            call(w,"view.animation",{{"speed",20.},{"reverse",true},{"playing",true}});
+            QThread::msleep(40);
+            (w.*member(Tick{}))();
+            auto back=call(w,"view.animation");
+            check(back["frame"]==1 && !back["playing"].toBool(),"reverse to start and stop");
+        }
+    }
+
 void test() {
     const QString dir=qEnvironmentVariable("CGCS_LAB_DIR");
     const auto cad=qEnvironmentVariable("CGCS_GUIDE_CAD");
     const auto bi=qEnvironmentVariableIsSet("CGCS_BISTABLE");
     const int n=std::max(3,qEnvironmentVariable("CGCS_STEPS","101").toInt());
+    const auto replay=qEnvironmentVariable("CGCS_REPLAY");
+    if(!replay.isEmpty()) {
+        MainWindow w;
+        QString error;
+        check(w.loadProjectFromPath(replay,&error),"open timed playback");
+        testPlayback(w,n,true,.25);
+        if(qEnvironmentVariableIsSet("CGCS_PLAYBACK_EXPORT")) {
+            call(w,"view.animation",{{"frame",1},{"speed",.125},{"reverse",false},{"playing",false}});
+            call(w,"view.render_settings",{{"mode","presentation"},{"shadows",true},{"ground",false},
+                                           {"grid",false},{"background","#EAF0F5"}});
+            call(w,"view.focus_items",{{"viewDir",QJsonArray{-.92,.46,-.65}},{"animate",false},{"fillRatio",.7}});
+            call(w,"view.export",{{"path",dir+"/Drive.mp4"},{"width",800},{"height",880},{"fps",30},{"overwrite",true}});
+        }
+        std::cout<<"Playback OK"<<std::endl;
+        return;
+    }
     QTemporaryDir temp;
     const auto root=dir.isEmpty()?temp.path():dir;
     gt::io::ProjectWorkspace workspace;
@@ -93,6 +149,20 @@ void test() {
     settings["stepCount"]=n;
     auto task=useCAD?gt::geometry::buildGuide(workspace.modellingModel,settings):makeGuideTask(workspace.modellingModel,n);
     const double direction=useCAD?-1.:1.;
+    if(useCAD) {
+        const auto& model=workspace.modellingModel;
+        check(model.elements().size()==3 && model.generalizedNodes().size()==4 && model.constraints().size()==4,
+              "support model has two independent guided ends");
+        const auto& rope=model.elements()[0];
+        check(rope.subnodeIds.size()==5 && std::abs(rope.stiffness-1.e8)<1., "one continuous steel rope EA");
+        double compliance=rope.restLength/rope.stiffness;
+        for(int i:{1,2}) {
+            auto data=gt::model::springSettings(model.elements()[i]);
+            check(data["mode"]=="compression" && data["freeLength"]==.055, "compression spring dimensions");
+            compliance+=1./data["stiffness"].toDouble();
+        }
+        check(std::abs(1./compliance-19931.)<.001, "measured series compliance");
+    }
     const bool gui=qEnvironmentVariableIsSet("CGCS_INTERACTIVE");
     if(gui) {
         workspace={};
@@ -135,11 +205,27 @@ void test() {
     MainWindow win;
     check(win.loadProjectFromPath(input,&error),"open input");
     check(!tool(win,"analysis.sliding_interface").ok,"no specialist analysis tool");
+    if(useCAD) {
+        auto data=call(win,"model.list_springs");
+        check(data["total"]==2,"AI sees springs");
+        QFile json(root+"/Springs.json");
+        check(json.open(QIODevice::WriteOnly),"spring parameters");
+        json.write(QJsonDocument(data).toJson());
+        if(gui) {
+            MainWindow aux;
+            check(aux.loadProjectFromPath(input,&error),"scratch project");
+            auto edited=call(aux,"model.set_spring",{{"elementId",2},{"stiffness",43210.}});
+            check(edited["spring"].toObject()["stiffness"]==43210.,"AI edits spring");
+            auto made=call(aux,"model.set_spring",{{"subnodeIds",QJsonArray{1,5}},{"mode","damper"},{"damping",1.}});
+            check(made["created"].toBool() && call(aux,"model.list_springs")["total"]==3,"AI creates damper");
+            check(!tool(aux,"model.set_spring",{{"elementId",2},{"stiffness",-1.}}).ok,"AI validates stiffness");
+        }
+    }
     auto edit=call(win,"analysis.get_driven_task",{{"taskId",1}});
     std::cout<<QJsonDocument(edit).toJson(QJsonDocument::Compact).left(300).toStdString()<<std::endl;
     if(gui) {
         auto catalog=call(win,"analysis.contact_faces");
-        check(catalog["bodies"].toArray().size()==2,"AI sees both faces");
+        check(catalog["bodies"].toArray().size()==4,"AI sees both primary bodies and both sliding ends");
         auto settings=task.drivenOptions.contactOptions;
         auto rows=settings["profileContacts"].toArray();
         for(int i=0;i<rows.size();++i) {
@@ -166,6 +252,25 @@ void test() {
     check(cat["frameCount"]==expected,"completed support cycle");
     check(defaults["nodeId"]==5 && defaults["forceKey"]=="support:5" && defaults["component"]=="z" &&
           defaults["forceComponent"]=="z","default support Z reaction vs Z displacement");
+    if(useCAD) {
+        check(cat["springs"].toArray().size()==2,"both springs after reopen");
+        Obj readings;
+        for(auto k:{"element:1","element:2","element:3","springEnergy:2","springEnergy:3"}) {
+            QJsonArray series;
+            int offset=0;
+            do {
+                auto data=call(w,fd,{{"taskId",1},{"forceDisplacement","curve"},{"maxItems",500},{"offset",offset},
+                    {"selection",Obj{{"springId",QString(k).endsWith("3")?3:2},{"springMeasure","compression"},{"forceKey",k}}}});
+                for(auto p:data["rows"].toArray()) series.append(p);
+                offset=data["nextOffset"].toInt();
+            } while(offset>0);
+            check(series.size()==expected,"spring curve samples");
+            readings[k]=series;
+        }
+        QFile json(root+"/Forces.json");
+        check(json.open(QIODevice::WriteOnly),"spring results");
+        json.write(QJsonDocument(readings).toJson(QJsonDocument::Compact));
+    }
     QJsonArray rows;
     int offset=0;
     do {
@@ -190,6 +295,7 @@ void test() {
     QFile csv(root+"/Curve.json");
     check(csv.open(QIODevice::WriteOnly),"curve output");
     csv.write(QJsonDocument(Obj{{"rows",rows},{"catalog",cat}}).toJson(QJsonDocument::Compact));csv.close();
+    if(qEnvironmentVariableIsSet("CGCS_PLAYBACK")) testPlayback(w,n,timed,duration);
     if(qEnvironmentVariableIsSet("CGCS_RENDER")) {
         w.resize(1280,980);w.show();QApplication::processEvents();
         call(w,"post.show_result",{{"taskId",1},{"previewKind","driven_animation"}});

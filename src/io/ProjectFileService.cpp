@@ -15,6 +15,7 @@
 #include <new>
 
 #include "analysis/FormFindingResultFrame.h"
+#include "model/AxialSpring.h"
 #include "math/LinearAlgebra.h"
 
 namespace {
@@ -1844,6 +1845,14 @@ gt::analysis::BodyRecord deserializeBodyRecord(const QJsonObject& object) {
 QJsonObject serializeSolverTables(const gt::analysis::SolverTables& tables) {
     QJsonObject object;
     if (!tables.pulleys.isEmpty()) object.insert(QStringLiteral("pulleys"), tables.pulleys);
+    if (!tables.axialSprings.isEmpty()) {
+        QJsonObject springs;
+        for (auto it = tables.axialSprings.cbegin(); it != tables.axialSprings.cend(); ++it)
+            springs.insert(QString::number(it.key()), it.value());
+        object.insert("axialSprings", springs);
+        object.insert("lineElementMasses", doubleVectorToJson(tables.lineElementMasses));
+        object.insert("lineElementAreas", doubleVectorToJson(tables.lineElementAreas));
+    }
     object.insert(QStringLiteral("nodeTable"), denseMatrixToJson(tables.nodeTable));
     object.insert(QStringLiteral("elementTable"), denseMatrixToJson(tables.elementTable));
     object.insert(QStringLiteral("membraneTable"), denseMatrixToJson(tables.membraneTable));
@@ -1902,6 +1911,15 @@ gt::analysis::SolverTables deserializeSolverTables(const QJsonObject& object) {
     tables.referencedSubnodeIds = intVectorFromJson(object.value(QStringLiteral("referencedSubnodeIds")));
     tables.modelElementIds = intVectorFromJson(object.value(QStringLiteral("modelElementIds")));
     tables.lineElementIds = intVectorFromJson(object.value(QStringLiteral("lineElementIds")));
+    const auto springs = object.value("axialSprings").toObject();
+    for (auto it = springs.begin(); it != springs.end(); ++it) {
+        bool ok = false;
+        const int index = it.key().toInt(&ok);
+        if (ok && index >= 0 && index < int(tables.lineElementIds.size()) && it.value().isObject())
+            tables.axialSprings.insert(index, it.value().toObject());
+    }
+    tables.lineElementMasses = doubleVectorFromJson(object.value("lineElementMasses"));
+    tables.lineElementAreas = doubleVectorFromJson(object.value("lineElementAreas"));
     tables.membraneElementIds = intVectorFromJson(object.value(QStringLiteral("membraneElementIds")));
 
     for (const QJsonValue& value : object.value(QStringLiteral("subnodeIdToSolverId")).toArray()) {
@@ -2021,7 +2039,7 @@ void readFrameForces(const QJsonObject& object, gt::analysis::FormFindingResult&
         if (row.size()!=8 || !std::all_of(row.begin(),row.end(),[](auto v){return v.isDouble();}))
             continue;
         const int type=row[0].toInt(-1);
-        if (type<0 || type>int(Force::Kind::Pressure)) continue;
+        if (type<0 || type>int(Force::Kind::Spring)) continue;
         result.frameForces.push_back({Force::Kind(type),row[1].toInt(),row[2].toInt(),row[3].toInt(),
             gt::math::Vector3(row[4].toDouble(),row[5].toDouble(),row[6].toDouble()),row[7].toDouble()});
     }
@@ -2348,6 +2366,19 @@ void populateCompactResultMetadata(gt::analysis::FormFindingResult* result,
         result->tables.modelElementIds = modelElementIdsFor(topologyModel);
     }
     result->tables.lineElementIds = intVectorFromJson(object.value(QStringLiteral("lineElementIds")));
+    const auto lengths = object.value("springFreeLengths").toObject();
+    for (auto it = lengths.begin(); it != lengths.end(); ++it) {
+        bool ok = false;
+        const int index = it.key().toInt(&ok);
+        if (!ok || index < 0 || index >= int(result->tables.lineElementIds.size())) continue;
+        const auto* element = topologyModel.findElement(result->tables.lineElementIds[index]);
+        const double length = it.value().toDouble();
+        if (element && gt::model::isAxialSpring(*element) && length > 0. && std::isfinite(length)) {
+            auto settings = gt::model::springSettings(*element);
+            settings["freeLength"] = length;
+            result->tables.axialSprings.insert(index, settings);
+        }
+    }
     result->tables.membraneElementIds = intVectorFromJson(object.value(QStringLiteral("membraneElementIds")));
     readFrameForces(object,*result);
     result->tables.solverNodeToSubnodeId = intVectorFromJson(object.value("solverNodeToSubnodeId"));
@@ -2390,6 +2421,7 @@ const QStringList& sharedFrameTableKeys() {
     static const QStringList keys = {
         QStringLiteral("modelElementIds"),
         QStringLiteral("lineElementIds"),
+        QStringLiteral("springFreeLengths"),
         QStringLiteral("membraneElementIds"),
         QStringLiteral("loadTable"),
         QStringLiteral("solverNodeToSubnodeId"),
@@ -2492,6 +2524,21 @@ QJsonObject serializeCompactStepResult(const gt::analysis::FormFindingResult& re
                                       ? modelElementIdsFor(previewModel)
                                       : result.tables.modelElementIds));
     object.insert(QStringLiteral("lineElementIds"), intVectorToJson(result.tables.lineElementIds));
+    // The compact format omits elementTable. Preserve just the effective
+    // free lengths (e.g. after thermal expansion), keyed by relative line row.
+    const auto& tables = result.tables;
+    if (!tables.axialSprings.isEmpty()) {
+        QJsonObject lengths;
+        const int offset = int(tables.elementTable.rows()) - int(tables.lineElementIds.size());
+        for (auto it = tables.axialSprings.cbegin(); it != tables.axialSprings.cend(); ++it) {
+            const int i = it.key();
+            if (i < 0 || i >= int(tables.lineElementIds.size())) continue;
+            const double length = offset >= 0 && tables.elementTable.cols() > 4
+                ? tables.elementTable(offset + i, 4) : it.value().value("freeLength").toDouble();
+            if (length > 0. && std::isfinite(length)) lengths.insert(QString::number(i), length);
+        }
+        object.insert("springFreeLengths", lengths);
+    }
     object.insert(QStringLiteral("membraneElementIds"), intVectorToJson(result.tables.membraneElementIds));
     object.insert(QStringLiteral("loadTable"), denseMatrixToJson(result.tables.loadTable));
     object.insert(QStringLiteral("momentLoadTable"), denseMatrixToJson(result.tables.momentLoadTable));

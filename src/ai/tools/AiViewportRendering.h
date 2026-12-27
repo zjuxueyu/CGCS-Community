@@ -119,7 +119,7 @@ inline QJsonObject animationSchema() {
     return toolSchema(R"JSON({"type":"object","properties":{
       "frame":{"type":"integer","minimum":1,"maximum":2147483647,"description":"滑块帧号，从 1 开始，定位时默认暂停"},
       "playing":{"type":"boolean"},"reverse":{"type":"boolean"},
-      "speed":{"type":"number","enum":[0.05,0.1,0.25,0.5,1,2,4]},
+      "speed":{"type":"number","minimum":0.05,"maximum":20},
       "result":{"type":"string","enum":["appearance","displacement","force"]},
       "scale":{"type":"number","enum":[1,5,10,20,50,100,200,500,1000]}}})JSON");
 }

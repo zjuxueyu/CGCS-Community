@@ -287,7 +287,7 @@ class ForceDisplacementDialog final : public QDialog {
     const model::GuiModel& baseline;
     QHash<QString, QJsonObject> forces;
     QHash<QString, QStringList> forceGroups;
-    QComboBox *node = selector("fdNode",true), *reference = selector("fdReference",true),
+    QComboBox *spring = selector("fdSpring"), *node = selector("fdNode",true), *reference = selector("fdReference",true),
               *ux = selector("fdDisplacementComponent"), *xUnit = selector("fdXUnit"),
               *kind = selector("fdForceKind"), *source = selector("fdForce",true),
               *fy = selector("fdForceComponent"), *yUnit = selector("fdYUnit");
@@ -302,6 +302,7 @@ class ForceDisplacementDialog final : public QDialog {
     QJsonArray rows;
     QStringList headers, notices;
     QString third, fourth;
+    int previousSpring=0;
 
 public:
     ForceDisplacementDialog(QWidget* parent, const analysis::AnalysisTask& analysisTask,
@@ -329,6 +330,7 @@ public:
         };
         title(trText("横轴　位移","X · Displacement"));
         auto* x = form();
+        x->addRow(trText("来源","Source"), spring);
         x->addRow(trText("子节点","Subnode"), node);
         x->addRow(trText("参考点","Reference"), reference);
         auto components = [](QComboBox* axis,QComboBox* units) {
@@ -344,7 +346,7 @@ public:
         flipX->setText(trText("位移反号","Negate displacement"));
         x->addRow(QString(),flipX);
         settings->addSpacing(dp(12));
-        title(trText("纵轴　力 / 力矩","Y · Force / moment"));
+        title(trText("纵轴　响应量","Y · Response"));
         auto* y = form();
         y->addRow(trText("来源","Source"),kind);
         y->labelForField(kind)->setMinimumWidth(x->labelForField(reference)->sizeHint().width());
@@ -358,7 +360,7 @@ public:
         connect(sumButton,&QPushButton::clicked,this,[this]{ selectSum(); });
         y->addRow(trText("分量","Component"),components(fy,yUnit));
         flipY->setObjectName("fdFlipY");
-        flipY->setText(trText("力值反号","Negate force / moment"));
+        flipY->setText(trText("纵轴反号","Negate response"));
         y->addRow(QString(),flipY);
         settings->addStretch();
         auto* scroll = new QScrollArea;
@@ -410,6 +412,12 @@ public:
         const auto catalog = analysis::fd::catalog(task, baseline);
         const auto defaults = catalog["defaults"].toObject();
         notices = warnings(catalog);
+        spring->addItem(trText("节点位移","Nodal displacement"),0);
+        for(auto entry:catalog["springs"].toArray()) {
+            const auto item=entry.toObject();
+            spring->addItem(trText("弹簧 ","Spring ")+translated(item,"label"),item["id"].toInt());
+        }
+        x->setRowVisible(spring,spring->count()>1);
         reference->addItem(trText("固定参考系","Fixed frame"),0);
         for (auto entry : catalog["nodes"].toArray()) {
             const auto item = entry.toObject();
@@ -432,6 +440,35 @@ public:
         choose(kind,forces.value(key)["kind"].toString());
         fillSources(key);
         fillComponents(defaults["forceComponent"].toString());
+        connect(spring,&QComboBox::currentIndexChanged,this,[this,x] {
+            const auto id=spring->currentData().toInt();
+            x->setRowVisible(node,!id);
+            x->setRowVisible(reference,!id);
+            const QSignalBlocker block(ux);
+            const auto previous=ux->currentData();
+            ux->clear();
+            if(id) {
+                ux->addItem(trText("伸长量","Extension"),"extension");
+                ux->addItem(trText("压缩量","Compression"),"compression");
+                ux->addItem(trText("长度","Length"),"length");
+                const auto current=source->currentData().toString();
+                const bool linked=previousSpring && current.endsWith(":"+QString::number(previousSpring))
+                    && (current.startsWith("element:") || current.startsWith("spring"));
+                const auto key=(linked?current.section(':',0,0):QString("element"))+":"+QString::number(id);
+                if(forces.contains(key) && (!previousSpring || linked)) {
+                    const QSignalBlocker blockKind(kind);
+                    sumKeys.clear();
+                    choose(kind,forces.value(key)["kind"].toString());
+                    fillSources(key);
+                    fillComponents("scalar");
+                }
+            } else {
+                for(auto key:{"x","y","z","norm"}) ux->addItem(component(key,"U"),key);
+            }
+            previousSpring=id;
+            choose(ux,previous);
+            refresh();
+        });
         connect(kind,&QComboBox::currentIndexChanged,this,[this] {
             sumKeys.clear();
             fillSources({});
@@ -549,7 +586,9 @@ private:
         fy->setEnabled(fy->count()>1);
         int unitIndex = std::max(0,yUnit->currentIndex());
         yUnit->clear();
-        yUnit->addItems({unit,"k"+unit});
+        yUnit->addItem(unit,1.);
+        if(unit=="m" || unit=="m/s") yUnit->addItem("m"+unit,1000.);
+        else yUnit->addItem("k"+unit,.001);
         yUnit->setCurrentIndex(unitIndex);
     }
     void refresh() {
@@ -562,6 +601,12 @@ private:
                     {"component",ux->currentData().toString()},
                     {"forceComponent",fy->currentData().toString()},
                     {"xSign",flipX->isChecked()?-1:1}, {"ySign",flipY->isChecked()?-1:1}};
+                if(spring->currentData().toInt()) {
+                    selection.remove("nodeId");
+                    selection.remove("referenceId");
+                    selection["springMeasure"]=selection.take("component");
+                    selection["springId"]=spring->currentData().toInt();
+                }
                 if(source->currentData()=="@sum") selection["forceKeys"]=QJsonArray::fromStringList(sumKeys);
                 else selection["forceKey"]=source->currentData().toString();
                 const auto result = analysis::fd::curve(task,baseline,selection);
@@ -585,7 +630,7 @@ private:
 
     void redraw() {
         const double xScale = xUnit->currentIndex()==0 ? 1000. : 1.;
-        const double yScale = yUnit->currentIndex()==0 ? 1. : .001;
+        const double yScale = yUnit->currentData().toDouble();
         QPolygonF points;
         points.reserve(rows.size());
         for (const auto& row : std::as_const(rows)) {
@@ -593,18 +638,20 @@ private:
             points.append({values.at(0).toDouble()*xScale,values.at(1).toDouble()*yScale});
         }
         QString xLabel = ux->currentText();
-        if (reference->currentData().toInt()>0) xLabel = "Δ" + xLabel;
+        const bool springX=spring->currentData().toInt()>0;
+        if (!springX && reference->currentData().toInt()>0) xLabel = "Δ" + xLabel;
         if (flipX->isChecked()) xLabel.prepend("−");
         xLabel += " (" + xUnit->currentText() + ")";
-        QString yLabel = fy->currentData().toString()=="scalar"
+        const bool springY=kind->currentData().toString().startsWith("spring");
+        QString yLabel = springY?kind->currentText():fy->currentData().toString()=="scalar"
             ? (yUnit->currentText().contains("m") ? trText("力矩","Moment") : trText("力","Force"))
             : fy->currentText();
         if (flipY->isChecked()) yLabel.prepend("−");
         yLabel += " (" + yUnit->currentText() + ")";
-        QString xTitle = xLabel+" · "+node->itemText(node->currentIndex());
-        if (reference->currentData().toInt()>0)
+        QString xTitle = xLabel+" · "+(springX?spring->currentText():node->itemText(node->currentIndex()));
+        if (!springX && reference->currentData().toInt()>0)
             xTitle += " − " + reference->itemText(reference->currentIndex());
-        QString yTitle = yLabel+" · "+kind->currentText()+" · "+sourceTitle();
+        QString yTitle = yLabel+" · "+(springY?QString():kind->currentText()+" · ")+sourceTitle();
         headers = {xTitle,yTitle,third,fourth};
         plot->replace(std::move(points),xLabel,yLabel);
 

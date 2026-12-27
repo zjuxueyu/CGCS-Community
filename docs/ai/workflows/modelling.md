@@ -23,6 +23,9 @@
 构件边界：
 
 - 索、杆、撑杆：使用 `model.create_line_elements`。
+- 两个节点间的弹簧、轴向阻尼器使用 `model.set_spring`。先查子节点编号，再按实际构造分别创建。`model.list_springs` 返回弹簧编号、设置、安装长度、初伸长、静止轴力和弹性势能。
+- 例如，安装长度 0.12 m 的压簧预压 5 mm，可调用 `model.set_spring {"name":"左压簧","subnodeIds":[1,2],"mode":"compression","initialExtension":-0.005,"stiffness":2000,"damping":1}`。核对 `freeLength` 为 0.125 m，`initialForce` 为 −10 N。该力代表静止安装状态，运动中另有阻尼力。
+- 编辑时传 `elementId` 和改动字段。不得拿 `model.update_line_elements` 改弹簧。曲线、限位、外形规格见 `line_elements`。通过支座或关节驱动端点运动，不把弹簧放入索原长驱动或断索列表。
 - 梁、框架、网架、桁架、需要弯矩/弯曲刚度结果的构件：使用 `model.create_beam_elements` 或网架模板，不要用线单元代替。
 - 真实膜材刚度按 `membranes` 指南建模。先建边界和支座，索膜结构先无膜找形并写入模型，确认 type1 索后用 `membrane.create_patches` 铺膜。type0 膜用带同伦的「索膜找形」求解，收敛后写入模型并用默认算法和自动容差复算。`model.create_membrane_elements` 只用于用户逐个给定的三角形。
 - 只有面积荷载、没有膜刚度：使用 `load.create_fitted_surface_loads`。

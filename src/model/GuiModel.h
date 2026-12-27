@@ -1024,6 +1024,7 @@ public:
     void scaleLoadGroupForPreview(int groupId, double loadFactor);
 
 private:
+    friend int setAxialSpring(GuiModel&,int,const QString&,int,int,const QJsonObject&,QString*);
     struct SubnodeIndexEntry {
         std::size_t nodeIndex = 0;
         std::size_t subnodeIndex = 0;

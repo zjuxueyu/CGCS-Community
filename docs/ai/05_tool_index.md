@@ -38,6 +38,7 @@
 - `model.clear_all`：清空当前建模模型。
 - `model.create_single_nodes` / `model.update_nodes` / `model.merge_nodes`：创建（返回 `nodeId` 和 `subnodeId`）、修改、合并节点。
 - `node.create_real_joint`：把理想点节点转为真实刚体节点。
+- 用 `model.list_springs` 查弹簧和轴向阻尼器，用 `model.set_spring` 创建或编辑。两者均用 SI 单位。
 - `model.create_line_elements` / `model.update_line_elements`：创建或修改索/杆线单元。
 - `model.create_beam_elements` / `model.update_beam_elements`：创建或修改梁单元。
 - `membrane.create_patches` 由闭合边界自动铺三角网格。索膜结构优先在无膜平衡态写入、索已为 type1 后铺膜。

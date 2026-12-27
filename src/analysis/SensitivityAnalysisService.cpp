@@ -1,5 +1,6 @@
 #include "analysis/MembraneConstitutive.h"
 #include "analysis/SensitivityAnalysisService.h"
+#include "model/AxialSpringPotential.h"
 
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
 #include "analysis/CorotationalBeamEnergy.h"
@@ -852,12 +853,22 @@ ParameterBinding bindParameter(const SolverTables& tables,
     if (kind == QStringLiteral("lineea") || kind == QStringLiteral("line_axial_rigidity")) {
         binding.kind = ParameterBinding::Kind::LineEA;
         binding.tableRow = lineRowForElementId(tables, parameter.targetId);
+        if (tables.axialSprings.contains(binding.tableRow-int(tables.elementTable.rows())+int(tables.lineElementIds.size()))) {
+            if (warning) *warning = QStringLiteral("Spring parameters cannot be varied as EA or cable strain.");
+            binding.kind=ParameterBinding::Kind::Unsupported;
+            return binding;
+        }
         if (binding.tableRow >= 0) {
             binding.baseValue = tables.elementTable(binding.tableRow, 2);
         }
     } else if (kind == QStringLiteral("lineinitialstrain") || kind == QStringLiteral("line_initial_strain")) {
         binding.kind = ParameterBinding::Kind::LineInitialStrain;
         binding.tableRow = lineRowForElementId(tables, parameter.targetId);
+        if (tables.axialSprings.contains(binding.tableRow-int(tables.elementTable.rows())+int(tables.lineElementIds.size()))) {
+            if (warning) *warning = QStringLiteral("Spring parameters cannot be varied as EA or cable strain.");
+            binding.kind=ParameterBinding::Kind::Unsupported;
+            return binding;
+        }
         if (binding.tableRow >= 0) {
             const int elemType = static_cast<int>(std::llround(tables.elementTable(binding.tableRow, 1)));
             if (elemType != 1 && warning != nullptr) {
@@ -1425,6 +1436,11 @@ casadi::SX buildEnergy(const SolverTables& tables,
         const casadi::SX currentLength =
             buildLengthExpression(nodeCoords, static_cast<int>(sequence.size()));
         const double forceValue = tables.elementTable(row, 3);
+        const int lineIndex=row-int(tables.elementTable.rows())+int(tables.lineElementIds.size());
+        if(auto it=tables.axialSprings.constFind(lineIndex); it!=tables.axialSprings.cend()) {
+            energy+=gt::model::axialSpringPotential(it.value(),currentLength,casadi::SX(tables.elementTable(row,4)));
+            continue;
+        }
         if (elemType == 0) {
             energy = energy + forceValue * currentLength;
         } else if (elemType == 1) {
@@ -1659,6 +1675,12 @@ casadi::SX lineForceExpression(const SolverTables& tables,
         nodeCoords(3 * idx + 0) = modifiedNodeC(solverNodeId, 0);
         nodeCoords(3 * idx + 1) = modifiedNodeC(solverNodeId, 1);
         nodeCoords(3 * idx + 2) = modifiedNodeC(solverNodeId, 2);
+    }
+    const int lineIndex=row-int(tables.elementTable.rows())+int(tables.lineElementIds.size());
+    if(auto it=tables.axialSprings.constFind(lineIndex); it!=tables.axialSprings.cend()) {
+        const auto L=casadi::SX::sym("spring_length");
+        const auto U=gt::model::axialSpringPotential(it.value(),L,casadi::SX(tables.elementTable(row,4)));
+        return casadi::SX::substitute(casadi::SX::jacobian(U,L),L,buildLengthExpression(nodeCoords,int(sequence.size())));
     }
     if (elemType == 0) {
         return casadi::SX(tables.elementTable(row, 3));

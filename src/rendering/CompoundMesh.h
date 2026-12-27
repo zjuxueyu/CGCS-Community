@@ -78,15 +78,18 @@ inline void springs(const model::GeneralizedNode& node, const model::GuiModel& m
     }
 }
 
-// Render the physical route on the driven mechanism. Centerline edge IDs
-// and the three solver sites stay unchanged for selection and connectivity.
+// The original A-C-B route may have two straight tails, D-A and B-E.
+// The tangent and wrap always use the same *middle* three attachment sites.
 template<class Locate>
 std::vector<QVector3D> route(const model::Element& e, const Locate& locate) {
-    if(e.subnodeIds.size()!=3 || !model::isCableRole(e.role)) return {};
+    const bool tails=e.subnodeIds.size()==5;
+    if((e.subnodeIds.size()!=3 && !tails) || !model::isCableRole(e.role)) return {};
     const double radius=e.sectionParameters["pulleyRadius"].toDouble();
     if(radius<=0.) return {};
-    QVector3D a,c,b;
-    if(!locate(e.subnodeIds[0],&a) || !locate(e.subnodeIds[1],&c) || !locate(e.subnodeIds[2],&b)) return {};
+    const int i=tails?1:0;
+    QVector3D a,c,b,d,end;
+    if(!locate(e.subnodeIds[i],&a) || !locate(e.subnodeIds[i+1],&c) || !locate(e.subnodeIds[i+2],&b)) return {};
+    if(tails && (!locate(e.subnodeIds.front(),&d) || !locate(e.subnodeIds.back(),&end))) return {};
     std::array<int,3> axes;
     try {
         axes=analysis::mechanismAxes(e.sectionParameters.value("pulleyPlane"));
@@ -102,12 +105,25 @@ std::vector<QVector3D> route(const model::Element& e, const Locate& locate) {
                                   double(QVector3D::dotProduct(b-c,x)));
     const double from=-std::asin(radius/da),to=turn+std::asin(radius/db);
     if(!(to>from)) return {};
-    std::vector<QVector3D> points{a};
+    std::vector<QVector3D> points;
+    points.reserve(tails?37:35);
+    if(tails) points.push_back(d);
+    points.push_back(a);
     for(int j=0;j<=32;++j) {
         double t=std::lerp(from,to,double(j)/32.);
         points.push_back(c+float(radius*std::sin(t))*x+float(radius*std::cos(t))*y);
     }
     points.push_back(b);
+    if(tails) points.push_back(end);
     return points;
+}
+
+// Map each drawn chord [j-1,j] to its zero-based topological segment.
+// Split the wrap at its midpoint for picking and segment highlights.
+inline size_t routeSegment(const model::Element& e,size_t j,size_t pointCount) {
+    const bool tails=e.subnodeIds.size()==5;
+    if(tails && j==1) return 0;
+    if(tails && j==pointCount-1) return 3;
+    return (tails?1:0)+(j>pointCount/2?1:0);
 }
 } // namespace gt::rendering::compound

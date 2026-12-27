@@ -287,30 +287,6 @@ void mill(Plate& panel,const std::vector<Sample>& cut) {
     panel.finish();
 }
 
-// Rectangular wire, 35 mm outside diameter. The shape is drawn at the
-// current assembly length. Its axial compliance lives in the series cable.
-void spring(SlidingPart& p,V seat,V axis,double length) {
-    constexpr double halfWire=.00135, inner=.0133,outer=.0175;
-    constexpr int turns=6, steps=turns*32;
-    const V rim=V::crossProduct(axis,zAxis);
-    for(int i=0;i<=steps;++i) {
-        const double f=double(i)/steps;
-        const double a=2.*pi*turns*f;
-        const V radial=zAxis*float(std::cos(a))+rim*float(std::sin(a));
-        const double z=halfWire+(length-2.*halfWire)*f;
-        const int b=int(p.vertices.size());
-        for(auto [r,h]:std::array<std::array<double,2>,4>{{
-            {inner,z-halfWire},{outer,z-halfWire},{outer,z+halfWire},{inner,z+halfWire}}})
-            push(p,seat+axis*float(h)+radial*float(r));
-        if(!i) quad(p,b,b+1,b+2,b+3);
-        else for(int j=0;j<4;++j) {
-            int k=(j+1)%4;
-            quad(p,b-4+j,b+j,b+k,b-4+k);
-        }
-        if(i==steps) quad(p,b+3,b+2,b+1,b);
-    }
-}
-
 // Recessed heads use a six-sided inner socket and a round outer barrel.
 void socketHead(SlidingPart& p,V origin,V axis,double radius,double height) {
     constexpr int count=24;
@@ -414,7 +390,8 @@ std::vector<SlidingPart> slidingAssemblyGeometry(const SlidingAssemblySpec& s) {
         // at x+y=20 mm. Put the 4 mm seat outside this face, not inside.
         constexpr double offset=.010/std::numbers::sqrt2;
         const V back=anchor+axis*float(offset);
-        const V seat=back+axis*.004f,end=seat+axis*float(s.springLength);
+        const double L=sign>0 && s.springLengthB>0. ? s.springLengthB : s.springLength;
+        const V seat=back+axis*.004f,end=seat+axis*float(L);
         turn(seats,back,axis,{{.0045,0},{.019,0},{.019,.0033},{.0183,.004},{.0045,.004}},32);
         for(int z:{-1,1}) {
             const V direction=v(0,0,z);
@@ -423,12 +400,9 @@ std::vector<SlidingPart> slidingAssemblyGeometry(const SlidingAssemblySpec& s) {
                  {.00695,.012},{.00695,.015},{0,.015}},32);
             socketHead(seats,anchor+direction*.015f,direction,.005,.003);
         }
-        auto& coil=add(sign<0?"左压簧 · Ø35":"右压簧 · Ø35","#F5CF26",
-                       false,sign<0?"springL":"springR");
-        spring(coil,seat,axis,s.springLength);
         auto& screw=add(sign<0?"左张紧螺杆与压盘":"右张紧螺杆与压盘","#B06A43",
                         false,sign<0?"screwL":"screwR");
-        turn(screw,end,axis,{{0,-s.springLength-.004-offset},{.0039,-s.springLength-.004-offset},
+        turn(screw,end,axis,{{0,-L-.004-offset},{.0039,-L-.004-offset},
              {.0039,0},{.0184,0},{.0184,.0028},{.0179,.0033},
              {.0039,.0033},{.0039,.020},{.0033,.0206},{0,.0206}},32);
         turn(screw,end,axis,{{.0041,.0033},{.0082,.0033},{.0082,.0107},

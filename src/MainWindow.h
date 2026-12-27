@@ -184,6 +184,8 @@ private slots:
     void handleAddMembrane();
     void handleAddLoad();
     void handleAddConstraint();
+    void handleAddAxialSpring();
+    void openAxialSpringDialog(int editId);
     void handleAddContactElement();
     void openContactElementDialog(int editContactElementId);
     void updateContactElementDialogSelection(const QVector<int>& preferredSubnodeIds);
@@ -1207,6 +1209,9 @@ private:
     QComboBox* viewportAnimationScaleCombo_ = nullptr; // 动力动画位移放大倍数
     double dynamicAnimationScale_ = 1.0;
     QElapsedTimer dynamicPlaybackClock_;
+    QList<double> drivenPlaybackTimes_;
+    double drivenPlaybackFraction_ = 0.;
+    void setPlaybackSpeed(double speed);
     QTimer* viewportAnimationTimer_ = nullptr;
     QWidget* viewportViewToolRail_ = nullptr;
     QButtonGroup* viewportToolGroup_ = nullptr;
@@ -1286,6 +1291,7 @@ private:
     QPointer<QPushButton> beamElementOkButton_;
     QMetaObject::Connection beamElementSubnodePickConnection_;
     QVector<int> beamElementDialogSubnodeIds_;
+    QPointer<QDialog> axialSpringDialog_;
     QPointer<QDialog> contactElementDialog_;
     QPointer<QLabel> contactElementInfoLabel_;
     QPointer<QComboBox> contactElementModeCombo_;

@@ -123,6 +123,8 @@ QJsonArray nativeToolDefinitions(const std::vector<ToolSpec>& specs, bool respon
                 || spec.name == QStringLiteral("constraint.update")
                 || spec.name == QStringLiteral("query.assets")
                 || spec.name == QStringLiteral("model.set_assets")
+                || spec.name == QStringLiteral("model.set_spring")
+                || spec.name == QStringLiteral("model.list_springs")
                 || spec.name == QStringLiteral("geometry.read_turned_part")
                 || spec.name == QStringLiteral("geometry.set_turned_part")
                 || spec.name == QStringLiteral("view.display_settings")

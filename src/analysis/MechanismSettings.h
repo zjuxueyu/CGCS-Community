@@ -70,13 +70,13 @@ inline QString validateMechanismSettings(const QJsonObject& settings, const mode
                     if (!model) continue;
                     const auto* cable=model->findElement(id);
                     if (!cable || !model::isLineElement(*cable) || !model::isCableRole(cable->role) ||
-                        cable->subnodeIds.size()!=3)
-                        return prefix+"需要同一根含 A、轮心 C、B 三个子节点的连续索。";
+                        (cable->subnodeIds.size()!=3 && cable->subnodeIds.size()!=5))
+                        return prefix+"需要一根 A–C–B 或 D–A–C–B–E 连续索，C 为轮心。";
                     if (cableFriction && cable->frictionEnabled)
                         return prefix+"有限半径滑轮索不能同时启用分段滑移摩擦。";
                     std::array<std::array<double,3>,3> xyz;
                     for (int i=0;i<3;++i) {
-                        const auto* node=model->findSubnode(cable->subnodeIds[i]);
+                        const auto* node=model->findSubnode(cable->subnodeIds[i+(cable->subnodeIds.size()==5)]);
                         if (!node) return prefix+"找不到滑轮索子节点。";
                         const auto& v=node->preciseLocalCoord;
                         xyz[i]={v[axes[0]],v[axes[1]],v[axes[2]]};

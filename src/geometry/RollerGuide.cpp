@@ -1,5 +1,6 @@
 #include "RollerGuide.h"
 #include "model/FaceSelection.h"
+#include "model/AxialSpring.h"
 #include "GuideAssemblyGeometry.h"
 #include "analysis/AnalysisTaskTypes.h"
 #include "analysis/PulleyCable.h"
@@ -183,6 +184,9 @@ QJsonObject guideDefaults(bool bistable) {
     target["points"]=bistable ? Arr{Arr{0,4*5./6},Arr{35,2.5},Arr{70,6.25},Arr{105,7*5./6},Arr{140,6.25}}
                               : Arr{Arr{0,0},Arr{50,66.67},Arr{90,66.67},Arr{140,133.33}};
     target["contactK"]=1.e7;target["mu"]=.01806;
+    target["cableEA"]=1.e8;
+    target["springKA"]=0.;target["springKB"]=0.; // auto, from measured series compliance
+    target["endMass"]=.03;target["springMass"]=.052;
     target["upperMass"]=.639728;target["lowerMass"]=.690958;
     target["downward"]=true;target["stepCount"]=1001;
     target["fixedDofs"]=Arr{true,true,true,true,true,true};
@@ -214,21 +218,41 @@ analysis::AnalysisTask buildGuide(model::GuiModel& model,const Obj& target) {
     // Ordered ZY plane: drive direction is independent of CAD orientation. This proper rotation
     // preserves the CAD triangle orientation and the sign of the cable wrap.
     const auto rotate=[](const V& p){return V(-p.z(),p.y(),p.x());};
-    const double compression=.5*std::max(0.,a.length(x0,y0)-a.l0);
-    const double springLength=.055-compression;
+    // Sizing only. In analysis both compression plates are free prismatic
+    // bodies, independent of the actual displacement/tension of the cable.
+    constexpr double free=.055;
+    const double EA=positive(target,"cableEA"), T=positive(target,"tension");
+    const double springMass=finiteValue(target["springMass"]);
+    require(springMass>=0.,"压簧质量不能为负。");
+    const double midLength=a.length(0.,a.height(0.))+2.*(seat+free);
+    const double autoCompliance=1./a.k-(midLength-T/a.k)/EA;
+    double k[2]={finiteValue(target["springKA"]),finiteValue(target["springKB"])};
+    require(k[0]>=0. && k[1]>=0.,"压簧刚度不能为负。");
+    if(k[0]==0. || k[1]==0.) {
+        require(autoCompliance>0.,"钢索柔度超过组件实测柔度，请提高 EA 或指定两端刚度。");
+        for(int i=0;i<2;++i) if(!k[i]) k[i]=2./autoCompliance;
+    }
+    const double compliance=1./k[0]+1./k[1];
+    const double ropeL=(midLength-T*compliance)/(1.+T/EA);
+    require(ropeL>0.,"预拉力过高，钢索原长非正。");
+    const double initForce=(a.length(x0,y0)+2.*(seat+free)-ropeL)/(compliance+ropeL/EA);
+    require(initForce>0.,"初始状态钢索松弛，请提高预拉力。");
+    const double lengths[2]={free-initForce/k[0],free-initForce/k[1]};
+    require(std::min(lengths[0],lengths[1])>.018,"初始压缩超出张紧螺杆的几何行程。");
     const auto meshes=gt::analysis::sliding::slidingAssemblyGeometry(
-        {a.h,dx,dy,a.R,a.r,springLength,init,track,target["cadDirectory"].toString(),target["upperFile"].toString(),target["lowerFile"].toString()});
-    auto compound=[&](bool moving,QString label,const std::vector<V>& pins) {
+        {a.h,dx,dy,a.R,a.r,lengths[0],init,track,target["cadDirectory"].toString(),target["upperFile"].toString(),target["lowerFile"].toString(),lengths[1]});
+    auto compound=[&](bool moving,QString label,const std::vector<V>& pins,QString screw=QString(),
+                      const std::vector<math::Vector3>& precise={}) {
         std::vector<V> xyz;
         std::vector<std::array<int,3>> triangles;
         Arr ranges;
         QString bodyColor;
         for(const auto& part:meshes) {
-            if(part.moving!=moving) continue;
+            if(screw.isEmpty() ? (part.moving!=moving || part.key.startsWith("screw")) : part.key!=screw) continue;
             const int first=int(xyz.size());
             for(auto point:part.vertices) xyz.push_back(rotate(point));
             for(const auto& f:part.triangles) triangles.push_back({first+f[0],first+f[1],first+f[2]});
-            const bool primary=part.key=="base" || part.key=="carriage";
+            const bool primary=!screw.isEmpty() || part.key=="base" || part.key=="carriage";
             if(primary) bodyColor=part.color;
             ranges.append(Obj{{"name",part.name},{"key",part.key},{"color",primary?QString():part.color},
                               {"first",first},{"count",int(part.vertices.size())}});
@@ -240,11 +264,12 @@ analysis::AnalysisTask buildGuide(model::GuiModel& model,const Obj& target) {
             s.active=true; s.localCoord=rotate(q);
             const auto& pt=s.localCoord;
             s.preciseLocalCoord=math::Vector3(pt.x(),pt.y(),pt.z());
+            if(!precise.empty()) s.preciseLocalCoord=precise.at(sites.size());
             sites.push_back(s);
         }
         // Nominal mass of bare aluminium CAD part. Weight and inertia are
         // inactive for the quasi-static support task.
-        int body=m.addMeshSolidNode(label,"Solid body",xyz,triangles,sites,positive(target,moving?"upperMass":"lowerMass"));
+        int body=m.addMeshSolidNode(label,"Solid body",xyz,triangles,sites,positive(target,!screw.isEmpty()?"endMass":moving?"upperMass":"lowerMass"));
         require(body>0,"实体生成失败。");
         auto* n=m.findGeneralizedNodeMutable(body);
         n->appearance.color=QColor(bodyColor);
@@ -259,7 +284,9 @@ analysis::AnalysisTask buildGuide(model::GuiModel& model,const Obj& target) {
     const int carriage=compound(true,"上半部 · Z 向滑座",pins);
     auto* fixed=m.findGeneralizedNodeMutable(rail);
     fixed->subnodes[0].name="底座";
-    fixed->subnodes[1].name="张紧端 A";fixed->subnodes[2].name="张紧端 B";
+    fixed->subnodes[1].name="导索孔 A";fixed->subnodes[2].name="导索孔 B";
+    fixed->subnodes[1].preciseLocalCoord.z()=-a.h;
+    fixed->subnodes[2].preciseLocalCoord.z()=a.h;
     auto* moving=m.findGeneralizedNodeMutable(carriage);
     moving->subnodes[0].name="滑轮中心 C";
     for(int i=0;i<4;++i) moving->subnodes[i+4].name=QString("滚轮 %1 · %2").arg(i/2+1).arg(i%2?"+X":"−X");
@@ -276,17 +303,52 @@ analysis::AnalysisTask buildGuide(model::GuiModel& model,const Obj& target) {
     const int drive=support(carriage,"Z 向加载","driveDofs");
     require(drive>0,"加载支座失败");
     QString error;
-    int cable=m.addElement("张紧索 A–C–B",{site(rail,1),site(carriage,0),site(rail,2)},1,
-                           "Cable",a.k*a.l0,a.l0,0.,0.,&error);
+    int seats[2],ends[2];
+    for (int i : {0,1}) {
+        const float side=i?1.f:-1.f;
+        const QString suffix=i?" B":" A";
+        // Mesh vertices are single precision. Construct both frames directly
+        // in double precision to avoid incompatibility in the parallel guides.
+        using P=math::Vector3;
+        const P origin(0.,0.,side*a.h),axis=P(0.,-1.,side).normalized();
+        const P plate=origin+axis*seat,tip=plate+axis*lengths[i];
+        const P along=axis*.015,across(-.012,0.,0.);
+        auto addFixed=[&](QString name,const P& p) {
+            const int id=m.addSubnodeToGeneralizedNode(rail,name+suffix,p,&error);
+            if(id<=0) throw std::invalid_argument(error.toStdString());
+            return id;
+        };
+        seats[i]=addFixed("压簧座",plate);
+        const int guide=addFixed("导向参考",origin+across);
+        std::vector<P> refs{tip,tip+along,tip+across,tip+across+along};
+        std::vector<V> sites;
+        for(const auto& p:refs) sites.emplace_back(float(p.z()),float(p.y()),float(-p.x()));
+        const int body=compound(false,"张紧螺杆与压盘"+suffix,sites,i?"screwR":"screwL",refs);
+        ends[i]=site(body,0);
+        m.findGeneralizedNodeMutable(body)->subnodes[0].name=i?"索端 E":"索端 D";
+        require(m.addPrismaticConstraint("压盘导向"+suffix,{site(rail,1+i),seats[i],ends[i],site(body,1),
+                                                   guide,site(body,2),site(body,3)})>0,"压盘导向创建失败。");
+    }
+    // Reacquire both pointers after appending the two sliding bodies.
+    fixed=m.findGeneralizedNodeMutable(rail);
+    moving=m.findGeneralizedNodeMutable(carriage);
+    int cable=m.addElement("张紧索 D–A–C–B–E",{ends[0],site(rail,1),site(carriage,0),site(rail,2),ends[1]},1,
+                           "Cable",EA,ropeL,0.,0.,&error);
     if(cable<=0) throw std::invalid_argument(error.toStdString());
     rendering::AssetAppearance wire;
     wire.diameter=.002; wire.color=QColor("#D65326"); wire.metalness=.35;
     m.setElementAppearance(cable,wire);
     m.setLineElementSection(cable,"cable","钢丝绳 Ø2",Obj{{"shape","circular"},{"outerDiameter",.002},
                         {"pulleyRadius",a.R},{"pulleyPlane","ZY"},{"pulleySide",1}});
-    m.findGeneralizedNodeMutable(rail)->meshParts.append(Obj{{"key","pulleyRoute"},{"element",cable},
-        {"radius",a.R},{"plane","ZY"},{"springLength",springLength},{"springSeatOffset",seat},
-        {"springFreeLength",.055}});
+    for(int i:{0,1}) {
+        const int id=setAxialSpring(m,0,i?"压簧 B":"压簧 A",seats[i],ends[i],
+            Obj{{"mode","compression"},{"freeLength",free},{"stiffness",k[i]},{"mass",springMass},
+                {"coilDiameter",.035},{"wireDiameter",.0027},{"wireWidth",.0042},{"turns",6}},&error);
+        if(id<=0) throw std::invalid_argument(error.toStdString());
+        auto style=m.findElement(id)->appearance;
+        style.color=QColor("#F5CF26");
+        m.setElementAppearance(id,style);
+    }
     auto task=analysis::makeDrivenSimulationTask(1,target["input"]=="energy"?"能量曲线 · Z 向支座位移":"滚轮导轨 · Z 向支座位移");
     auto& o=task.drivenOptions;
     o.driverMode="support";o.returnToStart=true;o.stepCount=count;

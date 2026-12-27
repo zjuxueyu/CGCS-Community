@@ -184,8 +184,8 @@ SolverTables buildDynamicTables(const model::GuiModel& model, FormFindingOptions
     applyPulleyOptions(tables, options.robotDynamics);
     for (const auto& spec : tables.pulleys) {
         const auto* cable = model.findElement(spec.toObject().value("elementId").toInt());
-        if (!cable || !model::isCableRole(cable->role) || cable->subnodeIds.size() != 3)
-            throw std::invalid_argument("A pulley must reference one continuous A-C-B cable element.");
+        if (!cable || !model::isCableRole(cable->role) || (cable->subnodeIds.size() != 3 && cable->subnodeIds.size() != 5))
+            throw std::invalid_argument("A pulley must reference one continuous A-C-B or D-A-C-B-E cable element.");
     }
     return tables;
 }

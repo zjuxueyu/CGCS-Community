@@ -11,7 +11,7 @@ namespace gt::model { class GuiModel; }
 // always refer to contactMesh(body), including when isolating a mesh part.
 class ContactFaceView final : public QWidget {
 public:
-    explicit ContactFaceView(const gt::model::GuiModel& model, QWidget* parent = nullptr);
+    explicit ContactFaceView(const gt::model::GuiModel& model, QWidget* parent = nullptr, bool showMembers = false);
     ~ContactFaceView() override;
 
     std::function<void(int bodyId, int triangle)> onFacePicked;

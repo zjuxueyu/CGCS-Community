@@ -44,7 +44,7 @@ inline QJsonObject baseSchema() {
                 }}},
             "pulleys":{"type":"array","description":"有限半径绕索，整组替换。A、轮心 C、B 位于选定的同一平面。","items":{
                 "type":"object","required":["elementId","radius"],"additionalProperties":false,"properties":{
-                    "elementId":{"type":"integer","description":"A-C-B 三子节点连续索 ID"},
+                    "elementId":{"type":"integer","description":"A-C-B 或 D-A-C-B-E 连续索 ID，C 为轮心"},
                     "radius":{"type":"number","description":"滑轮半径，m，正值"},
                     "plane":{"type":"string","enum":["XY","XZ","YX","YZ","ZX","ZY"],"description":"有序世界坐标轴，默认 XY。两轴顺序决定侧向。"},
                     "side":{"type":"integer","enum":[1,-1],"description":"按 A 指向 B 的左侧 1（默认）或右侧 -1"}

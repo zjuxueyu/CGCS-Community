@@ -1,3 +1,5 @@
+#include "model/AxialSpring.h"
+#include "analysis/JointReactionGauge.h"
 #include "analysis/FormFindingService.h"
 #include "analysis/PulleyCableTables.h"
 
@@ -190,6 +192,7 @@ double lineElementForceRms(const SolverTables& tables) {
                                           - static_cast<int>(tables.lineElementIds.size()));
     long double sumSquared = 0.0L;
     int count = 0;
+    const auto pulleys=gt::analysis::pulleyCableRows(tables);
 
     for (int row = lineStartRow; row < tables.elementTable.rows(); ++row) {
         const int elemType = static_cast<int>(std::llround(tables.elementTable(row, 1)));
@@ -202,9 +205,16 @@ double lineElementForceRms(const SolverTables& tables) {
             force = forceValue;
         } else if (elemType == 1 && restLength > 0.0 && axialRigidity > 0.0) {
             const std::vector<int> nodeSequence = getNodeSequence(tables.elementTable, row);
-            const double currentLength = sequenceLength(coords, nodeSequence);
+            const auto pulley=pulleys.find(row);
+            const double currentLength = pulley==pulleys.end() ? sequenceLength(coords,nodeSequence)
+                : pulley->second.length([&](int i) {
+                    const auto& v=coords.at(i+1);
+                    return std::array<double,3>{v[0],v[1],v[2]};
+                });
             if (std::isfinite(currentLength)) {
-                force = axialRigidity / restLength * (currentLength - restLength);
+                auto it=tables.axialSprings.constFind(row-lineStartRow);
+                force = it!=tables.axialSprings.cend() ? gt::model::springForce(it.value(),currentLength)
+                                                      : axialRigidity / restLength * (currentLength - restLength);
             }
         }
 
@@ -419,7 +429,10 @@ std::vector<double> computeElementForces(const SolverTables& tables,
             continue;
         }
 
-        if (elemType == 0) {
+        if(auto it=tables.axialSprings.constFind(lineIndex);it!=tables.axialSprings.cend()) {
+            auto s=it.value();s["freeLength"]=restLength;
+            forces[indexIt->second]=gt::model::springForce(s,currentLength);
+        } else if (elemType == 0) {
             forces[static_cast<std::size_t>(indexIt->second)] = forceValue;
         } else if (elemType == 1 && restLength > 0.0) {
             const double force=axialRigidity/restLength*(currentLength-restLength);
@@ -1062,10 +1075,19 @@ SingleSolveResult runSingleFormFindingSolve(const gt::model::GuiModel& guiModel,
             return residual;
         };
 
+    const auto& jointRows=single.result.tables.constraintTable;
+    const bool fixGauge=jointRows.rows()>0 && jointRows.cols()>1 &&
+        ((jointRows.col(1).array()==2.) || (jointRows.col(1).array()==4.) || (jointRows.col(1).array()==5.)).any();
+    const int dofs=single.system.dofNumber;
     const auto scaledJacobianFunction =
         [jacobianFunction = single.system.jacobianFunction,
-         rowScale](const Vector& x) {
+         rowScale,fixGauge,dofs,&jointRows](const Vector& x) {
             Matrix jacobian = jacobianFunction(x);
+            if(fixGauge) {
+                SparseMatrix kkt=jacobian.sparseView();
+                gt::analysis::fixJointReactionGauge(kkt,jointRows,dofs);
+                jacobian=Matrix(kkt);
+            }
             if (rowScale.size() == jacobian.rows()) {
                 for (int row = 0; row < jacobian.rows(); ++row) {
                     const double scale = rowScale(row);
@@ -1079,8 +1101,9 @@ SingleSolveResult runSingleFormFindingSolve(const gt::model::GuiModel& guiModel,
 
     const auto scaledSparseJacobianFunction =
         [sparseJacobianFunction = single.system.sparseJacobianFunction,
-         rowScale](const Vector& x) {
+         rowScale,fixGauge,dofs,&jointRows](const Vector& x) {
             SparseMatrix jacobian = sparseJacobianFunction(x);
+            if(fixGauge) gt::analysis::fixJointReactionGauge(jacobian,jointRows,dofs);
             if (rowScale.size() != jacobian.rows()) {
                 return jacobian;
             }

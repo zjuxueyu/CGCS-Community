@@ -1,3 +1,4 @@
+#include "model/AxialSpring.h"
 #include "analysis/FormFindingResultFrame.h"
 #include "analysis/FrameReactions.h"
 #include "analysis/BeamBending.h"
@@ -22,7 +23,8 @@ SolverTables makeRuntimeSolverTablesFrame(const SolverTables& tables) {
     SolverTables frame;
     frame.modelElementIds = tables.modelElementIds;
     frame.lineElementIds = tables.lineElementIds;
-    if (!tables.pulleys.isEmpty()) {
+    if (!tables.pulleys.isEmpty() || !tables.axialSprings.isEmpty()) {
+        frame.axialSprings=tables.axialSprings;
         frame.pulleys = tables.pulleys;
         frame.elementTable = tables.elementTable;
     }
@@ -363,6 +365,12 @@ FormFindingResult makeRuntimeResultFrame(const FormFindingResult& result) {
     frame.remeshedModel = result.remeshedModel;
     frame.membraneRemeshingPasses = result.membraneRemeshingPasses;
     frame.elementForces = result.elementForces;
+    for(const auto& force:frame.frameForces) if(force.kind==FrameForce::Kind::Spring) {
+        const auto& ids=frame.tables.modelElementIds;
+        auto it=std::find(ids.begin(),ids.end(),force.a);
+        if(it!=ids.end() && size_t(it-ids.begin())<frame.elementForces.size())
+            frame.elementForces[it-ids.begin()]=force.normal;
+    }
     frame.elementSegmentForces = result.elementSegmentForces;
     frame.beamElementForces = result.beamElementForces;
     frame.beamEndMoments =
@@ -657,7 +665,10 @@ std::vector<double> frameComputeElementForces(const SolverTables& tables,
         if (indexIt == elementIndexById.end()) {
             continue;
         }
-        if (elemType == 0) {
+        if(auto it=tables.axialSprings.constFind(lineIndex);it!=tables.axialSprings.cend()) {
+            auto s=it.value();s["freeLength"]=restLength;
+            forces[indexIt->second]=gt::model::springForce(s,frameSequenceLength(solvedSubnodeCoords,subnodeSequence));
+        } else if (elemType == 0) {
             forces[static_cast<std::size_t>(indexIt->second)] = forceValue;
         } else if (elemType == 1 && restLength > 0.0 && axialRigidity != 0.) {
             const auto pulley = pulleys.find(row);

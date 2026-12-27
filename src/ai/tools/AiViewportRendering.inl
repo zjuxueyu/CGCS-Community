@@ -26,7 +26,7 @@
         {"view.animation",
          QStringLiteral("读取或控制当前分析结果动画。先用 post.show_result 打开 static_animation 或 driven_animation。"
                         "动力时程 result 可选原色 appearance、位移 displacement、内力 force，scale 为位移放大倍数。"
-                        "speed 为播放倍率，reverse 倒放，frame 从 1 开始。空参数只读。"),
+                        "speed 为播放倍率 0.05–20，带时间的驱动按真实时长播放，reverse 倒放，frame 从 1 开始。空参数只读。"),
          renderTools::animationSchema()},
         [this, animationAvailable](const QJsonObject& p) {
             if (!animationAvailable()) {
@@ -46,8 +46,7 @@
             if (!p.isEmpty()) {
                 const bool play = p["playing"].toBool(!p.contains("frame") && viewportAnimationTimer_->isActive());
                 if (!play || p.contains("frame")) stopDrivenAnimation();
-                if (p.contains("speed")) viewportAnimationSpeedCombo_->setCurrentIndex(
-                    viewportAnimationSpeedCombo_->findData(p["speed"].toVariant().toDouble()));
+                if (p.contains("speed")) setPlaybackSpeed(p["speed"].toVariant().toDouble());
                 if (p.contains("scale")) viewportAnimationScaleCombo_->setCurrentIndex(
                     viewportAnimationScaleCombo_->findData(p["scale"].toVariant().toDouble()));
                 if (p.contains("result")) viewportAnimationResultCombo_->setCurrentIndex(
@@ -84,6 +83,8 @@
             const bool studio = render.studio() && !view.elementScalar && !view.nodalScalar;
             const bool canAnimate = animationAvailable();
             const bool dynamic = canAnimate && selectedAnalysisTask()->typeKey == "dynamic";
+            const bool timed = dynamic || (canAnimate && selectedAnalysisTask()->typeKey=="drivensimulation"
+                && !selectedAnalysisTask()->drivenResult.steps.empty() && selectedAnalysisTask()->drivenResult.steps.back().time>0.);
             ViewportExportSettings settings;
             settings.camera = viewport_->cameraState();
             settings.displayStyle = viewport_->displayStyle();
@@ -100,7 +101,7 @@
                      {"canUseTransparentPng", studio}, {"canUseHighQuality", studio}, {"canUseMotionBlur", dynamic},
                      {"cameraControl", aiAllowCameraControl_}, {"width", 1920}, {"height", 1080},
                      {"viewportWidth", viewport_->width()}, {"viewportHeight", viewport_->height()},
-                     {"fps", dynamic ? 60 : 8}, {"background", style.backgroundColor.name().toUpper()},
+                     {"fps", timed ? 60 : 8}, {"background", style.backgroundColor.name().toUpper()},
                      {"gradient", style.backgroundMode == Background::DefaultGradient},
                      {"camera", QJsonObject{{"yawDeg", c.yawDeg}, {"pitchDeg", c.pitchDeg}, {"zoomScale", c.zoomScale},
                                             {"panX", c.panOffset.x()}, {"panY", c.panOffset.y()}}}}};
@@ -122,7 +123,7 @@
             settings.outputSize = QSize(int(number("width", 1920)), int(number("height", 1080)));
             if (movie && (settings.outputSize.width() % 2 || settings.outputSize.height() % 2))
                 return invalid(QStringLiteral("MP4 宽高必须是偶数。"));
-            settings.fps = int(number("fps", dynamic ? 60 : 8));
+            settings.fps = int(number("fps", timed ? 60 : 8));
             settings.highQuality = p["highQuality"].toBool(studio && !movie);
             settings.transparent = p["transparent"].toBool();
             settings.motionBlur = p["motionBlur"].toBool();
@@ -183,11 +184,12 @@
             const bool playing = viewportAnimationTimer_ && viewportAnimationTimer_->isActive();
             const int previous = movie ? viewportAnimationSlider_->value() : 0;
             const double fraction = dynamicFrameFraction_;
+            const double drivenFraction=drivenPlaybackFraction_;
             stopDrivenAnimation();
             const auto restore = qScopeGuard([&] {
                 if (movie) {
                     if (dynamic) displayDynamicFrame(previous, fraction);
-                    else viewportAnimationSlider_->setValue(previous);
+                    else { viewportAnimationSlider_->setValue(previous); drivenPlaybackFraction_=drivenFraction; }
                     viewport_->setCameraState(settings.camera);
                 }
                 if (playing) handleDrivenAnimationPlayPause();

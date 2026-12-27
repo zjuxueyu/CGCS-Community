@@ -1,5 +1,6 @@
 #include "ui/UiLanguage.h"
 #include "MainWindow.h"
+#include "ui/AxialSpringUi.h"
 #include "dialogs/GlobalStabilityWindow.h"
 #include "dialogs/AssetAppearanceDialog.h"
 #include "dialogs/RenderSettingsDialog.h"
@@ -1276,7 +1277,10 @@ QString buildModelDiagnosticSummary(const gt::model::GuiModel& model,
                 addWarning(QCoreApplication::translate("CGCS", "单元 %1 引用了不存在的子节点 %2。").arg(element.id).arg(subnodeId));
             }
         }
-        if (gt::model::isLineElement(element) && element.analysisType == 1 && !(element.stiffness > 0.0)) {
+        if (gt::model::isAxialSpring(element)) {
+            const auto error = gt::model::validateSpringSettings(gt::model::springSettings(element));
+            if (!error.isEmpty()) addWarning(QStringLiteral("%1 #%2 · %3").arg(element.name).arg(element.id).arg(error));
+        } else if (gt::model::isLineElement(element) && element.analysisType == 1 && !(element.stiffness > 0.0)) {
             addWarning(QCoreApplication::translate("CGCS", "线单元 %1 的轴向刚度不大于 0。").arg(element.id));
         }
     }
@@ -2826,6 +2830,10 @@ QWidget* createModellingSingleTool(QWidget* parent,
     layout->setSpacing(0);
 
     QToolButton* button = createModellingIconButton(group, iconKey, buttonSize, iconSize, toolTip);
+    if (iconKey == QStringLiteral("axial_spring")) {
+        button->setProperty("axialSpringTool", true);
+        button->setAccessibleName(labelText);
+    }
     button->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     QObject::connect(button, &QToolButton::clicked, receiver, handler);
     layout->addWidget(button, 0, Qt::AlignHCenter);
@@ -4486,6 +4494,16 @@ QWidget* MainWindow::buildModellingToolbarPage() {
                      QStringLiteral("Create line element"));
     addToolToSection(createLayout,
                      createSectionWidget,
+                     QStringLiteral("axial_spring"),
+                     gt::ui::isEnglish() ? QStringLiteral("Spring") : QStringLiteral("弹簧"),
+                     QSize(52, 50),
+                     QSize(50, 34),
+                     QSize(30, 26),
+                     &MainWindow::handleAddAxialSpring,
+                     gt::ui::isEnglish() ? QStringLiteral("Create a spring or damper")
+                                         : QStringLiteral("创建轴向弹簧或阻尼器"));
+    addToolToSection(createLayout,
+                     createSectionWidget,
                      QStringLiteral("beam"),
                      QStringLiteral("梁"),
                      QSize(52, 50),
@@ -5482,7 +5500,13 @@ void MainWindow::refreshContextInspector() {
             }
         } else if (!elementIds.isEmpty()) {
             const gt::model::Element* element = guiModel_.findElement(elementIds.constFirst());
-            if (element != nullptr && gt::model::isContactElement(*element)) {
+            if (element != nullptr && gt::model::isAxialSpring(*element)) {
+                context = QStringLiteral("%1 · %2")
+                              .arg(gt::ui::springModeLabel(element->sectionParameters["mode"].toString()),
+                                   namedObject(element->name, QStringLiteral("#%1").arg(element->id)));
+                properties = gt::ui::springProperties(*element, guiModel_.sequenceLengthPrecise(element->subnodeIds));
+                editable = elementIds.size() == 1;
+            } else if (element != nullptr && gt::model::isContactElement(*element)) {
                 bool allContact = true;
                 for (int elementId : elementIds) {
                     const gt::model::Element* current = guiModel_.findElement(elementId);
@@ -5515,6 +5539,7 @@ void MainWindow::refreshContextInspector() {
                     const gt::model::Element* current = guiModel_.findElement(elementId);
                     mixedFamilies = mixedFamilies
                                     || current == nullptr
+                                    || gt::model::isAxialSpring(*current)
                                     || gt::model::isContactElement(*current)
                                     || gt::model::isMembraneElement(*current) != membrane;
                 }
@@ -6116,19 +6141,24 @@ QWidget* MainWindow::buildViewportPanel() {
     animationLayout->addWidget(viewportAnimationReverseButton_, 0);
     viewportAnimationSpeedCombo_ = new QComboBox(viewportAnimationPanel_);
     viewportAnimationSpeedCombo_->setObjectName(QStringLiteral("viewportAnimationSpeedCombo"));
-    viewportAnimationSpeedCombo_->setToolTip(gt::ui::zhText(QStringLiteral("Animation playback speed")));
-    viewportAnimationSpeedCombo_->addItem(QStringLiteral("0.05x"), 0.05);
-    viewportAnimationSpeedCombo_->addItem(QStringLiteral("0.1x"), 0.1);
-    viewportAnimationSpeedCombo_->addItem(QStringLiteral("0.25x"), 0.25);
-    viewportAnimationSpeedCombo_->addItem(QStringLiteral("0.5x"), 0.5);
-    viewportAnimationSpeedCombo_->addItem(QStringLiteral("1x"), 1.0);
-    viewportAnimationSpeedCombo_->addItem(QStringLiteral("2x"), 2.0);
-    viewportAnimationSpeedCombo_->addItem(QStringLiteral("4x"), 4.0);
-    viewportAnimationSpeedCombo_->setCurrentIndex(4); // 1x
-    viewportAnimationSpeedCombo_->setFixedWidth(gt::ui::dp(58));
+    viewportAnimationSpeedCombo_->setToolTip(tr("播放倍率 1/20× – 20×，输入后按回车"));
+    viewportAnimationSpeedCombo_->setEditable(true);
+    viewportAnimationSpeedCombo_->setInsertPolicy(QComboBox::NoInsert);
+    viewportAnimationSpeedCombo_->setCompleter(nullptr);
+    for (double v : {0.05, 0.1, 0.25, 0.5, 1., 2., 4., 5., 10., 20.})
+        viewportAnimationSpeedCombo_->addItem(QString::number(v) + "x", v);
+    viewportAnimationSpeedCombo_->setCurrentIndex(4);
+    viewportAnimationSpeedCombo_->setFixedWidth(gt::ui::dp(90));
+    connect(viewportAnimationSpeedCombo_->lineEdit(), &QLineEdit::editingFinished, this, [this] {
+        auto text = viewportAnimationSpeedCombo_->currentText().trimmed().toLower();
+        if (text.endsWith('x') || text.endsWith(QChar(0xd7)) || text.endsWith(QStringLiteral("倍"))) text.chop(1);
+        const auto parts = text.split('/');
+        const double denominator = parts.size() == 2 ? parts.last().toDouble() : 1.;
+        setPlaybackSpeed(parts.size() <= 2 && denominator > 0. ? parts.first().toDouble() / denominator : 0.);
+    });
     animationLayout->addWidget(viewportAnimationSpeedCombo_, 0);
     viewportAnimationScaleCombo_ = new QComboBox(viewportAnimationPanel_);
-    viewportAnimationScaleCombo_->setObjectName(QStringLiteral("viewportAnimationSpeedCombo"));
+    viewportAnimationScaleCombo_->setObjectName(QStringLiteral("viewportAnimationScaleCombo"));
     viewportAnimationScaleCombo_->setToolTip(
         gt::ui::zhText(QCoreApplication::translate("CGCS", "位移放大倍数（动力时程动画）")));
     for (double factor : {1.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1000.0}) {
@@ -7274,6 +7304,10 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
             if (subnodeEditManager_ != nullptr && subnodeEditManager_->handleEscape()) {
                 return true;
             }
+            if (axialSpringDialog_) {
+                axialSpringDialog_->close();
+                return true;
+            }
             if (managerDialogOpen) {
                 if (constraintCreationManager_ != nullptr) {
                     constraintCreationManager_->close();
@@ -7425,6 +7459,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 
 void MainWindow::handleWorkspaceTabChanged(int tabIndex) {
     if (tabIndex != ModellingTab) {
+        if (axialSpringDialog_) axialSpringDialog_->close();
         if (formatBrushActive_) {
             deactivateFormatBrush(false);
         }
@@ -8454,6 +8489,7 @@ MainWindow::~MainWindow() {
     modelOpenProgressBar_ = nullptr;
     modelOpenCancelBtn_ = nullptr;
     viewportAnimationPanel_ = nullptr;
+    viewportAnimationSpeedCombo_ = nullptr;
     viewportAnimationLabel_ = nullptr;
     viewportMetaLabel_ = nullptr;
     viewportAnimationSlider_ = nullptr;
@@ -9032,6 +9068,8 @@ void MainWindow::handleTaskTreeSelectionChanged() {
     if (currentWorkspaceTab_ == AnalysisTab) {
         updateUtilityRailUi();
         const gt::analysis::AnalysisTask* task = selectedAnalysisTask();
+        drivenPlaybackFraction_ = 0.;
+        drivenPlaybackTimes_.clear();
         dynamicFrameFraction_ = 0.0;
         if (task == nullptr) {
             updateTopSolverControls();
@@ -9217,6 +9255,7 @@ void MainWindow::handleNewProject() {
 }
 
 void MainWindow::closeModellingCreationManagers() {
+    if (axialSpringDialog_) axialSpringDialog_->close();
     if (constraintCreationManager_ != nullptr) {
         constraintCreationManager_->close();
     }
@@ -9868,7 +9907,7 @@ void MainWindow::handleFormatBrush() {
     QVector<int> lineIds;
     for (int elementId : selectedElementIds()) {
         const gt::model::Element* element = guiModel_.findElement(elementId);
-        if (element != nullptr && gt::model::isLineElement(*element)) {
+        if (element != nullptr && gt::model::isLineElement(*element) && !gt::model::isAxialSpring(*element)) {
             lineIds.push_back(elementId);
         }
     }
@@ -10025,7 +10064,7 @@ void MainWindow::applyFormatBrushToPicked(const QVector<int>& elementIds,
             continue;
         }
         const gt::model::Element* element = guiModel_.findElement(elementId);
-        if (element != nullptr && gt::model::isLineElement(*element)) {
+        if (element != nullptr && gt::model::isLineElement(*element) && !gt::model::isAxialSpring(*element)) {
             targets.push_back(elementId);
         }
     }

@@ -3,6 +3,7 @@
 #include "model/ContactFaceGeometry.h"
 #include "model/GuiModel.h"
 #include "rendering/CompoundMesh.h"
+#include "rendering/AxialSpringGeometry.h"
 
 #include <QApplication>
 #include <QMouseEvent>
@@ -101,7 +102,7 @@ struct ContactFaceView::Scene {
     bool geometryDirty = true, colorsDirty = true;
     double ratio = 1.;
 
-    explicit Scene(const gt::model::GuiModel& model) {
+    explicit Scene(const gt::model::GuiModel& model,bool showMembers) {
         for (const auto& body : model.generalizedNodes()) {
             const auto mesh = gt::model::contactMesh(body);
             const auto v = mesh["vertices"].toArray(), triangles = mesh["triangles"].toArray();
@@ -136,6 +137,7 @@ struct ContactFaceView::Scene {
             }
             offsets.emplace(body.id, first);
         }
+        if(showMembers) appendMembers(model);
         projected.resize(vertices.size());
         colors.resize(faces.size());
         groupFacets();
@@ -157,6 +159,52 @@ struct ContactFaceView::Scene {
             }
         }
         filter(0, -1, -1);
+    }
+
+    // Non-pickable line geometry for assembly previews. Keep the original
+    // body triangle IDs untouched and reuse the viewport's actual routes.
+    void appendMembers(const gt::model::GuiModel& model) {
+        auto locate=[&](int id,Vec* point) {
+            auto* site=model.findSubnode(id);
+            if(!site) return false;
+            *point=site->localCoord;
+            return true;
+        };
+        for(const auto& e:model.elements()) {
+            auto face=[&](int a,int b,int c) {
+                const auto normal=Vec::crossProduct(vertices[b]-vertices[a],vertices[c]-vertices[a]);
+                const float norm=normal.length();
+                if(norm>0.) faces.push_back({0,-1,{a,b,c},normal/norm,e.appearance.color.rgb()});
+            };
+            if(gt::model::isAxialSpring(e)) {
+                Vec a,b;
+                if(e.subnodeIds.size()!=2 || !locate(e.subnodeIds[0],&a) || !locate(e.subnodeIds[1],&b)) continue;
+                const auto coil=gt::rendering::springGeometry(e,a,b,true);
+                const int base=int(vertices.size());
+                for(const auto& v:coil.vertices) vertices.push_back(v.centre+v.offset);
+                const auto& ix=coil.indices;
+                for(size_t i=0;i+2<ix.size();i+=3) face(base+ix[i],base+ix[i+1],base+ix[i+2]);
+            } else {
+                const auto path=gt::rendering::compound::route(e,locate);
+                const float r=float(e.appearance.diameter*.5);
+                if(!(r>0.f)) continue;
+                for(size_t j=1;j<path.size();++j) {
+                    const int base=int(vertices.size());
+                    const auto orient=QQuaternion::rotationTo({0,0,1},(path[j]-path[j-1]).normalized());
+                    constexpr int n=10;
+                    for(int k=0;k<n;++k) {
+                        const float t=6.2831853f*k/n;
+                        auto v=orient.rotatedVector({r*std::cos(t),r*std::sin(t),0});
+                        vertices.push_back(path[j-1]+v);
+                        vertices.push_back(path[j]+v);
+                    }
+                    for(int k=0;k<n;++k) {
+                        int a=base+2*k,b=base+2*((k+1)%n);
+                        face(a,b,b+1);face(a,b+1,a+1);
+                    }
+                }
+            }
+        }
     }
 
     // Join adjacent, nearly coplanar triangles for inexpensive hover feedback.
@@ -313,12 +361,13 @@ struct ContactFaceView::Scene {
     int hit(QPointF p) const {
         const int x = int(std::floor(p.x()*ratio)), y = int(std::floor(p.y()*ratio));
         if (x < 0 || y < 0 || x >= image.width() || y >= image.height()) return -1;
-        return ids[y*image.width() + x];
+        const int hit=ids[y*image.width()+x];
+        return hit>=0 && faces[hit].body>0 ? hit : -1;
     }
 };
 
-ContactFaceView::ContactFaceView(const gt::model::GuiModel& model, QWidget* parent)
-    : QWidget(parent), scene_(std::make_unique<Scene>(model)) {
+ContactFaceView::ContactFaceView(const gt::model::GuiModel& model, QWidget* parent,bool showMembers)
+    : QWidget(parent), scene_(std::make_unique<Scene>(model,showMembers)) {
     setObjectName(QStringLiteral("contactFaceView"));
     setAttribute(Qt::WA_OpaquePaintEvent);
     setMouseTracking(true);

@@ -1,3 +1,4 @@
+#include "model/AxialSpring.h"
 #include "analysis/InitialLagrangeEstimator.h"
 
 #include <Eigen/SVD>
@@ -44,6 +45,10 @@ Vector buildElementResponseVector(const gt::model::GuiModel& guiModel) {
             continue;
         }
 
+        if (gt::model::isAxialSpring(element)) {
+            values(idx)=gt::model::springForce(gt::model::springSettings(element),guiModel.sequenceLengthPrecise(element.subnodeIds));
+            continue;
+        }
         if (element.analysisType == 1 && element.stiffness > 0.0 && element.restLength > 0.0) {
             const double currentLength = guiModel.sequenceLengthPrecise(element.subnodeIds);
             if (std::isfinite(currentLength)) {

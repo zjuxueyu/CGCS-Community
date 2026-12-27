@@ -83,6 +83,14 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
     number(form,en?"Base (kg)":"固定端质量 (kg)","lowerMass",.000001,100000.,6);
     number(form,en?"Roller radius (mm)":"滚轮半径 (mm)","rollerMm",3.31,10.,3);
     number(form,en?"Pulley radius (mm)":"滑轮索心半径 (mm)","pulleyMm",4.1,12.39,3);
+    number(form,en?"Cable EA (N)":"钢索 EA (N)","cableEA",1.,1.e12,2);
+    for(auto key:{"springKA","springKB"}) {
+        const auto letter=QString(key).right(1);
+        auto* field=number(form,(en?"Spring ":"压簧 ")+letter+" (N/m)",key,0.,1.e10,4);
+        field->setSpecialValueText(en?"From series K":"按串联刚度反算");
+    }
+    number(form,en?"Per spring (kg)":"单簧质量 (kg)","springMass",0.,10000.,6);
+    number(form,en?"Per end (kg)":"单端压盘与螺杆 (kg)","endMass",.000001,10000.,6);
     input->addStretch();
     auto* type=new QComboBox;
     type->setObjectName("guideProfile");
@@ -116,10 +124,10 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
     }
     grid->addWidget(new QLabel("S1"),1,0);grid->addWidget(new QLabel("S2"),2,0);
     setup->addLayout(grid);
-    setup->addWidget(new QLabel(en?"Cable   A – C – B    /    ZY":"连续索   A – C – B    /    ZY"));
+    setup->addWidget(new QLabel(en?"Cable   D – A – C – B – E    /    ZY":"连续索   D – A – C – B – E    /    ZY"));
     setup->addSpacing(dp(8));setup->addLayout(set);
     number(set,en?"Tension (N)":"实际预拉力 (N)","tension",.001,1.e6,4);
-    number(set,en?"Cable K (N/m)":"等效索刚度 (N/m)","stiffness",1.,1.e10,3);
+    number(set,en?"Series K (N/m)":"索簧串联设计刚度 (N/m)","stiffness",1.,1.e10,3);
     number(set,en?"Contact K (N/m)":"法向刚度 (N/m)","contactK",1.,1.e12,3);
     number(set,en?"Friction":"摩擦系数 μ","mu",0.,10.,8)->setSingleStep(.01);
     number(set,en?"Steps per stroke":"单程步数","stepCount",2,10001,0);
@@ -234,7 +242,7 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
             task.drivenOptions.returnToStart=back->isChecked();
             workspace.analysisTaskState.tasks={task};
             placeholder->hide();delete view;
-            view=new ContactFaceView(workspace.modellingModel);
+            view=new ContactFaceView(workspace.modellingModel,nullptr,true);
             right->insertWidget(0,view,1);
             pairs->clear();
             for(auto r:c["profileContacts"].toArray()) {
@@ -243,8 +251,8 @@ bool createRollerGuide(QWidget* owner,io::ProjectWorkspace& workspace) {
             }
             highlight();valid(true);
             status->setStyleSheet("");
-            status->setText((en?QString("2 bodies    ·    2 supports    ·    1 cable    ·    %1 contacts"):
-                QString("2 个刚体    ·    2 个支座    ·    1 根连续索    ·    %1 组接触")).arg(pairs->count()));
+            status->setText((en?QString("4 bodies    ·    2 springs    ·    1 cable    ·    %1 contacts"):
+                QString("4 个刚体    ·    2 只压簧    ·    1 根连续索    ·    %1 组接触")).arg(pairs->count()));
         } catch(const std::exception& e) {
             status->setStyleSheet("color:#de8846");status->setText(QString::fromUtf8(e.what()));
         }

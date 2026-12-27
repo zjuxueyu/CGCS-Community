@@ -297,10 +297,11 @@ void MainWindow::registerAiAssetTools() {
         "材质和颜色只影响显示。启用刚体间接触还需设置 analysis.update_contact_settings。"), assetSchema(true)}, handler(true));
 }
 
-// 两个对话入口使用相同的工具定义、校验和写入逻辑。仅共享构件、显示和接触设置。
+// 两个对话入口使用相同的工具定义、校验和写入逻辑。
 void MainWindow::registerAiGeometryBridge() {
     auto& tools = geometryWorkbench_->aiAgent()->tools();
     for (const auto* key : {"query.assets","model.set_assets","geometry.read_turned_part","geometry.set_turned_part",
+                             "model.set_spring","model.list_springs",
                              "view.display_settings","view.render_settings","view.export","ground.get","ground.set","analysis.query_tasks",
                              "analysis.read_contact_settings","analysis.update_contact_settings"}) {
         if (const auto* spec = aiToolRegistry_.find(key))
