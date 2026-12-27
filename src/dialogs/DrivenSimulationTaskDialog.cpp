@@ -889,7 +889,7 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
     const auto dp=[](int px) {return gt::ui::dp(px);};
     const auto available=dialog.screen()->availableGeometry().size();
     const bool manyPairs=draft && data.value("surfaceContacts").toArray().size()>=5;
-    dialog.resize(QSize(dp(1100),dp(manyPairs?700:660)).boundedTo(available-QSize(dp(32),dp(72))));
+    dialog.resize(QSize(dp(1100),dp(manyPairs?734:686)).boundedTo(available-QSize(dp(32),dp(72))));
     dialog.setSizeGripEnabled(true);
     // End the modal event loop before passing control to the main viewport.
     // The dialog and all its draft widgets stay alive until OK or Cancel.
@@ -1060,7 +1060,7 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
                 if (isPair && j<3) {
                     item->setFlags(item->flags() & ~Qt::ItemIsEditable);
                     if (key=="type") item->setText(gt::ui::contactSurfaceLabel(row));
-                    item->setToolTip(en?"Use face options to change this pair":"请通过「接触面设置」修改接触对");
+                    item->setToolTip(en?"Double-click to edit this pair":"双击返回接触对编辑");
                 }
                 if (key=="dampingRatio" && row.contains("facePair")) {
                     item->setFlags(item->flags() & ~Qt::ItemIsEditable);
@@ -1091,19 +1091,20 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
             add->setEnabled(contactModel!=nullptr);
             auto* pick=new QPushButton(en?"+ Add":"＋ 新增",page);
             auto* edit=new QPushButton(en?"Reselect":"重新选面",page);
-            auto* advanced=new QPushButton(en?"Face settings…":"接触面设置…",page);
-            advanced->setObjectName("advancedContactPair");
-            advanced->setToolTip(en?"Select faces, contact type and normal direction":"选择接触面、接触类型和法向");
-            advanced->setEnabled(contactModel);
-            actions->addWidget(advanced);
             pick->setObjectName("newContactPair"); edit->setObjectName("editContactPair");
             pick->setEnabled(contactModel);edit->setEnabled(contactModel);
+            const auto storePair=[table,append](int index,const QJsonObject& row) {
+                const int target=index<0 ? table->rowCount() : index;
+                if(index>=0) table->removeRow(index);
+                append(row,target);
+                table->setCurrentCell(target,0);
+            };
             if (contactModel) {
-                overview=new gt::ui::ContactPairPanel(*contactModel,table,pick,edit,remove,advanced,
+                overview=new gt::ui::ContactPairPanel(*contactModel,table,pick,edit,remove,storePair,
                     {dynamicMethod,restitutionLabel,restitution,automatic,bodyFilter},tabs);
                 tabs->insertTab(0,overview,en?"Contact pairs":"接触对");
             } else { pick->hide();edit->hide(); }
-            auto invoke=[contactModel,table,append,viewport,overview,&dialog,&pendingPick](int index, bool options=false) {
+            auto invoke=[contactModel,table,storePair,viewport,overview,&dialog,&pendingPick](int index) {
                 if(!contactModel) return;
                 QJsonObject current;
                 if(index>=0) {
@@ -1124,26 +1125,24 @@ bool editContactDraft(QWidget* owner, const gt::model::GuiModel* contactModel, Q
                     if(row.isEmpty()) return;
                     if (!row.contains("facePair") && index>=0 && current.contains("dampingRatio"))
                         row["dampingRatio"]=current.value("dampingRatio");
-                    const int target=index<0 ? table->rowCount() : index;
-                    if(index>=0) table->removeRow(index);
-                    append(row,target);
-                    table->setCurrentCell(target,0);
+                    storePair(index,row);
                     if(overview) overview->reload();
                 };
-                if (viewport && !options) {
+                if (viewport) {
                     pendingPick=[=] { insert(gt::ui::pickViewportContact(viewport,*contactModel,current)); };
                     dialog.done(pickInViewport);
                 } else insert(gt::ui::pickContactFaces(table->window(),*contactModel,current));
             };
             QObject::connect(pick,&QPushButton::clicked,table,[invoke]{invoke(-1);});
             QObject::connect(add,&QPushButton::clicked,pick,&QPushButton::click);
-            QObject::connect(advanced,&QPushButton::clicked,table,[table,invoke]{invoke(table->currentRow(),true);});
             QObject::connect(edit,&QPushButton::clicked,table,[table,invoke]{
                 if(table->currentRow()>=0) invoke(table->currentRow());
                 else if(table->rowCount()) invoke(0);
             });
-            QObject::connect(table,&QTableWidget::cellDoubleClicked,table,[table,invoke](int i,int j){
-                if(j<3) invoke(i,true);
+            QObject::connect(table,&QTableWidget::cellDoubleClicked,table,[table,tabs,overview](int i,int j){
+                if (!overview || j>=3) return;
+                table->setCurrentCell(i,0);
+                tabs->setCurrentWidget(overview);
             });
         } else if(contactModel) {
             auto* list=new QComboBox(page);

@@ -37,6 +37,24 @@ template<class T> T* widget(const char* name) {
     check(item,name);
     return item;
 }
+void inlineControls(bool picked) {
+    auto* d=QApplication::activeModalWidget();
+    check(d && !d->findChild<QPushButton*>("contactPairOptions") &&
+          !d->findChild<QPushButton*>("advancedContactPair"),"no separate contact options buttons");
+    auto* type=widget<QComboBox>("pairType");
+    auto* reverse=widget<QCheckBox>("pairReverse");
+    using Mode=gt::model::ContactPickMode;
+    check(type->count()==3 && type->findData(int(Mode::Auto))>=0 &&
+          type->findData(int(Mode::Surface))>=0 && type->findData(int(Mode::Planar))>=0,
+          "main editor offers automatic, surface and planar picks");
+    check(type->isEnabled()==picked && reverse->isEnabled()==picked,
+          "only picked surfaces can be reclassified or reversed");
+}
+void editFriction(const QString& value) {
+    auto* field=widget<QLineEdit>("pairFriction");
+    field->setText(value);
+    emit field->textEdited(field->text());
+}
 void ok() {
     auto* box = QApplication::activeModalWidget()->findChild<QDialogButtonBox*>();
     check(box,"dialog buttons");
@@ -203,16 +221,10 @@ int main(int argc,char** argv) {
     QTimer::singleShot(0,[]{ok();});
     check(!edit(),"unchanged settings");
     QTimer::singleShot(0,[]{
-        QTimer::singleShot(0,[]{
-            auto* mode=widget<QComboBox>("contactPairType");
-            check(mode->count()==3 && mode->currentData().toInt()==int(gt::model::ContactPickMode::Surface),
-                  "unlinked surface mode");
-            check(widget<QComboBox>("faceContactMethod")->currentData().toString()=="augmented_lagrangian",
-                  "unlinked faces keep their contact method");
-            widget<QDoubleSpinBox>("faceMu")->setValue(.12);
-            ok();
-        });
-        widget<QPushButton>("contactPairOptions")->click();
+        inlineControls(false);
+        check(widget<QComboBox>("pairContactMethod")->currentData().toString()=="augmented_lagrangian",
+              "unlinked faces keep their contact method");
+        editFriction("0.12");
         ok();
     });
     check(edit(),"edit imported pair without triangle IDs");
@@ -234,6 +246,25 @@ int main(int argc,char** argv) {
     check(relinked.contains("pick") && relinked["surfacePair"]==pair["surfacePair"] &&
           relinked["dampingRatio"]==.53 && relinked["mu"]==.12 &&
           relinked["contactMethod"]=="augmented_lagrangian","reselection retains parameters");
+    QTimer::singleShot(0,[] {
+        using Mode=gt::model::ContactPickMode;
+        auto* type=widget<QComboBox>("pairType");
+        auto* damping=widget<QLineEdit>("pairDamping");
+        damping->clear();
+        emit damping->textEdited(damping->text());
+        editFriction("0.33");
+        type->setCurrentIndex(type->findData(int(Mode::Planar)));
+        check(!damping->isVisible() && type->currentData().toInt()==int(Mode::Planar),
+              "switch two flat surfaces to planar contact in the main editor");
+        type->setCurrentIndex(type->findData(int(Mode::Surface)));
+        check(damping->isVisible() && damping->text().isEmpty() &&
+              widget<QLineEdit>("pairFriction")->text().toDouble()==.33 &&
+              widget<QComboBox>("pairContactMethod")->currentData().toString()=="augmented_lagrangian",
+              "switch back to 3D without losing pending pair parameters");
+        qobject_cast<QDialog*>(QApplication::activeModalWidget())->reject();
+    });
+    check(!edit() && model.modelContactOptions()["surfaceContacts"].toArray().first().toObject()==relinked,
+          "cancel discards conversions and parameter edits");
     QTimer::singleShot(0,[] {
         auto* box=qobject_cast<QComboBox*>(widget<QTableWidget>("drivenSurfaceTable")->cellWidget(0,6));
         check(box && box->currentData().toString()=="augmented_lagrangian","method restored on reopen");
@@ -360,20 +391,44 @@ int main(int argc,char** argv) {
         QTimer::singleShot(0,[&] {
             auto* preview=static_cast<ContactFaceView*>(widget<QWidget>("contactFaceView"));
             check(preview->contactContains(original,ball,72),"whole selected sphere highlighted in preview");
+            inlineControls(true);
+            auto* mode=widget<QComboBox>("pairType");
+            check(mode->currentData().toInt()==int(Mode::Surface),"reopen in explicit 3D mode");
+            bool warned=false;
             QTimer::singleShot(0,[&] {
-                auto* mode=widget<QComboBox>("contactPairType");
-                check(mode->currentData().toInt()==int(Mode::Surface),"reopen in explicit 3D mode");
-                widget<QCheckBox>("contactReverse")->setChecked(true);
-                widget<QDoubleSpinBox>("faceMu")->setValue(.26);
-                ok();
+                auto* message=qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                check(message,"invalid surface conversion warning");
+                warned=true;
+                message->accept();
             });
-            widget<QPushButton>("contactPairOptions")->click();
+            mode->setCurrentIndex(mode->findData(int(Mode::Planar)));
+            check(warned && mode->currentData().toInt()==int(Mode::Surface) &&
+                  widget<QLineEdit>("pairDamping")->text().toDouble()==.32,
+                  "invalid planar conversion restores original geometry and damping");
+            mode->setCurrentIndex(mode->findData(int(Mode::Auto)));
+            check(mode->currentData().toInt()==int(Mode::Surface),"automatic resolves to 3D for the sphere");
+            widget<QCheckBox>("pairReverse")->setChecked(true);
+            editFriction("0.26");
             ok();
         });
         check(editDemo(),"edit finite surface and reverse normal");
         const auto updated=current();
         check(updated["pick"].toObject()["reverse"].toBool() && updated["mu"]==.26 &&
               updated["dampingRatio"]==.32,"3D edit preserves damping");
+        QTimer::singleShot(0,[]{
+            inlineControls(true);
+            auto* reverse=widget<QCheckBox>("pairReverse");
+            check(reverse->isChecked(),"reopen reversed contact");
+            auto* isolate=widget<QCheckBox>("previewIsolate");
+            isolate->setChecked(true);
+            widget<QPushButton>("contactOverview")->click();
+            check(!isolate->isChecked(),"overview restores the full model");
+            reverse->click();
+            editFriction("0.49");
+            widget<QComboBox>("pairContactMethod")->setCurrentIndex(1);
+            qobject_cast<QDialog*>(QApplication::activeModalWidget())->reject();
+        });
+        check(!editDemo() && current()==updated,"cancel restores orientation, method and friction");
         QTimer::singleShot(0,[]{ok();});
         check(!editDemo() && current()==updated,"unchanged surface round trip");
     }
@@ -430,7 +485,13 @@ int main(int argc,char** argv) {
             check(table->horizontalHeader()->visualIndex(6)<table->horizontalHeader()->visualIndex(3),
                   "static method and stiffness grouped");
             save("Table.png");
-            tabs->setCurrentIndex(0);
+            for (int col=0;col<3;++col) {
+                tabs->setCurrentIndex(1);
+                emit table->cellDoubleClicked(1+col,col);
+                check(tabs->currentIndex()==0 && list->currentRow()==1+col,
+                      "double-click pair identity returns to the corresponding pair");
+            }
+            list->setCurrentRow(0);
             method->setCurrentIndex(0);
             check(!e->isVisible() && damping->isEnabled(),"per-pair mode restores damping");
             d->resize(gt::ui::dp(840),gt::ui::dp(560));
@@ -459,15 +520,16 @@ int main(int argc,char** argv) {
             view->onFacePicked(row["slaveBody"].toInt(),row["pick"].toObject()["slave"].toInt());
             check(list->currentRow()==2 && widget<QLabel>("selectedContactPair")->text().endsWith("03"),
                   "preview click selects contact and updates the form heading");
+            auto* isolate=widget<QCheckBox>("previewIsolate");
+            isolate->setChecked(true);
             widget<QPushButton>("contactOverview")->click();
+            check(!isolate->isChecked(),"overview clears isolation");
             QTimer::singleShot(550,[&,list]{
                 save("Overview.png");
                 list->setCurrentRow(4);
                 QTimer::singleShot(550,[&,list] {
                     save("Impact.png");
-                    auto* edit=widget<QLineEdit>("pairFriction");
-                    edit->setText("0.067");
-                    emit edit->textEdited(edit->text());
+                    editFriction("0.067");
                     list->setCurrentRow(1);
                     QTimer::singleShot(550,[&]{
                         save("Roller.png");
@@ -485,18 +547,20 @@ int main(int argc,char** argv) {
         check(actual==rows,"other contacts unchanged");
         QTimer::singleShot(80,[&] {
             widget<QListWidget>("contactPairList")->setCurrentRow(0);
-            QTimer::singleShot(60,[&] {
-                using Mode=gt::model::ContactPickMode;
-                auto* mode=widget<QComboBox>("contactPairType");
-                check(mode->count()==3 && mode->currentData().toInt()==int(Mode::Surface),"finite CAD surface on reopen");
-                widget<QDoubleSpinBox>("faceMu")->setValue(.025);
-                save("SurfaceOptions.png");
-                ok();
-            });
-            widget<QPushButton>("contactPairOptions")->click();
+            inlineControls(true);
+            check(widget<QComboBox>("pairType")->currentData().toInt()==int(gt::model::ContactPickMode::Surface),
+                  "finite CAD surface on reopen");
+            editFriction("0.025");
+            widget<QCheckBox>("previewIsolate")->setChecked(true);
             QTimer::singleShot(520,[&] {
-                save("SurfacePair.png");
-                ok();
+                check(widget<QCheckBox>("previewIsolate")->isChecked(),"isolate selected surface");
+                save("Isolated.png");
+                widget<QPushButton>("contactOverview")->click();
+                check(!widget<QCheckBox>("previewIsolate")->isChecked(),"clear isolated preview");
+                QTimer::singleShot(520,[&] {
+                    save("SurfacePair.png");
+                    ok();
+                });
             });
         });
         check(gt::ui::editModelContacts(nullptr,ws.modellingModel,ws.analysisTaskState),"edit CAD surface parameters");

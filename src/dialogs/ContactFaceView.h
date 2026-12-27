@@ -16,6 +16,7 @@ public:
     ~ContactFaceView() override;
 
     std::function<void(int bodyId, int triangle)> onFacePicked;
+    std::function<void()> onOverviewRequested;
     void setHighlight(int slot, int bodyId, const QJsonArray& triangles);
     void setFilter(int bodyId, int firstVertex = -1, int count = -1);
     void setPlane(const QString& plane);

@@ -304,6 +304,14 @@ struct ContactFaceView::Scene {
         const auto surface = row.value("surfacePair").toObject();
         const auto master = surface.value("master").toObject(), slave = surface.value("slave").toObject();
         const int masterId = row.value("masterBody").toInt(), slaveId = row.value("slaveBody").toInt();
+        std::array<int,3> axes{};
+        bool section = false;
+        if (master["kind"]=="extrusion" && slave["kind"]=="cylinder") {
+            try {
+                axes = gt::analysis::mechanismAxes(master.value("plane"));
+                section = std::abs(slave["axis"].toArray().at(axes[2]).toDouble()) >= .99999;
+            } catch (const std::invalid_argument&) { /* use the stored triangles */ }
+        }
         auto vec = [](const QJsonArray& a) {
             return Vec(float(a.at(0).toDouble()),float(a.at(1).toDouble()),float(a.at(2).toDouble()));
         };
@@ -318,24 +326,47 @@ struct ContactFaceView::Scene {
             if (seed < 0 && corners.size() >= 3)
                 seed = nearestFace(body,(vec(corners[0].toArray())+vec(corners[1].toArray())+
                                          vec(corners[2].toArray()))/3.f);
-            const auto face=surface.value(key).toObject();
-            if (seed<0 && face["kind"]=="sphere" && face["center"].toArray().size()==3)
-                seed=nearestFace(body,vec(face["center"].toArray()));
+            if (seed >= 0 || section) continue;
+            // Analytic imports need not carry triangles. Sample the working
+            // surface, avoiding end caps and internal parts of a rigid body.
+            const auto face = surface.value(key).toObject();
+            const auto center = face["center"].toArray(), range = face["range"].toArray();
+            const float r = float(face["radius"].toDouble());
+            if (face["kind"]=="sphere" && center.size()==3 && r>0)
+                seed = nearestFace(body,vec(center)+Vec(r,0,0));
+            if (range.size()!=2) continue;
+            const float mid = float(.5*(range.at(0).toDouble()+range.at(1).toDouble()));
+            if (face["kind"]=="cylinder" && center.size()==3 && r>0) {
+                const Vec axis = vec(face["axis"].toArray()).normalized();
+                if (axis.isNull()) continue;
+                const Vec c = vec(center);
+                const Vec side = Vec::normal(axis, std::abs(axis.x())<.9f ? Vec(1,0,0) : Vec(0,1,0));
+                seed = nearestFace(body,c+axis*(mid-Vec::dotProduct(c,axis))+side*r);
+            } else if (face["kind"]=="extrusion") {
+                const auto path = face["points"].toArray();
+                if (path.size()<2) continue;
+                const auto a = path.at(path.size()/2-1).toArray(), b = path.at(path.size()/2).toArray();
+                if (a.size()!=2 || b.size()!=2) continue;
+                try {
+                    const auto [u,v,w] = gt::analysis::mechanismAxes(face.value("plane"));
+                    Vec p;
+                    p[u] = float(.5*(a.at(0).toDouble()+b.at(0).toDouble()));
+                    p[v] = float(.5*(a.at(1).toDouble()+b.at(1).toDouble()));
+                    p[w] = mid;
+                    seed = nearestFace(body,p);
+                } catch (const std::invalid_argument&) { continue; }
+            }
         }
         const auto seed = result.seeds[0] >= 0 ? result.seeds[0] : result.seeds[1];
         result.rotation = seed < 0 ? camera : faceOrientation(camera,faces[seed].normal);
         // Show the common cross section of a finite extrusion and cylinder.
-        if (master["kind"]!="extrusion" || slave["kind"]!="cylinder") return result;
+        if (!section) return result;
         const auto centre = slave.value("center").toArray();
         if (centre.size()!=3) return result;
         result.centre = vec(centre);
         result.radius = float(slave.value("radius").toDouble());
         if (!(result.radius > 0.) || !std::isfinite(result.radius)) return result;
-        std::array<int,3> axes;
-        try { axes = gt::analysis::mechanismAxes(master.value("plane")); }
-        catch (const std::invalid_argument&) { return result; }
         const auto [u,v,w] = axes;
-        if (std::abs(slave["axis"].toArray().at(w).toDouble())<.99999) return result;
         for (const auto& raw : master.value("points").toArray()) {
             const auto xy = raw.toArray();
             if (xy.size()!=2 || !xy[0].isDouble() || !xy[1].isDouble()) continue;
@@ -682,10 +713,21 @@ void ContactFaceView::setHighlight(int slot, int bodyId, const QJsonArray& trian
 
 void ContactFaceView::isolateSelected() {
     auto& s=*scene_;
-    s.flight.stop();
+    // Imported contacts can lack a corresponding display mesh. In that
+    // case keep the overview or the analytical section instead of fitting
+    // an empty selection.
+    if (std::none_of(s.faces.begin(),s.faces.end(),[](const Face& f){ return f.selected; })) return;
     s.visible.clear();
-    for(int i=0;i<int(s.faces.size());++i) if(s.faces[i].selected) s.visible.push_back(i);
-    s.fit();
+    for (int i=0; i<int(s.faces.size()); ++i) if (s.faces[i].selected) s.visible.push_back(i);
+    if (s.focusing) {
+        // focusContact already framed the selected patches. Preserve the
+        // target orientation and any camera flight still in progress.
+        s.hover = -1;
+        s.geometryDirty = true;
+    } else {
+        s.flight.stop();
+        s.fit();
+    }
     update();
 }
 
@@ -784,6 +826,10 @@ void ContactFaceView::mouseDoubleClickEvent(QMouseEvent*) {
     scene_->button = Qt::NoButton;
     scene_->dragging = false;
     setCursor(Qt::CrossCursor);
+    if (onOverviewRequested) {
+        onOverviewRequested();
+        return;
+    }
     if (scene_->focusing) resetOverview();
     else setPlane({});
 }

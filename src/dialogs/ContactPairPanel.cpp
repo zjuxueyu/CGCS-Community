@@ -2,6 +2,7 @@
 #include "dialogs/ContactFaceView.h"
 #include "dialogs/ContactFaceDialog.h"
 #include "model/GuiModel.h"
+#include "model/ContactPairPick.h"
 #include "ui/ChineseLocalization.h"
 #include "ui/UiLanguage.h"
 #include "ui/UiScale.h"
@@ -17,6 +18,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSignalBlocker>
 #include <QSplitter>
@@ -145,7 +147,7 @@ QLabel* sectionLabel(const QString& text) {
 }
 
 ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* table, QPushButton* add,
-                                   QPushButton* replace, QPushButton* remove, QPushButton* advanced,
+                                   QPushButton* replace, QPushButton* remove, const StorePair& storePair,
                                    ModelControls dynamics, QWidget* parent)
     : QWidget(parent), model_(model), table_(table), replace_(replace), remove_(remove) {
     const bool en=isEnglish();
@@ -234,9 +236,21 @@ ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* t
     stiffness_=field("pairStiffness",3);
     friction_=field("pairFriction",4);
     damping_=field("pairDamping",5);
-    row(0,new QLabel(en?"Friction μ":"摩擦系数 μ"),friction_);
+    auto* faceOptions=new QWidget(form_);
+    auto* faceRow=new QHBoxLayout(faceOptions);
+    faceRow->setContentsMargins(0,0,0,0);
+    faceRow->setSpacing(dp(10));
+    type_=new QComboBox(faceOptions);
+    type_->setObjectName("pairType");
+    configureContactModes(type_,{});
+    reverse_=new QCheckBox(en?"Flip normal":"反向法线",faceOptions);
+    reverse_->setObjectName("pairReverse");
+    faceRow->addWidget(type_,1);
+    faceRow->addWidget(reverse_);
+    row(0,new QLabel(en?"Contact type":"接触类型"),faceOptions);
+    row(1,new QLabel(en?"Friction μ":"摩擦系数 μ"),friction_);
     dampingLabel_=new QLabel(en?"Damping ratio":"法向阻尼比");
-    row(1,dampingLabel_,damping_);
+    row(2,dampingLabel_,damping_);
     const auto dividerAt=[props](int i) {
         auto* divider=new QFrame;
         divider->setFixedHeight(1);
@@ -251,29 +265,29 @@ ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* t
         props->addWidget(hint,i,1);
         return hint;
     };
-    dividerAt(2);
-    staticScope_=section(3,en?"Static contact":"静力接触",{});
+    dividerAt(3);
+    staticScope_=section(4,en?"Static contact":"静力接触",{});
     staticScope_->setObjectName("staticContactScope");
     staticScope_->setMinimumWidth(fontMetrics().horizontalAdvance(en?"Includes initial equilibrium":"含初始平衡"));
-    row(4,new QLabel(en?"Method":"求解方法"),method_);
-    row(5,new QLabel(en?"Stiffness (N/m)":"刚度 (N/m)"),stiffness_);
+    row(5,new QLabel(en?"Method":"求解方法"),method_);
+    row(6,new QLabel(en?"Stiffness (N/m)":"刚度 (N/m)"),stiffness_);
     stiffness_->setToolTip(en?"Penalty stiffness or initial augmentation parameter":"罚函数刚度或初始增广系数。");
     setDynamicPolicy(model.modelContactOptions().value("unifiedContact").toBool(),false);
     if (dynamics.method) {
         // The two methods and their numeric fields share one grid. The model
         // settings are still available when no explicit face pair exists.
-        dividerAt(6);
+        dividerAt(7);
         pairFields_=form_->findChildren<QWidget*>(QString(),Qt::FindDirectChildrenOnly);
-        auto* scope=section(7,en?"Dynamic contact":"动力接触",en?"Whole model":"全模型");
+        auto* scope=section(8,en?"Dynamic contact":"动力接触",en?"Whole model":"全模型");
         scope->setToolTip(dynamics.method->toolTip());
-        row(8,new QLabel(en?"Method":"求解方法"),dynamics.method);
-        row(9,dynamics.restitutionLabel,dynamics.restitution);
+        row(9,new QLabel(en?"Method":"求解方法"),dynamics.method);
+        row(10,dynamics.restitutionLabel,dynamics.restitution);
         auto* collision=new QHBoxLayout;
         collision->setContentsMargins(0,dp(2),0,0);
         collision->addWidget(dynamics.automatic);
         collision->addStretch();
         collision->addWidget(dynamics.bodies);
-        props->addLayout(collision,10,0,1,2);
+        props->addLayout(collision,11,0,1,2);
     }
     column->addWidget(form_);
     split->addWidget(left);
@@ -282,20 +296,16 @@ ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* t
     canvas->setContentsMargins(0,0,0,0);
     canvas->setSpacing(column->spacing());
     auto* bar=new QHBoxLayout;
-    title_=new QLabel;
-    title_->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Preferred);
-    title_->setTextFormat(Qt::PlainText);
-    auto font=title_->font();font.setBold(true);title_->setFont(font);
-    bar->addWidget(title_,1);
-    auto* options=new QPushButton(advanced->text());
-    options->setObjectName("contactPairOptions");
-    options->setToolTip(advanced->toolTip());
-    connect(options,&QPushButton::clicked,advanced,&QPushButton::click);
+    bar->addStretch();
+    isolate_=new QCheckBox(en?"Selected faces only":"仅看选面");
+    isolate_->setObjectName("previewIsolate");
+    bar->addWidget(isolate_);
+    bar->addSpacing(dp(4));
     locate_=new QPushButton(en?"Focus":"定位");
     locate_->setObjectName("focusContactPair");
     auto* all=new QPushButton(en?"Fit all":"全景");
     all->setObjectName("contactOverview");
-    for (auto* b : {options,locate_,all}) {
+    for (auto* b : {locate_,all}) {
         b->setAutoDefault(false);
         bar->addWidget(b);
     }
@@ -308,7 +318,46 @@ ContactPairPanel::ContactPairPanel(const model::GuiModel& model, QTableWidget* t
     split->setSizes({dp(348),dp(720)});
     split->setStretchFactor(0,0);
     split->setStretchFactor(1,1);
-    connect(all,&QPushButton::clicked,this,[this]{view_->resetOverview();});
+    connect(all,&QPushButton::clicked,this,[this]{
+        const QSignalBlocker blocker(isolate_);
+        isolate_->setChecked(false);
+        view_->resetOverview();
+    });
+    view_->onOverviewRequested=[all]{all->click();};
+    connect(isolate_,&QCheckBox::toggled,this,[this]{focus(list_->currentRow(),false);});
+    // Rebuild only the selected geometry. Resolve against the saved mesh keys,
+    // using the table draft so pending edits and exact values survive a change.
+    const auto changeFaces=[this,storePair,en] {
+        const int i=list_->currentRow();
+        if (i<0 || i>=rows_.size() || !type_->isEnabled()) return;
+        const auto mode=model::ContactPickMode(type_->currentData().toInt());
+        auto request=contactRow(table_,i,surfaceColumns());
+        auto pick=request.value("pick").toObject();
+        QString error;
+        if (pick.isEmpty()) {
+            error=en?"Check the numeric values for this pair.":"请先检查当前接触对的参数值。";
+        } else {
+            pick["mode"]=mode==model::ContactPickMode::Planar?"planar":
+                         mode==model::ContactPickMode::Surface?"surface":"auto";
+            pick["reverse"]=reverse_->isChecked();
+            request["pick"]=pick;
+            QJsonObject updated;
+            try {
+                updated=model::resolveContactPick(model_,request);
+            } catch (const std::exception& e) {
+                error=QString::fromUtf8(e.what());
+            }
+            if (!updated.isEmpty()) {
+                storePair(i,updated);
+                reload(false);
+                return;
+            }
+        }
+        syncFaceOptions(rows_[i]);
+        QMessageBox::warning(window(),en?"Contact pair":"接触对",error);
+    };
+    connect(type_,&QComboBox::currentIndexChanged,this,changeFaces);
+    connect(reverse_,&QCheckBox::toggled,this,changeFaces);
     connect(locate_,&QPushButton::clicked,this,[this]{focus(list_->currentRow());});
     connect(list_,&QListWidget::currentRowChanged,this,[this](int index){select(index,true);});
     // A click on an already active row also restores its framing after an orbit.
@@ -382,6 +431,11 @@ void ContactPairPanel::select(int i, bool animate) {
     replace_->setEnabled(exists);
     remove_->setEnabled(exists);
     locate_->setEnabled(valid);
+    isolate_->setEnabled(valid);
+    if (!valid) {
+        const QSignalBlocker blocker(isolate_);
+        isolate_->setChecked(false);
+    }
     if (pairFields_.isEmpty()) form_->setVisible(valid);
     else {
         for (auto* field:pairFields_) field->setVisible(valid);
@@ -396,14 +450,32 @@ void ContactPairPanel::select(int i, bool animate) {
         damping_->setText(flat ? QString() : table_->item(i,5)->text());
         damping_->setVisible(!flat);
         dampingLabel_->setVisible(!flat);
-        title_->setText(contactSurfaceLabel(row));
-    } else title_->setText(en?"Model":"模型全景");
-    title_->setToolTip(title_->text());
-    view_->focusContact(row,animate);
+        syncFaceOptions(row);
+    }
+    focus(i,animate);
 }
 
-void ContactPairPanel::focus(int index) {
-    if (index>=0 && index<rows_.size()) view_->focusContact(rows_[index]);
+void ContactPairPanel::syncFaceOptions(const QJsonObject& row) {
+    const QSignalBlocker typeBlock(type_),reverseBlock(reverse_);
+    const auto pick=row.value("pick").toObject();
+    const bool linked=pick["master"].toInt(-1)>=0 && pick["slave"].toInt(-1)>=0;
+    type_->setEnabled(linked);
+    reverse_->setEnabled(linked);
+    const auto mode=row.contains("facePair") ? model::ContactPickMode::Planar : model::ContactPickMode::Surface;
+    type_->setCurrentIndex(type_->findData(int(mode)));
+    reverse_->setChecked(pick["reverse"].toBool());
+    const auto relink=isEnglish()?"Reselect the two faces to change type or normal.":"请先重新选面，再更改接触类型或法线。";
+    type_->parentWidget()->setToolTip(linked?contactSurfaceLabel(row):QString::fromUtf8(relink));
+    reverse_->setToolTip(linked?(isEnglish()?"Reverse the master face normal":"反转主面法线"):relink);
+}
+
+void ContactPairPanel::focus(int index,bool animate) {
+    if (index<0 || index>=rows_.size() || rows_[index].isEmpty()) {
+        view_->resetOverview(animate);
+        return;
+    }
+    view_->focusContact(rows_[index],animate && !isolate_->isChecked());
+    if (isolate_->isChecked()) view_->isolateSelected();
 }
 
 namespace {

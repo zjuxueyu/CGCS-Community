@@ -2,6 +2,7 @@
 
 #include <QJsonObject>
 #include <QWidget>
+#include <functional>
 
 class ContactFaceView;
 class QCheckBox;
@@ -26,23 +27,26 @@ public:
         QCheckBox* automatic;
         QPushButton* bodies;
     };
+    using StorePair = std::function<void(int,const QJsonObject&)>;
     ContactPairPanel(const model::GuiModel& model, QTableWidget* table, QPushButton* add,
-                     QPushButton* replace, QPushButton* remove, QPushButton* advanced,
+                     QPushButton* replace, QPushButton* remove, const StorePair& storePair,
                      ModelControls dynamics, QWidget* parent);
     void reload(bool animate = true);
     void setDynamicPolicy(bool unified, bool overridden);
 private:
     void select(int index, bool animate);
-    void focus(int index);
+    void focus(int index, bool animate = true);
+    void syncFaceOptions(const QJsonObject& row);
     const model::GuiModel& model_;
     QTableWidget* table_;
     QListWidget* list_;
     ContactFaceView* view_;
     QPushButton *replace_, *remove_, *locate_;
-    QLabel *currentPair_, *title_, *empty_, *dampingLabel_, *staticScope_;
+    QLabel *currentPair_, *empty_, *dampingLabel_, *staticScope_;
     QWidget* form_;
     QList<QWidget*> pairFields_;
-    QComboBox* method_;
+    QComboBox *method_, *type_;
+    QCheckBox *reverse_, *isolate_;
     QLineEdit *stiffness_, *friction_, *damping_;
     QList<QJsonObject> rows_;
 };
