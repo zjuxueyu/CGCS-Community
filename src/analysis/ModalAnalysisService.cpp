@@ -2,8 +2,7 @@
 
 #include "util/ExceptionText.h"
 
-#include "analysis/CasadiEquilibriumSystemBuilder.h"
-#include "math/ConstraintNullspace.h"
+#include "analysis/ConstraintTangentState.h"
 #include "math/SpectraEigenSolver.h"
 
 #include <QStringList>
@@ -26,147 +25,6 @@ using gt::math::Matrix;
 using gt::math::SparseMatrix;
 using gt::math::Vector;
 using gt::math::Vector3;
-
-// 约束零空间的秩判定阈值（绝对奇异值），与原稠密 SVD 实现一致。
-constexpr double kConstraintRankTolerance = 1.0e-6;
-
-Vector solveLeastSquares(const Matrix& A, const Vector& b) {
-    if (A.rows() <= 0 || A.cols() <= 0) {
-        return Vector::Zero(0);
-    }
-    Eigen::JacobiSVD<Matrix> svd(A, Eigen::ComputeThinU | Eigen::ComputeThinV);
-    if (svd.singularValues().size() <= 0) {
-        return Vector::Zero(A.cols());
-    }
-    const double maxSingular = svd.singularValues().maxCoeff();
-    const double tol = std::max(A.rows(), A.cols()) * std::numeric_limits<double>::epsilon() * maxSingular;
-    Vector invValues = Vector::Zero(svd.singularValues().size());
-    for (int idx = 0; idx < svd.singularValues().size(); ++idx) {
-        if (svd.singularValues()(idx) > tol) {
-            invValues(idx) = 1.0 / svd.singularValues()(idx);
-        }
-    }
-    return svd.matrixV() * invValues.asDiagonal() * svd.matrixU().transpose() * b;
-}
-
-SparseMatrix sparseConstraintRows(const SparseMatrix& jacobian, int dofNumber, int constraintNumber) {
-    if (dofNumber <= 0 || constraintNumber <= 0
-        || jacobian.rows() < dofNumber + constraintNumber || jacobian.cols() < dofNumber) {
-        return SparseMatrix(std::max(0, constraintNumber), std::max(0, dofNumber));
-    }
-    SparseMatrix block = jacobian.block(dofNumber, 0, constraintNumber, dofNumber);
-    block.makeCompressed();
-    return block;
-}
-
-Vector recoverLagrangeMultipliers(const CasadiEquilibriumSystem& system, const Vector& q) {
-    if (system.constraintNumber <= 0) {
-        return Vector::Zero(0);
-    }
-    Vector state = Vector::Zero(system.unknownNumber);
-    state.head(system.dofNumber) = q;
-    const Vector residual = system.residualFunction(state);
-    if (residual.size() < system.dofNumber) {
-        return Vector::Zero(system.constraintNumber);
-    }
-    if (system.sparseJacobianFunction) {
-        const SparseMatrix sparseJacobian = system.sparseJacobianFunction(state);
-        if (sparseJacobian.rows() >= system.dofNumber + system.constraintNumber
-            && sparseJacobian.cols() >= system.dofNumber) {
-            return gt::math::constraintTransposeMinimumNormSolve(
-                sparseConstraintRows(sparseJacobian, system.dofNumber, system.constraintNumber),
-                -residual.head(system.dofNumber));
-        }
-    }
-    const Matrix jacobian = system.jacobianFunction(state);
-    if (jacobian.rows() < system.dofNumber + system.constraintNumber
-        || jacobian.cols() < system.dofNumber) {
-        return Vector::Zero(system.constraintNumber);
-    }
-    const Matrix Jc = jacobian.block(system.dofNumber, 0, system.constraintNumber, system.dofNumber);
-    return solveLeastSquares(Jc.transpose(), -residual.head(system.dofNumber));
-}
-
-Vector buildConsistentState(const CasadiEquilibriumSystem& system,
-                            const Vector& inputState,
-                            const ModalAnalysisOptions& options) {
-    Vector state = inputState;
-    if (state.size() <= 0) {
-        state = system.initialGuess;
-    }
-    if (state.size() < system.dofNumber) {
-        throw std::runtime_error("Modal analysis state vector is smaller than the DOF count.");
-    }
-    if (state.size() < system.unknownNumber) {
-        Vector padded = Vector::Zero(system.unknownNumber);
-        padded.head(state.size()) = state;
-        state = padded;
-    } else if (state.size() > system.unknownNumber) {
-        state = state.head(system.unknownNumber);
-    }
-
-    if (system.constraintNumber > 0) {
-        if (options.forceZeroLagrangeMultipliers) {
-            state.tail(system.constraintNumber).setZero();
-        } else {
-            bool hasLambda = inputState.size() >= system.unknownNumber;
-            if (hasLambda) {
-                for (int idx = 0; idx < system.constraintNumber; ++idx) {
-                    if (!std::isfinite(state(system.dofNumber + idx))) {
-                        hasLambda = false;
-                        break;
-                    }
-                }
-            }
-            if (!hasLambda) {
-                state.tail(system.constraintNumber) =
-                    recoverLagrangeMultipliers(system, state.head(system.dofNumber));
-            }
-        }
-    }
-    return state;
-}
-
-SparseMatrix computeConstraintSpace(const SparseMatrix& constraintMatrix, int dofNumber) {
-    if (dofNumber <= 0) {
-        return SparseMatrix(0, 0);
-    }
-    if (constraintMatrix.rows() <= 0) {
-        SparseMatrix identity(dofNumber, dofNumber);
-        identity.setIdentity();
-        return identity;
-    }
-    if (constraintMatrix.cols() != dofNumber) {
-        return SparseMatrix(dofNumber, 0);
-    }
-    return gt::math::constraintNullspaceBasis(constraintMatrix, kConstraintRankTolerance);
-}
-
-SparseMatrix symmetrized(const SparseMatrix& matrix) {
-    SparseMatrix result = 0.5 * (matrix + SparseMatrix(matrix.transpose()));
-    result.makeCompressed();
-    return result;
-}
-
-SparseMatrix symmetrizedSparseDofBlock(const SparseMatrix& jacobian, int dofNumber) {
-    if (dofNumber <= 0 || jacobian.rows() < dofNumber || jacobian.cols() < dofNumber) {
-        return SparseMatrix(0, 0);
-    }
-    return symmetrized(jacobian.block(0, 0, dofNumber, dofNumber));
-}
-
-SparseMatrix symmetrizedDenseDofBlock(const Matrix& jacobian, int dofNumber) {
-    if (dofNumber <= 0 || jacobian.rows() < dofNumber || jacobian.cols() < dofNumber) {
-        return SparseMatrix(0, 0);
-    }
-    return symmetrized(Matrix(jacobian.block(0, 0, dofNumber, dofNumber)).sparseView());
-}
-
-// Tᵀ A T：T 为约束零空间的正交基（稀疏，多为单位列），乘积保持稀疏。
-SparseMatrix projectOntoConstraintSpace(const SparseMatrix& matrix, const SparseMatrix& basis) {
-    const SparseMatrix basisTranspose = basis.transpose();
-    return symmetrized(basisTranspose * (matrix * basis));
-}
 
 // 投影质量阵非正定时定位原因：未被约束消去、且对角质量为零的自由度（最常见是密度为 0 的
 // 梁单元留下的梁节点转动自由度）。返回空串表示不是这种情形。
@@ -416,38 +274,21 @@ ModalAnalysisResult ModalAnalysisService::analyze(const SolverTables& inputTable
     result.unknownNumber = system.unknownNumber;
 
     reportProgress(options, QStringLiteral("state"), QStringLiteral("正在整理平衡状态..."), 2, kTotalSteps);
-    const Vector state = buildConsistentState(system, equilibriumState, options);
+    const Vector state = constraint_tangent::equilibriumState(system, equilibriumState,
+                                                             options.forceZeroLagrangeMultipliers);
     result.equilibriumState = state;
 
     reportProgress(options, QStringLiteral("jacobian"), QStringLiteral("正在计算切线刚度和约束矩阵..."), 3, kTotalSteps);
-    SparseMatrix sparseJacobian;
-    bool hasSparseJacobian = false;
-    if (system.sparseJacobianFunction) {
-        sparseJacobian = system.sparseJacobianFunction(state);
-        hasSparseJacobian = sparseJacobian.rows() >= system.dofNumber
-                            && sparseJacobian.cols() >= system.dofNumber;
-    }
-    const SparseMatrix constraintMatrix =
-        hasSparseJacobian
-            ? sparseConstraintRows(sparseJacobian, system.dofNumber, system.constraintNumber)
-            : SparseMatrix();
-    const Matrix jacobian = hasSparseJacobian ? Matrix() : system.jacobianFunction(state);
-    result.constraintSpace = computeConstraintSpace(
-        hasSparseJacobian || system.constraintNumber <= 0
-            ? constraintMatrix
-            : SparseMatrix(Matrix(jacobian.block(system.dofNumber, 0, system.constraintNumber, system.dofNumber))
-                               .sparseView()),
-        system.dofNumber);
+    const SparseMatrix jacobian = constraint_tangent::jacobianAt(system, state);
+    result.constraintSpace = math::constraintTangentBasis(constraint_tangent::constraintRows(system, jacobian));
     if (result.constraintSpace.cols() <= 0) {
         throw std::runtime_error("Modal analysis has no unconstrained DOF after projection.");
     }
     result.projectedDofNumber = static_cast<int>(result.constraintSpace.cols());
 
-    const SparseMatrix stiffness =
-        hasSparseJacobian
-            ? symmetrizedSparseDofBlock(sparseJacobian, system.dofNumber)
-            : symmetrizedDenseDofBlock(jacobian, system.dofNumber);
-    result.projectedStiffnessMatrix = projectOntoConstraintSpace(stiffness, result.constraintSpace);
+    const SparseMatrix stiffness = constraint_tangent::symmetrized(
+        jacobian.block(0, 0, system.dofNumber, system.dofNumber));
+    result.projectedStiffnessMatrix = constraint_tangent::project(stiffness, result.constraintSpace);
 
     reportProgress(options, QStringLiteral("mass"), QStringLiteral("正在通过动能自动微分生成质量矩阵..."), 4, kTotalSteps);
     ModalMassOptions massOptions;
@@ -458,10 +299,10 @@ ModalAnalysisResult ModalAnalysisService::analyze(const SolverTables& inputTable
     }
     const Vector qState = state.head(system.dofNumber);
     result.massMatrix = massSystem.sparseMassMatrixFunction
-                            ? symmetrized(massSystem.sparseMassMatrixFunction(qState))
-                            : symmetrized(massSystem.massMatrixFunction(qState).sparseView());
+                            ? constraint_tangent::symmetrized(massSystem.sparseMassMatrixFunction(qState))
+                            : constraint_tangent::symmetrized(massSystem.massMatrixFunction(qState).sparseView());
     result.warnings = massSystem.warnings;
-    result.projectedMassMatrix = projectOntoConstraintSpace(result.massMatrix, result.constraintSpace);
+    result.projectedMassMatrix = constraint_tangent::project(result.massMatrix, result.constraintSpace);
 
     const int projectedDof = result.projectedDofNumber;
     const int targetCount = std::max(1, std::min(options.modeCount, projectedDof));

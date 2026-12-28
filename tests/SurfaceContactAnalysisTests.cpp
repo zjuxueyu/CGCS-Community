@@ -73,6 +73,16 @@ struct Scene {
         check(id>0,"create support");
         return id;
     }
+    void copyPair() {
+        // Imported analytic definitions do not have the viewport pick IDs
+        // checked by the editor. Exercise this independent solver path.
+        row.remove("pick");
+        auto settings = model.modelContactOptions();
+        settings["surfaceContacts"] = A{row, row};
+        QString error;
+        if (!gt::model::setModelContactOptions(model,settings,&error))
+            throw std::runtime_error(error.toStdString());
+    }
     O taskOnly() {
         QString error;
         if (!gt::model::setModelContactOptions(model,{},&error))
@@ -157,8 +167,9 @@ void validation() {
     check(rejected,"stale mesh reached the solver");
 }
 
-void equilibrium(bool loaded) {
+void equilibrium(bool loaded, bool duplicate=false) {
     Scene s;
+    if (duplicate) s.copyPair();
     s.hold(s.ball,!loaded);
     auto form=loaded ? defaultStaticOptions() : FormFindingOptions{};
     form.contactOptions=s.differentTask();
@@ -173,7 +184,8 @@ void equilibrium(bool loaded) {
         form.activeLoadGroupIds.push_back(group);
     }
     const auto t=FormFindingModelBuilder::build(s.model,form);
-    check(t.surfaceContacts==A{s.row} && t.contactMeshes.empty(),"resolve model surface before collecting DOFs");
+    check(t.surfaceContacts==(duplicate?A{s.row,s.row}:A{s.row}) && t.contactMeshes.empty(),
+          "resolve model surface before collecting DOFs");
     const auto solved=FormFindingService::run(s.model,form);
     check(solved.exitFlag>0,"equilibrium convergence");
     const double normal=s.reaction(makeRuntimeResultFrame(solved).frameForces);
@@ -369,8 +381,9 @@ void augmentedDrop(double ratio) {
     std::cout<<"augmented drop ratio="<<ratio<<" rebound="<<r.steps.back().velocity[z]<<std::endl;
 }
 
-void dynamic(bool automatic,bool taskOnly=false) {
+void dynamic(bool automatic,bool taskOnly=false,bool duplicate=false) {
     Scene s(automatic);
+    if (duplicate) s.copyPair();
     DynamicAnalysisOptions d;
     d.startFromCurrentState=true;
     d.analysisType="impact";
@@ -381,7 +394,8 @@ void dynamic(bool automatic,bool taskOnly=false) {
     d.dampingRatio=0.;
     d.robotDynamics=taskOnly?s.taskOnly():s.differentTask();
     const auto t=buildDynamicTables(s.model,{},d);
-    check(t.surfaceContacts==A{s.row} && t.contactMeshes.empty()!=automatic,"dynamics contact dispatch");
+    check(t.surfaceContacts==(duplicate?A{s.row,s.row}:A{s.row}) && t.contactMeshes.empty()!=automatic,
+          "dynamics contact dispatch");
     const auto r=DynamicAnalysisService::analyze(t,{},d);
     check(r.completed && r.steps.size()==5,"dynamic history");
     int base=-1;
@@ -402,6 +416,11 @@ int main(int argc,char** argv) {
         validation();
         equilibrium(false);
         equilibrium(true);
+        // A copied face definition must leave both stored rows intact, but
+        // cannot double the contact stiffness, tangent or reaction.
+        equilibrium(false,true);
+        equilibrium(true,true);
+        dynamic(true,false,true);
         obliqueImpactProjection();
         augmentedEquilibrium();
         augmentedDrop(0.);

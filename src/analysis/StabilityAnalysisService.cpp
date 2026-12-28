@@ -2,7 +2,7 @@
 
 #include "util/ExceptionText.h"
 
-#include "analysis/CasadiEquilibriumSystemBuilder.h"
+#include "analysis/ConstraintTangentState.h"
 #include "math/LobpcgEigenSolver.h"
 #include "math/SpectraEigenSolver.h"
 
@@ -304,147 +304,6 @@ StabilityReferenceConstraintInfo augmentReferenceConstraints(const Matrix& nodeT
     return info;
 }
 
-Vector solveLeastSquares(const Matrix& A, const Vector& b) {
-    if (A.rows() <= 0 || A.cols() <= 0) {
-        return Vector::Zero(0);
-    }
-    Eigen::JacobiSVD<Matrix> svd(A, Eigen::ComputeThinU | Eigen::ComputeThinV);
-    if (svd.singularValues().size() <= 0) {
-        return Vector::Zero(A.cols());
-    }
-    const double maxSingular = svd.singularValues().maxCoeff();
-    const double tol = std::max(A.rows(), A.cols()) * std::numeric_limits<double>::epsilon() * maxSingular;
-    Vector invValues = Vector::Zero(svd.singularValues().size());
-    for (int idx = 0; idx < svd.singularValues().size(); ++idx) {
-        if (svd.singularValues()(idx) > tol) {
-            invValues(idx) = 1.0 / svd.singularValues()(idx);
-        }
-    }
-    return svd.matrixV() * invValues.asDiagonal() * svd.matrixU().transpose() * b;
-}
-
-Vector recoverLagrangeMultipliers(const CasadiEquilibriumSystem& system,
-                                  const Vector& q,
-                                  const StabilityAnalysisOptions& options) {
-    if (system.constraintNumber <= 0) {
-        return Vector::Zero(0);
-    }
-    Vector lambdaZero = Vector::Zero(system.constraintNumber);
-    Vector state(system.unknownNumber);
-    state.head(system.dofNumber) = q;
-    state.tail(system.constraintNumber) = lambdaZero;
-
-    const Vector residual = system.residualFunction(state);
-    if (residual.size() < system.dofNumber) {
-        return Vector::Zero(system.constraintNumber);
-    }
-    const Vector g0 = residual.head(system.dofNumber);
-    const Matrix jacobian = system.jacobianFunction(state);
-    if (jacobian.rows() < system.dofNumber + system.constraintNumber
-        || jacobian.cols() < system.dofNumber) {
-        return Vector::Zero(system.constraintNumber);
-    }
-    const Matrix Jc = jacobian.block(system.dofNumber, 0, system.constraintNumber, system.dofNumber);
-    return solveLeastSquares(Jc.transpose(), -g0);
-}
-
-Vector buildConsistentState(const CasadiEquilibriumSystem& system,
-                            const Vector& inputState,
-                            const StabilityAnalysisOptions& options) {
-    Vector state = inputState;
-    if (state.size() <= 0) {
-        state = system.initialGuess;
-    } else {
-        const int originalCount = state.size();
-        if (state.size() < system.dofNumber) {
-            throw std::runtime_error("State vector length is smaller than the DOF count.");
-        }
-        if (state.size() < system.unknownNumber) {
-            Vector padded = Vector::Zero(system.unknownNumber);
-            padded.head(state.size()) = state;
-            state = padded;
-        } else if (state.size() > system.unknownNumber) {
-            state = state.head(system.unknownNumber);
-        }
-
-        const int lambdaCount = system.constraintNumber;
-        if (lambdaCount > 0) {
-            if (options.forceZeroLagrangeMultipliers) {
-                state.tail(lambdaCount).setZero();
-            } else {
-                bool hasProvidedLambda = originalCount >= system.unknownNumber;
-                if (hasProvidedLambda) {
-                    for (int idx = 0; idx < lambdaCount; ++idx) {
-                        if (!std::isfinite(state(system.dofNumber + idx))) {
-                            hasProvidedLambda = false;
-                            break;
-                        }
-                    }
-                }
-                if (!hasProvidedLambda) {
-                    state.tail(lambdaCount) =
-                        recoverLagrangeMultipliers(system, state.head(system.dofNumber), options);
-                }
-            }
-        }
-    }
-    return state;
-}
-
-Matrix computeConstraintSpace(const Matrix& jacobian, int dofNumber, int constraintNumber) {
-    if (dofNumber <= 0) {
-        return Matrix::Zero(0, 0);
-    }
-    if (constraintNumber <= 0) {
-        return Matrix::Identity(dofNumber, dofNumber);
-    }
-
-    const Matrix constraintMatrix = jacobian.block(dofNumber, 0, constraintNumber, dofNumber);
-    if (constraintMatrix.rows() <= 0 || constraintMatrix.cols() <= 0) {
-        return Matrix::Identity(dofNumber, dofNumber);
-    }
-
-    Eigen::JacobiSVD<Matrix> svd(constraintMatrix, Eigen::ComputeFullV);
-    const Vector singularValues = svd.singularValues();
-    int rankValue = 0;
-    for (int idx = 0; idx < singularValues.size(); ++idx) {
-        if (singularValues(idx) > 1.0e-6) {
-            ++rankValue;
-        }
-    }
-    const int nullity = dofNumber - rankValue;
-    if (nullity <= 0) {
-        return Matrix::Zero(dofNumber, 0);
-    }
-    return svd.matrixV().rightCols(nullity);
-}
-
-Matrix computeConstraintSpaceFromConstraintMatrix(const Matrix& constraintMatrix, int dofNumber) {
-    if (dofNumber <= 0) {
-        return Matrix::Zero(0, 0);
-    }
-    if (constraintMatrix.rows() <= 0) {
-        return Matrix::Identity(dofNumber, dofNumber);
-    }
-    if (constraintMatrix.cols() != dofNumber) {
-        return Matrix::Zero(dofNumber, 0);
-    }
-
-    Eigen::JacobiSVD<Matrix> svd(constraintMatrix, Eigen::ComputeFullV);
-    const Vector singularValues = svd.singularValues();
-    int rankValue = 0;
-    for (int idx = 0; idx < singularValues.size(); ++idx) {
-        if (singularValues(idx) > 1.0e-6) {
-            ++rankValue;
-        }
-    }
-    const int nullity = dofNumber - rankValue;
-    if (nullity <= 0) {
-        return Matrix::Zero(dofNumber, 0);
-    }
-    return svd.matrixV().rightCols(nullity);
-}
-
 QString classifyStability(const Vector& eigenvalues, double tolerance) {
     if (eigenvalues.size() <= 0) {
         return QStringLiteral("undetermined");
@@ -512,53 +371,6 @@ std::vector<Matrix> buildDeformedNodeTables(const SolverTables& tables,
     }
 
     return tablesOut;
-}
-
-SparseMatrix symmetrizedSparseDofBlock(const SparseMatrix& jacobian, int dofNumber) {
-    if (dofNumber <= 0 || jacobian.rows() < dofNumber || jacobian.cols() < dofNumber) {
-        return SparseMatrix(0, 0);
-    }
-    SparseMatrix energy = jacobian.block(0, 0, dofNumber, dofNumber);
-    energy = 0.5 * (energy + SparseMatrix(energy.transpose()));
-    energy.makeCompressed();
-    return energy;
-}
-
-Matrix denseBlock(const SparseMatrix& jacobian, int rowOffset, int rows, int cols) {
-    if (rows <= 0 || cols <= 0
-        || rowOffset < 0
-        || jacobian.rows() < rowOffset + rows
-        || jacobian.cols() < cols) {
-        return Matrix::Zero(std::max(0, rows), std::max(0, cols));
-    }
-    return Matrix(jacobian.block(rowOffset, 0, rows, cols));
-}
-
-Matrix projectedStiffnessSparse(const SparseMatrix& energyMatrix,
-                                const Matrix& constraintSpace) {
-    if (constraintSpace.cols() <= 0 || energyMatrix.rows() <= 0) {
-        return Matrix::Zero(0, 0);
-    }
-    const Matrix projected = constraintSpace.transpose() * (energyMatrix * constraintSpace);
-    return 0.5 * (projected + projected.transpose());
-}
-
-SparseMatrix sparseFromDenseSymmetric(const Matrix& matrix) {
-    if (matrix.rows() <= 0 || matrix.cols() <= 0) {
-        return SparseMatrix(0, 0);
-    }
-    SparseMatrix sparse = matrix.sparseView();
-    sparse = 0.5 * (sparse + SparseMatrix(sparse.transpose()));
-    sparse.makeCompressed();
-    return sparse;
-}
-
-Matrix symmetrizedDenseDofBlock(const Matrix& jacobian, int dofNumber) {
-    if (dofNumber <= 0 || jacobian.rows() < dofNumber || jacobian.cols() < dofNumber) {
-        return Matrix::Zero(0, 0);
-    }
-    Matrix energy = jacobian.block(0, 0, dofNumber, dofNumber);
-    return 0.5 * (energy + energy.transpose());
 }
 
 struct StabilityDenseEigenResult {
@@ -684,107 +496,49 @@ StabilityAnalysisResult StabilityAnalysisService::analyze(const SolverTables& in
     reportProgress(QStringLiteral("state"),
                    QStringLiteral("正在整理平衡态和拉格朗日乘子..."),
                    4);
-    const Vector state = buildConsistentState(system, equilibriumState, options);
+    const Vector state = constraint_tangent::equilibriumState(system, equilibriumState,
+                                                             options.forceZeroLagrangeMultipliers);
 
     reportProgress(QStringLiteral("jacobian"),
                    QStringLiteral("正在计算稳定性 Jacobian..."),
                    5);
-    SparseMatrix sparseJacobian;
-    bool hasSparseJacobian = false;
-    if (system.sparseJacobianFunction) {
-        sparseJacobian = system.sparseJacobianFunction(state);
-        hasSparseJacobian = sparseJacobian.rows() >= system.dofNumber
-                            && sparseJacobian.cols() >= system.dofNumber;
-    }
-    const Matrix jacobian = hasSparseJacobian ? Matrix() : system.jacobianFunction(state);
+    const SparseMatrix jacobian = constraint_tangent::jacobianAt(system, state);
 
     result.equilibriumState = state;
     result.dofNumber = system.dofNumber;
     result.constraintNumber = system.constraintNumber;
     result.unknownNumber = system.unknownNumber;
-    if (state.size() >= system.dofNumber + system.constraintNumber && system.constraintNumber > 0) {
-        result.lagrangeMultipliers = state.segment(system.dofNumber, system.constraintNumber);
-    } else {
-        result.lagrangeMultipliers = Vector::Zero(0);
-    }
-
-    const bool jacobianHasDofBlock =
-        hasSparseJacobian
-            ? (sparseJacobian.rows() >= system.dofNumber
-               && sparseJacobian.cols() >= system.dofNumber)
-            : (jacobian.rows() >= system.dofNumber && jacobian.cols() >= system.dofNumber);
-    if (!jacobianHasDofBlock) {
-        throw std::runtime_error("Stability Jacobian is smaller than the DOF block.");
-    }
+    result.lagrangeMultipliers = state.tail(system.constraintNumber);
 
     reportProgress(QStringLiteral("constraint_matrix"),
                    QStringLiteral("正在提取约束矩阵..."),
                    6);
-    Matrix constraintMatrix;
-    if (hasSparseJacobian) {
-        constraintMatrix = denseBlock(sparseJacobian,
-                                      system.dofNumber,
-                                      system.constraintNumber,
-                                      system.dofNumber);
-    } else if (system.constraintNumber > 0) {
-        constraintMatrix = jacobian.block(system.dofNumber,
-                                          0,
-                                          system.constraintNumber,
-                                          system.dofNumber);
-    } else {
-        constraintMatrix = Matrix::Zero(0, system.dofNumber);
-    }
+    const SparseMatrix constraintMatrix = constraint_tangent::constraintRows(system, jacobian);
 
     reportProgress(QStringLiteral("constraint_space"),
                    QStringLiteral("正在计算约束零空间..."),
                    7);
-    const Matrix constraintSpace =
-        computeConstraintSpaceFromConstraintMatrix(constraintMatrix, system.dofNumber);
+    const SparseMatrix constraintSpace = math::constraintTangentBasis(constraintMatrix);
     result.constraintSpace = options.storeDenseDiagnosticMatrices
-                                 ? constraintSpace
+                                 ? Matrix(constraintSpace)
                                  : Matrix::Zero(system.dofNumber, 0);
 
     reportProgress(QStringLiteral("energy_matrix"),
                    QStringLiteral("正在组装投影刚度矩阵..."),
                    8);
-    const SparseMatrix sparseEnergyMatrix =
-        hasSparseJacobian
-            ? symmetrizedSparseDofBlock(sparseJacobian, system.dofNumber)
-            : SparseMatrix();
-    Matrix denseEnergyMatrix;
-    if (!hasSparseJacobian || options.storeDenseDiagnosticMatrices) {
-        denseEnergyMatrix =
-            hasSparseJacobian
-                ? Matrix(sparseEnergyMatrix)
-                : symmetrizedDenseDofBlock(jacobian, system.dofNumber);
-    }
-
+    const SparseMatrix energy = constraint_tangent::symmetrized(
+        jacobian.block(0, 0, system.dofNumber, system.dofNumber));
     if (options.storeDenseDiagnosticMatrices) {
-        result.energyMatrix = denseEnergyMatrix;
+        result.energyMatrix = Matrix(energy);
         result.lagrangianHessian = result.energyMatrix;
-    } else {
-        result.energyMatrix = Matrix::Zero(0, 0);
-        result.lagrangianHessian = Matrix::Zero(0, 0);
     }
 
-    Matrix projectedEnergyMatrix;
-    if (constraintSpace.cols() > 0) {
-        if (hasSparseJacobian) {
-            projectedEnergyMatrix =
-                projectedStiffnessSparse(sparseEnergyMatrix, constraintSpace);
-        } else {
-            projectedEnergyMatrix =
-                constraintSpace.transpose() * denseEnergyMatrix * constraintSpace;
-            projectedEnergyMatrix =
-                0.5 * (projectedEnergyMatrix + projectedEnergyMatrix.transpose());
-        }
-    } else {
-        projectedEnergyMatrix = Matrix::Zero(0, 0);
+    const SparseMatrix sparseProjectedEnergyMatrix = constraint_tangent::project(energy, constraintSpace);
+    if (options.storeDenseDiagnosticMatrices) {
+        result.projectedEnergyMatrix = Matrix(sparseProjectedEnergyMatrix);
     }
-    result.projectedEnergyMatrix =
-        options.storeDenseDiagnosticMatrices ? projectedEnergyMatrix : Matrix::Zero(0, 0);
 
-    if (projectedEnergyMatrix.rows() > 0) {
+    if (sparseProjectedEnergyMatrix.rows() > 0) {
         reportProgress(QStringLiteral("eigen_solve"),
                        QStringLiteral("正在求解稳定性特征值..."),
                        9);
@@ -792,14 +546,12 @@ StabilityAnalysisResult StabilityAnalysisService::analyze(const SolverTables& in
         const bool useLobpcg = eigenSolverKey == QStringLiteral("lobpcg");
         const bool useSpectra = eigenSolverKey == QStringLiteral("spectra");
         const int targetCount =
-            std::max(1, std::min(options.eigenvalueCount, static_cast<int>(projectedEnergyMatrix.rows())));
+            std::max(1, std::min(options.eigenvalueCount, static_cast<int>(sparseProjectedEnergyMatrix.rows())));
 
         Vector eigenvalues;
         Matrix eigenvectors;
         bool usedDense = true;
         if (useLobpcg) {
-            const SparseMatrix sparseProjectedEnergyMatrix =
-                sparseFromDenseSymmetric(projectedEnergyMatrix);
             gt::math::LobpcgOptions lobpcgOptions;
             lobpcgOptions.eigenvalueCount = targetCount;
             lobpcgOptions.maxIterations = std::max(1, options.maxEigenIterations);
@@ -847,8 +599,6 @@ StabilityAnalysisResult StabilityAnalysisService::analyze(const SolverTables& in
                 result.allStabilityEigenvalues = Vector::Zero(0);
             }
         } else if (useSpectra) {
-            const SparseMatrix sparseProjectedEnergyMatrix =
-                sparseFromDenseSymmetric(projectedEnergyMatrix);
             gt::math::SpectraEigenOptions spectraOptions;
             spectraOptions.eigenvalueCount = targetCount;
             spectraOptions.maxIterations = std::max(1, options.maxEigenIterations);
@@ -874,6 +624,9 @@ StabilityAnalysisResult StabilityAnalysisService::analyze(const SolverTables& in
         }
 
         if (usedDense) {
+            const Matrix projectedEnergyMatrix = options.storeDenseDiagnosticMatrices
+                                                     ? result.projectedEnergyMatrix
+                                                     : Matrix(sparseProjectedEnergyMatrix);
             const StabilityDenseEigenResult denseResult =
                 solveStabilityDenseEigenInBackground(projectedEnergyMatrix,
                                                      options,

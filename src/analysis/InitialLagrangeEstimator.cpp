@@ -223,33 +223,21 @@ Vector buildGeneralizedExternalForce(const SolverTables& tables,
     return generalized;
 }
 
-Matrix computePseudoinverse(const Matrix& matrix,
-                            double requestedTolerance,
-                            int* rankOut) {
-    if (rankOut != nullptr) {
-        *rankOut = 0;
-    }
-    if (matrix.rows() == 0 || matrix.cols() == 0) {
-        return Matrix::Zero(matrix.cols(), matrix.rows());
-    }
-
+// Apply the truncated SVD directly to the force imbalance. In a redundant
+// support or joint layout the reaction is not unique. Omitting the right
+// nullspace gives its minimum-norm representative without forming G^+.
+Vector minimumNormReaction(const Matrix& matrix, const Vector& rhs,
+                           double requestedTolerance, int& rank) {
     const Eigen::JacobiSVD<Matrix> svd(matrix, Eigen::ComputeThinU | Eigen::ComputeThinV);
-    const Vector singularValues = svd.singularValues();
-    const double sigmaMax = singularValues.size() > 0 ? singularValues.cwiseAbs().maxCoeff() : 0.0;
-    const double tolerance = std::max(requestedTolerance, requestedTolerance * sigmaMax);
-
-    Matrix inverseS = Matrix::Zero(svd.matrixV().cols(), svd.matrixU().cols());
-    int rank = 0;
-    for (int idx = 0; idx < singularValues.size(); ++idx) {
-        if (singularValues(idx) > tolerance) {
-            inverseS(idx, idx) = 1.0 / singularValues(idx);
-            ++rank;
-        }
-    }
-    if (rankOut != nullptr) {
-        *rankOut = rank;
-    }
-    return svd.matrixV() * inverseS * svd.matrixU().transpose();
+    if (svd.info() != Eigen::Success)
+        throw std::runtime_error("Initial reaction SVD failed.");
+    const Vector& values = svd.singularValues();
+    const double cutoff = requestedTolerance * std::max(1.0, values(0));
+    rank = static_cast<int>((values.array() > cutoff).count());
+    if (!rank) return Vector::Zero(matrix.cols());
+    Vector projected = svd.matrixU().leftCols(rank).transpose() * rhs;
+    projected.array() /= values.head(rank).array();
+    return svd.matrixV().leftCols(rank) * projected;
 }
 
 Matrix extractConstraintLambdaBlock(const SparseMatrix& jacobian,
@@ -413,21 +401,21 @@ InitialLagrangeEstimateResult InitialLagrangeEstimator::estimate(
     const Vector generalizedResidual = residualAtZero.head(system.dofNumber);
     result.generalizedInternalForce = generalizedResidual + result.generalizedExternalForce;
 
-    int constraintRank = 0;
+    if (!constraintMatrix.allFinite() || !residualAtZero.allFinite()) {
+        result.message = QStringLiteral("无法估算初始反力，约束雅可比或平衡残差包含非有限值。");
+        result.totalTimeMs = elapsedMs(totalStart, Clock::now());
+        return result;
+    }
     const auto pinvStart = Clock::now();
-    const Matrix pinvC = computePseudoinverse(constraintMatrix,
-                                             std::max(1.0e-14, options.singularTolerance),
-                                             &constraintRank);
+    result.lambda = minimumNormReaction(constraintMatrix, -generalizedResidual,
+                                        std::max(1.0e-14, options.singularTolerance),
+                                        result.constraintRank);
     const auto pinvEnd = Clock::now();
     result.pseudoinverseTimeMs = elapsedMs(pinvStart, pinvEnd);
     if (options.stageCallback) {
         options.stageCallback(QStringLiteral("pseudoinverse_svd"), result.pseudoinverseTimeMs);
     }
-    result.constraintRank = constraintRank;
-    result.constraintNullity = std::max(0, system.constraintNumber - constraintRank);
-
-    const Vector rhs = -generalizedResidual;
-    result.lambda = pinvC * rhs;
+    result.constraintNullity = std::max(0, system.constraintNumber - result.constraintRank);
     result.lambdaNorm = result.lambda.norm();
 
     result.residual = generalizedResidual + constraintMatrix * result.lambda;
@@ -438,13 +426,23 @@ InitialLagrangeEstimateResult InitialLagrangeEstimator::estimate(
     result.initialState = x0;
     result.initialState.tail(system.constraintNumber) = result.lambda;
 
-    result.success = true;
     result.totalTimeMs = elapsedMs(totalStart, Clock::now());
+    if (!result.lambda.allFinite() || !result.residual.allFinite()) {
+        result.message = QStringLiteral("无法得到有限的初始约束反力。");
+        return result;
+    }
+    result.success = true;
     result.message = QStringLiteral("Rank %1/%2 | rel residual %3 | lambda norm %4")
                          .arg(result.constraintRank)
                          .arg(result.constraintNumber)
                          .arg(result.relativeResidual, 0, 'e', 3)
                          .arg(result.lambdaNorm, 0, 'e', 3);
+    if (result.constraintNullity > 0)
+        result.message += QStringLiteral(" | %1 个冗余反力分量，采用最小范数初值").arg(result.constraintNullity);
+    // This is a force estimate at fixed q, not a geometric feasibility test.
+    const double gap = residualAtZero.tail(system.constraintNumber).lpNorm<Eigen::Infinity>();
+    if (gap > 1.e-8)
+        result.message += QStringLiteral(" | 初始几何约束残差 %1，需继续平衡求解").arg(gap, 0, 'e', 3);
     return result;
 }
 

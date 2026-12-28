@@ -1,6 +1,7 @@
 #pragma once
 
 #include "math/LinearAlgebra.h"
+#include "analysis/JointReactionGauge.h"
 #include <QString>
 #include <algorithm>
 #include <array>
@@ -62,16 +63,17 @@ struct Point {
     }
 };
 
-// Redundant constraint multipliers have a gauge freedom. A regularized
-// solve is accepted only if it satisfies the original equations.
-inline bool factor(const SparseMatrix& metric,int n,int attempt,SparseLUSolver& lu) {
-    if(attempt) {
-        SparseMatrix kkt=metric;
-        for(int i=n;i<kkt.rows();++i) kkt.coeffRef(i,i)-=1.e-12;
-        kkt.makeCompressed();
-        lu.compute(kkt);
-    } else lu.compute(metric);
-    return lu.info()==Eigen::Success;
+// Factor only after fixing the indeterminacy of the bilateral reactions.
+// Check every response against the original, unmodified equations.
+inline bool factor(const SparseMatrix& metric, int n, SparseLUSolver& lu) {
+    if (metric.rows() == n) {
+        lu.compute(metric);
+    } else {
+        SparseMatrix gauged = metric;
+        fixConstraintReactionGauge(gauged, n, static_cast<int>(metric.rows()) - n);
+        lu.compute(gauged);
+    }
+    return lu.info() == Eigen::Success;
 }
 
 inline bool checkedSolve(const SparseMatrix& metric,SparseLUSolver& lu,const Vector& rhs,Vector& result) {
@@ -82,9 +84,7 @@ inline bool checkedSolve(const SparseMatrix& metric,SparseLUSolver& lu,const Vec
 
 inline bool recoverImpulse(const SparseMatrix& metric,const Vector& rhs,int n,Vector& result) {
     SparseLUSolver lu;
-    for(int attempt=0;attempt<2;++attempt)
-        if(factor(metric,n,attempt,lu) && checkedSolve(metric,lu,rhs,result)) return true;
-    return false;
+    return factor(metric,n,lu) && checkedSolve(metric,lu,rhs,result);
 }
 
 struct Step {
@@ -98,30 +98,27 @@ struct Step {
     // normal rows. A redundant bilateral gauge is checked on the true KKT.
     bool responses(const SparseMatrix& metric,int n) {
         SparseLUSolver lu;
-        for(int attempt=0;attempt<2;++attempt) {
-            if(!factor(metric,n,attempt,lu)) continue;
-            Vector rhs=Vector::Zero(metric.rows());
-            bool ok=true;
-            for(auto& c:points) {
-                for(int d=0;d<(c.mu>0.?3:1);++d) {
-                    rhs.head(n)=c.J[d];
-                    if(!checkedSolve(metric,lu,rhs,c.B[d])) {
-                        ok=false;
-                        break;
-                    }
+        if(!factor(metric,n,lu)) return false;
+        Vector rhs=Vector::Zero(metric.rows());
+        bool ok=true;
+        for(auto& c:points) {
+            for(int d=0;d<(c.mu>0.?3:1);++d) {
+                rhs.head(n)=c.J[d];
+                if(!checkedSolve(metric,lu,rhs,c.B[d])) {
+                    ok=false;
+                    break;
                 }
-                if(!ok) break;
-                c.normalMassInv=c.J[0].dot(c.B[0].head(n));
-                if(c.mu>0.) {
-                    // Largest eigenvalue of the two-dimensional tangent block.
-                    const double a=c.J[1].dot(c.B[1].head(n)),b=c.J[2].dot(c.B[2].head(n));
-                    c.tangentBound=.5*(a+b+std::hypot(a-b,2.*c.J[1].dot(c.B[2].head(n))));
-                }
-                if(c.normalMassInv< -1.e-9) {ok=false;break;}
             }
-            if(ok) return true;
+            if(!ok) break;
+            c.normalMassInv=c.J[0].dot(c.B[0].head(n));
+            if(c.mu>0.) {
+                // Largest eigenvalue of the two-dimensional tangent block.
+                const double a=c.J[1].dot(c.B[1].head(n)),b=c.J[2].dot(c.B[2].head(n));
+                c.tangentBound=.5*(a+b+std::hypot(a-b,2.*c.J[1].dot(c.B[2].head(n))));
+            }
+            if(c.normalMassInv< -1.e-9) {ok=false;break;}
         }
-        return false;
+        return ok;
     }
 
     // Block Gauss-Seidel on J M_constrained^-1 J^T. Every point sees all

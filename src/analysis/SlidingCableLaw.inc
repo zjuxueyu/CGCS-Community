@@ -1,6 +1,7 @@
 // Compiled with the frictional AD builder to share its coordinate map and
 // sparse CasADi conversion routines. No extra structural degrees of freedom.
 #include "analysis/SlidingCableLaw.h"
+#include "analysis/CableStockError.h"
 #include "analysis/PulleyCableTables.h"
 #include <numeric>
 #include <optional>
@@ -119,6 +120,10 @@ static void respond(const Cable& c,Response& r,const Matrix* jac) {
         if(at<0)break;
         active[at]=0;
     }
+    // A negative preferred span is legal until all possible material
+    // transfers have been tried. Never commit the exhausted trial block.
+    if (R.allFinite() && R.minCoeff() <= 0. && preferred.minCoeff() <= 0.)
+        throw CableStockError();
     if(!T.allFinite() || !R.allFinite() || R.minCoeff()<=0. ||
         std::abs(R.sum()-preferred.sum())>1.e-9*std::max(1.,L.sum()))
         throw std::runtime_error("Invalid sliding cable material balance.");

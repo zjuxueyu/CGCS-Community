@@ -1,9 +1,9 @@
 #include "analysis/GlobalStabilityAnalysisService.h"
 
-#include "analysis/CasadiEquilibriumSystemBuilder.h"
+#include "analysis/ConstraintTangentState.h"
+#include "analysis/JointReactionGauge.h"
 #include "analysis/FormFindingModelBuilder.h"
 #include "analysis/FormFindingService.h"
-#include "math/ConstraintNullspace.h"
 #include "util/ExceptionText.h"
 
 #include <algorithm>
@@ -33,7 +33,11 @@ using gt::math::SparseMatrix;
 using gt::math::Vector;
 using gt::math::Vector3;
 
-constexpr double kConstraintRankTolerance = 1.0e-6;
+using gt::analysis::constraint_tangent::jacobianAt;
+using gt::analysis::constraint_tangent::project;
+using gt::analysis::constraint_tangent::symmetrized;
+using gt::math::constraintTangentBasis;
+
 constexpr double kModeDisplayRatio = 0.04;
 // 弧长跟踪的起步荷载（相对初始增量）。只求一个肯定收敛的近处平衡点，后面全程走弧长，
 // 不再用荷载控制把求解器跑到不收敛。
@@ -46,57 +50,14 @@ struct Tangent {
     SparseMatrix constraints;  // 约束雅可比 m×dof
 };
 
-SparseMatrix symmetrized(const SparseMatrix& matrix) {
-    SparseMatrix result = 0.5 * (matrix + SparseMatrix(matrix.transpose()));
-    result.prune(0.0);
-    result.makeCompressed();
-    return result;
-}
-
 Tangent tangentAt(const CasadiEquilibriumSystem& system, const Vector& state) {
     const int dof = system.dofNumber;
-    const int cons = system.constraintNumber;
     if (dof <= 0) {
         throw std::runtime_error("Global stability: equilibrium system has no DOF.");
     }
-    if (state.size() != system.unknownNumber) {
-        throw std::runtime_error("Global stability: state vector does not match the equilibrium system.");
-    }
-    SparseMatrix jacobian;
-    if (system.sparseJacobianFunction) {
-        jacobian = system.sparseJacobianFunction(state);
-    }
-    if (jacobian.rows() < dof + cons || jacobian.cols() < dof) {
-        const Matrix dense = system.jacobianFunction(state);
-        if (dense.rows() < dof + cons || dense.cols() < dof) {
-            throw std::runtime_error("Global stability: Jacobian is smaller than the DOF block.");
-        }
-        jacobian = dense.sparseView();
-    }
-    Tangent tangent;
-    const SparseMatrix dofBlock = jacobian.block(0, 0, dof, dof);
-    tangent.stiffness = symmetrized(dofBlock);
-    if (cons > 0) {
-        tangent.constraints = jacobian.block(dof, 0, cons, dof);
-        tangent.constraints.makeCompressed();
-    } else {
-        tangent.constraints = SparseMatrix(0, dof);
-    }
-    return tangent;
-}
-
-SparseMatrix constraintSpaceOf(const SparseMatrix& constraints, int dof) {
-    if (constraints.rows() <= 0) {
-        SparseMatrix identity(dof, dof);
-        identity.setIdentity();
-        return identity;
-    }
-    return gt::math::constraintNullspaceBasis(constraints, kConstraintRankTolerance);
-}
-
-SparseMatrix project(const SparseMatrix& matrix, const SparseMatrix& basis) {
-    const SparseMatrix basisTranspose = basis.transpose();
-    return symmetrized(basisTranspose * (matrix * basis));
+    const SparseMatrix jacobian = jacobianAt(system, state);
+    return {symmetrized(jacobian.block(0, 0, dof, dof)),
+            gt::analysis::constraint_tangent::constraintRows(system, jacobian)};
 }
 
 // 节点坐标对广义坐标方向 dq 的线性化位移场（每行一个求解节点）。
@@ -397,13 +358,13 @@ void traceLimitPoint(const gt::model::GuiModel& model, const FormFindingOptions&
     // keeps the path metric invariant under a rescaling of the design load.
     const double loadWeight = std::max(1.e-8, (last - zero.solution).head(dof).norm()) / lastFactor;
     auto length = [dof,n,loadWeight](const Vector& v) { return std::hypot(v.head(dof).norm(), loadWeight * v(n)); };
-    auto borderedJacobian = [&](const CasadiEquilibriumSystem& system, const Vector& x, double load,
-                               const Vector& residual, const Vector& normal) {
+    auto solveBordered = [&](const CasadiEquilibriumSystem& system, const Vector& x, double load,
+                             const Vector& residual, const Vector& normal, const Vector& rhs,
+                             bool pathTangent, Vector& solution) {
         // Differentiate the state with AD and the task's load parameter by finite difference.
         const double h = 1.e-6 * std::max(1.0, std::abs(load));
         const Vector loadColumn = (systemAt(load + h).residualFunction(x) - residual) / h;
-        SparseMatrix matrix = system.sparseJacobianFunction
-            ? system.sparseJacobianFunction(x) : SparseMatrix(system.jacobianFunction(x).sparseView());
+        SparseMatrix matrix = jacobianAt(system, x);
         matrix.conservativeResize(n + 1, n + 1);
         for (int i = 0; i < n; ++i) {
             if (loadColumn(i) != 0.0) matrix.coeffRef(i, n) = loadColumn(i);
@@ -411,7 +372,28 @@ void traceLimitPoint(const gt::model::GuiModel& model, const FormFindingOptions&
         }
         matrix.coeffRef(n, n) = normal(n);
         matrix.makeCompressed();
-        return matrix;
+        // 在完整的带边界系统上只固定不可辨识的反力增量。最后的载荷列、
+        // 法平面行和全部位移自由度保留，折点以外的真实机构仍会使分解失败。
+        const gt::analysis::ConstraintReactionGauge gauge(matrix, dof, system.constraintNumber);
+        SparseMatrix gauged;
+        if (gauge.nullity()) {
+            gauged = matrix;
+            gauge.apply(gauged);
+        }
+        gt::math::SparseLUSolver solver;
+        solver.compute(gauge.nullity() ? gauged : matrix);
+        if (solver.info() != Eigen::Success) return false;
+        solution = solver.solve(rhs);
+        if (solver.info() != Eigen::Success || !solution.allFinite()) return false;
+        if (gauge.nullity()) {
+            // 预测点尚未平衡时冗余行右端可能有高阶不相容项，不能将其带入
+            // 下一次迭代的几何刚度。已有反力保持不变，试步仍按原始全残差验收。
+            auto increment = solution.segment(dof, system.constraintNumber);
+            increment -= gauge.redundantPart(increment);
+            // 切线没有后续迭代替它检查原方程，必须独立验证。
+            if (pathTangent && (matrix * solution - rhs).norm() > 1.e-7 * (1. + rhs.norm())) return false;
+        }
+        return true;
     };
     double step = length(direction);
     direction /= step;
@@ -452,15 +434,12 @@ void traceLimitPoint(const gt::model::GuiModel& model, const FormFindingOptions&
                 double trialLoadSlope = 0.0;
                 bool crossesPeak = false;
                 if (!descending) {
-                    gt::math::SparseLUSolver tangentSolver;
-                    tangentSolver.compute(borderedJacobian(system, x, trial(n), residual, normal));
-                    if (tangentSolver.info() != Eigen::Success) break;
                     Vector rhs = Vector::Zero(n + 1);
                     rhs(n) = 1.0;
-                    const Vector pathTangent = tangentSolver.solve(rhs);
+                    Vector pathTangent;
+                    if (!solveBordered(system, x, trial(n), residual, normal, rhs, true, pathTangent)) break;
                     const double tangentLength = length(pathTangent);
-                    if (tangentSolver.info() != Eigen::Success || !pathTangent.allFinite()
-                        || !(tangentLength > 0.0) || !std::isfinite(tangentLength)) break;
+                    if (!(tangentLength > 0.0) || !std::isfinite(tangentLength)) break;
                     trialLoadSlope = pathTangent(n) / tangentLength;
                     crossesPeak = currentLoadSlope > 0.0 && trialLoadSlope <= 0.0;
                     // Endpoint loads may be almost equal across a broad peak. Use the
@@ -470,7 +449,7 @@ void traceLimitPoint(const gt::model::GuiModel& model, const FormFindingOptions&
                     if (!crossesPeak && trial(n) < current(n) - resolution) break;
                 }
                 const Tangent tangent = tangentAt(system, x);
-                const auto basis = constraintSpaceOf(tangent.constraints, dof);
+                const auto basis = constraintTangentBasis(tangent.constraints);
                 const auto inertia = gt::analysis::projectedStiffnessInertia(project(tangent.stiffness, basis));
                 // 上升途中失去正定：步长还粗就减半，把临界荷载卡住。
                 // 已经卡到分辨率内仍继续上升，才是分岔；只出现一次则先收下，看下一步会不会折返（极值点）。
@@ -518,13 +497,10 @@ void traceLimitPoint(const gt::model::GuiModel& model, const FormFindingOptions&
                 }
                 break;
             }
-            gt::math::SparseLUSolver lu;
-            lu.compute(borderedJacobian(system, x, trial(n), residual, normal));
-            if (lu.info() != Eigen::Success) break;
             Vector rhs(n + 1);
             rhs << -residual, -plane;
-            const Vector correction = lu.solve(rhs);
-            if (lu.info() != Eigen::Success || !correction.allFinite()) break;
+            Vector correction;
+            if (!solveBordered(system, x, trial(n), residual, normal, rhs, false, correction)) break;
             trial += correction;
         }
         if (!endReason.isEmpty()) break;
@@ -639,7 +615,7 @@ GlobalStabilityResult GlobalStabilityAnalysisService::analyze(const gt::model::G
 
         report.stage(QStringLiteral("projection"),
                      QStringLiteral("正在投影到约束零空间..."), 4, kLinearSteps);
-        const SparseMatrix basis = constraintSpaceOf(t0.constraints, referenceSystem.dofNumber);
+        const SparseMatrix basis = constraintTangentBasis(t0.constraints);
         result.projectedDofNumber = static_cast<int>(basis.cols());
         if (basis.cols() <= 0) {
             throw std::runtime_error("Global stability analysis has no unconstrained DOF after projection.");
@@ -649,7 +625,7 @@ GlobalStabilityResult GlobalStabilityAnalysisService::analyze(const gt::model::G
         SparseMatrix deltaK = k1 - k0;
         deltaK = symmetrized(deltaK);
         // 约束非线性（刚体姿态、运动副）时零空间随构形变化，荷载态的正定性在其自身零空间上判断。
-        const SparseMatrix designBasis = constraintSpaceOf(t1.constraints, designSystem.dofNumber);
+        const SparseMatrix designBasis = constraintTangentBasis(t1.constraints);
         result.designLoadStiffnessPositive =
             projectedStiffnessInertia(project(t1.stiffness, designBasis)).positiveDefinite;
         if (!result.designLoadStiffnessPositive) {
@@ -805,7 +781,7 @@ GlobalStabilityResult GlobalStabilityAnalysisService::analyze(const gt::model::G
                     CasadiEquilibriumSystemBuilder::build(step.tables));
             }
             const Tangent tangent = tangentAt(*system, step.solution);
-            const SparseMatrix basis = constraintSpaceOf(tangent.constraints, system->dofNumber);
+            const SparseMatrix basis = constraintTangentBasis(tangent.constraints);
             return projectedStiffnessInertia(project(tangent.stiffness, basis));
         };
 

@@ -631,11 +631,10 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     // Project the initial acceleration with the same gauge as the step tangent.
     // An unconstrained predictor can rotate the nominally parallel guide axes,
     // change the numerical rank of G and invalidate planar cable paths.
-    const bool jointProjection = motorKinematics || surfaces ||
-        (tables.constraintTable.cols() > 1 && (tables.constraintTable.col(1).array() >= 2.).any());
-    const auto fixJointGauge = [&](SparseMatrix& matrix) {
-        if (jointProjection)
-            fixJointReactionGauge(matrix, tables.constraintTable, dofNumber);
+    // Use the same bilateral row space for inertia, Newton and contact.
+    // Do not include unilateral witnesses or history variables here.
+    const auto fixReactionGauge = [&](SparseMatrix& matrix) {
+        return fixConstraintReactionGauge(matrix, dofNumber, constraintNumber);
     };
     const auto constrainedMassMatrix = [&](const SparseMatrix& jacobian, int count,
                                            const SparseMatrix& inertia) {
@@ -717,7 +716,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             if (equilibriumJacobian.rows() == unknownNumber
                 && equilibriumJacobian.cols() == unknownNumber) {
                 contactProjectionMatrix = constrainedMassMatrix(equilibriumJacobian, projectionRows, mass);
-                fixJointGauge(contactProjectionMatrix);
+                fixReactionGauge(contactProjectionMatrix);
                 contactProjectionSize = dofNumber + projectionRows;
                 constrainedMassProjection = true;
             } else {
@@ -1074,7 +1073,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             const SparseMatrix jac=system.sparseJacobianFunction ? system.sparseJacobianFunction(x0)
                 : SparseMatrix(system.jacobianFunction(x0).sparseView());
             projection=constrainedMassMatrix(jac,rows,mass);
-            fixJointGauge(projection);
+            fixReactionGauge(projection);
         }
         const double candidate=surfaces->initialize(mass,projection,result.warnings);
         if (candidate>0. && (!(recommendedContactTimeStep>0.) || candidate<recommendedContactTimeStep))
@@ -1378,6 +1377,14 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     if (movingMass)
         jeff0 += embedDofBlock(SparseMatrix(a0 * mass), unknownNumber);
     jeff0.makeCompressed();
+    const int initialRedundancy = ConstraintReactionGauge(jeff0, dofNumber, constraintNumber).nullity();
+    const bool jointProjection = motorKinematics || surfaces || initialRedundancy > 0 ||
+        (tables.constraintTable.cols() > 1 && (tables.constraintTable.col(1).array() >= 2.).any());
+    if (initialRedundancy > 0) {
+        result.warnings.push_back(QStringLiteral(
+            "初始运动约束 %1 行，独立 %2 行，冗余 %3 行。保留全部约束，按最小范数确定冗余反力增量。")
+            .arg(constraintNumber).arg(constraintNumber - initialRedundancy).arg(initialRedundancy));
+    }
     const Vector rowScale = computeKktRowScale(jeff0, tables, dofNumber, unknownNumber);
 
     // 5) 外荷载模式（每个工况一个 dof 维空间向量）。
@@ -1585,7 +1592,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     // The mass metric leaves the free momentum components unchanged.
     // Passive joints also accumulate normal velocity drift. Contact impulses
     // use the constrained inverse mass and cannot correct this component.
-    const bool projectContactVelocity = unified && surfaces && kinematicRows > 0;
+    const bool projectContactVelocity = (unified && surfaces && kinematicRows > 0) || initialRedundancy > 0;
     const auto projectVelocity = [&](double time) {
         if (!idealCount && !timedConstraints && !projectContactVelocity)
             return;
@@ -1601,7 +1608,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         Vector load = Vector::Zero(kkt.rows());
         load.tail(kinematicRows) = correction;
         SparseMatrix gauged = kkt;
-        fixJointGauge(gauged);
+        fixReactionGauge(gauged);
         gt::math::SparseLUSolver solver;
         solver.compute(gauged);
         const auto accept = [&](const Vector &delta) {
@@ -1669,7 +1676,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         gt::math::SparseLUSolver solver;
         if (jointProjection) {
             SparseMatrix gauged = kkt;
-            fixJointGauge(gauged);
+            fixReactionGauge(gauged);
             solver.compute(gauged);
         } else {
             solver.compute(kkt);
@@ -2651,7 +2658,12 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             for (int i = 0; i < idealCount; ++i)
                 prescribed[i] = idealPositionAt(ideal[i], piece.tEnd);
             const auto compatible = [&](const Vector &residual) {
-                return (!idealCount && !timedConstraints) || residual.segment(dofNumber, kinematicRows).lpNorm<Eigen::Infinity>() <= 1.e-9;
+                // Never accept an inconsistent redundant row just because the
+                // relative Newton residual is small compared to inertia.
+                if (!kinematicRows || (!idealCount && !timedConstraints && !initialRedundancy))
+                    return true;
+                const double limit = (idealCount || timedConstraints) ? 1.e-9 : 1.e-8;
+                return residual.segment(dofNumber, kinematicRows).lpNorm<Eigen::Infinity>() <= limit;
             };
             SparseMatrix surfaceJacobian;
             SparseMatrix frictionJacobianBlock;
@@ -2777,7 +2789,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                         // 本段按不收敛处理，交给二分重试。
                         break;
                     }
-                    fixJointGauge(jeff);
+                    fixReactionGauge(jeff);
                     scaleSparseRows(&jeff, rowScale);
                     if (!jeffPatternMatchesAnalyzed(jeff)) {
                         analyzedOuter.assign(jeff.outerIndexPtr(),
@@ -3053,7 +3065,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                     }
                     if (kinematicRows) {
                         kkt=constrainedMassMatrix(jac,kinematicRows,kkt);
-                        fixJointGauge(kkt);
+                        // Unified contact factors a copy and checks the raw KKT.
                     }
                     return kkt;
                 };
@@ -3082,7 +3094,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             if (groundFriction.commit) groundFriction.commit(x,qPrev,vPrev,aPrev,frictionStepParams);
             const bool hardContact=surfaces && surfaces->hasAugmentedPairs();
             if (surfaces && !unified && !hardContact) surfaces->force(x,velocity,piece.h,0.,nullptr,true);
-            if (idealCount || timedConstraints) {
+            if (idealCount || timedConstraints || (initialRedundancy > 0 && !(unified && surfaces))) {
                 // A position-only Newmark solve can oscillate in the normal
                 // velocity and acceleration. Recover the instantaneous
                 // constrained rates and reactions before advancing or saving.
@@ -3098,7 +3110,6 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             if(surfaces && surfaces->hasClosingImpact(vPrev)) {
                 SparseMatrix projection=constrainedMassMatrix(currentJacobian(x),kinematicRows,
                     movingMass ? massSystem.sparseMassMatrixFunction(qFinal) : mass);
-                fixJointGauge(projection);
                 surfaces->resolveImpact(projection,vPrev,velocity,accel);
             }
             // Integrate viscous power on every accepted substep irrespective
@@ -3146,7 +3157,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 const SparseMatrix Kq = localSlope(0.), Kv = localSlope(1.) - Kq;
                 SparseMatrix tangent =
                     currentJacobian(x) + embedDofBlock(SparseMatrix(a0 * M + Kq + a1 * Kv), unknownNumber);
-                fixJointGauge(tangent);
+                fixReactionGauge(tangent);
                 dLength.setZero();
                 for (int col = 0; col < pCount; ++col)
                     for (const auto &d : requested->directions[col])

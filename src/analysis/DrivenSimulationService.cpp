@@ -1,4 +1,5 @@
 #include "analysis/SlidingCableLaw.h"
+#include "analysis/CableStockError.h"
 #include "model/AxialSpring.h"
 #include "analysis/DrivenSimulationService.h"
 #include "analysis/DrivenTimeHistory.h"
@@ -1114,6 +1115,7 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
         }
 
         FormFindingResult stepResult;
+        QString materialFailure;
         {
             if(sliding && lineDriven){
                 for(size_t i=0;i<options.drivenElementRanges.size();++i){
@@ -1249,7 +1251,14 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
                 if (!stepOptions.contactOptions.value("surfaceContacts").toArray().isEmpty()
                     && stepOptions.initialGuess.size()>0)
                     setDrivenContactReference(stepOptions.contactOptions,baseTables,stepOptions.initialGuess);
-                stepResult=FormFindingService::run(workingModel,stepOptions);
+                try {
+                    stepResult=FormFindingService::run(workingModel,stepOptions);
+                } catch (const CableStockError& error) {
+                    if (timed || !sliding || !lineDriven) throw;
+                    materialFailure = QString::fromUtf8(error.what());
+                    stepResult.exitFlag = 0;
+                    break;
+                }
                 if(sliding && stepResult.exitFlag>0){
                     sliding->commit(stepResult.solution);
                     sliding->applyForces(stepResult);
@@ -1267,7 +1276,8 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
             return runDrivenTimeHistory(std::move(result),options,stepResult,targetLengthSequences,
                                         deltaSequences,supportUnitDirections,sliding);
         }
-        const double residualNorm = convergenceResidualRmsNorm(stepResult);
+        const double residualNorm = materialFailure.isEmpty()
+            ? convergenceResidualRmsNorm(stepResult) : std::numeric_limits<double>::infinity();
 
         DrivenSimulationStepResult step;
         step.index = stepIndex + 1;
@@ -1286,7 +1296,8 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
         step.success = stepResult.exitFlag > 0;
         step.residualNorm = residualNorm;
         step.exitFlag = stepResult.exitFlag;
-        step.formFindingResult = gt::analysis::makeRuntimeResultFrame(stepResult);
+        if (materialFailure.isEmpty())
+            step.formFindingResult = gt::analysis::makeRuntimeResultFrame(stepResult);
         // Transient chambers and the complete triangulation are not retained
         // in compact frames. Keep their applied nodal forces with the step.
         if (step.success && !stepResult.tables.inflationLoadRecords.empty())
@@ -1306,8 +1317,9 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
                 QStringLiteral("Stopped: last state saved | RMS residual %1").arg(residualNorm, 0, 'e', 3);
         } else {
             step.success = false;
-            step.message =
-                QStringLiteral("Skipped: no convergence | RMS residual %1").arg(residualNorm, 0, 'e', 3);
+            step.message = materialFailure.isEmpty()
+                ? QStringLiteral("Skipped: no convergence | RMS residual %1").arg(residualNorm, 0, 'e', 3)
+                : QStringLiteral("Skipped: %1").arg(materialFailure);
 
         }
 

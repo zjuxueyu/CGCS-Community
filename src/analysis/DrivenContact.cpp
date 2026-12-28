@@ -1,4 +1,5 @@
 #include "analysis/DrivenContact.h"
+#include "analysis/ContactPairSet.h"
 #include "analysis/SurfacePair.h"
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
 #include "analysis/MechanismPlane.h"
@@ -88,12 +89,16 @@ std::vector<Patch> patches(const SolverTables& tables) {
     std::vector<Patch> result;
     thread_local std::vector<CachedPair> cache;
     cache.resize(tables.surfaceContacts.size());
+    ContactPairSet seen;
+    int index = 0;
     for(const auto& entry:tables.surfaceContacts) {
+        const int pairIndex = index++;
         const auto s=asSpatialContact(entry.toObject());
+        if (!seen.insert(s)) continue;
         Patch p;
         if(usesAugmentedContact(s)) p.multipliers=readAugmentedPoints(s);
         p.slave=s["slaveBody"].toInt();p.master=s["masterBody"].toInt();
-        p.index=int(result.size());
+        p.index=pairIndex;
         const auto& a=bodyAt(tables,p.slave);
         const auto& b=bodyAt(tables,p.master);
         p.first=a.baseIndex;p.second=b.baseIndex;
@@ -270,7 +275,7 @@ ContactAugmentation addDrivenContact(CasadiEquilibriumSystem& system,const Solve
     if(std::none_of(contacts->begin(),contacts->end(),[](const Patch& p){return p.multipliers.has_value();}))
         return {};
     return [contacts](const V& x,SolverTables& accepted) {
-        std::vector<surface3d::Projection> updates(contacts->size());
+        std::vector<surface3d::Projection> updates(accepted.surfaceContacts.size());
         double error=0.;
         for(const auto& p:*contacts) if(p.multipliers) {
             auto& update=updates[p.index];

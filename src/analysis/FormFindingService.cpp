@@ -1,6 +1,6 @@
 #include "analysis/SlidingCableLaw.h"
 #include "model/AxialSpring.h"
-#include "analysis/JointReactionGauge.h"
+#include "analysis/StaticEquilibriumSolve.h"
 #include "analysis/FormFindingService.h"
 #include "analysis/DrivenContact.h"
 #include <utility>
@@ -991,6 +991,7 @@ SingleSolveResult runSingleFormFindingSolve(const gt::model::GuiModel& guiModel,
     solveOptions.dofCountHint = single.system.dofNumber;
     Vector initialGuess = single.system.initialGuess;
     single.result.initialGuessSource = QStringLiteral("geometry_default");
+    bool cachedFormFindingReactions = false;
 
     if (forcedInitialGuess.size() == single.system.unknownNumber) {
         initialGuess = forcedInitialGuess;
@@ -1004,6 +1005,7 @@ SingleSolveResult runSingleFormFindingSolve(const gt::model::GuiModel& guiModel,
                                                      single.system.constraintNumber,
                                                      single.system.unknownNumber);
         if (storedGuess.size() == single.system.unknownNumber) {
+            cachedFormFindingReactions = guiModel.solutionGuess().source == QStringLiteral("formfinding");
             const Vector qReference = single.system.initialGuess.head(single.system.dofNumber);
             const Vector qStored = storedGuess.head(single.system.dofNumber);
             Vector geometryDifference = qStored - qReference;
@@ -1070,6 +1072,7 @@ SingleSolveResult runSingleFormFindingSolve(const gt::model::GuiModel& guiModel,
             }
         }
         single.result.initialGuessSource = QStringLiteral("lm_membrane_remeshed_previous_stage");
+        cachedFormFindingReactions = false;
     }
 
     const EquationRowScaling equationRowScaling =
@@ -1077,72 +1080,11 @@ SingleSolveResult runSingleFormFindingSolve(const gt::model::GuiModel& guiModel,
     // The row scaling defines the residual whose RMS is compared with the tolerance (force units;
     // moments and support offsets converted to force). The solver iterates on this same residual;
     // it only chooses the units of the unknowns.
-    const Vector rowScale = equationRowScaling.rowScale;
-
-    const auto scaledResidualFunction =
-        [residualFunction = single.system.residualFunction,
-         rowScale](const Vector& x) {
-            Vector residual = residualFunction(x);
-            if (rowScale.size() == residual.size()) {
-                residual = rowScale.cwiseProduct(residual);
-            }
-            return residual;
-        };
-
-    const auto& jointRows=single.result.tables.constraintTable;
-    const bool fixGauge=jointRows.rows()>0 && jointRows.cols()>1 &&
-        ((jointRows.col(1).array()==2.) || (jointRows.col(1).array()==4.) || (jointRows.col(1).array()==5.)).any();
-    const int dofs=single.system.dofNumber;
-    const auto scaledJacobianFunction =
-        [jacobianFunction = single.system.jacobianFunction,
-         rowScale,fixGauge,dofs,&jointRows](const Vector& x) {
-            Matrix jacobian = jacobianFunction(x);
-            if(fixGauge) {
-                SparseMatrix kkt=jacobian.sparseView();
-                gt::analysis::fixJointReactionGauge(kkt,jointRows,dofs);
-                jacobian=Matrix(kkt);
-            }
-            if (rowScale.size() == jacobian.rows()) {
-                for (int row = 0; row < jacobian.rows(); ++row) {
-                    const double scale = rowScale(row);
-                    if (scale != 1.0) {
-                        jacobian.row(row) *= scale;
-                    }
-                }
-            }
-            return jacobian;
-        };
-
-    const auto scaledSparseJacobianFunction =
-        [sparseJacobianFunction = single.system.sparseJacobianFunction,
-         rowScale,fixGauge,dofs,&jointRows](const Vector& x) {
-            SparseMatrix jacobian = sparseJacobianFunction(x);
-            if(fixGauge) gt::analysis::fixJointReactionGauge(jacobian,jointRows,dofs);
-            if (rowScale.size() != jacobian.rows()) {
-                return jacobian;
-            }
-            for (int outer = 0; outer < jacobian.outerSize(); ++outer) {
-                for (SparseMatrix::InnerIterator it(jacobian, outer); it; ++it) {
-                    const int row = static_cast<int>(it.row());
-                    if (row >= 0 && row < rowScale.size()) {
-                        const double scale = rowScale(row);
-                        if (scale != 1.0) {
-                            it.valueRef() *= scale;
-                        }
-                    }
-                }
-            }
-            jacobian.makeCompressed();
-            return jacobian;
-        };
-
     stageStart = std::chrono::steady_clock::now();
-    auto solve=[&](const Vector& guess) {
-        return gt::analysis::LevenbergMarquardtSolver::solve(scaledResidualFunction,
-                                                             scaledJacobianFunction,
-                                                             guess,
-                                                             solveOptions,
-                                                             scaledSparseJacobianFunction);
+    auto solve = [&](const Vector& guess) {
+        return gt::analysis::solveStaticEquilibrium(single.system, single.system.constraintNumber,
+                                                    equationRowScaling.rowScale, guess, solveOptions,
+                                                    !cachedFormFindingReactions);
     };
     auto solveResult=solve(initialGuess);
     // At the first take-up many guides can switch simultaneously. Continue

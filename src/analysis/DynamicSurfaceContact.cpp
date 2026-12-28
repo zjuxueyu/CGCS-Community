@@ -1,4 +1,5 @@
 #include "analysis/DynamicSurfaceContact.h"
+#include "analysis/ContactPairSet.h"
 #include "analysis/AugmentedContact.h"
 #include "analysis/ContactRateProjection.h"
 #include "analysis/RigidContactGeometry.h"
@@ -288,9 +289,14 @@ DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalys
         p->exclude.insert(ordered(row["slaveBody"].toInt(),row["masterBody"].toInt()));
     }
     int index=0;
+    ContactPairSet seen;
     for (const auto& value:contacts.toArray()) {
         const auto row=asSpatialContact(value.toObject(),p->unified);
         const int pairIndex=index++;
+        if (!seen.insert(row)) {
+            warnings.push_back(QStringLiteral("接触对 %1 与已有定义完全重复，仅计算一次。").arg(pairIndex + 1));
+            continue;
+        }
         p->exclude.insert(ordered(row["slaveBody"].toInt(),row["masterBody"].toInt()));
         if (row.contains("facePair")) {
             if (row.contains("surfacePair")) throw std::invalid_argument("Specify a single face geometry per pair.");
@@ -928,39 +934,16 @@ bool DynamicSurfaceContact::hasClosingImpact(const Vector& previous) const {
 void DynamicSurfaceContact::resolveImpact(const SparseMatrix& projection,const Vector& previous,
                                          Vector& velocity,Vector& acceleration) {
     SparseLUSolver solver;
-    solver.compute(projection);
-    bool regularized=false;
-    const auto useGauge=[&]() {
-        regularized=true;
-        // Redundant bilateral rows can leave the reactions nonunique. Use
-        // the same multiplier regularization as the global KKT solve and
-        // verify each direction against the unregularized equations below.
-        SparseMatrix gauged=projection;
-        for(int i=p->size;i<gauged.rows();++i) gauged.coeffRef(i,i)-=1.e-12;
-        gauged.makeCompressed();
-        solver.compute(gauged);
-        if(solver.info()!=Eigen::Success)
-            throw std::runtime_error("增广接触冲击投影失败，请检查质量和冗余约束。");
-    };
-    if(solver.info()!=Eigen::Success) useGauge();
+    if (!unified::factor(projection, p->size, solver))
+        throw std::runtime_error("增广接触冲击投影失败，请检查质量与运动约束。");
     std::vector<contact_rate::Mode> modes;
     for(const auto& impact:p->impacts) {
         const double closing=-impact.normal.dot(previous);
         if(!impact.persistent && closing< -1.e-6) continue;
         Vector rhs=Vector::Zero(projection.rows());
         rhs.head(p->size)=impact.normal;
-        Vector solution=solver.solve(rhs);
-        const auto valid=[&]() {
-            return solver.info()==Eigen::Success && solution.allFinite() &&
-                   (projection*solution-rhs).lpNorm<Eigen::Infinity>()<=1.e-7*std::max(1.,rhs.norm());
-        };
-        if(!valid() && !regularized) {
-            // A small nonzero pivot may pass factorization and still yield
-            // an invalid solve. Retry with the gauge and recheck the true KKT.
-            useGauge();
-            solution=solver.solve(rhs);
-        }
-        if(!valid())
+        Vector solution;
+        if (!unified::checkedSolve(projection, solver, rhs, solution))
             throw std::runtime_error("增广接触冲击速度投影未收敛。");
         const double mobility=impact.normal.dot(solution.head(p->size));
         if(mobility<=1.e-12) continue;

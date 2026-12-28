@@ -21,4 +21,10 @@ SparseMatrix constraintNullspaceBasis(const SparseMatrix& constraintMatrix,
 Vector constraintTransposeMinimumNormSolve(const SparseMatrix& constraintMatrix,
                                            const Vector& rhs);
 
+// 稳定、模态分析以单位行范数判定每个耦合块的相对秩，避免方程量纲影响自由度数。
+SparseMatrix constraintTangentBasis(const SparseMatrix& constraintMatrix);
+
+// 与 constraintTangentBasis 采用同一秩判据。最小化的是原始约束乘子的欧氏范数。
+Vector minimumNormConstraintReactions(const SparseMatrix& constraintMatrix, const Vector& rhs);
+
 } // namespace gt::math

@@ -123,6 +123,45 @@ void testConstraintNullspace() {
     (void)unconstrained;
 }
 
+void testScaledRedundantConstraints() {
+    // 同一几何约束改变尺度、符号并重复出现；列 4 保持真实机构，最后一行恒为零。
+    Matrix c = Matrix::Zero(6, 5);
+    c(0, 0) = 2.;
+    c(1, 0) = -6.;
+    c(2, 1) = c(2, 2) = 2.e-12;
+    c(3, 1) = c(3, 2) = 3.e-12;
+    c(4, 3) = 1.e5;
+    const SparseMatrix constraints = c.sparseView();
+    const Matrix basis(gt::math::constraintTangentBasis(constraints));
+    require(basis.cols() == 2, "scaled duplicate equations leave two physical DOFs");
+    Matrix projector = Matrix::Zero(5, 5);
+    projector(1, 1) = projector(2, 2) = .5;
+    projector(1, 2) = projector(2, 1) = -.5;
+    projector(4, 4) = 1.;
+    require((basis * basis.transpose() - projector).norm() < 1.e-11, "physical nullspace after row rescaling");
+    Vector rhs(5);
+    rhs << 20., 13., 13., 4., 3.;
+    const Vector lambda = gt::math::minimumNormConstraintReactions(constraints, rhs);
+    require(std::abs(lambda(0) - 1.) < 1.e-11 && std::abs(lambda(1) + 3.) < 1.e-11,
+            "minimum norm uses original, not unit-normalized, reactions");
+    require(std::abs(lambda(2) * 1.e-12 - 2.) < 1.e-11 && std::abs(lambda(3) * 1.e-12 - 3.) < 1.e-11,
+            "small independent row block still carries its load");
+    require(std::abs(lambda(4) - 4.e-5) < 1.e-11 && lambda(5) == 0., "zero equation has zero reaction");
+    require((c.transpose() * lambda + projector * rhs - rhs).norm() < 1.e-9,
+            "reaction recovery leaves the unsupported component untouched");
+
+    Matrix near = Matrix::Zero(2, 3);
+    near(0, 0) = near(1, 0) = 1.;
+    near(1, 1) = 1.e-8;
+    require(gt::math::constraintTangentBasis(near.sparseView()).cols() == 1, "weak independent direction retained");
+    near(1, 1) = 1.e-13;
+    require(gt::math::constraintTangentBasis(near.sparseView()).cols() == 2, "near duplicate at rank tolerance");
+    const Vector load = Vector::Ones(3);
+    const Vector reaction = gt::math::minimumNormConstraintReactions(near.sparseView(), load);
+    require(std::abs(reaction(0) - .5) + std::abs(reaction(1) - .5) < 1.e-10,
+            "reaction solve uses the same rank as the tangent projection");
+}
+
 // 一维线性单元（长度 h）刚度/一致质量，节点数 count；fixEnds 时去掉两端节点。
 void oneDimensional(int count, bool fixEnds, SparseMatrix* stiffness, SparseMatrix* mass) {
     const double h = 1.0 / static_cast<double>(count - 1);
@@ -239,6 +278,7 @@ int main() {
     QTextStream out(stdout);
     try {
         testConstraintNullspace();
+        testScaledRedundantConstraints();
         testSquareMembraneRepeatedRoots();
         testFreeFreeZeroMode();
         testNegativeStiffnessDirections();

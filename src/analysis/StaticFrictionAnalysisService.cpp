@@ -17,7 +17,7 @@
 #include "analysis/FormFindingResultFrame.h"
 #include "analysis/FormFindingModelBuilder.h"
 #include "analysis/FormFindingService.h"
-#include "analysis/LevenbergMarquardtSolver.h"
+#include "analysis/StaticEquilibriumSolve.h"
 #include "model/GuiModel.h"
 
 namespace gt::analysis {
@@ -110,6 +110,7 @@ struct SolveWithStateResult {
     std::vector<std::vector<double>> segmentLengths;
     std::vector<std::pair<int, int>> changedContacts;
     std::vector<double> changedContactRatios;
+    bool capstanMismatch = false;
 };
 
 struct SelfWeightPointLoadSnapshot {
@@ -1039,65 +1040,12 @@ SolveWithStateResult solveWithState(const StaticFrictionAnalysisService::Options
     }
     const double constraintScale =
         frictionConstraintResidualScale(system, initialGuess, ordinaryConstraintCount);
-    const auto scaledResidualFunction =
-        [residualFunction = system.residualFunction,
-         dofCount = system.dofNumber,
-         constraintCount = ordinaryConstraintCount,
-         constraintScale](const gt::math::Vector& x) {
-            gt::math::Vector residual = residualFunction(x);
-            if (constraintScale != 1.0
-                && constraintCount > 0
-                && dofCount >= 0
-                && dofCount + constraintCount <= residual.size()) {
-                residual.segment(dofCount, constraintCount) *= constraintScale;
-            }
-            return residual;
-        };
-    const auto scaledJacobianFunction =
-        [jacobianFunction = system.jacobianFunction,
-         dofCount = system.dofNumber,
-         constraintCount = ordinaryConstraintCount,
-         constraintScale](const gt::math::Vector& x) {
-            gt::math::Matrix jacobian = jacobianFunction(x);
-            if (constraintScale != 1.0
-                && constraintCount > 0
-                && dofCount >= 0
-                && dofCount + constraintCount <= jacobian.rows()) {
-                jacobian.block(dofCount, 0, constraintCount, jacobian.cols()) *= constraintScale;
-            }
-            return jacobian;
-        };
-    const auto scaledSparseJacobianFunction =
-        [sparseJacobianFunction = system.sparseJacobianFunction,
-         dofCount = system.dofNumber,
-         constraintCount = ordinaryConstraintCount,
-         constraintScale](const gt::math::Vector& x) {
-            gt::math::SparseMatrix jacobian = sparseJacobianFunction(x);
-            if (constraintScale == 1.0
-                || constraintCount <= 0
-                || dofCount < 0
-                || dofCount + constraintCount > jacobian.rows()) {
-                return jacobian;
-            }
-            for (int outer = 0; outer < jacobian.outerSize(); ++outer) {
-                for (gt::math::SparseMatrix::InnerIterator it(jacobian, outer); it; ++it) {
-                    const int row = static_cast<int>(it.row());
-                    if (row >= dofCount && row < dofCount + constraintCount) {
-                        it.valueRef() *= constraintScale;
-                    }
-                }
-            }
-            jacobian.makeCompressed();
-            return jacobian;
-        };
+    gt::math::Vector rowScale = gt::math::Vector::Ones(system.unknownNumber);
+    rowScale.segment(system.dofNumber, ordinaryConstraintCount).setConstant(constraintScale);
 
     stageStart = std::chrono::steady_clock::now();
     const LevenbergMarquardtResult lmResult =
-        LevenbergMarquardtSolver::solve(scaledResidualFunction,
-                                        scaledJacobianFunction,
-                                        initialGuess,
-                                        solveOptions,
-                                        scaledSparseJacobianFunction);
+        solveStaticEquilibrium(system, ordinaryConstraintCount, rowScale, initialGuess, solveOptions);
     emitStepStage(options,
                   parentStepIndex,
                   totalStepCount,
@@ -1220,6 +1168,23 @@ SolveWithStateResult solveWithState(const StaticFrictionAnalysisService::Options
             const double theta = fallbackWrapAngle(wrapAngles, contactIdx);
             const double limit =
                 std::max(0.0, options.globalFrictionMu) * cable.frictionScales[contactIdx] * theta;
+            // A sliding guide was solved at the previous angle. Even with
+            // exact equilibrium, its updated geometry may violate the cone.
+            // Compare tensile forces directly so near-slack ratios do not
+            // spuriously trigger a replay. Test only the last trial on accept.
+            const double left = std::max(0., forces[contactIdx]);
+            const double right = std::max(0., forces[contactIdx + 1]);
+            const double scale = std::exp(std::min(650., limit));
+            const double high = std::max(left, right);
+            // Sticking: either tension can be larger. Sliding: the active
+            // side must lie on the correct boundary, not just inside it.
+            const double error = states[contactIdx] == ContactState::SlipForward
+                ? std::abs(right - scale * left)
+                : states[contactIdx] == ContactState::SlipBackward
+                    ? std::abs(left - scale * right)
+                    : std::max(0., high - scale * std::min(left, right));
+            if (error > 1.e-6 + 10. * kRatioTolerance * high)
+                solve.capstanMismatch = true;
             if (states[contactIdx] != ContactState::Stick) {
                 continue;
             }
@@ -1358,8 +1323,24 @@ StaticFrictionAnalysisService::Result StaticFrictionAnalysisService::run(
     const auto coupled=[](const QJsonObject& o){
         return !o.value("pulleys").toArray().empty() || !o.value("surfaceContacts").toArray().empty();
     };
-    if(coupled(geometry) || coupled(options.formFindingOptions.contactOptions)){
+    // Replay the *whole* history if the active set cycles or the converged
+    // wrap angle leaves a guide outside its admissible tension range.
+    // The two constitutive updates use different internal variables. A mixed
+    // restart at the failed step would lose the accepted slips and energy.
+    bool capstanMismatch = false;
+    const auto runCoupled = [&](bool replay) {
         auto& result=serviceResult.staticResult;
+        if (replay) {
+            serviceResult.errorMessage.clear();
+            serviceResult.finalResult = {};
+            serviceResult.finalModel = {};
+            result.steps.clear();
+            result.frictionSteps.clear();
+            result.loadFactors.clear();
+            result.responseXAxisValues.clear();
+        }
+        result.completedStepCount = 0;
+        result.finalStep = {};
         const auto tables=FormFindingModelBuilder::build(options.baselineModel,options.formFindingOptions);
         const int count=result.stepCount;
         std::shared_ptr<SlidingCableLaw> law;
@@ -1371,13 +1352,21 @@ StaticFrictionAnalysisService::Result StaticFrictionAnalysisService::run(
                     settings.activeLoadGroupIds,result.steppedLoadGroupIds)){
                 serviceResult.errorMessage="无法设置静力荷载增量。";return false;
             }
-            if(serviceResult.finalResult.solution.size())settings.initialGuess=serviceResult.finalResult.solution;
+            if (serviceResult.finalResult.solution.size() && (options.inheritStateAcrossLoadSteps ||
+                (!result.frictionSteps.empty() && result.frictionSteps.back().parentStepIndex == index)))
+                settings.initialGuess=serviceResult.finalResult.solution;
             settings.slidingLaw=law;
             settings.remeshMembranesBetweenHomotopyStages=false;
             settings.iterationCallback=[&](const FormFindingIteration& it){
                 return (options.stepIterationCallback && options.stepIterationCallback(index,count,to,it))
                     || (options.iterationCallbackFactory && options.iterationCallbackFactory(it));
             };
+            if (options.stepStageCallback) {
+                settings.stageCallback = [&, report = settings.stageCallback](const QString& stage, double ms) {
+                    if (report) report(stage, ms);
+                    options.stepStageCallback(index, count, to, stage, ms);
+                };
+            }
             auto frame=FormFindingService::run(current,settings);
             if(frame.exitFlag<=0){
                 if(frame.exitFlag!=-2 && options.autoSubsteppingEnabled && depth<kMaxSubdivisionDepth &&
@@ -1394,6 +1383,10 @@ StaticFrictionAnalysisService::Result StaticFrictionAnalysisService::run(
             if(!buildPreviewModelFromResultFrame(current,frame,&serviceResult.finalModel,&serviceResult.errorMessage))return false;
             AnalysisTask::StaticStepResult step;
             step.index=int(result.steps.size())+1;step.loadFactor=to;step.success=true;
+            if (replay && result.steps.empty())
+                step.message = capstanMismatch
+                    ? QStringLiteral("更新包角后索段张力不满足摩擦条件，已从初始状态重新进行连续索耦合求解。")
+                    : QStringLiteral("分段摩擦状态切换未稳定，已从初始状态重新进行连续索耦合求解。");
             step.exitFlag=frame.exitFlag;step.residualNorm=residualNormOf(frame);
             step.formFindingResult=makeRuntimeResultFrame(frame);step.previewModel=serviceResult.finalModel;
             result.steps.push_back(std::move(step));result.loadFactors.push_back(to);
@@ -1418,10 +1411,13 @@ StaticFrictionAnalysisService::Result StaticFrictionAnalysisService::run(
         for(int i=0;i<count;++i){
             if(!law || !options.inheritStateAcrossLoadSteps)
                 law=std::make_shared<SlidingCableLaw>(tables,&options.baselineModel,result.globalFrictionMu);
-            if(!advance(double(i)/count,double(i+1)/count,i+1,0))return serviceResult;
+            if(!advance(double(i)/count,double(i+1)/count,i+1,0))return;
         }
         result.finalStep=result.steps.back();
         serviceResult.ok=true;
+    };
+    if (coupled(geometry) || coupled(options.formFindingOptions.contactOptions)) {
+        runCoupled(false);
         return serviceResult;
     }
 
@@ -1437,6 +1433,7 @@ StaticFrictionAnalysisService::Result StaticFrictionAnalysisService::run(
     StateSnapshot state = makeInitialState(options.baselineModel, cables);
     const int stepCount = options.loadSteppingEnabled ? std::max(2, options.stepCount) : 1;
     int acceptedStepIndex = 0;
+    bool unstableActiveSet = false;
 
     std::function<bool(double, double, int, int)> solveInterval;
     solveInterval = [&](double startFactor, double endFactor, int parentStepIndex, int depth) -> bool {
@@ -1472,7 +1469,7 @@ StaticFrictionAnalysisService::Result StaticFrictionAnalysisService::run(
             return solveInterval(middle, endFactor, parentStepIndex, depth + 1);
         }
         if (tooManyChanges && options.autoSubsteppingEnabled) {
-            serviceResult.errorMessage = QStringLiteral("摩擦状态切换无法唯一分离。");
+            unstableActiveSet = true;
             return false;
         }
 
@@ -1481,7 +1478,7 @@ StaticFrictionAnalysisService::Result StaticFrictionAnalysisService::run(
             int updateCount = 0;
             while (!solve.changedContacts.empty()) {
                 if (++updateCount > kMaxBatchStateUpdates) {
-                    serviceResult.errorMessage = QStringLiteral("摩擦状态批量切换未能稳定，请减小荷载步长。");
+                    unstableActiveSet = true;
                     return false;
                 }
                 StateSnapshot switchedState = solve.convergedState;
@@ -1524,12 +1521,16 @@ StaticFrictionAnalysisService::Result StaticFrictionAnalysisService::run(
                     return false;
                 }
                 if (!solve.changedContacts.empty()) {
-                    serviceResult.errorMessage = QStringLiteral("摩擦状态更新后仍存在新的状态切换，请减小荷载步长。");
+                    unstableActiveSet = true;
                     return false;
                 }
             }
         }
 
+        if (solve.capstanMismatch) {
+            capstanMismatch = true;
+            return false;
+        }
         ++acceptedStepIndex;
         AnalysisTask::StaticStepResult step;
         step.index = acceptedStepIndex;
@@ -1601,6 +1602,7 @@ StaticFrictionAnalysisService::Result StaticFrictionAnalysisService::run(
                 : 1.0;
         if (!solveInterval(previousFactor, targetFactor, coarseStepIndex + 1, 0)) {
             serviceResult.ok = false;
+            if (unstableActiveSet || capstanMismatch) runCoupled(true);
             return serviceResult;
         }
         previousFactor = targetFactor;

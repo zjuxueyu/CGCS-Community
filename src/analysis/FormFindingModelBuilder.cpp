@@ -1396,7 +1396,11 @@ Matrix buildConstraintTable(const GuiModel& guiModel,
             continue;
         }
         const long long key = static_cast<long long>(drive.constraintId) * 4 + drive.dof;
-        supportDriveTargets[key] = drive.targetCoordinate;
+        const auto [target, inserted] = supportDriveTargets.emplace(key, drive.targetCoordinate);
+        if (!inserted && target->second != drive.targetCoordinate) {
+            throw std::invalid_argument(QStringLiteral("支座 #%1 的 %2 向驱动存在不相容的位移目标。")
+                .arg(drive.constraintId).arg(QStringLiteral("XYZ").at(drive.dof)).toStdString());
+        }
     }
 
     std::unordered_set<int> beamNodeSolverIds;

@@ -1,10 +1,13 @@
 #include "math/ConstraintNullspace.h"
+#include "math/ConstraintRank.h"
 
 #include <Eigen/SVD>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <numeric>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -147,13 +150,26 @@ BlockSvd computeBlockSvd(const Matrix& block, unsigned int options) {
     return result;
 }
 
-} // namespace
+// 只在确定几何子空间时归一化。分块已经剔除整行全零的方程。
+Vector normalizeRows(Matrix& matrix) {
+    Vector scales(matrix.rows());
+    for (int i = 0; i < matrix.rows(); ++i) {
+        scales(i) = matrix.row(i).stableNorm();
+        if (!(scales(i) > 0.) || !std::isfinite(scales(i))) {
+            throw std::runtime_error("Invalid constraint Jacobian row.");
+        }
+        matrix.row(i) /= scales(i);
+    }
+    return scales;
+}
 
-namespace gt::math {
+int geometricRank(const BlockSvd& svd) {
+    const double cutoff = gt::math::kConstraintRelativeRankTolerance * svd.singularValues(0);
+    return static_cast<int>((svd.singularValues.array() > cutoff).count());
+}
 
-SparseMatrix constraintNullspaceBasis(const SparseMatrix& constraintMatrix,
-                                      double singularValueTolerance,
-                                      int* largestBlockColumns) {
+SparseMatrix nullspaceBasis(const SparseMatrix& constraintMatrix, double singularValueTolerance,
+                            int* largestBlockColumns, bool relativeRank) {
     const int columnCount = static_cast<int>(constraintMatrix.cols());
     if (largestBlockColumns != nullptr) {
         *largestBlockColumns = 0;
@@ -175,14 +191,14 @@ SparseMatrix constraintNullspaceBasis(const SparseMatrix& constraintMatrix,
         if (largestBlockColumns != nullptr) {
             *largestBlockColumns = std::max(*largestBlockColumns, static_cast<int>(block.columns.size()));
         }
-        const BlockSvd svd = computeBlockSvd(denseConstraintBlock(constraintMatrix, block, &localRowScratch),
-                                             Eigen::ComputeFullV);
-        int rank = 0;
-        for (int idx = 0; idx < svd.singularValues.size(); ++idx) {
-            if (svd.singularValues(idx) > singularValueTolerance) {
-                ++rank;
-            }
+        Matrix dense = denseConstraintBlock(constraintMatrix, block, &localRowScratch);
+        if (relativeRank) {
+            normalizeRows(dense);
         }
+        const BlockSvd svd = computeBlockSvd(dense, Eigen::ComputeFullV);
+        const int rank = relativeRank
+                             ? geometricRank(svd)
+                             : static_cast<int>((svd.singularValues.array() > singularValueTolerance).count());
         const int nullity = static_cast<int>(block.columns.size()) - rank;
         blockBases[blockIndex] = nullity > 0 ? Matrix(svd.v.rightCols(nullity))
                                              : Matrix::Zero(static_cast<int>(block.columns.size()), 0);
@@ -217,6 +233,66 @@ SparseMatrix constraintNullspaceBasis(const SparseMatrix& constraintMatrix,
     basis.setFromTriplets(triplets.begin(), triplets.end());
     basis.makeCompressed();
     return basis;
+}
+
+} // namespace
+
+namespace gt::math {
+
+SparseMatrix constraintNullspaceBasis(const SparseMatrix& constraintMatrix,
+                                      double singularValueTolerance,
+                                      int* largestBlockColumns) {
+    return nullspaceBasis(constraintMatrix, singularValueTolerance, largestBlockColumns, false);
+}
+
+SparseMatrix constraintTangentBasis(const SparseMatrix& constraintMatrix) {
+    return nullspaceBasis(constraintMatrix, 0., nullptr, true);
+}
+
+Vector minimumNormConstraintReactions(const SparseMatrix& constraintMatrix, const Vector& rhs) {
+    if (rhs.size() != constraintMatrix.cols()) {
+        throw std::invalid_argument("Constraint reaction RHS has an incompatible size.");
+    }
+    Vector reactions = Vector::Zero(constraintMatrix.rows());
+    std::vector<char> touched;
+    const auto blocks = decomposeConstraintBlocks(constraintMatrix, &touched);
+    std::vector<int> scratch(static_cast<std::size_t>(constraintMatrix.rows()), -1);
+    for (const auto& block : blocks) {
+        Matrix dense = denseConstraintBlock(constraintMatrix, block, &scratch);
+        const Vector scales = normalizeRows(dense);
+        const auto svd = computeBlockSvd(dense, Eigen::ComputeThinU | Eigen::ComputeThinV);
+        const int rank = geometricRank(svd);
+        if (rank == 0) {
+            continue;
+        }
+        Vector localRhs(dense.cols());
+        for (int i = 0; i < localRhs.size(); ++i) {
+            localRhs(i) = rhs(block.columns[static_cast<std::size_t>(i)]);
+        }
+        // C = D U Σ Vᵀ。先解 (D U_r)ᵀ λ = Σ_r⁻¹ V_rᵀ rhs。
+        // 冗余时直接将归一化的最小范数乘子除以行范数，会改变原始反力分配。
+        Vector projected = svd.v.leftCols(rank).transpose() * localRhs;
+        projected.array() /= svd.singularValues.head(rank).array();
+        Vector lambda;
+        if (rank == dense.rows()) {
+            lambda = (svd.u * projected).cwiseQuotient(scales);
+        } else {
+            const auto physical = computeBlockSvd(scales.asDiagonal() * svd.u.leftCols(rank),
+                                                   Eigen::ComputeThinU | Eigen::ComputeThinV);
+            if (!(physical.singularValues.minCoeff() > 0.)) {
+                throw std::runtime_error("Constraint reaction recovery failed for the given equation scales.");
+            }
+            const Vector y = physical.v.transpose() * projected;
+            lambda = physical.u * y.cwiseQuotient(physical.singularValues);
+        }
+        if (!lambda.allFinite()) {
+            throw std::runtime_error("Non-finite constraint reaction.");
+        }
+        for (int i = 0; i < lambda.size(); ++i) {
+            reactions(block.rows[static_cast<std::size_t>(i)]) = lambda(i);
+        }
+    }
+    return reactions;
 }
 
 Vector constraintTransposeMinimumNormSolve(const SparseMatrix& constraintMatrix, const Vector& rhs) {

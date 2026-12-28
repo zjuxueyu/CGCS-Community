@@ -3,6 +3,8 @@
 #include "analysis/FormFindingModelBuilder.h"
 #include "analysis/FormFindingService.h"
 #include "analysis/GlobalStabilityAnalysisService.h"
+#include "analysis/ModalAnalysisService.h"
+#include "analysis/StabilityAnalysisService.h"
 #include "postprocessing/MainWindowPostProcessingHelpers.h"
 
 #include <QCoreApplication>
@@ -94,15 +96,21 @@ double vonMisesLimit(double h, double ea, double p, double restScale) {
     return best / p;
 }
 
-void runVonMises(const char* name, double p, double restScale) {
+void runVonMises(const char* name, double p, double restScale, bool duplicateSupport = false) {
     const double ea = 1.0e7;
-    const Truss t = vonMises(1.0, ea, p, restScale);
+    Truss t = vonMises(1.0, ea, p, restScale);
+    if (duplicateSupport) {
+        fix(t.model, t.model.findGeneralizedNode(1)->subnodes.front().id, {true, true, true});
+    }
     const double exact = vonMisesLimit(1.0, ea, p, restScale);
     GlobalStabilityOptions options;
     options.imperfectionMode = QStringLiteral("none");
     options.maxLoadFactor = 3.0 * exact;
     const auto r = analyze(t.model, t.group, options);
     print(name, r);
+    if (duplicateSupport) {
+        check(r.constraintNumber == 10 && r.projectedDofNumber == 2, "arc length keeps all 10 rows, rank 7");
+    }
     QTextStream(stdout) << "    exact limit " << exact << "\n";
     check(std::abs(r.nonlinearFactor / exact - 1.0) < options.loadFactorTolerance,
           std::string(name) + ": sampled peak is within requested load tolerance");
@@ -115,6 +123,49 @@ void runVonMises(const char* name, double p, double restScale) {
 }
 
 void testVonMises() { runVonMises("Von Mises", 500.0, 1.0); }
+
+void testRedundantArcLength() { runVonMises("Von Mises, duplicate support", 500.0, 1.0, true); }
+
+void testRedundantStabilityAndModes() {
+    // 一根杆在 X 方向有刚度，在 Z 方向保留真实机构。重复起点 X 支座分担 6 N 外力。
+    GuiModel model;
+    const int a = addNode(model, {0., 0., 0.});
+    const int b = addNode(model, {1., 0., 0.});
+    model.setGeneralizedNodeMass(2, 2.f);
+    fix(model, a, {true, true, true});
+    fix(model, b, {false, true, false});
+    fix(model, a, {true, false, false});
+    model.addElement(QStringLiteral("bar"), a, b, 1, QStringLiteral("Strut"), 1000., 1.);
+    const int group = model.addLoadGroup(QStringLiteral("support load"));
+    model.addPointLoad(QStringLiteral("p"), a, group, QVector3D(6., 0., 0.));
+    FormFindingOptions load;
+    load.considerLoads = true;
+    load.activeLoadGroupIds = {group};
+    const auto tables = FormFindingModelBuilder::build(model, load);
+    StabilityAnalysisOptions opts;
+    opts.eigenSolver = QStringLiteral("dense");
+    opts.storeDenseDiagnosticMatrices = true;
+    const auto stat = StabilityAnalysisService::analyze(tables, Vector(), opts);
+    check(stat.constraintNumber == 5 && stat.constraintSpace.cols() == 2,
+          "stability counts independent rows without changing multiplier layout");
+    check(stat.nullity == 1 && std::abs(stat.stabilityEigenvalues(1) - 1000.) < 1.e-6,
+          "stability preserves the transverse mechanism");
+    const Vector& lambda = stat.lagrangeMultipliers;
+    check(lambda.size() == 5 && std::abs(std::abs(lambda(0)) - 3.) < 1.e-7
+          && std::abs(lambda(0) - lambda(4)) < 1.e-7, "missing reactions recovered in original row order");
+    const auto modal = ModalAnalysisService::analyze(tables, Vector());
+    check(modal.projectedDofNumber == 2 && modal.modeCount == 2 && std::abs(modal.omegaSquared(0)) < 1.e-8
+          && std::abs(modal.omegaSquared(1) - 500.) < 1.e-6, "modal retains zero frequency and axial mode");
+    check((modal.equilibriumState - stat.equilibriumState).norm() < 1.e-7,
+          "modal and stability recover consistent reactions");
+    Vector supplied = stat.equilibriumState;
+    supplied(6) += 1.;
+    supplied(10) -= 1.;
+    const auto preserved = StabilityAnalysisService::analyze(tables, supplied, opts);
+    check((supplied - preserved.equilibriumState).norm() < 1.e-10, "provided reaction split is not overwritten");
+    const auto partial = ModalAnalysisService::analyze(tables, supplied.head(10));
+    check((supplied - partial.equilibriumState).norm() < 1.e-7, "only the absent multiplier is recovered");
+}
 
 // 模型几何远离无荷载平衡（原长偏长 0.3%，拱自行抬高）：首级位移里不能混入预应力引起的位移。
 void testPrestressOffset() { runVonMises("Von Mises, geometry off equilibrium", 5.0, 1.003); }
@@ -214,7 +265,7 @@ void testThermalColumn() {
 
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
-    for (void (*test)() : {testVonMises, testPrestressOffset, testPerfectColumn, testSlenderColumn, testThermalColumn}) {
+    for (void (*test)() : {testVonMises, testRedundantArcLength, testRedundantStabilityAndModes, testPrestressOffset, testPerfectColumn, testSlenderColumn, testThermalColumn}) {
         try {
             test();
         } catch (const std::exception& ex) {

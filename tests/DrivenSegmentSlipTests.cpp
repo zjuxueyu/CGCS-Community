@@ -201,20 +201,23 @@ int main(int argc, char** argv) {
             ++passed;
         }
 
-        // 4) 考虑摩擦时整根驱动连续索：没有作用段，求解器直接报错要求改选具体段
-        //    （以前这种驱动在第 1 步之后 ΔL 不生效）。不考虑摩擦时整根驱动照常。
+        // 4) An omitted inlet defaults to span 1 (docs/SLIDING_CABLES.md).
+        // Without friction the same input still drives the whole cable.
         {
             DrivenSimulationOptions options = segmentDrive(0.2, -0.3, 4);
+            const auto explicitFirst = DrivenSimulationService::run(model, base, options);
             options.drivenElementRanges.front().segmentIndex = 0;
-            QString error;
-            try {
-                DrivenSimulationService::run(model, base, options);
-            } catch (const std::exception& exception) {
-                error = QString::fromUtf8(exception.what());
+            const auto implicitFirst = DrivenSimulationService::run(model, base, options);
+            check(implicitFirst.completedStepCount == 4 && explicitFirst.completedStepCount == 4,
+                  "default and explicit span 1 must both complete");
+            for (int i = 0; i < 4; ++i) {
+                const auto& a = explicitFirst.steps.at(i).frictionContacts.at(0);
+                const auto& b = implicitFirst.steps.at(i).frictionContacts.at(0);
+                check(std::abs(a.slip - b.slip) < 1.e-10 &&
+                      std::abs(a.leftForce - b.leftForce) < 1.e-6 &&
+                      std::abs(a.rightForce - b.rightForce) < 1.e-6,
+                      "omitted inlet differs from span 1");
             }
-            out << "  friction whole-cable drive: " << error << Qt::endl;
-            check(error.contains(QStringLiteral("E1")) && error.contains(QStringLiteral("改选")),
-                  "friction drive of a whole continuous cable was not refused");
 
             options.frictionMode = "disabled";
             const DrivenSimulationResult frictionless = DrivenSimulationService::run(model, base, options);
@@ -229,7 +232,7 @@ int main(int argc, char** argv) {
             const double expected = kAxialRigidity * ((kG1 + kG2) / (kBaseRestLength - 0.3) - 1.0);
             check(std::abs(force - expected) < 1.0e-6 * expected,
                   "frictionless whole-cable force " + std::to_string(force) + " != " + std::to_string(expected));
-            out << "PASS friction refuses a whole continuous cable; frictionless whole-cable drive still works"
+            out << "PASS default inlet is span 1; frictionless whole-cable drive still works"
                 << Qt::endl;
             ++passed;
         }

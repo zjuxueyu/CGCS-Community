@@ -22,7 +22,7 @@ int base(const SolverTables& tables, int id) {
     throw std::runtime_error("missing body translation");
 }
 
-void collide(double dt) {
+void collide(double dt, bool redundant = false) {
     gt::model::GuiModel model;
     FormFindingOptions form;
     form.considerLoads = form.considerSelfWeight = form.considerGroundContact = false;
@@ -45,6 +45,16 @@ void collide(double dt) {
         require(model.addSupportConstraint("Z guide", pin.id, {true, true, false},
                                            pin.localCoord, {true, true, true}) > 0,
                 "passive guide creation failed");
+        if (redundant) {
+            // These are geometrically distinct attachment points on a
+            // rotation-locked body. All four equations are already implied.
+            for (const int i : {1, 2}) {
+                const auto site = model.findGeneralizedNode(id)->subnodes.at(i);
+                require(model.addSupportConstraint("extra", site.id, {true, true, false},
+                                                   site.localCoord, {false, false, false}) > 0,
+                        "additional guide failed");
+            }
+        }
         return id;
     };
     const int anvil = guided("slider", .0625f, 2.f);
@@ -60,7 +70,9 @@ void collide(double dt) {
     require(tables.contactMeshes.size() == 2 && tables.surfaceContacts.isEmpty(),
             "expected two automatic collision bodies");
     const int a = base(tables, anvil), b = base(tables, hammer);
+    if (redundant) opt.linearSolver = "lu"; // no diagonal regularization
     const auto result = DynamicAnalysisService::analyze(tables, {}, opt);
+    if (redundant) require(result.constraintNumber == 18, "missing redundant guide rows");
     if (!result.completed)
         for (const auto& note : result.warnings) std::cerr << note.toStdString() << '\n';
     require(result.completed && result.completedSteps == result.totalSteps &&
@@ -88,6 +100,8 @@ int main(int argc, char** argv) {
     try {
         collide(.001);
         collide(.0005);
+        collide(.001, true);
+        collide(.0005, true);
         std::cout << "PASS passive guided contact\n";
         return 0;
     } catch (const std::exception& e) {
