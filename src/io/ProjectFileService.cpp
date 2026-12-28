@@ -2609,6 +2609,8 @@ QJsonObject drivenFrictionContactToJson(const gt::analysis::DrivenFrictionContac
     object.insert(QStringLiteral("leftForce"), contact.leftForce);
     object.insert(QStringLiteral("rightForce"), contact.rightForce);
     object.insert(QStringLiteral("logForceRatio"), contact.logForceRatio);
+    if (std::isfinite(contact.dissipatedEnergy))
+        object.insert(QStringLiteral("dissipatedEnergy"), contact.dissipatedEnergy);
     object.insert(QStringLiteral("capstanLimit"), contact.capstanLimit);
     object.insert(QStringLiteral("utilization"), contact.utilization);
     object.insert(QStringLiteral("capstanLogResidual"), contact.capstanLogResidual);
@@ -2636,6 +2638,8 @@ gt::analysis::DrivenFrictionContactStepResult drivenFrictionContactFromJson(cons
     contact.leftForce = object.value(QStringLiteral("leftForce")).toDouble(0.0);
     contact.rightForce = object.value(QStringLiteral("rightForce")).toDouble(0.0);
     contact.logForceRatio = object.value(QStringLiteral("logForceRatio")).toDouble(0.0);
+    contact.dissipatedEnergy = object.value(QStringLiteral("dissipatedEnergy"))
+                                    .toDouble(std::numeric_limits<double>::quiet_NaN());
     contact.capstanLimit = object.value(QStringLiteral("capstanLimit")).toDouble(0.0);
     contact.utilization = object.value(QStringLiteral("utilization")).toDouble(0.0);
     contact.capstanLogResidual =
@@ -3372,6 +3376,8 @@ QJsonObject serializeAnalysisTask(const gt::analysis::AnalysisTask& task) {
                     contactObject.insert(QStringLiteral("rightForce"), contact.rightForce);
                     contactObject.insert(QStringLiteral("logForceRatio"), contact.logForceRatio);
                     contactObject.insert(QStringLiteral("utilization"), contact.utilization);
+                    if (std::isfinite(contact.dissipatedEnergy))
+                        contactObject.insert(QStringLiteral("dissipatedEnergy"), contact.dissipatedEnergy);
                     contactsArray.append(contactObject);
                 }
                 stepObject.insert(QStringLiteral("contacts"), contactsArray);
@@ -4196,6 +4202,8 @@ gt::analysis::AnalysisTask deserializeAnalysisTask(const QJsonObject& object,
                     contact.rightForce = contactObject.value(QStringLiteral("rightForce")).toDouble(0.0);
                     contact.logForceRatio = contactObject.value(QStringLiteral("logForceRatio")).toDouble(0.0);
                     contact.utilization = contactObject.value(QStringLiteral("utilization")).toDouble(0.0);
+                    contact.dissipatedEnergy = contactObject.value(QStringLiteral("dissipatedEnergy"))
+                                                    .toDouble(std::numeric_limits<double>::quiet_NaN());
                     step.contacts.push_back(std::move(contact));
                 }
                 task.staticResult.frictionSteps.push_back(std::move(step));

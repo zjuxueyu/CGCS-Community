@@ -797,3 +797,5 @@ CasadiEquilibriumSystem FrictionalCasadiEquilibriumSystemBuilder::build(
 }
 
 } // namespace gt::analysis
+
+#include "analysis/SlidingCableLaw.inc"

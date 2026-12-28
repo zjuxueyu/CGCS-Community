@@ -22,7 +22,7 @@
 - `dynamicDrive.frictionMu` 是时间轴中的“接触 μ”，默认 0，允许 0 到 10。用于地面和自动刚体碰撞，显式接触对的 `mu` 优先。已有驱动使用 `analysis.update_driven_task` 传 `{"taskId":1,"dynamicDrive":{"frictionMu":0.4}}`。此设置独立于索段摩擦 `globalFrictionMu`，也不会开启碰撞检测。
 - `outputEveryNSteps` 为正整数，默认 1。按该间隔保存基础积分步的结果，保留起点、换向点和终点，合计最多 100,000 帧。分析和导出按保存帧的实际秒数取值。
 - `massDamping` 为质量比例阻尼系数，单位 1/s，非负，默认 0。`smooth` 默认为 true，采用五次平滑过渡。
-- 启用动力效应时，分段滑索摩擦 `frictionMode` 须为 `disabled`。支座驱动可继续设置面面接触、各接触对的摩擦系数和有限半径滑轮。
+- 线驱动与支座驱动均可设置 `frictionMode:"enabled"` 和非负 `globalFrictionMu`，适用于拟静力和开启 `dynamicDrive.enabled` 后的动力。可并用面接触、自动刚体碰撞和有限半径滑轮。模型中须有经过至少 3 个子节点的 type1 连续索。
 - 调用 `analysis.run_task` 运行，`post.read_result_steps` 读取保存帧。动力驱动每帧的 `time` 为秒，`kineticEnergy` 为 J。重开工程后仍可读取。
 
 ## 关节与支座
@@ -89,7 +89,8 @@
 - `drivenElementRanges` 必须是非空数组。
 - `startDelta` 和 `endDelta` 是相对该单元基准原长的变化量。
 - `startStep` 和 `endStep` 定义生效步区间；普通线单元 `segmentIndex=0`。
-- 摩擦模式（`frictionMode:"enabled"`）下连续索（type1、≥3 个子节点）**必须**用 `segmentIndex=k`（1..段数）指定驱动段，传 0 会被拒绝；其它单元的 `segmentIndex` 一律按 0 处理。ΔL 只作用在第 k 段，材料经接触点从相邻段滑进/滑出，所以 |ΔL| 可以超过这一段的初始原长；只要求滑移后每段实际原长为正，否则该步报"原长不为正"并跳过，应加密步数或减小 ΔL。不开摩擦时 `segmentIndex` 被忽略，ΔL 作用在整根索。
+- 连续索启用摩擦后，`segmentIndex` 沿子节点顺序从 1 起算，省略或 0 表示第 1 段。指令作用在指定段，滑移会重新分配相邻段的材料长度。关闭索摩擦时，增量作用在整根索上。
+- 例如已有双索驱动任务 3，要保留动作并打开动力和连续索滑移，可调用 `analysis.update_driven_task {"taskId":3,"frictionMode":"enabled","globalFrictionMu":0.1,"dynamicDrive":{"enabled":true,"duration":1,"timeStep":0.001}}`。系数和步长应按实际模型核对。重新求解后用 `post.read_cable_friction`。
 
 ## 空气驱动：气量驱动
 
@@ -197,7 +198,7 @@
 
 在驱动模拟选择支座位移，通过 analysis.create_driven_task 或 analysis.update_driven_task 传 driverMode=support。drivenSupportRanges 中的 constraintId 为已有支座编号，displacement 为世界坐标 X、Y、Z 三个分量，单位 m。只有支座约束的方向参与加载，其他方向保持自由。准静态时 stepCount 是单程点数，returnToStart=true 时返回原路，含两个换向极限共 2×stepCount 帧。启用 dynamicDrive 时按实际积分时间保存结果。
 
-用 `model.read_contacts` 读取结构页的全部面接触和滑轮，调用 `model.set_contacts` 更新。找形、静力、驱动与动力共用模型定义。`surfaceContacts` 和 `pulleys` 分别整组替换，传 `[]` 主动清空，省略保留。模型已定义的数组优先于各任务的同名数组，包括空数组。未在模型定义时，支座驱动可用 `analysis.get_driven_task` 读取该任务的 `contactOptions`，用 `analysis.update_driven_task` 写入完整的 `contactOptions`，传 `{}` 清空本任务的接触与滑轮。使用面接触或滑轮时，分段滑索摩擦 `frictionMode` 设为 `disabled`。
+用 `model.read_contacts` 读取结构页的全部面接触和滑轮，调用 `model.set_contacts` 更新。找形、静力、驱动与动力共用模型定义。`surfaceContacts` 和 `pulleys` 分别整组替换，传 `[]` 主动清空，省略保留。模型已定义的数组优先于各任务的同名数组，包括空数组。未在模型定义时，线驱动、支座驱动可用 `analysis.get_driven_task` 读取该任务的 `contactOptions`，用 `analysis.update_driven_task` 写入完整的 `contactOptions`，传 `{}` 清空本任务的接触与滑轮。连续索摩擦系数 `globalFrictionMu` 与每对接触面的 `mu` 独立。
 
 「结构 → 接触」左侧「静力接触」下方的「动力接触（全模型）」下拉框对应 `model.set_contacts` 顶层字段 `unifiedContact`。默认「沿用静力设置」为 false。选择「统一接触（摩擦锥）」即设为 true，动力分析和勾选“考虑动力效应”的驱动对已启用的面接触、刚体碰撞及地面接触统一求解法向力和切向摩擦。找形、静力、拟静力和初始平衡始终使用各接触对的设置。单独切换时只提交 `{"unifiedContact":true}` 或 `{"unifiedContact":false}`，保留接触对、碰撞开关与滑轮。在「碰撞体」页勾选「启用碰撞」后，点列表行或图中的刚体即可切换参与状态。
 

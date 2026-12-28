@@ -152,7 +152,7 @@ bool swapPlaybackAxis(PlaybackCurve& curve) {
 namespace {
 class CurveOverlay final : public QWidget {
     QPointer<QWidget> panel_;
-    QToolButton *toggle_, *menuButton_, *close_;
+    QToolButton *toggle_ = nullptr, *menuButton_ = nullptr, *close_ = nullptr;
     int taskId_ = -1, count_ = 0, frame_ = -1;
     const void* identity_ = nullptr; // Comparison only. Never dereference a borrowed task.
     QString type_;
@@ -236,12 +236,13 @@ class CurveOverlay final : public QWidget {
     }
 
     void mousePressEvent(QMouseEvent* e) override {
-        if (e->button() != Qt::LeftButton) return;
+        if (!panel_ || e->button() != Qt::LeftButton) return;
         dragging_ = true;
         dragOffset_ = e->position().toPoint();
         setCursor(Qt::ClosedHandCursor);
     }
     void mouseReleaseEvent(QMouseEvent*) override {
+        if (!panel_) return;
         dragging_ = false;
         setCursor(Qt::OpenHandCursor);
     }
@@ -254,6 +255,7 @@ class CurveOverlay final : public QWidget {
     }
     void resizeEvent(QResizeEvent*) override {
         background_ = {};
+        if (!close_) return;
         close_->move(width()-close_->width()-dp(6), dp(4));
         menuButton_->move(close_->x()-menuButton_->width()-dp(3), dp(4));
     }
@@ -360,14 +362,35 @@ class CurveOverlay final : public QWidget {
             background_.setDevicePixelRatio(devicePixelRatioF());
             background_.fill(Qt::transparent);
             QPainter painter(&background_);
-            drawBase(painter,false);
+            drawBase(painter,!panel_);
         }
         QPainter painter(this);
         painter.drawPixmap(0,0,background_);
         drawSample(painter);
     }
 public:
-    explicit CurveOverlay(QWidget* panel) : QWidget(panel->parentWidget()), panel_(panel) {
+    static PlaybackPreview preview(QWidget* parent) {
+        auto* chart = new CurveOverlay(parent, true);
+        const auto ptr = QPointer<CurveOverlay>(chart);
+        return {chart, [ptr](PlaybackCurve curve) {
+            if (!ptr) return;
+            ptr->curve_ = std::move(curve);
+            if (!ptr->curve_.points.empty()) ptr->updateBounds();
+            ptr->background_ = {};
+            ptr->updateSample();
+        }, [ptr](int frame) {
+            if (!ptr) return;
+            ptr->frame_ = frame;
+            ptr->updateSample();
+        }};
+    }
+    explicit CurveOverlay(QWidget* panel, bool previewOnly = false)
+        : QWidget(previewOnly ? panel : panel->parentWidget()), panel_(previewOnly ? nullptr : panel) {
+        if (previewOnly) {
+            setMinimumHeight(dp(170));
+            setObjectName("responseCurvePreview");
+            return;
+        }
         hide();
         setObjectName("viewportPlaybackCurve");
         setCursor(Qt::OpenHandCursor);
@@ -477,6 +500,10 @@ CurveOverlay* overlay(QWidget* panel) {
     return static_cast<CurveOverlay*>(panel->parentWidget()->findChild<QWidget*>("viewportPlaybackCurve",Qt::FindDirectChildrenOnly));
 }
 } // namespace
+
+PlaybackPreview createPlaybackPreview(QWidget* parent) {
+    return CurveOverlay::preview(parent);
+}
 
 void syncPlaybackCurve(QWidget* panel, const analysis::AnalysisTask* task, int frame, double fraction,
                        const std::function<void(CurveSelection)>& choose) {

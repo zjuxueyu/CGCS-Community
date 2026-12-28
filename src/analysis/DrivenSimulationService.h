@@ -14,8 +14,8 @@ public:
                                       const DrivenSimulationOptions& options = DrivenSimulationOptions());
 };
 
-// 考虑摩擦时会被拆成索段的连续索（type1 索、≥3 个子节点）。这种索的线驱动必须指定具体索段
-// （segmentIndex 1..段数）；其它单元只能整根驱动。不考虑摩擦时连续索也按整根驱动。
+// 可按段收放的连续索（type1 索、≥3 个子节点）。摩擦模式保留原单元，
+// segmentIndex 从 1 起算，未指定时由第 1 段收放。关闭摩擦时按整根驱动。
 bool isDrivenFrictionSegmentCable(const gt::model::Element& element);
 
 // 某一驱动步结束时各被驱动单元的整根原长 (elementId, restLength)，用于把结果写回模型。

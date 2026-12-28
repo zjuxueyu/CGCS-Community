@@ -90,6 +90,7 @@ struct DrivenFrictionContactStepResult {
     QString previousState = QStringLiteral("stick");
     bool stateChanged = false;
     double slip = 0.0;
+    double dissipatedEnergy = 0.0; // cumulative sliding work at this guide, J
     double wrapAngle = 0.0;
     double leftLength = 0.0;
     double rightLength = 0.0;

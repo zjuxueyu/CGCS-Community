@@ -1,3 +1,4 @@
+#include "ui/UiLanguage.h"
 #include <QCoreApplication>
 #include "dialogs/StaticAnalysisTaskDialog.h"
 
@@ -113,7 +114,11 @@ StaticAnalysisTaskDialog::StaticAnalysisTaskDialog(QWidget* parent)
     frictionOptionRowLayout->setContentsMargins(0, 0, 0, 0);
     frictionOptionRowLayout->setSpacing(8);
 
-    frictionEnabledCheck_ = new QCheckBox(QCoreApplication::translate("CGCS", "考虑摩擦"), frictionRowWidget_);
+    frictionEnabledCheck_ = new QCheckBox(gt::ui::isEnglish() ? "Cable slip" : "连续索摩擦", frictionRowWidget_);
+    frictionEnabledCheck_->setObjectName("staticCableSlip");
+    frictionEnabledCheck_->setToolTip(gt::ui::isEnglish()
+        ? "Cable slip at guides. Surface contact coefficients are set separately."
+        : "导向点的索段滑移。表面接触摩擦系数单独设置。");
     frictionMainRowLayout->addWidget(frictionEnabledCheck_);
 
     frictionMuLabel_ = new QLabel(QCoreApplication::translate("CGCS", "摩擦系数 μ"), frictionRowWidget_);
@@ -320,7 +325,8 @@ void StaticAnalysisTaskDialog::setTask(const gt::analysis::AnalysisTask& task) {
             gt::analysis::normalizedStaticFrictionMode(task.staticResult.frictionMode) == QStringLiteral("enabled"));
     }
     if (frictionMuSpin_ != nullptr) {
-        frictionMuSpin_->setValue(task.staticResult.globalFrictionMu > 0.0
+        frictionMuSpin_->setValue((frictionEnabledCheck_ && frictionEnabledCheck_->isChecked())
+                                      || task.staticResult.globalFrictionMu > 0.0
                                       ? task.staticResult.globalFrictionMu
                                       : 0.15);
     }

@@ -1,3 +1,4 @@
+#include "analysis/SlidingCableLaw.h"
 #include "model/AxialSpring.h"
 #include "analysis/DrivenSimulationService.h"
 #include "analysis/DrivenTimeHistory.h"
@@ -16,7 +17,6 @@
 
 #include "analysis/AnalysisTaskTypes.h"
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
-#include "analysis/FrictionalCasadiEquilibriumSystemBuilder.h"
 #include "analysis/FormFindingModelBuilder.h"
 #include "analysis/FormFindingResultFrame.h"
 #include "analysis/FormFindingService.h"
@@ -30,7 +30,6 @@ using gt::analysis::DrivenSimulationOptions;
 using gt::analysis::DrivenSimulationResult;
 using gt::analysis::DrivenSimulationStatus;
 using gt::analysis::DrivenSimulationStepResult;
-using gt::analysis::DrivenFrictionContactStepResult;
 using gt::analysis::DrivenElementDriveRange;
 using gt::analysis::DrivenInflationDriveRange;
 using gt::analysis::DrivenJointDriveRange;
@@ -40,7 +39,6 @@ using gt::analysis::FormFindingResult;
 using gt::analysis::SolverTables;
 using gt::math::Vector;
 
-constexpr double kDrivenFrictionRatioTolerance = 1.0e-8;
 
 QString normalizedDriverMode(const QString& value) {
     const QString mode = value.trimmed().toLower();
@@ -73,82 +71,6 @@ QString normalizedAirDriveMode(const QString& value) {
     }
     return QStringLiteral("volume_delta");
 }
-
-double beamAxialRestLength(const gt::analysis::BeamElementRecord& beamElement) {
-    const double thermalScale = 1.0 + beamElement.thermalStrain;
-    if (!(beamElement.referenceLength > 1.0e-12) || !std::isfinite(thermalScale) || thermalScale <= 1.0e-12) {
-        return 0.0;
-    }
-    return beamElement.referenceLength * thermalScale;
-}
-
-enum class DrivenFrictionContactState {
-    Stick = 0,
-    SlipForward = 1,
-    SlipBackward = -1
-};
-
-QString drivenFrictionContactStateToString(DrivenFrictionContactState state) {
-    switch (state) {
-    case DrivenFrictionContactState::SlipForward:
-        return QStringLiteral("slip_forward");
-    case DrivenFrictionContactState::SlipBackward:
-        return QStringLiteral("slip_backward");
-    case DrivenFrictionContactState::Stick:
-    default:
-        return QStringLiteral("stick");
-    }
-}
-
-// A sliding real joint has zero local capstan friction even when the task
-// enables friction elsewhere on the same continuous cable. Legacy nodes keep
-// the task coefficient. Keep geometric wrap angles for output; only the
-// solver's capstan angle is scaled (mu * theta is the governing product).
-double realJointFrictionScale(const gt::model::GuiModel& model, int subnodeId) {
-    const auto* owner = model.findGeneralizedNode(model.ownerNodeIdForSubnode(subnodeId));
-    return owner && owner->realJoint.value(QStringLiteral("options")).toObject()
-                       .value(QStringLiteral("cableConnection")).toString() == QStringLiteral("sliding")
-               ? 0.0 : 1.0;
-}
-
-struct DrivenFrictionCableRuntime {
-    int originalElementId = 0;
-    QString originalName;
-    std::vector<int> subnodeIds;
-    std::vector<int> segmentElementIds;
-    std::vector<double> wrapAngles;
-    std::vector<double> frictionScales;
-    std::vector<double> referenceRestLengths;
-    double totalRestLength = 0.0;
-    double axialRigidity = 0.0;
-    double density = 0.0;
-    double elasticModulus = 0.0;
-    double area = 0.0;
-};
-
-struct DrivenFrictionState {
-    std::vector<std::vector<double>> referenceRestLengths;
-    std::vector<std::vector<double>> segmentRestLengths;
-    std::vector<std::vector<DrivenFrictionContactState>> contactStates;
-    std::vector<std::vector<double>> contactSlips;
-    std::vector<std::vector<double>> currentWrapAngles;
-    Vector lastSolution;
-};
-
-struct DrivenFrictionSolveResult {
-    bool ok = false;
-    bool stoppedByUser = false;
-    bool recoverableFailure = false;
-    QString errorMessage;
-    FormFindingResult previewResult;
-    gt::model::GuiModel previewModel;
-    DrivenFrictionState convergedState;
-    std::vector<std::vector<double>> segmentForces;
-    std::vector<std::vector<double>> segmentLengths;
-    std::vector<std::pair<int, int>> changedContacts;
-    std::vector<double> changedContactRatios;
-    std::vector<DrivenFrictionContactStepResult> contactResults;
-};
 
 QString normalizedSourceKey(const QString& value) {
     const QString normalized = value.trimmed().toLower();
@@ -396,49 +318,6 @@ std::vector<int> resolveDrivenElementRows(const SolverTables& tables,
     return rows;
 }
 
-void applyDrivenSegmentTargetLengthsToFrictionState(
-    const std::vector<DrivenElementDriveRange>& ranges,
-    const std::vector<double>& targetLengths,
-    const std::vector<DrivenFrictionCableRuntime>& cables,
-    DrivenFrictionState* state) {
-    if (state == nullptr || ranges.empty() || targetLengths.empty()) {
-        return;
-    }
-    for (std::size_t rangeIdx = 0; rangeIdx < ranges.size(); ++rangeIdx) {
-        const DrivenElementDriveRange& range = ranges[rangeIdx];
-        if (range.segmentIndex <= 0 || rangeIdx >= targetLengths.size()) {
-            continue;
-        }
-        auto cableIt = std::find_if(cables.begin(),
-                                    cables.end(),
-                                    [&range](const DrivenFrictionCableRuntime& cable) {
-                                        return cable.originalElementId == range.elementId;
-                                    });
-        if (cableIt == cables.end()) {
-            continue;
-        }
-        const std::size_t cableIdx =
-            static_cast<std::size_t>(std::distance(cables.begin(), cableIt));
-        const std::size_t segmentIdx = static_cast<std::size_t>(range.segmentIndex - 1);
-        if (state->referenceRestLengths.empty()) {
-            state->referenceRestLengths = state->segmentRestLengths;
-        }
-        if (cableIdx >= state->referenceRestLengths.size()
-            || segmentIdx >= state->referenceRestLengths[cableIdx].size()) {
-            continue;
-        }
-        // 目标值替换的是参考原长；段的当前原长里还含着已累计的滑移转移，只按参考原长的
-        // 变化量平移，不能直接覆盖成目标值。
-        double& referenceLength = state->referenceRestLengths[cableIdx][segmentIdx];
-        const double referenceChange = targetLengths[rangeIdx] - referenceLength;
-        referenceLength = targetLengths[rangeIdx];
-        if (cableIdx < state->segmentRestLengths.size()
-            && segmentIdx < state->segmentRestLengths[cableIdx].size()) {
-            state->segmentRestLengths[cableIdx][segmentIdx] += referenceChange;
-        }
-    }
-}
-
 std::vector<double> buildLengthSequence(double startLength, double endLength, int stepCount) {
     if (!std::isfinite(startLength) || !std::isfinite(endLength)) {
         throw std::runtime_error("Driven simulation requires finite start and end lengths.");
@@ -675,1122 +554,11 @@ QString formatSupportStepMessage(int stepIndex, int totalSteps, double displacem
         .arg(displacement, 0, 'g', 8);
 }
 
-bool tryElementForceById(const FormFindingResult& result, int elementId, double* valueOut) {
-    if (valueOut == nullptr || elementId <= 0) {
-        return false;
-    }
-    if (result.tables.modelElementIds.empty()
-        || result.tables.modelElementIds.size() != result.elementForces.size()) {
-        return false;
-    }
-    for (std::size_t idx = 0; idx < result.tables.modelElementIds.size(); ++idx) {
-        if (result.tables.modelElementIds[idx] == elementId) {
-            *valueOut = result.elementForces[idx];
-            return true;
-        }
-    }
-    return false;
-}
-
 bool isDrivenContinuousType1Cable(const gt::model::Element& element) {
     return gt::model::isLineElement(element)
            && element.analysisType == 1
            && gt::model::isCableRole(element.role)
            && element.subnodeIds.size() >= 3;
-}
-
-double clampUnit(double value) {
-    return std::clamp(value, -1.0, 1.0);
-}
-
-double fallbackWrapAngle(const std::vector<double>& fallbackAngles,
-                         std::size_t contactIdx) {
-    if (contactIdx < fallbackAngles.size()
-        && std::isfinite(fallbackAngles[contactIdx])) {
-        return std::max(0.0, fallbackAngles[contactIdx]);
-    }
-    return 0.0;
-}
-
-double wrapAngleFromTriple(const gt::math::Vector3& previous,
-                           const gt::math::Vector3& current,
-                           const gt::math::Vector3& next,
-                           double fallback) {
-    const gt::math::Vector3 inDirection = current - previous;
-    const gt::math::Vector3 outDirection = next - current;
-    const double inNorm = inDirection.norm();
-    const double outNorm = outDirection.norm();
-    if (inNorm <= 1.0e-12 || outNorm <= 1.0e-12) {
-        return std::max(0.0, fallback);
-    }
-    return std::acos(clampUnit(inDirection.dot(outDirection) / (inNorm * outNorm)));
-}
-
-std::vector<double> wrapAnglesFromModel(const gt::model::GuiModel& model,
-                                        const std::vector<int>& subnodeIds,
-                                        const std::vector<double>& fallbackAngles = {}) {
-    std::vector<double> angles;
-    if (subnodeIds.size() < 3) {
-        return angles;
-    }
-    angles.reserve(subnodeIds.size() - 2);
-    for (std::size_t idx = 1; idx + 1 < subnodeIds.size(); ++idx) {
-        const gt::model::Subnode* previous = model.findSubnode(subnodeIds[idx - 1]);
-        const gt::model::Subnode* current = model.findSubnode(subnodeIds[idx]);
-        const gt::model::Subnode* next = model.findSubnode(subnodeIds[idx + 1]);
-        const double fallback = fallbackWrapAngle(fallbackAngles, idx - 1);
-        if (previous == nullptr || current == nullptr || next == nullptr) {
-            angles.push_back(fallback);
-            continue;
-        }
-        angles.push_back(wrapAngleFromTriple(previous->preciseLocalCoord,
-                                             current->preciseLocalCoord,
-                                             next->preciseLocalCoord,
-                                             fallback));
-    }
-    return angles;
-}
-
-std::vector<double> wrapAnglesFromSolvedCoords(
-    const std::vector<int>& subnodeIds,
-    const std::unordered_map<int, gt::math::Vector3>& coords,
-    const std::vector<double>& fallbackAngles) {
-    std::vector<double> angles;
-    if (subnodeIds.size() < 3) {
-        return angles;
-    }
-    angles.reserve(subnodeIds.size() - 2);
-    for (std::size_t idx = 1; idx + 1 < subnodeIds.size(); ++idx) {
-        const auto previousIt = coords.find(subnodeIds[idx - 1]);
-        const auto currentIt = coords.find(subnodeIds[idx]);
-        const auto nextIt = coords.find(subnodeIds[idx + 1]);
-        const double fallback = fallbackWrapAngle(fallbackAngles, idx - 1);
-        if (previousIt == coords.end() || currentIt == coords.end() || nextIt == coords.end()) {
-            angles.push_back(fallback);
-            continue;
-        }
-        angles.push_back(wrapAngleFromTriple(previousIt->second,
-                                             currentIt->second,
-                                             nextIt->second,
-                                             fallback));
-    }
-    return angles;
-}
-
-double sequenceLengthFromSolvedCoords(const std::unordered_map<int, gt::math::Vector3>& coords,
-                                      const std::vector<int>& subnodeIds) {
-    if (subnodeIds.size() < 2) {
-        return 0.0;
-    }
-    double length = 0.0;
-    for (std::size_t idx = 1; idx < subnodeIds.size(); ++idx) {
-        const auto aIt = coords.find(subnodeIds[idx - 1]);
-        const auto bIt = coords.find(subnodeIds[idx]);
-        if (aIt == coords.end() || bIt == coords.end()) {
-            continue;
-        }
-        length += (bIt->second - aIt->second).norm();
-    }
-    return length;
-}
-
-gt::math::Matrix3 rotationMatrix(double ax, double ay, double az) {
-    const double cx = std::cos(ax);
-    const double sx = std::sin(ax);
-    const double cy = std::cos(ay);
-    const double sy = std::sin(ay);
-    const double cz = std::cos(az);
-    const double sz = std::sin(az);
-
-    gt::math::Matrix3 A1;
-    A1 << 1.0, 0.0, 0.0,
-          0.0, cx, -sx,
-          0.0, sx, cx;
-    gt::math::Matrix3 A2;
-    A2 << cy, 0.0, sy,
-          0.0, 1.0, 0.0,
-          -sy, 0.0, cy;
-    gt::math::Matrix3 A3;
-    A3 << cz, -sz, 0.0,
-          sz, cz, 0.0,
-          0.0, 0.0, 1.0;
-    return A1 * A2 * A3;
-}
-
-gt::math::Vector3 meanPointLocal(const std::vector<gt::math::Vector3>& coords) {
-    if (coords.empty()) {
-        return gt::math::Vector3::Zero();
-    }
-    gt::math::Vector3 mean = gt::math::Vector3::Zero();
-    for (const auto& coord : coords) {
-        mean += coord;
-    }
-    return mean / static_cast<double>(coords.size());
-}
-
-gt::math::Vector3 axisUnit(const std::vector<gt::math::Vector3>& coords) {
-    if (coords.size() < 2) {
-        return gt::math::Vector3(1.0, 0.0, 0.0);
-    }
-    const gt::math::Vector3 axis = coords.back() - coords.front();
-    if (axis.squaredNorm() <= 1.0e-12) {
-        return gt::math::Vector3(1.0, 0.0, 0.0);
-    }
-    return axis.normalized();
-}
-
-std::unordered_map<int, gt::math::Vector3> reconstructSolvedSubnodeCoordsLocal(
-    const SolverTables& tables,
-    const Vector& q,
-    const gt::math::Matrix& activeCoords) {
-    std::unordered_map<int, gt::math::Vector3> coords;
-    for (int row = 0;
-         row < activeCoords.rows() && row < static_cast<int>(tables.solverNodeToSubnodeId.size());
-         ++row) {
-        coords[tables.solverNodeToSubnodeId[static_cast<std::size_t>(row)]] =
-            gt::math::Vector3(activeCoords(row, 0), activeCoords(row, 1), activeCoords(row, 2));
-    }
-
-    for (const gt::analysis::BodyRecord& record : tables.bodyRecords) {
-        if (record.baseIndex < 0 || record.ownedSubnodeIds.empty()) {
-            continue;
-        }
-        if (record.solverType == 3) {
-            const gt::math::Vector3 center = meanPointLocal(record.initialActiveCoords);
-            const gt::math::Vector3 translation(q(record.baseIndex + 0),
-                                                q(record.baseIndex + 1),
-                                                q(record.baseIndex + 2));
-            const gt::math::Matrix3 rotation = rotationMatrix(q(record.baseIndex + 3),
-                                                              q(record.baseIndex + 4),
-                                                              q(record.baseIndex + 5));
-            for (std::size_t idx = 0; idx < record.ownedSubnodeIds.size(); ++idx) {
-                const gt::math::Vector3 local = record.initialOwnedCoords[idx] - center;
-                coords[record.ownedSubnodeIds[idx]] = translation + rotation * local;
-            }
-        } else if (record.solverType == 2) {
-            const gt::math::Vector3 center = meanPointLocal(record.initialActiveCoords);
-            const gt::math::Vector3 axis = axisUnit(record.initialActiveCoords);
-            const gt::math::Vector3 translation(q(record.baseIndex + 0),
-                                                q(record.baseIndex + 1),
-                                                q(record.baseIndex + 2));
-            const gt::math::Vector3 direction(std::sin(q(record.baseIndex + 4)),
-                                              -std::cos(q(record.baseIndex + 4)) * std::sin(q(record.baseIndex + 3)),
-                                              std::cos(q(record.baseIndex + 4)) * std::cos(q(record.baseIndex + 3)));
-            for (std::size_t idx = 0; idx < record.ownedSubnodeIds.size(); ++idx) {
-                const double scalarCoord = (record.initialOwnedCoords[idx] - center).dot(axis);
-                coords[record.ownedSubnodeIds[idx]] = translation + scalarCoord * direction;
-            }
-        } else if (record.solverType == 4 || record.solverType == 6) {
-            // Solved as its one solved point: the other subnodes keep their offsets from it.
-            const gt::math::Vector3 point(q(record.baseIndex + 0),
-                                          q(record.baseIndex + 1),
-                                          q(record.baseIndex + 2));
-            const gt::math::Vector3 anchor = meanPointLocal(record.initialActiveCoords);
-            for (std::size_t idx = 0; idx < record.ownedSubnodeIds.size(); ++idx) {
-                coords[record.ownedSubnodeIds[idx]] =
-                    idx < record.initialOwnedCoords.size() ? point + (record.initialOwnedCoords[idx] - anchor) : point;
-            }
-        }
-    }
-    return coords;
-}
-
-std::vector<int> getNodeSequenceLocal(const gt::math::Matrix& elementTable, int row) {
-    std::vector<int> sequence;
-    if (row < 0 || row >= elementTable.rows() || elementTable.cols() < 6) {
-        return sequence;
-    }
-    const int nodeCount = std::max(0, static_cast<int>(std::llround(elementTable(row, 5))));
-    sequence.reserve(static_cast<std::size_t>(nodeCount));
-    for (int idx = 0; idx < nodeCount && 6 + idx < elementTable.cols(); ++idx) {
-        const int solverNodeId = static_cast<int>(std::llround(elementTable(row, 6 + idx)));
-        if (solverNodeId > 0) {
-            sequence.push_back(solverNodeId);
-        }
-    }
-    return sequence;
-}
-
-std::vector<double> computeElementForcesLocal(
-    const SolverTables& tables,
-    const std::unordered_map<int, gt::math::Vector3>& solvedSubnodeCoords) {
-    std::vector<double> forces(tables.modelElementIds.size(), 0.0);
-    std::unordered_map<int, int> elementIndexById;
-    elementIndexById.reserve(tables.modelElementIds.size());
-    for (int idx = 0; idx < static_cast<int>(tables.modelElementIds.size()); ++idx) {
-        elementIndexById[tables.modelElementIds[static_cast<std::size_t>(idx)]] = idx;
-    }
-
-    const int lineStartRow =
-        tables.elementTable.rows() - static_cast<int>(tables.lineElementIds.size());
-    for (int lineIdx = 0; lineIdx < static_cast<int>(tables.lineElementIds.size()); ++lineIdx) {
-        const int row = lineStartRow + lineIdx;
-        if (row < 0 || row >= tables.elementTable.rows()) {
-            continue;
-        }
-        const int elementId = tables.lineElementIds[static_cast<std::size_t>(lineIdx)];
-        const auto indexIt = elementIndexById.find(elementId);
-        if (indexIt == elementIndexById.end()) {
-            continue;
-        }
-        const int elemType = static_cast<int>(std::llround(tables.elementTable(row, 1)));
-        const std::vector<int> solverSequence = getNodeSequenceLocal(tables.elementTable, row);
-        std::vector<int> subnodeSequence;
-        subnodeSequence.reserve(solverSequence.size());
-        for (int solverNodeId : solverSequence) {
-            if (solverNodeId > 0
-                && solverNodeId <= static_cast<int>(tables.solverNodeToSubnodeId.size())) {
-                subnodeSequence.push_back(
-                    tables.solverNodeToSubnodeId[static_cast<std::size_t>(solverNodeId - 1)]);
-            }
-        }
-        if (subnodeSequence.size() < 2) {
-            continue;
-        }
-        const double axialRigidity = tables.elementTable(row, 2);
-        const double forceValue = tables.elementTable(row, 3);
-        const double restLength = tables.elementTable(row, 4);
-        const double currentLength = sequenceLengthFromSolvedCoords(solvedSubnodeCoords, subnodeSequence);
-        double force = 0.0;
-        if(auto it=tables.axialSprings.constFind(lineIdx);it!=tables.axialSprings.cend()) {
-            auto s=it.value();s["freeLength"]=restLength;
-            force=gt::model::springForce(s,currentLength);
-        } else if (elemType == 0) {
-            force = forceValue;
-        } else if (elemType == 1 && restLength > 0.0) {
-            force = axialRigidity / restLength * (currentLength - restLength);
-        }
-        forces[static_cast<std::size_t>(indexIt->second)] = force;
-    }
-    return forces;
-}
-
-std::vector<double> computeBeamElementForcesLocal(
-    const SolverTables& tables,
-    const std::unordered_map<int, gt::math::Vector3>& solvedSubnodeCoords) {
-    std::vector<double> forces;
-    forces.reserve(tables.beamElementRecords.size());
-    for (const auto& beamElement : tables.beamElementRecords) {
-        const int startSubnodeId =
-            beamElement.startSolverNodeId > 0
-                && beamElement.startSolverNodeId <= static_cast<int>(tables.solverNodeToSubnodeId.size())
-                ? tables.solverNodeToSubnodeId[static_cast<std::size_t>(beamElement.startSolverNodeId - 1)]
-                : 0;
-        const int endSubnodeId =
-            beamElement.endSolverNodeId > 0
-                && beamElement.endSolverNodeId <= static_cast<int>(tables.solverNodeToSubnodeId.size())
-                ? tables.solverNodeToSubnodeId[static_cast<std::size_t>(beamElement.endSolverNodeId - 1)]
-                : 0;
-        const auto startIt = solvedSubnodeCoords.find(startSubnodeId);
-        const auto endIt = solvedSubnodeCoords.find(endSubnodeId);
-        if (startIt == solvedSubnodeCoords.end() || endIt == solvedSubnodeCoords.end()) {
-            forces.push_back(0.0);
-            continue;
-        }
-        const double referenceLength = beamAxialRestLength(beamElement);
-        const double currentLength = (endIt->second - startIt->second).norm();
-        if (!(referenceLength > 1.0e-12)
-            || !(beamElement.axialRigidity > 0.0)
-            || !std::isfinite(currentLength)) {
-            forces.push_back(0.0);
-            continue;
-        }
-        forces.push_back(beamElement.axialRigidity / referenceLength * (currentLength - referenceLength));
-    }
-    return forces;
-}
-
-bool buildSegmentedFrictionModel(const gt::model::GuiModel& baselineModel,
-                                 gt::model::GuiModel* segmentedModel,
-                                 std::vector<DrivenFrictionCableRuntime>* cablesOut,
-                                 QString* errorMessage) {
-    if (segmentedModel == nullptr || cablesOut == nullptr) {
-        if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("Invalid driven friction model output.");
-        }
-        return false;
-    }
-
-    *segmentedModel = baselineModel;
-    cablesOut->clear();
-
-    std::vector<int> originalIdsToRemove;
-    for (const auto& element : baselineModel.elements()) {
-        if (!isDrivenContinuousType1Cable(element)) {
-            continue;
-        }
-
-        DrivenFrictionCableRuntime cable;
-        cable.originalElementId = element.id;
-        cable.originalName = element.name;
-        cable.subnodeIds = element.subnodeIds;
-        for (std::size_t i = 1; i + 1 < element.subnodeIds.size(); ++i)
-            cable.frictionScales.push_back(realJointFrictionScale(baselineModel, element.subnodeIds[i]));
-        cable.wrapAngles = wrapAnglesFromModel(baselineModel, element.subnodeIds);
-        cable.totalRestLength =
-            element.restLength > 0.0 ? element.restLength : baselineModel.sequenceLengthPrecise(element.subnodeIds);
-        cable.axialRigidity = element.stiffness;
-        cable.density = element.density;
-        cable.elasticModulus = element.elasticModulus;
-        cable.area = element.area;
-
-        std::vector<double> initialSegmentLengths;
-        initialSegmentLengths.reserve(element.subnodeIds.size() - 1);
-        for (std::size_t idx = 1; idx < element.subnodeIds.size(); ++idx) {
-            initialSegmentLengths.push_back(
-                baselineModel.sequenceLengthPrecise(
-                    std::vector<int>{element.subnodeIds[idx - 1], element.subnodeIds[idx]}));
-        }
-        const double totalInitialLength =
-            std::accumulate(initialSegmentLengths.begin(), initialSegmentLengths.end(), 0.0);
-
-        for (std::size_t idx = 1; idx < element.subnodeIds.size(); ++idx) {
-            const double segmentLength = initialSegmentLengths[idx - 1];
-            const double restLength =
-                totalInitialLength > 0.0
-                    ? cable.totalRestLength * segmentLength / totalInitialLength
-                    : segmentLength;
-            const int segmentId =
-                segmentedModel->addElement(QStringLiteral("%1_seg_%2")
-                                               .arg(element.name.isEmpty() ? QString::number(element.id) : element.name)
-                                               .arg(static_cast<int>(idx)),
-                                           std::vector<int>{element.subnodeIds[idx - 1], element.subnodeIds[idx]},
-                                           1,
-                                           QStringLiteral("Cable"),
-                                           element.stiffness,
-                                           restLength,
-                                           0.0,
-                                           element.rhoOverE);
-            if (segmentId <= 0) {
-                if (errorMessage != nullptr) {
-                    *errorMessage = QStringLiteral("Failed to create driven segmented friction cable.");
-                }
-                return false;
-            }
-            segmentedModel->updateElementMaterial(segmentId,
-                                                  element.elasticModulus,
-                                                  element.area,
-                                                  element.density);
-            cable.segmentElementIds.push_back(segmentId);
-            cable.referenceRestLengths.push_back(restLength);
-        }
-
-        originalIdsToRemove.push_back(element.id);
-        cablesOut->push_back(std::move(cable));
-    }
-
-    for (int elementId : originalIdsToRemove) {
-        segmentedModel->removeElement(elementId);
-    }
-
-    return true;
-}
-
-DrivenFrictionState makeInitialDrivenFrictionState(
-    const gt::model::GuiModel& baselineModel,
-    const std::vector<DrivenFrictionCableRuntime>& cables) {
-    DrivenFrictionState state;
-    state.referenceRestLengths.reserve(cables.size());
-    state.segmentRestLengths.reserve(cables.size());
-    state.contactStates.reserve(cables.size());
-    for (const auto& cable : cables) {
-        std::vector<double> lengths;
-        lengths.reserve(cable.segmentElementIds.size());
-        const double totalInitialLength = baselineModel.sequenceLengthPrecise(cable.subnodeIds);
-        for (std::size_t idx = 1; idx < cable.subnodeIds.size(); ++idx) {
-            const double segmentLength =
-                baselineModel.sequenceLengthPrecise(
-                    std::vector<int>{cable.subnodeIds[idx - 1], cable.subnodeIds[idx]});
-            const double restLength =
-                totalInitialLength > 0.0
-                    ? cable.totalRestLength * segmentLength / totalInitialLength
-                    : segmentLength;
-            lengths.push_back(restLength);
-        }
-        state.referenceRestLengths.push_back(lengths);
-        state.segmentRestLengths.push_back(std::move(lengths));
-        state.contactStates.push_back(
-            std::vector<DrivenFrictionContactState>(cable.wrapAngles.size(), DrivenFrictionContactState::Stick));
-        state.contactSlips.push_back(std::vector<double>(cable.wrapAngles.size(), 0.0));
-        state.currentWrapAngles.push_back(cable.wrapAngles);
-    }
-    return state;
-}
-
-gt::analysis::FrictionalCasadiEquilibriumOptions makeDrivenFrictionalBuilderOptions(
-    const std::vector<DrivenFrictionCableRuntime>& cables,
-    const DrivenFrictionState& state,
-    double globalMu) {
-    gt::analysis::FrictionalCasadiEquilibriumOptions builderOptions;
-    builderOptions.cables.reserve(cables.size());
-    for (std::size_t cableIdx = 0; cableIdx < cables.size(); ++cableIdx) {
-        const auto& cable = cables[cableIdx];
-        gt::analysis::FrictionalCableDefinition definition;
-        definition.originalElementId = cable.originalElementId;
-        definition.segmentElementIds = cable.segmentElementIds;
-        definition.subnodeIds = cable.subnodeIds;
-        // Driven simulation may prescribe one segment's current reference length
-        // at each step. Use the step state here so that the target length enters
-        // the augmented friction equations instead of being reset to the cable's
-        // original segmentation lengths.
-        if (cableIdx < state.referenceRestLengths.size()
-            && state.referenceRestLengths[cableIdx].size() == cable.segmentElementIds.size()) {
-            definition.referenceRestLengths = state.referenceRestLengths[cableIdx];
-        } else if (!cable.referenceRestLengths.empty()) {
-            definition.referenceRestLengths = cable.referenceRestLengths;
-        } else if (cableIdx < state.segmentRestLengths.size()) {
-            definition.referenceRestLengths = state.segmentRestLengths[cableIdx];
-        }
-        definition.axialRigidity = cable.axialRigidity;
-        definition.mu = std::max(0.0, globalMu);
-        const auto& states = state.contactStates[cableIdx];
-        const auto& slips =
-            cableIdx < state.contactSlips.size()
-                ? state.contactSlips[cableIdx]
-                : std::vector<double>{};
-        const auto& wrapAngles =
-            cableIdx < state.currentWrapAngles.size()
-                ? state.currentWrapAngles[cableIdx]
-                : cable.wrapAngles;
-        definition.contacts.reserve(states.size());
-        for (std::size_t contactIdx = 0; contactIdx < states.size(); ++contactIdx) {
-            gt::analysis::FrictionalCableContactDefinition contact;
-            contact.state = static_cast<int>(states[contactIdx]);
-            contact.slip = contactIdx < slips.size() ? slips[contactIdx] : 0.0;
-            contact.wrapAngle = fallbackWrapAngle(wrapAngles, contactIdx) * cable.frictionScales[contactIdx];
-            definition.contacts.push_back(contact);
-        }
-        builderOptions.cables.push_back(std::move(definition));
-    }
-    return builderOptions;
-}
-
-bool applyRestLengthsToModel(gt::model::GuiModel* model,
-                             const std::vector<DrivenFrictionCableRuntime>& cables,
-                             const std::vector<std::vector<double>>& restLengths) {
-    if (model == nullptr || restLengths.size() != cables.size()) {
-        return false;
-    }
-    for (std::size_t cableIdx = 0; cableIdx < cables.size(); ++cableIdx) {
-        const auto& cable = cables[cableIdx];
-        if (restLengths[cableIdx].size() != cable.segmentElementIds.size()) {
-            return false;
-        }
-        for (std::size_t segIdx = 0; segIdx < cable.segmentElementIds.size(); ++segIdx) {
-            const gt::model::Element* segment = model->findElement(cable.segmentElementIds[segIdx]);
-            if (segment == nullptr) {
-                return false;
-            }
-            if (!model->updateElement(segment->id,
-                                      segment->analysisType,
-                                      segment->role,
-                                      segment->stiffness,
-                                      restLengths[cableIdx][segIdx],
-                                      segment->forceValue,
-                                      segment->rhoOverE)) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-std::vector<std::vector<double>> collectSegmentLengths(
-    const FormFindingResult& segmentedResult,
-    const std::vector<DrivenFrictionCableRuntime>& cables) {
-    std::vector<std::vector<double>> allLengths;
-    allLengths.reserve(cables.size());
-    for (const auto& cable : cables) {
-        std::vector<double> cableLengths;
-        cableLengths.reserve(cable.segmentElementIds.size());
-        for (std::size_t segIdx = 0; segIdx < cable.segmentElementIds.size(); ++segIdx) {
-            cableLengths.push_back(
-                sequenceLengthFromSolvedCoords(segmentedResult.solvedSubnodeCoords,
-                                               std::vector<int>{cable.subnodeIds[segIdx], cable.subnodeIds[segIdx + 1]}));
-        }
-        allLengths.push_back(std::move(cableLengths));
-    }
-    return allLengths;
-}
-
-void updateSegmentForcesFromRestLengths(const std::vector<DrivenFrictionCableRuntime>& cables,
-                                        const std::vector<std::vector<double>>& segmentLengths,
-                                        const std::vector<std::vector<double>>& restLengths,
-                                        std::vector<std::vector<double>>* segmentForcesOut) {
-    if (segmentForcesOut == nullptr) {
-        return;
-    }
-    segmentForcesOut->clear();
-    segmentForcesOut->reserve(cables.size());
-    for (std::size_t cableIdx = 0; cableIdx < cables.size(); ++cableIdx) {
-        std::vector<double> forces;
-        const auto& cable = cables[cableIdx];
-        forces.reserve(cable.segmentElementIds.size());
-        for (std::size_t segIdx = 0; segIdx < cable.segmentElementIds.size(); ++segIdx) {
-            const double restLength =
-                cableIdx < restLengths.size() && segIdx < restLengths[cableIdx].size()
-                    ? restLengths[cableIdx][segIdx]
-                    : 0.0;
-            const double currentLength =
-                cableIdx < segmentLengths.size() && segIdx < segmentLengths[cableIdx].size()
-                    ? segmentLengths[cableIdx][segIdx]
-                    : 0.0;
-            forces.push_back(restLength > 0.0
-                                 ? cable.axialRigidity / restLength * (currentLength - restLength)
-                                 : 0.0);
-        }
-        segmentForcesOut->push_back(std::move(forces));
-    }
-}
-
-FormFindingResult makeOriginalPreviewResultFromSegmentedResult(
-    const FormFindingResult& segmentedResult,
-    const gt::model::GuiModel& originalModel,
-    const std::vector<DrivenFrictionCableRuntime>& cables,
-    const std::vector<std::vector<double>>& segmentForces) {
-    FormFindingResult previewResult = segmentedResult;
-    previewResult.tables.modelElementIds.clear();
-    previewResult.elementForces.clear();
-    previewResult.elementSegmentForces.clear();
-
-    std::unordered_map<int, double> segmentedForcesByElementId;
-    const std::size_t pairCount =
-        std::min(segmentedResult.tables.modelElementIds.size(), segmentedResult.elementForces.size());
-    segmentedForcesByElementId.reserve(pairCount);
-    for (std::size_t idx = 0; idx < pairCount; ++idx) {
-        segmentedForcesByElementId[segmentedResult.tables.modelElementIds[idx]] =
-            segmentedResult.elementForces[idx];
-    }
-
-    for (const auto& element : originalModel.elements()) {
-        previewResult.tables.modelElementIds.push_back(element.id);
-        if (!isDrivenContinuousType1Cable(element)) {
-            const auto forceIt = segmentedForcesByElementId.find(element.id);
-            previewResult.elementForces.push_back(
-                forceIt != segmentedForcesByElementId.end() ? forceIt->second : 0.0);
-            continue;
-        }
-        const auto cableIt =
-            std::find_if(cables.begin(), cables.end(), [&element](const DrivenFrictionCableRuntime& cable) {
-                return cable.originalElementId == element.id;
-            });
-        if (cableIt == cables.end() || cableIt->segmentElementIds.empty()) {
-            previewResult.elementForces.push_back(0.0);
-            continue;
-        }
-        const std::size_t cableIdx = static_cast<std::size_t>(std::distance(cables.begin(), cableIt));
-        if (cableIdx >= segmentForces.size()) {
-            previewResult.elementForces.push_back(0.0);
-            continue;
-        }
-        previewResult.elementSegmentForces[element.id] = segmentForces[cableIdx];
-        double sumForce = 0.0;
-        int count = 0;
-        for (double force : segmentForces[cableIdx]) {
-            sumForce += force;
-            ++count;
-        }
-        previewResult.elementForces.push_back(count > 0 ? sumForce / static_cast<double>(count) : 0.0);
-    }
-
-    return previewResult;
-}
-
-double medianOfPositiveValues(std::vector<double>* values) {
-    if (values == nullptr || values->empty()) {
-        return 0.0;
-    }
-    const std::size_t middle = values->size() / 2;
-    std::nth_element(values->begin(),
-                     values->begin() + static_cast<std::ptrdiff_t>(middle),
-                     values->end());
-    double median = (*values)[middle];
-    if (values->size() % 2 == 0 && middle > 0) {
-        std::nth_element(values->begin(),
-                         values->begin() + static_cast<std::ptrdiff_t>(middle - 1),
-                         values->begin() + static_cast<std::ptrdiff_t>(middle));
-        median = 0.5 * (median + (*values)[middle - 1]);
-    }
-    return median;
-}
-
-double frictionConstraintResidualScale(const gt::analysis::CasadiEquilibriumSystem& system,
-                                       const Vector& initialGuess,
-                                       int ordinaryConstraintCount) {
-    const int dofCount = system.dofNumber;
-    const int constraintCount = std::max(0, std::min(ordinaryConstraintCount, system.constraintNumber));
-    if (dofCount <= 0
-        || constraintCount <= 0
-        || initialGuess.size() != system.unknownNumber
-        || !system.sparseJacobianFunction) {
-        return 1.0;
-    }
-
-    const gt::math::SparseMatrix jacobian = system.sparseJacobianFunction(initialGuess);
-    if (jacobian.rows() != system.unknownNumber || jacobian.cols() != system.unknownNumber) {
-        return 1.0;
-    }
-
-    std::vector<double> rowSquaredNorms(static_cast<std::size_t>(system.unknownNumber), 0.0);
-    for (int outer = 0; outer < jacobian.outerSize(); ++outer) {
-        for (gt::math::SparseMatrix::InnerIterator it(jacobian, outer); it; ++it) {
-            const int row = static_cast<int>(it.row());
-            if (row >= 0 && row < system.unknownNumber) {
-                rowSquaredNorms[static_cast<std::size_t>(row)] += it.value() * it.value();
-            }
-        }
-    }
-
-    std::vector<double> structuralRowNorms;
-    structuralRowNorms.reserve(static_cast<std::size_t>(dofCount));
-    std::vector<double> constraintRowNorms;
-    constraintRowNorms.reserve(static_cast<std::size_t>(constraintCount));
-    for (int row = 0; row < dofCount; ++row) {
-        const double norm = std::sqrt(rowSquaredNorms[static_cast<std::size_t>(row)]);
-        if (std::isfinite(norm) && norm > 0.0) {
-            structuralRowNorms.push_back(norm);
-        }
-    }
-    for (int row = dofCount; row < dofCount + constraintCount; ++row) {
-        const double norm = std::sqrt(rowSquaredNorms[static_cast<std::size_t>(row)]);
-        if (std::isfinite(norm) && norm > 0.0) {
-            constraintRowNorms.push_back(norm);
-        }
-    }
-
-    const double structuralMedian = medianOfPositiveValues(&structuralRowNorms);
-    const double constraintMedian = medianOfPositiveValues(&constraintRowNorms);
-    if (!(structuralMedian > 0.0) || !(constraintMedian > 0.0)) {
-        return 1.0;
-    }
-    return std::clamp(structuralMedian / constraintMedian, 1.0, 1.0e12);
-}
-
-void applyDrivenFrictionContactChanges(DrivenFrictionState* state,
-                                       const std::vector<std::pair<int, int>>& contacts,
-                                       const std::vector<double>& ratios) {
-    if (state == nullptr) {
-        return;
-    }
-    for (std::size_t changeIdx = 0; changeIdx < contacts.size(); ++changeIdx) {
-        const auto [cableIdxRaw, contactIdxRaw] = contacts[changeIdx];
-        if (cableIdxRaw < 0 || contactIdxRaw < 0) {
-            continue;
-        }
-        const std::size_t cableIdx = static_cast<std::size_t>(cableIdxRaw);
-        const std::size_t contactIdx = static_cast<std::size_t>(contactIdxRaw);
-        if (cableIdx >= state->contactStates.size()
-            || contactIdx >= state->contactStates[cableIdx].size()) {
-            continue;
-        }
-        const double ratioValue = changeIdx < ratios.size() ? ratios[changeIdx] : 0.0;
-        state->contactStates[cableIdx][contactIdx] =
-            ratioValue > 0.0 ? DrivenFrictionContactState::SlipForward
-                              : DrivenFrictionContactState::SlipBackward;
-    }
-}
-
-std::vector<std::vector<double>> wrapAnglesForCablesFromSolvedCoords(
-    const std::vector<DrivenFrictionCableRuntime>& cables,
-    const std::unordered_map<int, gt::math::Vector3>& coords,
-    const DrivenFrictionState& fallbackState) {
-    std::vector<std::vector<double>> angles;
-    angles.reserve(cables.size());
-    for (std::size_t cableIdx = 0; cableIdx < cables.size(); ++cableIdx) {
-        const auto& fallback =
-            cableIdx < fallbackState.currentWrapAngles.size()
-                ? fallbackState.currentWrapAngles[cableIdx]
-                : cables[cableIdx].wrapAngles;
-        angles.push_back(wrapAnglesFromSolvedCoords(cables[cableIdx].subnodeIds, coords, fallback));
-    }
-    return angles;
-}
-
-DrivenFrictionSolveResult solveDrivenFrictionStep(
-    const DrivenSimulationOptions& options,
-    const gt::model::GuiModel& originalStepModel,
-    const gt::model::GuiModel& segmentedStepModel,
-    const std::vector<DrivenFrictionCableRuntime>& cables,
-    const DrivenFrictionState& startState,
-    const std::vector<gt::analysis::TransientSupportDriveConstraint>& supportDriveConstraints,
-    const QString& stepMessage,
-    int stepIndex,
-    int totalSteps,
-    double targetLength,
-    double targetDelta) {
-    DrivenFrictionSolveResult solve;
-    DrivenFrictionState state = startState;
-
-    const gt::analysis::FrictionalCasadiEquilibriumOptions frictionalOptions =
-        makeDrivenFrictionalBuilderOptions(cables, state, options.globalFrictionMu);
-    const int slipUnknownCount =
-        gt::analysis::FrictionalCasadiEquilibriumSystemBuilder::slipUnknownCount(frictionalOptions);
-
-    gt::analysis::FormFindingOptions tableOptions;
-    tableOptions.considerLoads = !options.activeLoadGroupIds.empty();
-    tableOptions.considerSelfWeight = options.considerSelfWeight;
-    tableOptions.considerGroundContact = options.considerGroundContact;
-    tableOptions.activeLoadGroupIds = options.activeLoadGroupIds;
-    // 分段模型只替换了连续索单元，支座约束与子节点 ID 原样保留，
-    // 所以位移加载的 (constraintId, dof) 目标坐标可以直接作用在分段表上。
-    tableOptions.transientSupportDriveConstraints = supportDriveConstraints;
-    const SolverTables tables = gt::analysis::FormFindingModelBuilder::build(segmentedStepModel, tableOptions);
-    const gt::analysis::CasadiEquilibriumSystem system =
-        gt::analysis::FrictionalCasadiEquilibriumSystemBuilder::build(tables, frictionalOptions);
-
-    FormFindingOptions solveOptions =
-        gt::analysis::FormFindingService::withAdaptiveResidualTolerance(buildStepOptions(options, Vector()),
-                                                                        tables);
-    solveOptions.dofCountHint = system.dofNumber;
-    const int ordinaryConstraintCount = std::max(0, system.constraintNumber - slipUnknownCount);
-    solveOptions.iterationCallback =
-        [&options, &stepMessage, stepIndex, totalSteps, targetLength, targetDelta](
-            const gt::analysis::FormFindingIteration& iteration) {
-            if (!options.iterationCallback) {
-                return false;
-            }
-            DrivenSimulationStatus status;
-            status.stage = QStringLiteral("driven_friction_iteration");
-            status.message = stepMessage;
-            status.currentStep = stepIndex;
-            status.totalSteps = totalSteps;
-            status.targetLength = targetLength;
-            status.targetDelta = targetDelta;
-            status.residualNorm = iteration.residualNorm;
-            return options.iterationCallback(status, iteration);
-        };
-
-    Vector initialGuess = system.initialGuess;
-    if (state.lastSolution.size() == system.unknownNumber) {
-        initialGuess = state.lastSolution;
-    } else if (state.lastSolution.size() > 0
-               && state.lastSolution.size() <= system.unknownNumber
-               && state.lastSolution.size() >= system.dofNumber) {
-        initialGuess.head(state.lastSolution.size()) = state.lastSolution;
-    }
-
-    const double constraintScale =
-        frictionConstraintResidualScale(system, initialGuess, ordinaryConstraintCount);
-    const auto scaledResidualFunction =
-        [residualFunction = system.residualFunction,
-         dofCount = system.dofNumber,
-         constraintCount = ordinaryConstraintCount,
-         constraintScale](const Vector& x) {
-            Vector residual = residualFunction(x);
-            if (constraintScale != 1.0
-                && constraintCount > 0
-                && dofCount >= 0
-                && dofCount + constraintCount <= residual.size()) {
-                residual.segment(dofCount, constraintCount) *= constraintScale;
-            }
-            return residual;
-        };
-    const auto scaledJacobianFunction =
-        [jacobianFunction = system.jacobianFunction,
-         dofCount = system.dofNumber,
-         constraintCount = ordinaryConstraintCount,
-         constraintScale](const Vector& x) {
-            gt::math::Matrix jacobian = jacobianFunction(x);
-            if (constraintScale != 1.0
-                && constraintCount > 0
-                && dofCount >= 0
-                && dofCount + constraintCount <= jacobian.rows()) {
-                jacobian.block(dofCount, 0, constraintCount, jacobian.cols()) *= constraintScale;
-            }
-            return jacobian;
-        };
-    const auto scaledSparseJacobianFunction =
-        [sparseJacobianFunction = system.sparseJacobianFunction,
-         dofCount = system.dofNumber,
-         constraintCount = ordinaryConstraintCount,
-         constraintScale](const Vector& x) {
-            gt::math::SparseMatrix jacobian = sparseJacobianFunction(x);
-            if (constraintScale == 1.0
-                || constraintCount <= 0
-                || dofCount < 0
-                || dofCount + constraintCount > jacobian.rows()) {
-                return jacobian;
-            }
-            for (int outer = 0; outer < jacobian.outerSize(); ++outer) {
-                for (gt::math::SparseMatrix::InnerIterator it(jacobian, outer); it; ++it) {
-                    const int row = static_cast<int>(it.row());
-                    if (row >= dofCount && row < dofCount + constraintCount) {
-                        it.valueRef() *= constraintScale;
-                    }
-                }
-            }
-            jacobian.makeCompressed();
-            return jacobian;
-        };
-
-    const gt::analysis::LevenbergMarquardtResult lmResult =
-        gt::analysis::LevenbergMarquardtSolver::solve(scaledResidualFunction,
-                                                      scaledJacobianFunction,
-                                                      initialGuess,
-                                                      solveOptions,
-                                                      scaledSparseJacobianFunction);
-
-    FormFindingResult segmentedResult;
-    segmentedResult.tables = tables;
-    segmentedResult.solution = lmResult.x;
-    segmentedResult.residual = system.residualFunction(lmResult.x);
-    if (lmResult.residual.size() > 0) {
-        segmentedResult.convergenceResidualNorm = gt::analysis::residualRmsNorm(lmResult.residual);
-    }
-    segmentedResult.exitFlag = lmResult.exitFlag;
-    segmentedResult.output = lmResult.output;
-    segmentedResult.dofNumber = system.dofNumber;
-    segmentedResult.constraintNumber = system.constraintNumber;
-    segmentedResult.unknownNumber = system.unknownNumber;
-    segmentedResult.derivativeBackend = system.derivativeBackend;
-    segmentedResult.initialGuessSource = state.lastSolution.size() == system.unknownNumber
-                                             ? QStringLiteral("driven_friction_previous_solution")
-                                             : QStringLiteral("driven_friction_augmented_default");
-    auto buildPreviewFromAttempt = [&]() {
-        solve.previewResult = segmentedResult;
-        solve.previewModel = originalStepModel;
-        if (lmResult.x.size() < system.dofNumber) {
-            return;
-        }
-
-        const Vector qAttempt = lmResult.x.head(system.dofNumber);
-        const gt::math::Matrix activeCoords = system.coordinateFunction(qAttempt);
-        if (activeCoords.cols() != 3) {
-            return;
-        }
-
-        FormFindingResult attemptResult = segmentedResult;
-        gt::model::GuiModel attemptedSegmentedModel = segmentedStepModel;
-        if (applyRestLengthsToModel(&attemptedSegmentedModel, cables, state.segmentRestLengths)) {
-            gt::analysis::FormFindingOptions rebuiltTableOptions = tableOptions;
-            attemptResult.tables = gt::analysis::FormFindingModelBuilder::build(attemptedSegmentedModel,
-                                                                                rebuiltTableOptions);
-        }
-        attemptResult.solvedNodeTable = attemptResult.tables.nodeTable;
-        if (activeCoords.rows() == attemptResult.solvedNodeTable.rows()) {
-            attemptResult.solvedNodeTable.block(0, 1, activeCoords.rows(), 3) = activeCoords;
-        }
-        attemptResult.solvedSubnodeCoords =
-            reconstructSolvedSubnodeCoordsLocal(attemptResult.tables, qAttempt, activeCoords);
-        attemptResult.elementForces =
-            computeElementForcesLocal(attemptResult.tables, attemptResult.solvedSubnodeCoords);
-        attemptResult.beamElementForces =
-            computeBeamElementForcesLocal(attemptResult.tables, attemptResult.solvedSubnodeCoords);
-        attemptResult.beamEndMoments = gt::analysis::computeBeamEndMoments(attemptResult);
-
-        const std::vector<std::vector<double>> segmentLengths =
-            collectSegmentLengths(attemptResult, cables);
-        std::vector<std::vector<double>> segmentForces;
-        updateSegmentForcesFromRestLengths(cables,
-                                           segmentLengths,
-                                           state.segmentRestLengths,
-                                           &segmentForces);
-        solve.previewResult =
-            makeOriginalPreviewResultFromSegmentedResult(attemptResult,
-                                                         originalStepModel,
-                                                         cables,
-                                                         segmentForces);
-        QString previewError;
-        if (!gt::analysis::buildPreviewModelFromResultFrame(originalStepModel,
-                                                            solve.previewResult,
-                                                            &solve.previewModel,
-                                                            &previewError)) {
-            solve.previewModel = originalStepModel;
-        }
-    };
-    buildPreviewFromAttempt();
-    if (lmResult.exitFlag <= 0) {
-        solve.stoppedByUser = lmResult.exitFlag == -2;
-        solve.recoverableFailure = true;
-        solve.errorMessage = QStringLiteral("Driven friction augmented equilibrium did not converge.");
-        return solve;
-    }
-
-    const Vector qSolution = lmResult.x.head(system.dofNumber);
-    const Vector slipSolution =
-        slipUnknownCount > 0 && lmResult.x.size() >= slipUnknownCount
-            ? lmResult.x.tail(slipUnknownCount)
-            : Vector();
-    const gt::math::Matrix activeCoords = system.coordinateFunction(qSolution);
-    segmentedResult.solvedNodeTable = tables.nodeTable;
-    if (activeCoords.rows() == segmentedResult.solvedNodeTable.rows()
-        && activeCoords.cols() == 3) {
-        segmentedResult.solvedNodeTable.block(0, 1, activeCoords.rows(), 3) = activeCoords;
-    }
-    segmentedResult.solvedSubnodeCoords =
-        reconstructSolvedSubnodeCoordsLocal(tables, qSolution, activeCoords);
-
-    state.lastSolution = lmResult.x;
-    state.contactSlips =
-        gt::analysis::FrictionalCasadiEquilibriumSystemBuilder::extractContactSlips(frictionalOptions, slipSolution);
-    state.segmentRestLengths =
-        gt::analysis::FrictionalCasadiEquilibriumSystemBuilder::evaluateSegmentRestLengths(frictionalOptions, slipSolution);
-    // 驱动段的参考原长可以 ≤0（缺的材料从相邻段滑进来），但滑移之后每一段的实际原长必须为正，
-    // 否则这一步驱动量超过了索能从两侧补进来的长度。
-    for (std::size_t cableIdx = 0; cableIdx < state.segmentRestLengths.size(); ++cableIdx) {
-        for (std::size_t segIdx = 0; segIdx < state.segmentRestLengths[cableIdx].size(); ++segIdx) {
-            const double restLength = state.segmentRestLengths[cableIdx][segIdx];
-            if (!std::isfinite(restLength) || !(restLength > 0.0)) {
-                solve.recoverableFailure = true;
-                solve.errorMessage =
-                    QStringLiteral("驱动后索单元 %1 第 %2 段原长为 %3（不为正），请减小驱动步长或 ΔL。")
-                        .arg(cableIdx < cables.size() ? cables[cableIdx].originalElementId : 0)
-                        .arg(static_cast<int>(segIdx) + 1)
-                        .arg(restLength, 0, 'g', 6);
-                return solve;
-            }
-        }
-    }
-
-    gt::model::GuiModel solvedSegmentedModel = segmentedStepModel;
-    if (!applyRestLengthsToModel(&solvedSegmentedModel, cables, state.segmentRestLengths)) {
-        solve.errorMessage = QStringLiteral("Failed to apply driven friction segment rest lengths.");
-        return solve;
-    }
-
-    gt::analysis::FormFindingOptions rebuiltTableOptions = tableOptions;
-    segmentedResult.tables = gt::analysis::FormFindingModelBuilder::build(solvedSegmentedModel, rebuiltTableOptions);
-    segmentedResult.solvedNodeTable = segmentedResult.tables.nodeTable;
-    if (activeCoords.rows() == segmentedResult.solvedNodeTable.rows()
-        && activeCoords.cols() == 3) {
-        segmentedResult.solvedNodeTable.block(0, 1, activeCoords.rows(), 3) = activeCoords;
-    }
-    segmentedResult.solvedSubnodeCoords =
-        reconstructSolvedSubnodeCoordsLocal(segmentedResult.tables, qSolution, activeCoords);
-    segmentedResult.elementForces =
-        computeElementForcesLocal(segmentedResult.tables, segmentedResult.solvedSubnodeCoords);
-    segmentedResult.beamElementForces =
-        computeBeamElementForcesLocal(segmentedResult.tables, segmentedResult.solvedSubnodeCoords);
-    segmentedResult.beamEndMoments = gt::analysis::computeBeamEndMoments(segmentedResult);
-
-    solve.segmentLengths = collectSegmentLengths(segmentedResult, cables);
-    updateSegmentForcesFromRestLengths(cables,
-                                       solve.segmentLengths,
-                                       state.segmentRestLengths,
-                                       &solve.segmentForces);
-    std::unordered_map<int, double> segmentForceMap;
-    for (std::size_t cableIdx = 0; cableIdx < cables.size(); ++cableIdx) {
-        for (std::size_t segIdx = 0; segIdx < cables[cableIdx].segmentElementIds.size(); ++segIdx) {
-            segmentForceMap[cables[cableIdx].segmentElementIds[segIdx]] =
-                cableIdx < solve.segmentForces.size() && segIdx < solve.segmentForces[cableIdx].size()
-                    ? solve.segmentForces[cableIdx][segIdx]
-                    : 0.0;
-        }
-    }
-    for (std::size_t idx = 0; idx < segmentedResult.tables.modelElementIds.size(); ++idx) {
-        const int elementId = segmentedResult.tables.modelElementIds[idx];
-        const auto forceIt = segmentForceMap.find(elementId);
-        if (forceIt != segmentForceMap.end()) {
-            segmentedResult.elementForces[idx] = forceIt->second;
-        }
-    }
-
-    state.currentWrapAngles =
-        wrapAnglesForCablesFromSolvedCoords(cables,
-                                            segmentedResult.solvedSubnodeCoords,
-                                            state);
-    solve.convergedState = state;
-    solve.previewResult =
-        makeOriginalPreviewResultFromSegmentedResult(segmentedResult,
-                                                     originalStepModel,
-                                                     cables,
-                                                     solve.segmentForces);
-    if (!gt::analysis::buildPreviewModelFromResultFrame(originalStepModel,
-                                                        solve.previewResult,
-                                                        &solve.previewModel,
-                                                        &solve.errorMessage)) {
-        return solve;
-    }
-
-    for (std::size_t cableIdx = 0; cableIdx < cables.size(); ++cableIdx) {
-        const auto& cable = cables[cableIdx];
-        const auto& states = state.contactStates[cableIdx];
-        const auto& wrapAngles =
-            cableIdx < state.currentWrapAngles.size()
-                ? state.currentWrapAngles[cableIdx]
-                : cable.wrapAngles;
-        const auto& forces = solve.segmentForces[cableIdx];
-        for (std::size_t contactIdx = 0; contactIdx < states.size(); ++contactIdx) {
-            const double leftForce = std::max(1.0e-12, std::abs(forces[contactIdx]));
-            const double rightForce = std::max(1.0e-12, std::abs(forces[contactIdx + 1]));
-            const double ratioValue = std::log(rightForce / leftForce);
-            const double theta = fallbackWrapAngle(wrapAngles, contactIdx);
-            const double limit = std::max(0.0, options.globalFrictionMu) * cable.frictionScales[contactIdx] * theta;
-            const double stateSign =
-                states[contactIdx] == DrivenFrictionContactState::SlipForward ? 1.0
-                : states[contactIdx] == DrivenFrictionContactState::SlipBackward ? -1.0
-                                                                                  : 0.0;
-            DrivenFrictionContactStepResult contactResult;
-            contactResult.elementId = cable.originalElementId;
-            contactResult.subnodeId =
-                contactIdx + 1 < cable.subnodeIds.size()
-                    ? cable.subnodeIds[contactIdx + 1]
-                    : 0;
-            contactResult.contactIndex = static_cast<int>(contactIdx + 1);
-            contactResult.leftSegmentElementId =
-                contactIdx < cable.segmentElementIds.size()
-                    ? cable.segmentElementIds[contactIdx]
-                    : 0;
-            contactResult.rightSegmentElementId =
-                contactIdx + 1 < cable.segmentElementIds.size()
-                    ? cable.segmentElementIds[contactIdx + 1]
-                    : 0;
-            contactResult.state = drivenFrictionContactStateToString(states[contactIdx]);
-            contactResult.previousState = contactResult.state;
-            contactResult.slip =
-                cableIdx < state.contactSlips.size() && contactIdx < state.contactSlips[cableIdx].size()
-                    ? state.contactSlips[cableIdx][contactIdx]
-                    : 0.0;
-            contactResult.wrapAngle = theta;
-            contactResult.leftLength =
-                cableIdx < solve.segmentLengths.size() && contactIdx < solve.segmentLengths[cableIdx].size()
-                    ? solve.segmentLengths[cableIdx][contactIdx]
-                    : 0.0;
-            contactResult.rightLength =
-                cableIdx < solve.segmentLengths.size() && contactIdx + 1 < solve.segmentLengths[cableIdx].size()
-                    ? solve.segmentLengths[cableIdx][contactIdx + 1]
-                    : 0.0;
-            contactResult.leftRestLength =
-                cableIdx < state.segmentRestLengths.size() && contactIdx < state.segmentRestLengths[cableIdx].size()
-                    ? state.segmentRestLengths[cableIdx][contactIdx]
-                    : 0.0;
-            contactResult.rightRestLength =
-                cableIdx < state.segmentRestLengths.size() && contactIdx + 1 < state.segmentRestLengths[cableIdx].size()
-                    ? state.segmentRestLengths[cableIdx][contactIdx + 1]
-                    : 0.0;
-            contactResult.leftForce = leftForce;
-            contactResult.rightForce = rightForce;
-            contactResult.logForceRatio = ratioValue;
-            contactResult.capstanLimit = limit;
-            contactResult.utilization = limit > 0.0 ? std::abs(ratioValue) / limit : 0.0;
-            contactResult.capstanLogResidual =
-                stateSign != 0.0 ? ratioValue - stateSign * limit : std::numeric_limits<double>::quiet_NaN();
-            contactResult.capstanForceResidual =
-                stateSign != 0.0 ? rightForce - std::exp(stateSign * limit) * leftForce
-                                  : std::numeric_limits<double>::quiet_NaN();
-            if (states[contactIdx] != DrivenFrictionContactState::Stick) {
-                solve.contactResults.push_back(std::move(contactResult));
-                continue;
-            }
-            DrivenFrictionContactState newState = DrivenFrictionContactState::Stick;
-            if (ratioValue > limit + kDrivenFrictionRatioTolerance) {
-                newState = DrivenFrictionContactState::SlipForward;
-            } else if (ratioValue < -limit - kDrivenFrictionRatioTolerance) {
-                newState = DrivenFrictionContactState::SlipBackward;
-            }
-            if (newState != states[contactIdx]) {
-                solve.changedContacts.emplace_back(static_cast<int>(cableIdx),
-                                                  static_cast<int>(contactIdx));
-                solve.changedContactRatios.push_back(ratioValue);
-                contactResult.stateChanged = true;
-                contactResult.state = drivenFrictionContactStateToString(newState);
-            }
-            solve.contactResults.push_back(std::move(contactResult));
-        }
-    }
-
-    solve.ok = true;
-    return solve;
 }
 
 } // namespace
@@ -1809,17 +577,8 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
     if (lineDriven && options.targetElementIds.empty()) {
         throw std::runtime_error("Driven simulation requires at least one valid driven element id.");
     }
-    // 考虑摩擦时连续索拆成索段求解，ΔL 必须落在选定的索段上；整根驱动没有作用段，
-    // 要求改选具体段。其它单元不分段，段号按整根处理。
+    // The whole-cable command feeds material at the first guide.
     if (lineDriven && options.frictionMode == QStringLiteral("enabled")) {
-        QStringList wholeCableLabels;
-        auto noteWholeCable = [&baseModel, &wholeCableLabels](int elementId) {
-            const gt::model::Element* element = baseModel.findElement(elementId);
-            const QString label = QStringLiteral("E%1").arg(elementId);
-            if (element != nullptr && isDrivenContinuousType1Cable(*element) && !wholeCableLabels.contains(label)) {
-                wholeCableLabels.push_back(label);
-            }
-        };
         std::vector<DrivenElementDriveRange> resolvedRanges;
         resolvedRanges.reserve(options.drivenElementRanges.size());
         for (DrivenElementDriveRange range : options.drivenElementRanges) {
@@ -1828,7 +587,7 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
                 throw std::invalid_argument("弹簧为被动单元，请通过支座或关节驱动弹簧端点。");
             if (element != nullptr && isDrivenContinuousType1Cable(*element)) {
                 if (range.segmentIndex <= 0) {
-                    noteWholeCable(range.elementId);
+                    range.segmentIndex = 1;
                 } else if (range.segmentIndex >= static_cast<int>(element->subnodeIds.size())) {
                     throw std::runtime_error(QStringLiteral("驱动索段 E%1-S%2 不存在（该索共 %3 段）。")
                                                  .arg(range.elementId)
@@ -1849,18 +608,12 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
                 resolvedRanges.push_back(range);
             }
         }
-        if (resolvedRanges.empty()) {
-            // 旧式绝对长度驱动没有 range，只有整根单元。
-            for (int elementId : options.targetElementIds) {
-                noteWholeCable(elementId);
+        if(resolvedRanges.empty() && options.targetElementId>0 && options.startLength>0. && options.endLength>0.){
+            const auto* element=baseModel.findElement(options.targetElementId);
+            if(element && isDrivenContinuousType1Cable(*element)){
+                const double original=element->restLength>0.?element->restLength:baseModel.lineElementLengthPrecise(*element);
+                resolvedRanges.push_back({element->id,1,options.startLength-original,options.endLength-original,1,options.stepCount});
             }
-        }
-        if (!wholeCableLabels.isEmpty()) {
-            throw std::runtime_error(
-                QStringLiteral("考虑摩擦时连续索要驱动具体的索段，请把 %1 改选为具体段。")
-                    .arg(wholeCableLabels.join(QStringLiteral("、")))
-                    .toUtf8()
-                    .constData());
         }
         options.drivenElementRanges = std::move(resolvedRanges);
     }
@@ -1939,13 +692,23 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
         validateDrivenContactOptions(options.contactOptions);
         const auto problem=model::checkFaceReferences(baseModel,options.contactOptions);
         if(!problem.isEmpty()) throw std::invalid_argument(problem.toStdString());
-        if (options.frictionMode=="enabled" && (!options.contactOptions.value("surfaceContacts").toArray().empty()
-            || !options.contactOptions.value("pulleys").toArray().empty()))
-            throw std::invalid_argument("请关闭分段滑索摩擦，在各接触对中设置接触摩擦。");
         baseSettings.contactOptions=options.contactOptions;
         baseSettings.resolvedContactOptions=true;
     }
     SolverTables baseTables = FormFindingModelBuilder::build(baseModel,baseSettings);
+    if (options.dynamicDrive.value("enabled").toBool()) {
+        // A revolute link can have only its two axial sites in the
+        // constraint table. Keep its other active sites in the mass
+        // distribution, or its axial moment of inertia would vanish.
+        for (const auto& body:baseTables.bodyRecords) {
+            if (body.solverType==0 || body.ownedSubnodeIds.size()<2) continue;
+            const auto* node=baseModel.findGeneralizedNode(body.nodeId);
+            if (node) for (const auto& point:node->subnodes)
+                if(point.active) baseSettings.additionalReferencedSubnodeIds.push_back(point.id);
+        }
+        if (!baseSettings.additionalReferencedSubnodeIds.empty())
+            baseTables = FormFindingModelBuilder::build(baseModel,baseSettings);
+    }
     if (lineDriven && (baseTables.elementTable.rows() <= 0 || baseTables.lineElementIds.empty())) {
         throw std::runtime_error("Driven simulation base model is missing line-element mapping data.");
     }
@@ -2205,15 +968,17 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
                            : (supportDriven ? QStringLiteral("支座位移") : QStringLiteral("dL")));
 
     const bool timed=options.dynamicDrive.value("enabled").toBool(false);
-    if(timed && gt::analysis::normalizedStaticFrictionMode(options.frictionMode)=="enabled")
-        throw std::invalid_argument("动力驱动暂不支持分段滑索摩擦，请关闭索段摩擦。");
     Vector currentGuess = rebaseStateToTables(baseResult, baseTables);
     const bool frictionEnabled = (lineDriven || supportDriven) &&
         gt::analysis::normalizedStaticFrictionMode(options.frictionMode) == QStringLiteral("enabled");
     if (frictionEnabled && !(options.globalFrictionMu >= 0.0)) {
         throw std::runtime_error("Driven friction mode requires a non-negative global friction coefficient.");
     }
-    DrivenFrictionState drivenFrictionState;
+    std::shared_ptr<SlidingCableLaw> sliding;
+    if(frictionEnabled){
+        sliding=std::make_shared<SlidingCableLaw>(baseTables,&baseModel,options.globalFrictionMu);
+        if(sliding->empty())throw std::invalid_argument("当前模型没有可滑移的连续索。");
+    }
     result.steps.reserve(primaryLengthValues.size());
 
     for (int stepIndex = 0; stepIndex < static_cast<int>(primaryLengthValues.size()); ++stepIndex) {
@@ -2349,101 +1114,19 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
         }
 
         FormFindingResult stepResult;
-        DrivenFrictionSolveResult frictionSolve;
-        if (frictionEnabled) {
-            const QString frictionStepMessage =
-                supportDriven ? formatSupportStepMessage(stepIndex + 1, result.stepCount, targetDelta)
-                              : formatStepMessage(stepIndex + 1, result.stepCount, targetDelta);
-            gt::model::GuiModel segmentedWorkingModel;
-            std::vector<DrivenFrictionCableRuntime> frictionCables;
-            QString frictionError;
-            if (!buildSegmentedFrictionModel(workingModel,
-                                             &segmentedWorkingModel,
-                                             &frictionCables,
-                                             &frictionError)) {
-                throw std::runtime_error(frictionError.toLocal8Bit().constData());
-            }
-            if (frictionCables.empty()) {
-                throw std::runtime_error("Driven friction mode requires at least one continuous elastic cable.");
-            }
-            if (drivenFrictionState.contactStates.empty()) {
-                drivenFrictionState = makeInitialDrivenFrictionState(workingModel, frictionCables);
-            }
-            applyDrivenSegmentTargetLengthsToFrictionState(options.drivenElementRanges,
-                                                           stepTargetLengths,
-                                                           frictionCables,
-                                                           &drivenFrictionState);
-
-            frictionSolve =
-                solveDrivenFrictionStep(options,
-                                        workingModel,
-                                        segmentedWorkingModel,
-                                        frictionCables,
-                                        drivenFrictionState,
-                                        stepSupportDriveConstraints,
-                                        frictionStepMessage,
-                                        stepIndex + 1,
-                                        result.stepCount,
-                                        targetLength,
-                                        targetDelta);
-            constexpr int kMaxDrivenFrictionStateUpdates = 32;
-            int frictionStateUpdateCount = 0;
-            while (frictionSolve.ok && !frictionSolve.changedContacts.empty()) {
-                if (++frictionStateUpdateCount > kMaxDrivenFrictionStateUpdates) {
-                    frictionSolve.ok = false;
-                    frictionSolve.recoverableFailure = true;
-                    frictionSolve.errorMessage =
-                        QStringLiteral("驱动摩擦状态批量切换未能稳定，请减小驱动步长。");
-                    break;
+        {
+            if(sliding && lineDriven){
+                for(size_t i=0;i<options.drivenElementRanges.size();++i){
+                    const auto& range=options.drivenElementRanges[i];
+                    if(sliding->contains(range.elementId))
+                        sliding->prescribe(range.elementId,range.segmentIndex,stepTargetDeltas.at(i));
                 }
-                DrivenFrictionState switchedState = frictionSolve.convergedState;
-                applyDrivenFrictionContactChanges(&switchedState,
-                                                  frictionSolve.changedContacts,
-                                                  frictionSolve.changedContactRatios);
-                frictionSolve =
-                    solveDrivenFrictionStep(options,
-                                            workingModel,
-                                            segmentedWorkingModel,
-                                            frictionCables,
-                                            switchedState,
-                                            stepSupportDriveConstraints,
-                                            frictionStepMessage,
-                                            stepIndex + 1,
-                                            result.stepCount,
-                                            targetLength,
-                                            targetDelta);
             }
-            if (!frictionSolve.ok) {
-                stepResult = frictionSolve.previewResult;
-                stepPreviewModel = frictionSolve.previewModel;
-                if (frictionSolve.stoppedByUser) {
-                    stepResult.exitFlag = -2;
-                } else if (frictionSolve.recoverableFailure) {
-                    stepResult.exitFlag = std::min(stepResult.exitFlag, 0);
-                } else if (!frictionSolve.errorMessage.isEmpty()) {
-                    throw std::runtime_error(frictionSolve.errorMessage.toLocal8Bit().constData());
-                }
-            } else {
-                drivenFrictionState = frictionSolve.convergedState;
-                stepResult = frictionSolve.previewResult;
-                stepPreviewModel = frictionSolve.previewModel;
-            }
-        } else {
             FormFindingOptions tableOptions;
             tableOptions.includeRigidContact=autoContact;
             tableOptions.contactOptions=options.contactOptions;
             tableOptions.resolvedContactOptions=true;
-            if (timed) {
-                // A revolute link can have only its two axial sites in the
-                // constraint table. Keep its other active sites in the mass
-                // distribution, or its axial moment of inertia would vanish.
-                for (const auto& body:baseTables.bodyRecords) {
-                    if (body.solverType==0 || body.ownedSubnodeIds.size()<2) continue;
-                    const auto* node=baseModel.findGeneralizedNode(body.nodeId);
-                    if (node) for (const auto& point:node->subnodes)
-                        if(point.active) tableOptions.additionalReferencedSubnodeIds.push_back(point.id);
-                }
-            }
+            if (timed) tableOptions.additionalReferencedSubnodeIds=baseSettings.additionalReferencedSubnodeIds;
             tableOptions.considerGroundContact = options.considerGroundContact;
             tableOptions.considerLoads = !options.activeLoadGroupIds.empty();
             tableOptions.activeLoadGroupIds = options.activeLoadGroupIds;
@@ -2511,6 +1194,7 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
             }
 
             FormFindingOptions stepOptions = buildStepOptions(options, stepGuess);
+            stepOptions.slidingLaw=sliding;
             stepOptions.transientInflationLoads = stepTransientInflationLoads;
             stepOptions.transientJointDriveConstraints = tableOptions.transientJointDriveConstraints;
             stepOptions.transientSupportDriveConstraints = tableOptions.transientSupportDriveConstraints;
@@ -2566,6 +1250,10 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
                     && stepOptions.initialGuess.size()>0)
                     setDrivenContactReference(stepOptions.contactOptions,baseTables,stepOptions.initialGuess);
                 stepResult=FormFindingService::run(workingModel,stepOptions);
+                if(sliding && stepResult.exitFlag>0){
+                    sliding->commit(stepResult.solution);
+                    sliding->applyForces(stepResult);
+                }
                 // Reuse only accepted multiplier history, never a failed trial.
                 if(stepResult.exitFlag>0 && !stepResult.tables.surfaceContacts.empty())
                     baseTables.surfaceContacts=stepResult.tables.surfaceContacts;
@@ -2577,7 +1265,7 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
             // The initial equilibrium supplies both preload and compatible
             // multipliers. Subsequent states are advanced only by Newmark.
             return runDrivenTimeHistory(std::move(result),options,stepResult,targetLengthSequences,
-                                        deltaSequences,supportUnitDirections);
+                                        deltaSequences,supportUnitDirections,sliding);
         }
         const double residualNorm = convergenceResidualRmsNorm(stepResult);
 
@@ -2604,16 +1292,12 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
         if (step.success && !stepResult.tables.inflationLoadRecords.empty())
             appendPressureFrameForces(stepResult,step.formFindingResult.frameForces);
         step.previewModel = std::move(stepPreviewModel);
-        if (frictionEnabled) {
-            step.frictionContacts = std::move(frictionSolve.contactResults);
-        }
+        if (sliding && step.success) step.frictionContacts=sliding->records();
         step.message = QStringLiteral("RMS residual %1").arg(residualNorm, 0, 'e', 3);
 
         const bool stepConverged = stepResult.exitFlag > 0;
         if (stepConverged) {
-            if (!frictionEnabled) {
-                currentGuess = stepResult.solution;
-            }
+            currentGuess = stepResult.solution;
             ++result.completedStepCount;
         } else if (stepResult.exitFlag == -2) {
             result.stoppedByUser = true;
@@ -2624,9 +1308,7 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
             step.success = false;
             step.message =
                 QStringLiteral("Skipped: no convergence | RMS residual %1").arg(residualNorm, 0, 'e', 3);
-            if (frictionEnabled && frictionSolve.recoverableFailure && !frictionSolve.errorMessage.isEmpty()) {
-                step.message += QStringLiteral(" | ") + frictionSolve.errorMessage;
-            }
+
         }
 
         result.stepResiduals[static_cast<std::size_t>(stepIndex)] = residualNorm;

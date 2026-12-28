@@ -1,3 +1,4 @@
+#include "analysis/SlidingCableLaw.h"
 #include "analysis/DynamicSurfaceContact.h"
 #include "analysis/AugmentedContact.h"
 #include "analysis/DynamicLoadScale.h"
@@ -412,28 +413,16 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     }
 
     // 1) 构建能量法平衡系统（残差 r、切线刚度 K_T）。断索时会重建为缩减系统，故非 const。
-    // 连续索摩擦开启时改用 Frictional 构建器（动力滑移律模式）：slip 未知量伪装成
-    // 约束行进 KKT，主残差的 slip 行是光滑超锥量 −φ，对角正则 D·(s−s_prev) 在
-    // 时间步内由本服务作为纯线性项叠加。
-    const bool useCableFriction =
-        options.considerCableFriction && !options.frictionalCables.empty();
-    FrictionalCasadiEquilibriumOptions cableFrictionOptions;
-    if (useCableFriction) {
-        cableFrictionOptions.cables = options.frictionalCables;
-        cableFrictionOptions.dynamicSlipLaw = true;
-        for (FrictionalCableDefinition& cable : cableFrictionOptions.cables) {
-            for (const auto& [row, pulley] : pulleys)
-                if (pulley.elementId == cable.originalElementId ||
-                    std::find(cable.segmentElementIds.begin(), cable.segmentElementIds.end(), pulley.elementId)
-                        != cable.segmentElementIds.end())
-                    throw std::invalid_argument("A pulley cable cannot also use segmented sliding friction.");
-            for (FrictionalCableContactDefinition& contact : cable.contacts) {
-                if (contact.state == 0) {
-                    contact.state = 1; // 动力模式所有接触都持有 slip 未知量，粘滑由滑移律连续表达
-                }
-            }
-        }
+    // Slip is solved locally from the last accepted material coordinates.
+    // The structural KKT size and the impact projection stay unchanged.
+    auto sliding=options.slidingLaw;
+    if(!sliding && options.considerCableFriction){
+        sliding=std::make_shared<SlidingCableLaw>(tables,options.slidingModel.get(),
+                                                 options.cableFrictionMu,options.frictionalCables);
+        if(sliding->empty())throw std::invalid_argument("当前模型没有可滑移的连续索。");
+        sliding->restore(options.robotDynamics.value("_slidingBase").toArray());
     }
+    const bool useCableFriction=bool(sliding);
     std::unordered_set<int> tensionOnly;
     for (const auto& value : options.robotDynamics.value("tensionOnly").toArray()) {
         if (value.toInt()<=0) throw std::invalid_argument("Invalid tension-only id.");
@@ -520,24 +509,16 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     const int idealCount = static_cast<int>(ideal.size());
     if (idealCount && requested)
         throw std::invalid_argument("Cable trajectory derivatives are unavailable with ideal position drives.");
-    const int slipNumber = useCableFriction
-                               ? FrictionalCasadiEquilibriumSystemBuilder::slipUnknownCount(
-                                     cableFrictionOptions)
-                               : 0;
     const auto buildEquilibriumSystem = [&](const SolverTables& sourceTables) {
-        // The frictional builder calls the static wrapper. Its reference
-        // contact must not be stacked on the incremental one below.
-        std::optional<SolverTables> stripped;
-        if (useCableFriction && !sourceTables.surfaceContacts.isEmpty()) {
-            stripped.emplace(sourceTables);
-            stripped->surfaceContacts={};
+        std::optional<SolverTables> elastic;
+        if(sliding){
+            elastic.emplace(sourceTables);
+            sliding->strip(*elastic);
         }
-        auto base = useCableFriction
-                   ? FrictionalCasadiEquilibriumSystemBuilder::build(stripped ? *stripped : sourceTables,
-                                                                     cableFrictionOptions)
-                   : detail::buildParametric(sourceTables,tensionOnly,requested ? &partials : nullptr);
+        auto base=detail::buildParametric(elastic?*elastic:sourceTables,tensionOnly,requested?&partials:nullptr);
+        if(sliding)sliding->attach(base,sourceTables);
         if (idealCount)
-            detail::addIdealJointConstraints(base, activeTables, slipNumber);
+            detail::addIdealJointConstraints(base, activeTables, 0);
         return base;
     };
     CasadiEquilibriumSystem system = buildEquilibriumSystem(tables);
@@ -566,109 +547,22 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         throw std::runtime_error("DynamicAnalysisService: equilibrium system lacks residual/jacobian.");
     }
 
-    // 连续索摩擦：slip 未知量段与对角正则 D_i = β·EA/L̄（滑移增量的粘性惩罚，
-    // 与结构刚度同量级，行缩放友好；锥内 φ≈0 时该项提供 slip 行的非奇异对角）。
-    const int slipRowOffset = unknownNumber - slipNumber;
-    const int idealOffset = slipRowOffset - idealCount;
-    if (useCableFriction) {
-        std::unordered_set<int> seenSegmentIds;
-        std::unordered_set<int> frictionCableTargetIds;
-        for (const FrictionalCableDefinition& cable : cableFrictionOptions.cables) {
-            if (cable.segmentElementIds.size() != cable.referenceRestLengths.size()) {
-                throw std::runtime_error(
-                    "DynamicAnalysisService: cable friction segment/rest-length layout mismatch.");
-            }
-            if (cable.originalElementId > 0) {
-                frictionCableTargetIds.insert(cable.originalElementId);
-            }
-            for (int elementId : cable.segmentElementIds) {
-                if (elementId <= 0 || !seenSegmentIds.insert(elementId).second) {
-                    throw std::runtime_error(
-                        "DynamicAnalysisService: invalid or duplicate cable friction segment id.");
-                }
-                frictionCableTargetIds.insert(elementId);
-                result.frictionSegmentElementIds.push_back(elementId);
-            }
-        }
-        for (const DrivenCableSchedule& drive : options.cableDrives) {
-            if (frictionCableTargetIds.count(drive.elementId) > 0) {
-                throw std::runtime_error(
-                    "DynamicAnalysisService: the same cable cannot be both driven and frictional.");
-            }
-        }
+    const int idealOffset=unknownNumber-idealCount;
+    if(sliding){
+        for(const auto& cable:options.frictionalCables)
+            for(int id:cable.segmentElementIds)result.frictionSegmentElementIds.push_back(id);
+        result.warnings.push_back(QStringLiteral("连续索按当前包角和分段张力计算黏滑，逐收敛子步更新滑移与耗能。"));
+        for(const auto& rupture:options.cableRuptures)
+            if(sliding->contains(rupture.elementId) ||
+               std::find(result.frictionSegmentElementIds.begin(),result.frictionSegmentElementIds.end(),
+                         rupture.elementId)!=result.frictionSegmentElementIds.end())
+                throw std::invalid_argument("无法对同一根摩擦滑索同时指定断索事件。");
     }
-    std::vector<double> slipDiagonal;
-    if (slipNumber > 0) {
-        slipDiagonal.reserve(static_cast<std::size_t>(slipNumber));
-        const double relaxation = options.cableFrictionSlipRelaxation > 0.0
-                                      ? options.cableFrictionSlipRelaxation
-                                      : 1.0;
-        for (const FrictionalCableDefinition& cable : cableFrictionOptions.cables) {
-            double meanLength = 0.0;
-            int lengthCount = 0;
-            for (double restLength : cable.referenceRestLengths) {
-                if (restLength > 1.0e-12) {
-                    meanLength += restLength;
-                    ++lengthCount;
-                }
-            }
-            meanLength = lengthCount > 0 ? meanLength / lengthCount : 1.0;
-            // D 的标定按"寄生粘滞可忽略"：滑移律等效粘滞 c = D·dt，稳态超锥力
-            // φ_ss = c·ṡ 必须远小于张力尺度，否则滑动被正则化项拖慢（实测 D=EA/L̄
-            // 时 Atwood 自检加速度只剩 21%）。滑动时 slip 行对角由 ∂φ/∂s ~ EA/L
-            // 的负反馈提供，D 只需在锥内兜底非奇异；D 不含 dt，dt→0 收敛理想库仑。
-            const double diagonal = std::max(
-                1.0e-6,
-                relaxation * 1.0e-3 * std::max(cable.axialRigidity, 0.0)
-                    / std::max(meanLength, 1.0e-6));
-            for (const FrictionalCableContactDefinition& contact : cable.contacts) {
-                if (contact.state != 0) {
-                    slipDiagonal.push_back(diagonal);
-                }
-            }
-        }
-        if (static_cast<int>(slipDiagonal.size()) != slipNumber) {
-            throw std::runtime_error(
-                "DynamicAnalysisService: cable friction slip layout mismatch.");
-        }
-        result.warnings.push_back(
-            QStringLiteral("连续索摩擦：%1 根连续索、%2 个滑移未知量进入动力系统；"
-                           "粘滞为蠕滑近似，包角取初始值全程不更新。")
-                .arg(static_cast<int>(cableFrictionOptions.cables.size()))
-                .arg(slipNumber));
-        if (!options.cableRuptures.empty()) {
-            result.warnings.push_back(
-                QStringLiteral("连续索摩擦与断索同时启用：若断的是摩擦连续索的段，"
-                               "该索的 capstan 段力仍按原 EA 计算，结果不可信。"));
-        }
-    }
-    SparseMatrix slipDiagonalMatrix(unknownNumber, unknownNumber);
-    if (slipNumber > 0) {
-        std::vector<Triplet> slipTriplets;
-        slipTriplets.reserve(static_cast<std::size_t>(slipNumber));
-        for (int idx = 0; idx < slipNumber; ++idx) {
-            slipTriplets.emplace_back(slipRowOffset + idx,
-                                      slipRowOffset + idx,
-                                      slipDiagonal[static_cast<std::size_t>(idx)]);
-        }
-        slipDiagonalMatrix.setFromTriplets(slipTriplets.begin(), slipTriplets.end());
-        slipDiagonalMatrix.makeCompressed();
-    }
-
-    // 参考平衡态 x0 = [q0; λ0(; slip0)]。上游解的平衡态不含 slip 段时（连续索摩擦
-    // 刚开启），把已有前段拷入、slip 段从构建器初值起步。
     Vector x0 = equilibriumState;
     if (x0.size() != unknownNumber) {
-        const Vector provided = x0;
         x0 = system.initialGuess;
-        if (idealCount && (provided.size() == idealOffset || provided.size() == idealOffset + slipNumber)) {
-            x0.head(idealOffset) = provided.head(idealOffset);
-            if (provided.size() > idealOffset)
-                x0.tail(slipNumber) = provided.tail(slipNumber);
-        } else if (x0.size() == unknownNumber && provided.size() > 0 && slipNumber > 0
-            && provided.size() == unknownNumber - slipNumber) {
-            x0.head(provided.size()) = provided;
-        }
+        if (idealCount && equilibriumState.size() == idealOffset)
+            x0.head(idealOffset) = equilibriumState;
     }
     if (x0.size() != unknownNumber) {
         throw std::runtime_error("DynamicAnalysisService: equilibrium state size mismatch.");
@@ -701,8 +595,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                                            prescribed ? 0. : m.limit, prescribed ? 0. : m.power,
                                            prescribed ? 0. : m.speed});
         }
-        if (options.startFromCurrentState && constraintNumber > slipNumber) {
-            const Vector g = system.residualFunction(x0).segment(dofNumber, constraintNumber - slipNumber);
+        if (options.startFromCurrentState && constraintNumber > 0) {
+            const Vector g = system.residualFunction(x0).segment(dofNumber, constraintNumber);
             if (!g.allFinite() || g.lpNorm<Eigen::Infinity>() > 1.e-6)
                 throw std::invalid_argument("Motor drive starts from incompatible constraints. Align the axes, "
                                             "guide points and supports or select a static equilibrium state.");
@@ -814,7 +708,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         int contactProjectionSize = dofNumber;
         bool constrainedMassProjection = false;
         bool constrainedMassProjectionFailed = false;
-        const int projectionRows = massOptions.buildDynamics ? constraintNumber - slipNumber : constraintNumber;
+        const int projectionRows = constraintNumber;
         if (projectionRows > 0) {
             SparseMatrix equilibriumJacobian =
                 system.sparseJacobianFunction
@@ -1174,7 +1068,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     }
 
     if (surfaces) {
-        const int rows=constraintNumber-slipNumber;
+        const int rows=constraintNumber;
         SparseMatrix projection=mass;
         if (rows>0) {
             const SparseMatrix jac=system.sparseJacobianFunction ? system.sparseJacobianFunction(x0)
@@ -1661,7 +1555,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     Vector initialVelocityJump = Vector::Zero(dofNumber);
     addImpulsesThrough(0.0, initialVelocityJump);
     velocity += initialVelocityJump;
-    const int kinematicRows = constraintNumber - slipNumber;
+    const int kinematicRows = constraintNumber;
     const auto idealError = [&](int i, double actual, double target) {
         const double error = actual - target;
         return ideal[i].axis == "translation" ? error : std::remainder(error, 2. * std::acos(-1.));
@@ -1689,8 +1583,11 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     }
     // Constrain velocity on the tangent space of *all* supports and joints.
     // The mass metric leaves the free momentum components unchanged.
+    // Passive joints also accumulate normal velocity drift. Contact impulses
+    // use the constrained inverse mass and cannot correct this component.
+    const bool projectContactVelocity = unified && surfaces && kinematicRows > 0;
     const auto projectVelocity = [&](double time) {
-        if (!idealCount && !timedConstraints)
+        if (!idealCount && !timedConstraints && !projectContactVelocity)
             return;
         const auto &jac = currentJacobian(x);
         Vector correction = -(jac.block(dofNumber, 0, kinematicRows, dofNumber) * velocity);
@@ -1700,7 +1597,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         if (correction.lpNorm<Eigen::Infinity>() < 1.e-12)
             return;
         const SparseMatrix kkt = constrainedMassMatrix(jac, kinematicRows,
-            massSystem.sparseMassMatrixFunction(x.head(dofNumber)));
+            movingMass ? massSystem.sparseMassMatrixFunction(x.head(dofNumber)) : mass);
         Vector load = Vector::Zero(kkt.rows());
         load.tail(kinematicRows) = correction;
         SparseMatrix gauged = kkt;
@@ -1718,7 +1615,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         Eigen::SparseQR<SparseMatrix, Eigen::COLAMDOrdering<int>> qr;
         qr.compute(kkt);
         if (qr.info() != Eigen::Success || !accept(qr.solve(load)))
-            throw std::runtime_error("Ideal joint velocity is incompatible with the constrained mechanism.");
+            throw std::runtime_error("Joint or support velocities are incompatible with the constrained mechanism.");
     };
     projectVelocity(0.);
     const bool hasNonzeroInitialVelocity = velocity.norm() > 1.0e-12;
@@ -2449,30 +2346,9 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 history.samples.push_back(sample);
             }
         }
-        if (useCableFriction) {
-            Vector slipValues;
-            if (slipNumber > 0) {
-                slipValues = x.tail(slipNumber);
-            }
-            const std::vector<std::vector<double>> cableRestLengths =
-                FrictionalCasadiEquilibriumSystemBuilder::evaluateSegmentRestLengths(
-                    cableFrictionOptions, slipValues);
-            state.frictionSegmentRestLengths.reserve(
-                result.frictionSegmentElementIds.size());
-            for (const std::vector<double>& restLengths : cableRestLengths) {
-                for (double restLength : restLengths) {
-                    if (!std::isfinite(restLength) || restLength <= 1.0e-12) {
-                        throw std::runtime_error(
-                            "DynamicAnalysisService: invalid cable friction segment rest length.");
-                    }
-                    state.frictionSegmentRestLengths.push_back(restLength);
-                }
-            }
-            if (state.frictionSegmentRestLengths.size()
-                != result.frictionSegmentElementIds.size()) {
-                throw std::runtime_error(
-                    "DynamicAnalysisService: cable friction frame layout mismatch.");
-            }
+        if(sliding){
+            state.frictionContacts=sliding->records();
+            if(!result.frictionSegmentElementIds.empty())state.frictionSegmentRestLengths=sliding->segmentRestLengths();
         }
         if (options.storeDeformedNodeTables && system.coordinateFunction) {
             const Matrix activeCoords = system.coordinateFunction(x.head(dofNumber));
@@ -2487,6 +2363,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     };
 
     // 记录初始帧 (t=0)。
+    if(sliding && !options.slidingLaw)sliding->commit(x);
     recordStep(0, 0.0, 0, 0.0, true);
 
     gt::math::SparseLUSolver linearSolver;
@@ -2539,7 +2416,6 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     bool pardisoFallbackWarned = false;
 #endif
     bool aborted = false;
-    bool velocityImpulseAppliedOnPreviousFrame = false;
     // 不收敛二分重试的统计：上一内部步成功的层级（下一步据此起试）、以缩小步长积分的内部步数。
     int lastStepBisectionDepth = 0;
     int bisectedStepCount = 0;
@@ -2598,8 +2474,6 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     int travelSplits = 0, impactSplits = 0;
     for (int step = 1; step <= totalSteps; ++step) {
         const double tNext = static_cast<double>(step) * dt;
-        const bool predictAfterVelocityImpulse = velocityImpulseAppliedOnPreviousFrame;
-        velocityImpulseAppliedOnPreviousFrame = false;
 
         // 断索：跨过断裂时刻则切换到缩减系统并重算加速度（位移/速度连续）。须在捕获
         // aPrev 之前完成，使本步预测使用断索后的 a⁺。
@@ -2657,7 +2531,6 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         int stepNewtonIters = 0;
         double residualNorm = std::numeric_limits<double>::quiet_NaN();
         bool stepConverged = true;
-        bool pieceCommitted = false;
         int stepDeepestDepth = 0;
         StepPiece failedPiece;
         QString failedPieceNote;
@@ -2710,8 +2583,11 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 if(path && path->updatePotential) {
                     path->updatePotential(*scheduled,piece.tEnd);
                     bool rebuild=path->restLengthRows.empty() || !system.setLineRestLength;
-                    for(int row:path->restLengthRows)
+                    for(int row:path->restLengthRows){
+                        const int index=row-int(tables.elementTable.rows())+int(tables.lineElementIds.size());
+                        if(sliding && index>=0 && sliding->contains(tables.lineElementIds.at(index))) continue;
                         if(!rebuild && !system.setLineRestLength(row,scheduled->elementTable(row,4))) rebuild=true;
+                    }
                     if(rebuild) {
                         system=buildEquilibriumSystem(*scheduled);
                         if (timedPairs) plain=system;
@@ -2745,19 +2621,10 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             const Vector aPrev = accel;
             const Vector fNext = externalForce(piece.tEnd);
 
-            // Newmark 位移预测：提高大初速度冲击首步的 Newton 初猜质量。连续索摩擦的 slip
-            // 是与位移强耦合的代数未知量；只预测 q、仍沿用旧 slip 会在滑移阶段把初猜推到另一
-            // 状态分支，因此该类工况仅在确有初速度的第 1 步、或定时速度事件后的首步（的首段）
-            // 预测，其余保持原有 q_n 初猜。
-            // 无连续索 slip 时则每段都使用标准预测。HHT-α 与 Newmark 共用同一运动学关系。
-            const bool useDisplacementPredictor =
-                slipNumber == 0
-                || (!pieceCommitted
-                    && ((step == 1 && hasNonzeroInitialVelocity) || predictAfterVelocityImpulse));
-            x.head(dofNumber) = useDisplacementPredictor
-                                    ? qPrev + stepSize * vPrev
-                                          + (stepSize * stepSize * (0.5 - beta)) * aPrev
-                                    : qPrev;
+            // The condensed law solves all slip coordinates at each trial,
+            // including the Newmark displacement predictor.
+            x.head(dofNumber) = qPrev + stepSize * vPrev
+                + (stepSize * stepSize * (0.5 - beta)) * aPrev;
             Vector aNext = Vector::Zero(dofNumber);
             Vector vNext = vPrev;
             int newtonIters = 0;
@@ -2833,13 +2700,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                     dofResidual -= surfaces->force(xTrial,vTrial,piece.h,a1,
                         frictionJacobianOut ? &surfaceJacobian : nullptr);
                 residual.head(dofNumber) += dofResidual;
-                // 连续索摩擦滑移律的正则项：R_slip = −φ(主系统已含) + D·(s − s_prev)，
-                // s_prev 取本步起点（上一收敛步）的 slip 段。
-                for (int slipIdx = 0; slipIdx < slipNumber; ++slipIdx) {
-                    const int row = slipRowOffset + slipIdx;
-                    residual(row) += slipDiagonal[static_cast<std::size_t>(slipIdx)]
-                                     * (xTrial(row) - xStart(row));
-                }
+
                 if (aOut != nullptr) {
                     *aOut = aTrial;
                 }
@@ -2908,9 +2769,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                         && normalContactJacobianBlock.rows() == dofNumber) {
                         jeff = jeff - embedDofBlock(normalContactJacobianBlock, unknownNumber);
                     }
-                    if (slipNumber > 0) {
-                        jeff = jeff + slipDiagonalMatrix;
-                    }
+
                     jeff.makeCompressed();
                     if (!std::all_of(jeff.valuePtr(), jeff.valuePtr() + jeff.nonZeros(),
                                      [](double value) { return std::isfinite(value); })) {
@@ -3216,6 +3075,10 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             }
             const Vector qFinal = x.head(dofNumber);
             if (!pulleys.empty()) checkPulleys(qFinal);
+            if(sliding){
+                sliding->commit(x);
+                invalidateJacobianCache();
+            }
             if (groundFriction.commit) groundFriction.commit(x,qPrev,vPrev,aPrev,frictionStepParams);
             const bool hardContact=surfaces && surfaces->hasAugmentedPairs();
             if (surfaces && !unified && !hardContact) surfaces->force(x,velocity,piece.h,0.,nullptr,true);
@@ -3302,7 +3165,6 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 dv = a1 * dq + vHist;
                 requested->sample(piece.tEnd, qFinal, dq);
             }
-            pieceCommitted = true;
             stepDeepestDepth = std::max(stepDeepestDepth, piece.depth);
         }
 
@@ -3354,7 +3216,6 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 rebuildDampingMatrices(x);
             }
             recomputeAccelerationAtEvent(tNext);
-            velocityImpulseAppliedOnPreviousFrame = true;
         }
 
         result.completedSteps = step;

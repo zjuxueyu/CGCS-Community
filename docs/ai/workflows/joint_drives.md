@@ -63,7 +63,7 @@
 - `excludeJointContacts` 默认排除运动副直接连接的刚体对，需要检测相连构件间干涉时可显式关闭。若同一对对象之间已有显式接触单元，优先采用该单元，避免重复计算。
 - `rigidNodeContact` 默认关闭，依赖 `rigidBodyContact`。开启后检测实体与独立结构单节点。索、杆、梁只检测符合条件的端点，构件中段不会自动参与检测。
 - `contactStiffness` 为正，单位 N/m。`contactDampingRatio` 在 0 至 5 之间。两项仅适用于自动刚体间、刚体与节点的接触。需要接地时核对建模地面已启用，再传 `considerGroundContact:true`。刚体碰撞开启时，带碰撞网格的刚体以表面替代子节点接地，地面位置、刚度与阻尼仍由建模地面设置决定。
-- `frictionMu` 是非负动摩擦系数，适用于地面、排斥接触单元和刚体碰撞。`contactStickSlip:false` 默认用正则化库仑摩擦。`contactStickSlip:true` 采用切向锚点记录粘着位移，超过摩擦限值后滑移。`staticFrictionMu` 填 0 沿用 `frictionMu`，非零时不小于它。`frictionRegularizationVelocity` 以 m/s 计且须为正，控制低速正则化或静动摩擦过渡。连续索过节点滑移由 `considerCableFriction` 单独控制。
+- `frictionMu` 是非负动摩擦系数，适用于地面、排斥接触单元和刚体碰撞。`contactStickSlip:false` 默认用正则化库仑摩擦。`contactStickSlip:true` 采用切向锚点记录粘着位移，超过摩擦限值后滑移。`staticFrictionMu` 填 0 沿用 `frictionMu`，非零时不小于它。`frictionRegularizationVelocity` 以 m/s 计且须为正，控制低速正则化或静动摩擦过渡。连续索过节点或滑轮的摩擦由 `considerCableFriction` 和 `cableFrictionMu` 单独控制。启用后 `cableDrives` 从第 1 段收放，不能并用 `tensionOnly`。可用 `analysis.update_contact_settings` 单独改系数，`post.read_cable_friction` 读取保存帧中的分段张力与耗能。
 - 无地面时也可为刚体接触或显式点对接触开启 `autoContactTimeStep`。每周期最少步数 `contactStepsPerPeriod` 取 10 至 1000，内部子步上限 `maxAutomaticContactSubsteps` 取 1 至 100000。求解后检查 `post.read_dynamic_results` 的实际步长、子步和警告。碰撞峰值要缩小步长并加密输出复核。
 
 ## 轴指令与单位
@@ -150,7 +150,7 @@
 
 - 在左侧上方列表选中接触对，右侧显示结构预览。在列表下方编辑「摩擦系数」和「法向阻尼比」。「静力接触」组中「刚度」对应 `stiffness`，「求解方法」对应 `contactMethod`，包括 `penalty`（罚函数法，默认）和 `augmented_lagrangian`（增广拉格朗日法）。切换方法时保留其他接触对及选面数据。此字段不改变自动刚体碰撞和地面接触的设置。
 - `pick.master` 和 `pick.slave` 是两个刚体各自的三角形编号，从 0 开始。`pick.mode` 为 `auto`、`surface` 或 `planar`。发生有阻尼的碰撞时使用 `surface`，`stiffness` 的单位为 N/m，`dampingRatio` 仅在时间积分时生效。显式面接触无需开启 `rigidBodyContact`。同一对刚体可分别指定多个不同工作面。
-- 滑轮索的 `elementId` 指同一根 A–C–B 或 D–A–C–B–E 连续索。A、轮心 C、B 三点需始终位于指定的 `plane`，两锚点必须在滑轮之外。滑轮 `radius` 用 m，沿 A 到 B 左侧绕行用 `side=1`，右侧用 `-1`。同一索不能同时使用分段滑移摩擦。索原长须按两段切线和包络圆弧以及可选的 D–A、B–E 两端直线段核算。
+- 滑轮索的 `elementId` 指同一根 A–C–B 或 D–A–C–B–E 连续索。A、轮心 C、B 三点需始终位于指定的 `plane`，两锚点必须在滑轮之外。滑轮 `radius` 用 m，沿 A 到 B 左侧绕行用 `side=1`，右侧用 `-1`。同一根索可以同时配置滑轮与滑动摩擦。索原长须按两段切线和包络圆弧以及可选的 D–A、B–E 两端直线段核算。
 - 用 `analysis.read_drives` 传 `taskId` 一次读取任务中全部面接触。保留每行的 `pick` 和网格标识，或用返回的 `existingPair` 引用同一任务当前组内的已有几何，序号从 1 开始，仅修改力学参数。无需提交几何坐标。其他驱动对象和滑轮按 `nextOffset` 翻页，`elementId` 可筛选滑轮索。
 - `analysis.update_drives` 传 `taskId` 和需修改的完整数组，省略保留，空数组清除。冲击等非驱动动力任务也可在这里更新这两组参数，其他碰撞选项用 `analysis.update_contact_settings`。修改后用 `analysis.run_task` 重算。
 - 支座位移加载使用 `driverMode=support`，接触与滑轮可在任务的 `contactOptions` 中设置。往返加载和工作面选择见 driven_simulation 指南。

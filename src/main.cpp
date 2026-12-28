@@ -2741,7 +2741,7 @@ int diagnoseDriven(const QStringList& args, bool forceFriction = false, bool for
                       "leftSegmentElementId,rightSegmentElementId,state,previousState,stateChanged,"
                       "slip,wrapAngle,leftLength,rightLength,leftRestLength,rightRestLength,"
                       "leftForce,rightForce,logForceRatio,capstanLimit,utilization,"
-                      "capstanLogResidual,capstanForceResidual\n";
+                      "capstanLogResidual,capstanForceResidual,dissipatedEnergy_J\n";
             for (const auto& step : drivenResult.steps) {
                 for (const auto& contact : step.frictionContacts) {
                     detail << step.index << ","
@@ -2767,7 +2767,7 @@ int diagnoseDriven(const QStringList& args, bool forceFriction = false, bool for
                            << contact.capstanLimit << ","
                            << contact.utilization << ","
                            << contact.capstanLogResidual << ","
-                           << contact.capstanForceResidual << "\n";
+                           << contact.capstanForceResidual << "," << contact.dissipatedEnergy << "\n";
                 }
             }
             detail.flush();
@@ -6249,13 +6249,18 @@ int diagnoseCableFrictionDynamic(const QStringList& args) {
                 initialRestByElementId[result.frictionSegmentElementIds[idx]] =
                     initialStep.frictionSegmentRestLengths[idx];
             }
-            const bool initialRestOk = initialRestByElementId.size() == 2
-                                       && std::abs(initialRestByElementId[101]
-                                                   - tables.elementTable(0, 4))
-                                              <= 1.0e-12
-                                       && std::abs(initialRestByElementId[102]
-                                                   - tables.elementTable(1, 4))
-                                              <= 1.0e-12;
+            // A 6:1 preload lies outside the initial friction cone. At t=0
+            // the massless guide must already transfer material. Independently
+            // check both span strains, the capstan equality and the stock.
+            const double ab0 = initialRestByElementId[101], bc0 = initialRestByElementId[102];
+            const double tAB = axialRigidity * ((state.segment<3>(3) - state.head<3>()).norm() / ab0 - 1.);
+            const double tBC = axialRigidity * ((state.segment<3>(6) - state.head<3>()).norm() / bc0 - 1.);
+            const bool initialRestOk = initialStep.frictionContacts.size() == 1
+                && ab0 > 0. && bc0 > 0. && tAB > 0.
+                && std::abs(ab0 + bc0 - baseRestSum) < 1.e-12
+                && std::abs(tBC / tAB - capstanScale) < 1.e-8
+                && std::abs(initialStep.frictionContacts.front().slip
+                            - (tables.elementTable(0, 4) - ab0)) < 1.e-12;
             const bool frameStateOk = restLayoutOk && initialRestOk && restSumError <= 1.0e-10
                                       && maxRestChange > 1.0e-3;
             gt::analysis::SolverTables frameTables = tables;
@@ -6524,31 +6529,53 @@ int diagnoseCableFrictionDynamic(const QStringList& args) {
         pass = pass && ok;
     }
 
-    // ⑤ 同一索不能同时走驱动原长和连续索摩擦原长，两套更新尚无一致的组合定义。
+    // ⑤ 在可滑移连续索的第 1 段收索。两段间的滑移只转移原长，
+    // 总原长增量必须等于驱动量。输出跨步时耗能仍应逐帧单调。
     {
         gt::analysis::DynamicAnalysisOptions options;
-        options.analysisType = QStringLiteral("impact");
-        options.totalTime = dt;
+        options.analysisType = QStringLiteral("driven");
+        options.totalTime = 40 * dt;
         options.timeStep = dt;
+        options.outputEveryNSteps = 4;
         options.massModel = QStringLiteral("lumped");
-        const gt::analysis::SolverTables tables = makeTables(10.0, 60.0, &options);
+        const auto tables = makeTables(10.0, 60.0, &options);
         gt::analysis::DrivenCableSchedule drive;
         drive.elementId = 101;
-        drive.duration = dt;
+        drive.duration = options.totalTime;
         drive.deltaLength = -1.0e-3;
         options.cableDrives.push_back(drive);
-        gt::math::Vector state = gt::math::Vector::Zero(9);
+        auto state = gt::math::Vector::Zero(9).eval();
         state(5) = -1.0;
         state(8) = -1.5;
-        bool rejected = false;
+        bool ok = false;
+        double maxLengthError = 0., work = 0., slip = 0.;
         try {
-            (void)gt::analysis::DynamicAnalysisService::analyze(tables, state, options);
+            const auto result = gt::analysis::DynamicAnalysisService::analyze(tables, state, options);
+            const double initial = tables.elementTable(0,4) + tables.elementTable(1,4);
+            ok = result.completed && result.steps.size() > 2;
+            for (const auto& step : result.steps) {
+                if (step.frictionContacts.size() != 1 || step.frictionSegmentRestLengths.size() != 2) {
+                    ok = false;
+                    break;
+                }
+                const auto& c = step.frictionContacts.front();
+                const auto& lengths = step.frictionSegmentRestLengths;
+                const double expected = initial + gt::analysis::drivenCableDeltaAt(drive, step.time);
+                const double error = std::abs(lengths[0] + lengths[1] - expected);
+                maxLengthError = std::max(maxLengthError, error);
+                ok = ok && error <= 1.e-10 && lengths[0] > 0. && lengths[1] > 0.
+                     && c.dissipatedEnergy >= work - 1.e-12 && c.leftForce > 0. && c.rightForce > 0.;
+                work = c.dissipatedEnergy;
+                slip = std::max(slip, std::abs(c.slip));
+            }
+            ok = ok && work > 0. && slip > 1.e-8;
         } catch (const std::exception& ex) {
-            rejected = QString::fromUtf8(ex.what()).contains(
-                QStringLiteral("both driven and frictional"));
+            out << "case5_error," << QString::fromUtf8(ex.what()) << "\n";
+            ok = false;
         }
-        out << "case5_drive_friction_overlap," << (rejected ? "OK" : "FAIL") << "\n";
-        pass = pass && rejected;
+        out << "case5_drive_friction_overlap,maxLengthError," << maxLengthError
+            << ",work_J," << work << ",maxSlip_m," << slip << "," << (ok ? "OK" : "FAIL") << "\n";
+        pass = pass && ok;
     }
 
     // ⑥ 连续索建模分段：新插入点是固定分段点，但原内部过索点必须继续作为

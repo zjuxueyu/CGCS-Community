@@ -112,6 +112,11 @@
       "packs": ["joint_drives"]
     },
     {
+      "name": "cable_friction",
+      "keywords": ["连续索", "滑索", "索段张力", "索孔", "过孔摩擦", "摩擦耗能", "cable_friction", "cablefriction", "sliding cable"],
+      "packs": ["driven_simulation", "result_reading"]
+    },
+    {
       "name": "driven_simulation",
       "keywords": ["驱动", "气室", "准静态", "动力效应", "同屏", "同步曲线", "曲线动画", "curveAxis", "dynamicdrive", "支座位移", "面面接触", "接触面", "surfaceContacts", "滚轮导轨", "滑动界面", "往返加载", "driven", "quasi-static"],
       "packs": ["driven_simulation"]

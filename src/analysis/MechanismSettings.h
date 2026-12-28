@@ -14,7 +14,7 @@ namespace gt::analysis {
 // Validate SI task data at both JSON entry points, before replacing a task or
 // invalidating its results. The solver additionally checks the live DOF table.
 inline QString validateMechanismSettings(const QJsonObject& settings, const model::GuiModel* model,
-                                         bool cableFriction) {
+                                         bool /*cableFriction*/) {
     QSet<int> seen;
     for (const auto key:{"surfaceContacts","pulleys"}) {
         if (!settings.contains(key)) continue;
@@ -45,8 +45,6 @@ inline QString validateMechanismSettings(const QJsonObject& settings, const mode
                 if (!cable || !model::isLineElement(*cable) || !model::isCableRole(cable->role) ||
                     (cable->subnodeIds.size()!=3 && cable->subnodeIds.size()!=5))
                     return prefix+"需要一根 A–C–B 或 D–A–C–B–E 连续索，C 为轮心。";
-                if (cableFriction && cable->frictionEnabled)
-                    return prefix+"有限半径滑轮索不能同时启用分段滑移摩擦。";
                 const auto axes=mechanismAxes(spec.value("plane"));
                 std::array<std::array<double,3>,3> xyz;
                 for (int i=0;i<3;++i) {

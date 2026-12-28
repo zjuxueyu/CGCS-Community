@@ -1,3 +1,5 @@
+#include "analysis/SlidingCableLaw.h"
+#include "model/ModelContact.h"
 #include "model/AxialSpring.h"
 #include "analysis/StaticFrictionAnalysisService.h"
 
@@ -1351,6 +1353,78 @@ StaticFrictionAnalysisService::Result StaticFrictionAnalysisService::run(
         return serviceResult;
     }
 
+    // Preserve model IDs, contact patches and the actual sheave arcs.
+    const auto geometry=model::modelContactOptions(options.baselineModel);
+    const auto coupled=[](const QJsonObject& o){
+        return !o.value("pulleys").toArray().empty() || !o.value("surfaceContacts").toArray().empty();
+    };
+    if(coupled(geometry) || coupled(options.formFindingOptions.contactOptions)){
+        auto& result=serviceResult.staticResult;
+        const auto tables=FormFindingModelBuilder::build(options.baselineModel,options.formFindingOptions);
+        const int count=result.stepCount;
+        std::shared_ptr<SlidingCableLaw> law;
+        std::function<bool(double,double,int,int)> advance;
+        advance=[&](double from,double to,int index,int depth){
+            auto current=options.baselineModel;
+            auto settings=options.formFindingOptions;
+            if(options.loadSteppingEnabled && !applyStaticLoadSteppingLocal(current,to,
+                    settings.activeLoadGroupIds,result.steppedLoadGroupIds)){
+                serviceResult.errorMessage="无法设置静力荷载增量。";return false;
+            }
+            if(serviceResult.finalResult.solution.size())settings.initialGuess=serviceResult.finalResult.solution;
+            settings.slidingLaw=law;
+            settings.remeshMembranesBetweenHomotopyStages=false;
+            settings.iterationCallback=[&](const FormFindingIteration& it){
+                return (options.stepIterationCallback && options.stepIterationCallback(index,count,to,it))
+                    || (options.iterationCallbackFactory && options.iterationCallbackFactory(it));
+            };
+            auto frame=FormFindingService::run(current,settings);
+            if(frame.exitFlag<=0){
+                if(frame.exitFlag!=-2 && options.autoSubsteppingEnabled && depth<kMaxSubdivisionDepth &&
+                   to-from>kMinLoadInterval){
+                    const double mid=(from+to)*.5;
+                    return advance(from,mid,index,depth+1) && advance(mid,to,index,depth+1);
+                }
+                serviceResult.errorMessage="含接触的连续索静力平衡未收敛。";
+                serviceResult.stoppedByUser=frame.exitFlag==-2;
+                return false;
+            }
+            law->commit(frame.solution);
+            law->applyForces(frame);
+            if(!buildPreviewModelFromResultFrame(current,frame,&serviceResult.finalModel,&serviceResult.errorMessage))return false;
+            AnalysisTask::StaticStepResult step;
+            step.index=int(result.steps.size())+1;step.loadFactor=to;step.success=true;
+            step.exitFlag=frame.exitFlag;step.residualNorm=residualNormOf(frame);
+            step.formFindingResult=makeRuntimeResultFrame(frame);step.previewModel=serviceResult.finalModel;
+            result.steps.push_back(std::move(step));result.loadFactors.push_back(to);
+            result.responseXAxisValues.push_back(to);
+            AnalysisTask::StaticFrictionStepResult forces;
+            forces.parentStepIndex=index;forces.acceptedSubstepIndex=1;
+            if(!result.frictionSteps.empty() && result.frictionSteps.back().parentStepIndex==index)
+                forces.acceptedSubstepIndex=result.frictionSteps.back().acceptedSubstepIndex+1;
+            forces.autoSubdivided=depth>0;forces.stepStartFactor=from;forces.stepEndFactor=to;
+            for(const auto& guide:law->records()){
+                AnalysisTask::StaticFrictionContactResult f;
+                f.elementId=guide.elementId;f.subnodeId=guide.subnodeId;f.contactIndex=guide.contactIndex;
+                f.wrapAngle=guide.wrapAngle;f.state=guide.state;f.slip=guide.slip;
+                f.leftForce=guide.leftForce;f.rightForce=guide.rightForce;f.logForceRatio=guide.logForceRatio;
+                f.utilization=guide.utilization;f.dissipatedEnergy=guide.dissipatedEnergy;
+                forces.contacts.push_back(std::move(f));
+            }
+            result.frictionSteps.push_back(std::move(forces));
+            result.completedStepCount=int(result.steps.size());serviceResult.finalResult=std::move(frame);
+            return true;
+        };
+        for(int i=0;i<count;++i){
+            if(!law || !options.inheritStateAcrossLoadSteps)
+                law=std::make_shared<SlidingCableLaw>(tables,&options.baselineModel,result.globalFrictionMu);
+            if(!advance(double(i)/count,double(i+1)/count,i+1,0))return serviceResult;
+        }
+        result.finalStep=result.steps.back();
+        serviceResult.ok=true;
+        return serviceResult;
+    }
+
     gt::model::GuiModel segmentedBaselineModel;
     std::vector<FrictionCableRuntime> cables;
     if (!buildSegmentedFrictionModel(options.baselineModel,
@@ -1494,6 +1568,18 @@ StaticFrictionAnalysisService::Result StaticFrictionAnalysisService::run(
                               solve,
                               serviceResult.staticResult.globalFrictionMu,
                               &frictionStep);
+        const auto& previous=serviceResult.staticResult.frictionSteps;
+        for(size_t i=0;i<frictionStep.contacts.size();++i){
+            auto& sample=frictionStep.contacts[i];
+            const bool carry=!previous.empty() && (options.inheritStateAcrossLoadSteps ||
+                previous.back().parentStepIndex==parentStepIndex) && i<previous.back().contacts.size();
+            const auto* last=carry ? &previous.back().contacts[i] : nullptr;
+            const auto* element=options.baselineModel.findElement(sample.elementId);
+            const double a=std::max(0.,sample.leftForce),b=std::max(0.,sample.rightForce);
+            const double scale=element && element->stiffness>0. ? 1.+(a+b)/(2.*element->stiffness):1.;
+            sample.dissipatedEnergy=(last?last->dissipatedEnergy:0.)+
+                std::max(0.,(b-a)*(sample.slip-(last?last->slip:0.))*scale);
+        }
         serviceResult.staticResult.frictionSteps.push_back(std::move(frictionStep));
 
         state = solve.convergedState;

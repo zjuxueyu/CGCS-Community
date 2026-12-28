@@ -55,6 +55,7 @@
 #include "dialogs/SubnodeEditDialog.h"
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
 #include "analysis/DrivenSimulationService.h"
+#include "analysis/DrivenSimulationTypes.h"
 #include "analysis/DynamicAnalysisService.h"
 #include "analysis/ForceFindingService.h"
 #include "analysis/FormFindingModelBuilder.h"
@@ -1673,6 +1674,50 @@ BackgroundGlobalStabilitySolveResult runBackgroundGlobalStabilitySolve(
     return output;
 }
 
+// Dynamic steps are transient. Persist the accepted slip state and work with
+// the playback frame instead of inferring slip from decimated output samples.
+void appendDynamicFrictionContacts(
+    const gt::analysis::DynamicStepState& step, const gt::analysis::DynamicAnalysisOptions& options,
+    gt::analysis::FormFindingResult& frame, gt::analysis::AnalysisTask::StaticResult& series, int index) {
+    if (!options.considerCableFriction) return;
+    series.frictionMode = "enabled";
+    series.globalFrictionMu = options.cableFrictionMu;
+    auto& output = series.frictionSteps.emplace_back();
+    output.parentStepIndex = output.acceptedSubstepIndex = index;
+    output.stepStartFactor = series.responseXAxisValues.empty() ? 0. : series.responseXAxisValues.back();
+    output.stepEndFactor = step.time;
+    output.contacts.reserve(step.frictionContacts.size());
+    for (const auto& source : step.frictionContacts) {
+        auto& c = output.contacts.emplace_back();
+        c.elementId = source.elementId;
+        c.subnodeId = source.subnodeId;
+        c.contactIndex = source.contactIndex;
+        c.leftSegmentElementId = source.leftSegmentElementId;
+        c.rightSegmentElementId = source.rightSegmentElementId;
+        c.wrapAngle = source.wrapAngle;
+        c.state = source.state;
+        c.slip = source.slip;
+        c.leftForce = source.leftForce;
+        c.rightForce = source.rightForce;
+        c.logForceRatio = source.logForceRatio;
+        c.utilization = source.utilization;
+        c.dissipatedEnergy = source.dissipatedEnergy;
+        // The whole-element force curve reports inlet tension. Each individual
+        // span is separately available in the guide history.
+        if (!options.frictionalCables.empty()) continue;
+        auto& spans = frame.elementSegmentForces[c.elementId];
+        if (c.contactIndex == 1) {
+            spans.clear();
+            spans.push_back(c.leftForce);
+            const auto& ids = frame.tables.modelElementIds;
+            const auto it = std::find(ids.begin(), ids.end(), c.elementId);
+            if (it != ids.end() && static_cast<std::size_t>(it - ids.begin()) < frame.elementForces.size())
+                frame.elementForces[it - ids.begin()] = c.leftForce;
+        }
+        spans.push_back(c.rightForce);
+    }
+}
+
 BackgroundDynamicSolveResult runBackgroundDynamicSolve(
     const gt::analysis::AnalysisTask& taskSnapshot,
     const gt::analysis::FormFindingResult& referencedEquilibrium,
@@ -1694,8 +1739,9 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
 
     try {
         gt::model::GuiModel dynModel = baselineModel;
-        const bool materialReference=!dynOptions.startFromCurrentState && !dynOptions.considerCableFriction
-            && !gt::model::modelContactOptions(dynModel).value("surfaceContacts").toArray().isEmpty();
+        const bool materialReference = !dynOptions.startFromCurrentState && dynOptions.frictionalCables.empty()
+            && (dynOptions.robotDynamics.contains("_slidingBase")
+                || !gt::model::modelContactOptions(dynModel).value("surfaceContacts").toArray().isEmpty());
         gt::analysis::FormFindingResult equilibriumResult;
         if (dynOptions.startFromCurrentState) {
             // 以当前状态直接起步：跳过基准平衡求解，存储几何即初始状态。初始不平衡力
@@ -1791,6 +1837,8 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
                 || !std::isfinite(dynOptions.ruptureStressThreshold))
                 throw std::runtime_error("自动断索需要索单元和有效的正应力阈值。");
         }
+        if (dynOptions.considerCableFriction)
+            dynOptions.slidingModel = std::make_shared<gt::model::GuiModel>(dynModel);
         output.dynamicResult = gt::analysis::DynamicAnalysisService::analyze(
             tables, rebasedState, dynOptions, &stressRuptureCableIds);
 
@@ -1887,12 +1935,6 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
             }
             return hasFrameRestLengthOverrides ? dynamicFrameTables : tables;
         };
-        // 动力求解器为节省内存只逐帧保存摩擦索段有效原长。这里从相邻索段原长反算
-        // 各过索点 slip，并用相邻输出帧的 slip 增量判定滑动方向；随后写入通用
-        // frictionSteps，动画和工程重开都可直接复用静力摩擦箭头管线。
-        std::vector<std::vector<double>> previousFrictionContactSlips(
-            dynOptions.frictionalCables.size());
-        double previousFrameTime = 0.0;
         int frameNo = 0;
         for (const auto& dynStep : output.dynamicResult.steps) {
             ++frameNo;
@@ -1910,102 +1952,10 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
             zeroRupturedFrameForces(fullFrame, dynStep.time);
             enforceUnilateralForces(fullFrame,dynOptions);
 
-            gt::analysis::AnalysisTask::StaticFrictionStepResult frictionFrame;
-            frictionFrame.parentStepIndex = frameNo;
-            frictionFrame.acceptedSubstepIndex = frameNo;
-            frictionFrame.stepStartFactor = previousFrameTime;
-            frictionFrame.stepEndFactor = dynStep.time;
-            if (!dynOptions.frictionalCables.empty()
-                && !dynStep.frictionSegmentRestLengths.empty()) {
-                std::unordered_map<int, double> forceByElementId;
-                const std::size_t forceCount = std::min(
-                    fullFrame.tables.modelElementIds.size(), fullFrame.elementForces.size());
-                forceByElementId.reserve(forceCount);
-                for (std::size_t idx = 0; idx < forceCount; ++idx) {
-                    forceByElementId[fullFrame.tables.modelElementIds[idx]] =
-                        fullFrame.elementForces[idx];
-                }
-
-                std::size_t segmentOffset = 0;
-                for (std::size_t cableIdx = 0;
-                     cableIdx < dynOptions.frictionalCables.size(); ++cableIdx) {
-                    const auto& cable = dynOptions.frictionalCables[cableIdx];
-                    const std::size_t segmentCount = cable.segmentElementIds.size();
-                    const std::size_t contactCount = cable.contacts.size();
-                    const bool validLayout = segmentCount == cable.referenceRestLengths.size()
-                                             && contactCount + 1 == segmentCount
-                                             && cable.subnodeIds.size() == segmentCount + 1
-                                             && segmentOffset + segmentCount
-                                                    <= dynStep.frictionSegmentRestLengths.size();
-                    if (!validLayout) {
-                        segmentOffset += segmentCount;
-                        continue;
-                    }
-
-                    std::vector<double> slips(contactCount, 0.0);
-                    for (std::size_t contactIdx = 0; contactIdx < contactCount; ++contactIdx) {
-                        const double previousSlip = contactIdx > 0 ? slips[contactIdx - 1] : 0.0;
-                        slips[contactIdx] = cable.referenceRestLengths[contactIdx]
-                                            + previousSlip
-                                            - dynStep.frictionSegmentRestLengths[
-                                                segmentOffset + contactIdx];
-                    }
-                    const double cableLength = std::accumulate(
-                        cable.referenceRestLengths.begin(),
-                        cable.referenceRestLengths.end(),
-                        0.0);
-                    const double directionTolerance =
-                        std::max(1.0e-10, 1.0e-9 * std::max(1.0, cableLength));
-                    const auto& previousSlips = previousFrictionContactSlips[cableIdx];
-
-                    for (std::size_t contactIdx = 0; contactIdx < contactCount; ++contactIdx) {
-                        gt::analysis::AnalysisTask::StaticFrictionContactResult contact;
-                        contact.elementId = cable.originalElementId;
-                        contact.subnodeId = cable.subnodeIds[contactIdx + 1];
-                        contact.contactIndex = static_cast<int>(contactIdx) + 1;
-                        contact.leftSegmentElementId = cable.segmentElementIds[contactIdx];
-                        contact.rightSegmentElementId = cable.segmentElementIds[contactIdx + 1];
-                        contact.wrapAngle = cable.contacts[contactIdx].wrapAngle;
-                        contact.slip = slips[contactIdx];
-                        const double slipIncrement =
-                            previousSlips.size() == contactCount
-                                ? slips[contactIdx] - previousSlips[contactIdx]
-                                : 0.0;
-                        contact.state = slipIncrement > directionTolerance
-                                            ? QStringLiteral("slip_forward")
-                                        : slipIncrement < -directionTolerance
-                                            ? QStringLiteral("slip_backward")
-                                            : QStringLiteral("stick");
-                        if (const auto it = forceByElementId.find(contact.leftSegmentElementId);
-                            it != forceByElementId.end()) {
-                            contact.leftForce = it->second;
-                        }
-                        if (const auto it = forceByElementId.find(contact.rightSegmentElementId);
-                            it != forceByElementId.end()) {
-                            contact.rightForce = it->second;
-                        }
-                        const double left = std::max(1.0e-12, std::abs(contact.leftForce));
-                        const double right = std::max(1.0e-12, std::abs(contact.rightForce));
-                        contact.logForceRatio = std::log(right / left);
-                        contact.utilization =
-                            contact.wrapAngle > 0.0 && dynOptions.cableFrictionMu > 0.0
-                                ? std::abs(contact.logForceRatio)
-                                      / std::max(1.0e-12,
-                                                 dynOptions.cableFrictionMu * contact.wrapAngle)
-                                : 0.0;
-                        frictionFrame.contacts.push_back(std::move(contact));
-                    }
-                    previousFrictionContactSlips[cableIdx] = std::move(slips);
-                    segmentOffset += segmentCount;
-                }
-            }
+            appendDynamicFrictionContacts(dynStep, dynOptions, fullFrame, staticResult, frameNo);
             frameStep.formFindingResult = gt::analysis::makeRuntimeResultFrame(fullFrame);
             staticResult.steps.push_back(std::move(frameStep));
-            if (!dynOptions.frictionalCables.empty()) {
-                staticResult.frictionSteps.push_back(std::move(frictionFrame));
-            }
             staticResult.responseXAxisValues.push_back(dynStep.time);
-            previousFrameTime = dynStep.time;
         }
         staticResult.stepCount = static_cast<int>(staticResult.steps.size());
         staticResult.completedStepCount = staticResult.stepCount;
@@ -6251,93 +6201,57 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
         }
     }
 
-    // 连续索摩擦：静力起步时先在连续索模型上应用平衡坐标，再拆段并烘焙各段原长。
-    // 这个顺序还能保留静力工况的自重节点分配；若先拆段再应用坐标，GuiModel 会按各
-    // 索段端点重算自重，改变原静力荷载向量。无摩擦基准按平衡态段长比例继承同一轴力；
-    // 摩擦基准把最终 slip 写入相邻段原长。动力随后统一以零 slip 起步。
-    if (dynOptions.considerCableFriction) {
-        const bool frictionStaticBase =
-            !dynOptions.startFromCurrentState && referencedStaticTask != nullptr
-            && gt::analysis::normalizedStaticFrictionMode(
-                   referencedStaticTask->staticResult.frictionMode)
-                   == QStringLiteral("enabled");
-        // 摩擦静力保存的 slip 是相对于未变形连续索的初始分段原长定义的；平衡坐标
-        // 应用后仍需保留这份参考模型，避免把 slip 叠加到已按平衡态重分配的原长上。
-        std::optional<gt::model::GuiModel> frictionRestLengthReferenceModel;
-        if (frictionStaticBase) {
-            frictionRestLengthReferenceModel.emplace(baselineModel);
+    // 保留原单元 ID、驱动端与有限半径滑轮几何。仅已有的分段摩擦静力平衡
+    // 需要把静力滑移写入分段原长，其他任务直接按原模型进入动力求解。
+    dynOptions.frictionalCables.clear();
+    dynOptions.robotDynamics.remove("_slidingBase");
+    const bool frictionStaticBase =
+        dynOptions.considerCableFriction && !dynOptions.startFromCurrentState && referencedStaticTask
+        && gt::analysis::normalizedStaticFrictionMode(referencedStaticTask->staticResult.frictionMode) == "enabled";
+    const bool hasPulleys =
+        !gt::model::modelContactOptions(baselineModel).value("pulleys").toArray().isEmpty()
+        || !dynOptions.robotDynamics.value("pulleys").toArray().isEmpty();
+    if (frictionStaticBase && referencedStaticTask->staticResult.frictionSteps.empty()) {
+        warn(QCoreApplication::translate("CGCS", "动力时程分析"),
+             QStringLiteral("所选摩擦静力工况没有保存最终滑移状态。请重新运行该静力任务。"));
+        return false;
+    }
+    if (frictionStaticBase && hasPulleys) {
+        // Keep the undeformed path and its original material fractions. This
+        // snapshot belongs to the current solve only, never the editable task.
+        QJsonArray guides;
+        for (const auto& c : referencedStaticTask->staticResult.frictionSteps.back().contacts) {
+            guides.append(QJsonArray{c.elementId, c.contactIndex, c.slip,
+                                     std::isfinite(c.dissipatedEnergy) ? c.dissipatedEnergy : 0.});
         }
-        if (!dynOptions.startFromCurrentState && referencedStaticTask != nullptr) {
-            QString equilibriumApplyError;
-            if (!applyFormFindingResultForPreview(baselineModel,
-                                                  referencedStaticTask->result,
-                                                  &equilibriumApplyError)) {
-                warn(QCoreApplication::translate("CGCS", "动力时程分析"),
-                    equilibriumApplyError.isEmpty()
-                        ? QStringLiteral("无法把所选静力平衡状态应用到连续索模型。")
-                        : equilibriumApplyError);
-                return false;
-            }
-        }
-
+        dynOptions.robotDynamics.insert("_slidingBase", guides);
+    } else if (frictionStaticBase) {
+        const auto referenceModel = baselineModel;
         gt::model::GuiModel segmentedModel;
-        std::vector<gt::analysis::FrictionalCableDefinition> frictionalCables;
-        QString frictionError;
-        if (!gt::analysis::StaticFrictionAnalysisService::prepareDynamicFrictionModel(
-                baselineModel,
-                dynOptions.cableFrictionMu,
-                &segmentedModel,
-                &frictionalCables,
-                &frictionError)) {
+        QString error;
+        int count = 0;
+        if (!applyFormFindingResultForPreview(baselineModel, referencedStaticTask->result, &error)
+            || !gt::analysis::StaticFrictionAnalysisService::prepareDynamicFrictionModel(
+                baselineModel, dynOptions.cableFrictionMu, &segmentedModel, &dynOptions.frictionalCables, &error)
+            || !gt::analysis::StaticFrictionAnalysisService::bakeDynamicFrictionRestLengthsAtEquilibrium(
+                &segmentedModel, &dynOptions.frictionalCables,
+                &referencedStaticTask->staticResult.frictionSteps.back(), &count, &error, &referenceModel)
+            || count <= 0) {
             warn(QCoreApplication::translate("CGCS", "动力时程分析"),
-                                 frictionError.isEmpty()
-                                     ? QStringLiteral("连续索摩擦模型准备失败。")
-                                     : frictionError);
+                 error.isEmpty() ? QStringLiteral("无法继承静力平衡状态的连续索滑移。") : error);
             return false;
         }
-        if (frictionalCables.empty()) {
-            warn(QCoreApplication::translate("CGCS", "动力时程分析"),
-                QCoreApplication::translate("CGCS", "已勾选连续索摩擦，但模型中没有可滑移的连续索。\n"
-                               "需要跨 3 个及以上节点的 type1 索单元（可用\"合索\"把分段索"
-                               "合并为连续索）。"));
-            return false;
-        }
-        if (!dynOptions.startFromCurrentState && referencedStaticTask != nullptr) {
-            const gt::analysis::AnalysisTask::StaticFrictionStepResult* frictionState = nullptr;
-            if (frictionStaticBase) {
-                if (referencedStaticTask->staticResult.frictionSteps.empty()) {
-                    warn(QCoreApplication::translate("CGCS", "动力时程分析"),
-                        QStringLiteral("所选摩擦静力工况没有保存最终滑移状态。请重新运行该静力任务后再启动动力分析。"));
-                    return false;
+        // The legacy model contains new span IDs. A whole-line schedule
+        // must follow the inlet span during solve as well as force recovery.
+        for (auto& drive : dynOptions.cableDrives) {
+            for (const auto& cable : dynOptions.frictionalCables) {
+                if (drive.elementId == cable.originalElementId && !cable.segmentElementIds.empty()) {
+                    drive.elementId = cable.segmentElementIds.front();
+                    break;
                 }
-                frictionState = &referencedStaticTask->staticResult.frictionSteps.back();
-            }
-
-            int bakedSegmentCount = 0;
-            QString bakeError;
-            if (!gt::analysis::StaticFrictionAnalysisService::
-                    bakeDynamicFrictionRestLengthsAtEquilibrium(&segmentedModel,
-                                                                &frictionalCables,
-                                                                frictionState,
-                                                                &bakedSegmentCount,
-                                                                &bakeError,
-                                                                frictionRestLengthReferenceModel.has_value()
-                                                                    ? &*frictionRestLengthReferenceModel
-                                                                    : nullptr)) {
-                warn(QCoreApplication::translate("CGCS", "动力时程分析"),
-                    bakeError.isEmpty()
-                        ? QStringLiteral("无法将静力平衡状态写入连续索分段原长。")
-                        : bakeError);
-                return false;
-            }
-            if (bakedSegmentCount <= 0) {
-                warn(QCoreApplication::translate("CGCS", "动力时程分析"),
-                                     QStringLiteral("连续索分段原长烘焙未更新任何索段。"));
-                return false;
             }
         }
-        baselineModel = segmentedModel;
-        dynOptions.frictionalCables = std::move(frictionalCables);
+        baselineModel = std::move(segmentedModel);
     }
 
     bool hasResolvedVelocityImpact = hasRawInitialVelocity;
@@ -8923,7 +8837,7 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         if (equilibriumResult.exitFlag <= 0) {
             throw std::runtime_error("动力时程基准平衡求解未收敛。");
         }
-        const bool materialReference=!task.dynamicOptions.considerCableFriction
+        const bool materialReference=task.dynamicOptions.frictionalCables.empty()
             && !gt::model::modelContactOptions(baselineModel).value("surfaceContacts").toArray().isEmpty();
         QString previewError;
         if (!applyFormFindingResultForPreview(dynModel, equilibriumResult, &previewError)) {
@@ -8961,6 +8875,8 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
                 }
                 return !stopRequested;
             };
+        if (dynOptions.considerCableFriction)
+            dynOptions.slidingModel = std::make_shared<gt::model::GuiModel>(materialReference ? baselineModel : dynModel);
         dynResult = gt::analysis::DynamicAnalysisService::analyze(tables, rebasedState, dynOptions);
         QApplication::restoreOverrideCursor();
     } catch (const std::exception& ex) {
@@ -9095,6 +9011,7 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         fullFrame.frameForces = dynStep.frameForces;
         zeroRupturedFrameForces(fullFrame, dynStep.time);
         enforceUnilateralForces(fullFrame,task.dynamicOptions);
+        appendDynamicFrictionContacts(dynStep, task.dynamicOptions, fullFrame, staticResult, frameNo);
         frameStep.formFindingResult = gt::analysis::makeRuntimeResultFrame(fullFrame);
         staticResult.steps.push_back(std::move(frameStep));
         staticResult.responseXAxisValues.push_back(dynStep.time);
@@ -9496,10 +9413,7 @@ bool MainWindow::editDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
                                                return;
                                            }
                                            const gt::model::GuiModel* baselineModel = analysisBaselineModel();
-                                           // 考虑摩擦时连续索只能按具体段驱动，框选（整根）不加入，需点选具体段。
-                                           const bool frictionSegmentsOnly = dialog.frictionEnabled();
                                            QVector<DrivenElementOption> boxed;
-                                           QStringList skippedCables;
                                            boxed.reserve(elementIds.size());
                                            for (int elementId : elementIds) {
                                                const gt::model::Element* element =
@@ -9509,31 +9423,18 @@ bool MainWindow::editDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
                                                    || !isRestLengthDriveTarget(*element)) {
                                                    continue;
                                                }
-                                               if (frictionSegmentsOnly
-                                                   && gt::analysis::isDrivenFrictionSegmentCable(*element)) {
-                                                   skippedCables.push_back(QStringLiteral("E%1").arg(elementId));
-                                                   continue;
-                                               }
                                                const DrivenElementOption option = drivenElementOptionForId(elementId);
                                                if (option.id > 0) {
                                                    boxed.push_back(option);
                                                }
                                            }
-                                           const QString skippedText =
-                                               skippedCables.isEmpty()
-                                                   ? QString()
-                                                   : QStringLiteral("考虑摩擦时连续索 %1 需点选具体段。")
-                                                         .arg(skippedCables.join(QStringLiteral("、")));
                                            if (boxed.isEmpty()) {
-                                               setStatusOverrideText(skippedText.isEmpty()
-                                                                         ? QCoreApplication::translate("CGCS", "框选范围内没有可驱动的线单元。")
-                                                                         : skippedText);
+                                               setStatusOverrideText(QCoreApplication::translate("CGCS", "框选范围内没有可驱动的线单元。"));
                                                return;
                                            }
                                            const int added = dialog.addElementsToCurrentGroup(toDialogElementOptions(boxed));
                                            setStatusOverrideText(
-                                               QCoreApplication::translate("CGCS", "已加入 %1 个驱动单元，继续拾取或按 Esc 结束。").arg(added)
-                                               + skippedText);
+                                               QCoreApplication::translate("CGCS", "已加入 %1 个驱动单元，继续拾取或按 Esc 结束。").arg(added));
                                        });
         constraintConnection = connect(viewport_,
                                        &SceneViewportWidget::constraintPicked,

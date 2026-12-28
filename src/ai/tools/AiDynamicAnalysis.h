@@ -35,6 +35,8 @@ inline QJsonObject baseSchema() {
             "dampingRatio":{"type":"number","description":"小数，如 0.02 表示 2%"},
             "dampingModel":{"type":"string","enum":["rayleigh","stiffness"]},
             "considerGroundContact":{"type":"boolean"},
+            "considerCableFriction":{"type":"boolean","description":"连续索经导孔或有限半径滑轮时允许摩擦滑移。独立于物体接触摩擦。"},
+            "cableFrictionMu":{"type":"number","minimum":0,"maximum":5,"description":"连续索摩擦系数，须启用 considerCableFriction 才生效。"},
             "pulleys":{"type":"array","description":"有限半径绕索，整组替换。A、轮心 C、B 位于选定的同一平面。","items":{
                 "type":"object","required":["elementId","radius"],"additionalProperties":false,"properties":{
                     "elementId":{"type":"integer","description":"A-C-B 或 D-A-C-B-E 连续索 ID，C 为轮心"},
@@ -129,6 +131,19 @@ inline QString checkTimeGrid(const analysis::DynamicAnalysisOptions& o) {
 // The same contact law and time controls apply to all dynamic excitations.
 inline QString configureContact(const QJsonObject& p, const model::GuiModel& model, analysis::AnalysisTask& task) {
     auto& o = task.dynamicOptions;
+    o.considerCableFriction = p["considerCableFriction"].toBool(o.considerCableFriction);
+    o.cableFrictionMu = p["cableFrictionMu"].toDouble(o.cableFrictionMu);
+    if (!(o.cableFrictionMu >= 0. && o.cableFrictionMu <= 5.))
+        return QStringLiteral("连续索摩擦系数须在 0 到 5 之间。");
+    if (o.considerCableFriction) {
+        if (!p.value("tensionOnly").toArray(o.robotDynamics.value("tensionOnly").toArray()).isEmpty())
+            return QStringLiteral("连续索滑移与单拉索覆盖不能同时使用。");
+        if (std::none_of(model.elements().begin(), model.elements().end(), [](const auto& e) {
+                return model::isLineElement(e) && model::isCableRole(e.role)
+                    && e.analysisType == 1 && e.subnodeIds.size() >= 3;
+            }))
+            return QStringLiteral("启用连续索摩擦需要至少一根经过 3 个及以上节点的 type1 索。");
+    }
     const auto modelSettings=model.modelContactOptions();
     if (p.contains("surfaceContacts") || p.contains("pulleys")) {
         auto next = o.robotDynamics;
@@ -195,6 +210,8 @@ inline QString configureContact(const QJsonObject& p, const model::GuiModel& mod
 }
 
 inline void describeContact(QJsonObject& data, const analysis::DynamicAnalysisOptions& o) {
+    data["considerCableFriction"] = o.considerCableFriction;
+    data["cableFrictionMu"] = o.cableFrictionMu;
     data["rigidBodyContact"] = o.rigidBodyContact;
     data["rigidNodeContact"] = o.rigidNodeContact;
     data["excludeJointContacts"] = o.excludeJointContacts;

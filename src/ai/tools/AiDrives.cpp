@@ -36,7 +36,7 @@ QJsonObject extendSchema(QJsonObject schema) {
           "lowerLimit":{"type":"number"},"upperLimit":{"type":"number"},
           "limitStiffness":{"type":"number"},"limitDamping":{"type":"number"}
         }}},
-      "cableDrives":{"type":"array","description":"原长增量，单段 duration+deltaLength 或多点 timeDeltaTable，单位 s、m","items":{
+      "cableDrives":{"type":"array","description":"原长增量，单段 duration+deltaLength 或多点 timeDeltaTable，单位 s、m。连续索启用摩擦后从第 1 段收放。","items":{
         "type":"object","required":["elementId"],"properties":{
           "elementId":{"type":"integer"},"startTime":{"type":"number"},"duration":{"type":"number"},
           "deltaLength":{"type":"number"},"timeDeltaTable":{"type":"array","items":{"type":"array","items":{"type":"number"}}}
@@ -52,8 +52,7 @@ QJsonObject extendSchema(QJsonObject schema) {
           "kp":{"type":"number"},"kd":{"type":"number"},"maxTorque":{"type":"number"},"maxPower":{"type":"number"},"maxSpeed":{"type":"number"},
           "points":{"type":"array","items":{"type":"array","items":{"type":"number"}}}
         }}},
-      "considerCableFriction":{"type":"boolean"},
-      "cableFrictionMu":{"type":"number"},"linearSolver":{"type":"string","enum":["auto","lu","damped_lm"]},
+      "linearSolver":{"type":"string","enum":["auto","lu","damped_lm"]},
       "maxNewtonIterations":{"type":"integer"},"modifiedNewton":{"type":"boolean"},"autoResidualTolerance":{"type":"boolean"},
       "residualTolerance":{"type":"number"},"stepTolerance":{"type":"number"},
       "newmarkGamma":{"type":"number"},"newmarkBeta":{"type":"number"},
@@ -319,8 +318,6 @@ void physicalSettings(const QJsonObject& p, const model::GuiModel& m, DynamicAna
         const auto error = validateMechanismSettings(cfg, &m, true);
         require(error.isEmpty(), error);
     }
-    require(!o.considerCableFriction || cfg.value("tensionOnly").toArray().isEmpty(),
-            "连续索滑移与单拉索覆盖不能同时使用。");
 }
 
 void numericalOptions(const QJsonObject& p, DynamicAnalysisOptions& o) {
@@ -352,9 +349,6 @@ void numericalOptions(const QJsonObject& p, DynamicAnalysisOptions& o) {
     o.stepTolerance = p["stepTolerance"].toDouble(o.stepTolerance);
     require(o.maxNewtonIterations > 0 && o.residualTolerance > 0 && o.stepTolerance > 0,
             "牛顿迭代次数与容差须为正。");
-    o.considerCableFriction = p["considerCableFriction"].toBool(o.considerCableFriction);
-    o.cableFrictionMu = p["cableFrictionMu"].toDouble(o.cableFrictionMu);
-    require(o.cableFrictionMu >= 0 && o.cableFrictionMu <= 5., "连续索摩擦系数须在 0 到 5 之间。");
 }
 
 void initialState(const QJsonObject& p, const model::GuiModel& m, const AnalysisTaskState& state,
@@ -423,8 +417,6 @@ void describeSettings(QJsonObject& data, const AnalysisTask& task) {
     data["residualTolerance"] = o.residualTolerance;
     data["autoResidualTolerance"] = o.autoResidualTolerance;
     data["stepTolerance"] = o.stepTolerance;
-    data["considerCableFriction"] = o.considerCableFriction;
-    data["cableFrictionMu"] = o.cableFrictionMu;
     data["useJointMotors"] = o.useJointMotors;
     dynamic::describeContact(data, o);
 }
@@ -454,11 +446,12 @@ QString configure(const QJsonObject& p, const model::GuiModel& m, const Analysis
         if (!error.isEmpty())
             return error;
         if (editing && !isDrive(&t)) {
-            if (t.typeKey != "dynamic" || (!p.contains("surfaceContacts") && !p.contains("pulleys")))
-                return QStringLiteral("请指定驱动动力任务，其他动力任务只能更新面接触和滑轮索。");
+            if (t.typeKey != "dynamic" || p.size() <= 1)
+                return QStringLiteral("请指定动力任务和至少一个待更新参数。");
             for (const auto& key : p.keys())
-                if (key != "taskId" && key != "surfaceContacts" && key != "pulleys" && key != "rigidBodyContact")
-                    return QStringLiteral("非驱动任务此处仅支持 surfaceContacts、pulleys、rigidBodyContact。");
+                if (key != "taskId" && key != "surfaceContacts" && key != "pulleys" && key != "rigidBodyContact"
+                    && key != "considerCableFriction" && key != "cableFrictionMu")
+                    return QStringLiteral("非驱动任务此处仅支持面接触、滑轮、刚体碰撞与连续索摩擦。");
             return dynamic::configureContact(p, m, t);
         }
         for (auto key : {"groundMotions", "velocityImpacts", "impactLoad", "cableRuptures", "ruptureStressMPa"})

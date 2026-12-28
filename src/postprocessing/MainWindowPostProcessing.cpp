@@ -8,6 +8,7 @@
 #include "analysis/FormFindingResultFrame.h"
 #include "analysis/StaticFrictionAnalysisService.h"
 #include "dialogs/DrivenResponseCurveDialog.h"
+#include "dialogs/CableFrictionHistoryDialog.h"
 #include "dialogs/ForceDisplacementDialog.h"
 #include "dialogs/DynamicResponseCurveDialog.h"
 #include "dialogs/ViewportExportDialog.h"
@@ -330,135 +331,25 @@ bool MainWindow::openDynamicResponseCurveDialog(gt::analysis::AnalysisTask& task
 }
 
 bool MainWindow::openStaticFrictionTableDialog(gt::analysis::AnalysisTask& task) {
-    if (task.typeKey != QStringLiteral("static")
-        || task.staticResult.frictionSteps.empty()) {
+    const int taskId = task.id;
+    auto* dialog = new gt::ui::CableFrictionHistoryDialog(task, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    if (!dialog->available()) {
+        dialog->deleteLater();
         return false;
     }
-
-    auto* dialog = new QDialog(this);
-    dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle(QCoreApplication::translate("CGCS", "摩擦状态表"));
-    dialog->resize(gt::ui::dp(980), gt::ui::dp(620));
-
-    auto* rootLayout = new QVBoxLayout(dialog);
-    rootLayout->setContentsMargins(gt::ui::dp(12), gt::ui::dp(12), gt::ui::dp(12), gt::ui::dp(12));
-    rootLayout->setSpacing(gt::ui::dp(8));
-
-    auto* topRow = new QHBoxLayout();
-    auto* stepLabel = new QLabel(QCoreApplication::translate("CGCS", "步"), dialog);
-    auto* stepCombo = new QComboBox(dialog);
-    auto* summaryLabel = new QLabel(dialog);
-    summaryLabel->setWordWrap(true);
-    topRow->addWidget(stepLabel);
-    topRow->addWidget(stepCombo, 0);
-    topRow->addSpacing(gt::ui::dp(8));
-    topRow->addWidget(summaryLabel, 1);
-    rootLayout->addLayout(topRow);
-
-    auto* table = new QTableWidget(dialog);
-    table->setColumnCount(10);
-    table->setHorizontalHeaderLabels({
-        QCoreApplication::translate("CGCS", "索单元"),
-        QCoreApplication::translate("CGCS", "接触点子节点"),
-        QCoreApplication::translate("CGCS", "序号"),
-        QCoreApplication::translate("CGCS", "利用率"),
-        QCoreApplication::translate("CGCS", "状态"),
-        QCoreApplication::translate("CGCS", "左侧索力"),
-        QCoreApplication::translate("CGCS", "右侧索力"),
-        QStringLiteral("ln(T2/T1)"),
-        QCoreApplication::translate("CGCS", "利用率"),
-        QCoreApplication::translate("CGCS", "滑移量")
+    const auto identity = task.typeKey == "drivensimulation"
+        ? static_cast<const void*>(task.drivenResult.steps.data())
+        : static_cast<const void*>(task.staticResult.steps.data());
+    connect(dialog, &QDialog::accepted, this, [this, dialog, taskId, identity] {
+        const auto* current = findAnalysisTask(taskId);
+        if (!current || !current->hasResult) return;
+        const auto frames = current->typeKey == "drivensimulation"
+            ? static_cast<const void*>(current->drivenResult.steps.data())
+            : static_cast<const void*>(current->staticResult.steps.data());
+        if (frames == identity)
+            gt::ui::pinPlaybackCurve(viewportAnimationPanel_, taskTree_, taskId, dialog->curve());
     });
-    if (table->horizontalHeaderItem(9) != nullptr) {
-        table->horizontalHeaderItem(9)->setText(QCoreApplication::translate("CGCS", "\u603B\u6ED1\u52A8\u91CF"));
-    }
-    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    table->setSelectionBehavior(QAbstractItemView::SelectRows);
-    table->setSelectionMode(QAbstractItemView::SingleSelection);
-    table->setAlternatingRowColors(true);
-    table->verticalHeader()->setVisible(false);
-    table->horizontalHeader()->setStretchLastSection(false);
-    table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    rootLayout->addWidget(table, 1);
-
-    auto* buttonRow = new QHBoxLayout();
-    buttonRow->addStretch(1);
-    auto* closeButton = new QPushButton(QCoreApplication::translate("CGCS", "鍏抽棴"), dialog);
-    buttonRow->addWidget(closeButton);
-    rootLayout->addLayout(buttonRow);
-    connect(closeButton, &QPushButton::clicked, dialog, &QDialog::accept);
-
-    for (std::size_t idx = 0; idx < task.staticResult.frictionSteps.size(); ++idx) {
-        const auto& step = task.staticResult.frictionSteps[idx];
-        stepCombo->addItem(QCoreApplication::translate("CGCS", "步 %1 | %2 -> %3")
-                               .arg(static_cast<int>(idx) + 1)
-                               .arg(step.stepStartFactor, 0, 'g', 6)
-                               .arg(step.stepEndFactor, 0, 'g', 6),
-                           static_cast<int>(idx));
-    }
-
-    const auto fillTableForIndex =
-        [this, &task, table, summaryLabel](int comboIndex) {
-            if (comboIndex < 0
-                || comboIndex >= static_cast<int>(task.staticResult.frictionSteps.size())) {
-                table->setRowCount(0);
-                summaryLabel->clear();
-                return;
-            }
-
-            const auto& step = task.staticResult.frictionSteps[static_cast<std::size_t>(comboIndex)];
-            summaryLabel->setText(
-                    QStringLiteral("%1 | |lambda|=%2")
-                    .arg(step.parentStepIndex)
-                    .arg(step.acceptedSubstepIndex)
-                    .arg(step.stepStartFactor, 0, 'g', 6)
-                    .arg(step.stepEndFactor, 0, 'g', 6)
-                    .arg(step.autoSubdivided ? QCoreApplication::translate("CGCS", "自动细分") : QCoreApplication::translate("CGCS", "原始步")));
-
-            table->setRowCount(static_cast<int>(step.contacts.size()));
-            for (int row = 0; row < static_cast<int>(step.contacts.size()); ++row) {
-                const auto& contact = step.contacts[static_cast<std::size_t>(row)];
-                QString elementName = QString::number(contact.elementId);
-                if (const gt::model::Element* element =
-                        task.staticResult.referenceModel.findElement(contact.elementId);
-                    element != nullptr && !element->name.trimmed().isEmpty()) {
-                    elementName = QStringLiteral("%1 (%2)").arg(contact.elementId).arg(element->name);
-                }
-                const QStringList values = {
-                    elementName,
-                    QString::number(contact.subnodeId),
-                    QString::number(contact.contactIndex),
-                    QString::number(contact.wrapAngle, 'g', 8),
-                    contact.state,
-                    QString::number(contact.leftForce, 'g', 8),
-                    QString::number(contact.rightForce, 'g', 8),
-                    QString::number(contact.logForceRatio, 'g', 8),
-                    QString::number(contact.utilization, 'g', 8),
-                    QString::number(contact.slip, 'g', 8)
-                };
-                for (int col = 0; col < values.size(); ++col) {
-                    auto* item = new QTableWidgetItem(values[col]);
-                    item->setTextAlignment(col >= 2 ? Qt::AlignCenter : Qt::AlignVCenter | Qt::AlignLeft);
-                    if (contact.state == QStringLiteral("slip_forward")
-                        || contact.state == QStringLiteral("slip_backward")) {
-                        item->setBackground(QColor(255, 230, 255));
-                    }
-                    table->setItem(row, col, item);
-                }
-            }
-        };
-
-    connect(stepCombo,
-            QOverload<int>::of(&QComboBox::currentIndexChanged),
-            dialog,
-            fillTableForIndex);
-    const int defaultStepIndex = static_cast<int>(task.staticResult.frictionSteps.size()) - 1;
-    if (defaultStepIndex > 0) {
-        stepCombo->setCurrentIndex(defaultStepIndex);
-    }
-    fillTableForIndex(std::max(0, defaultStepIndex));
-
-    gt::ui::localizeWidgetTree(dialog);
     dialog->show();
     dialog->raise();
     dialog->activateWindow();

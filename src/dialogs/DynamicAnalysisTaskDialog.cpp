@@ -879,9 +879,9 @@ void DynamicAnalysisTaskDialog::openAdvancedSettings() {
     auto* cableFrictionCheck = new QCheckBox(QCoreApplication::translate("CGCS", "考虑连续索在节点处的摩擦滑移"), &dialog);
     cableFrictionCheck->setChecked(advConsiderCableFriction_);
     cableFrictionCheck->setToolTip(
-        QCoreApplication::translate("CGCS", "多节点 type1 索单元自动拆段，滑移量进入动力方程；\n"
-                       "节点处按欧拉带（capstan）摩擦锥 e^{±μθ} 判定粘滞/滑动，粘滞为蠕滑近似。\n"
-                       "包角取初始几何值，全程不更新。"));
+        gt::ui::isEnglish()
+            ? "Each guide uses its current wrap angle and adjacent span forces. This coefficient is independent of surface friction."
+            : "根据各导向点的实时包角和两侧索力计算黏滑。此系数与表面接触摩擦系数分别设置。");
     auto* cableFrictionMuSpin = makeDoubleSpin(0.0, 5.0, 4, 0.05);
     cableFrictionMuSpin->setValue(advCableFrictionMu_);
     cableFrictionMuSpin->setEnabled(advConsiderCableFriction_);

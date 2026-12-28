@@ -29,6 +29,13 @@ PlaybackCurve overviewCurve(const analysis::AnalysisTask& task);
 PlaybackCurve forcePlaybackCurve(const analysis::AnalysisTask& task, const QJsonObject& result, QString title = {});
 bool swapPlaybackAxis(PlaybackCurve& curve);
 QJsonObject playbackCurveState(QWidget* panel);
+// Non-draggable chart for a results dialog. The same curve can be pinned to playback.
+struct PlaybackPreview {
+    QWidget* widget;
+    std::function<void(PlaybackCurve)> setCurve;
+    std::function<void(int)> setFrame;
+};
+PlaybackPreview createPlaybackPreview(QWidget* parent);
 void hidePlaybackCurve(QWidget* panel);
 enum class CurveSelection { Overview, Response, Internal, ForceDisplacement };
 void syncPlaybackCurve(QWidget* panel, const analysis::AnalysisTask* task, int frame, double fraction,

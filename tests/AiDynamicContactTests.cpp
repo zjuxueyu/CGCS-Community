@@ -2,6 +2,7 @@
 #include "MainWindow.h"
 #include "SupportGuideExample.h"
 #include "ai/tools/AiDynamicAnalysis.h"
+#include "ai/tools/AiCableFrictionResults.h"
 #include "analysis/JointDriveTasks.h"
 #include "dialogs/DynamicAnalysisTaskDialog.h"
 #include "dialogs/JointDriveDialog.h"
@@ -224,6 +225,46 @@ void verifyMechanism() {
         const auto& settings=reloaded.modellingModel.modelContactOptions();
         check(settings.value("unifiedContact")==true && settings.value("contactRestitution")==.35,
               "model-level contact policy survives project reload");
+
+        check(policy({{"pulleys",Arr{pulley}}}).ok,"finite sheave in the model");
+        const Obj inlet{{"elementId",cable},{"endDelta",-.002}};
+        const Obj timing{{"enabled",true},{"duration",.1},{"timeStep",.001},{"frictionMu",.24}};
+        const auto line = tools.execute({"analysis.create_driven_task",{
+            {"drivenElementRanges",Arr{inlet}},{"dynamicDrive",timing},
+            {"frictionMode","enabled"},{"globalFrictionMu",.15}}});
+        check(line.ok && line.data["frictionMode"]=="enabled" && line.data["globalFrictionMu"]==.15 &&
+              line.data["drivenElementRanges"].toArray().first().toObject()["segmentIndex"]==1 &&
+              line.data["dynamicDrive"].toObject()["frictionMu"]==.24,
+              "inlet alias and independent cable/surface coefficients with timed drive and sheave");
+        const Obj which{{"taskId",line.data["taskId"]}};
+        auto change = [&](const Arr& ranges){
+            return tools.execute({"analysis.update_driven_task",{
+                {"taskId",line.data["taskId"]},{"drivenElementRanges",ranges}}});
+        };
+        auto command = inlet;
+        command["segmentIndex"]=1;
+        check(!change({inlet,command}).ok,"duplicate inlet after normalising zero and one");
+        command["segmentIndex"]=3;
+        check(!change({command}).ok,"reject invalid segment index");
+        command["segmentIndex"]=2;
+        check(change({command}).ok,"change to second span");
+        auto readLine=tools.execute({"analysis.get_driven_task",which});
+        check(readLine.data["globalFrictionMu"]==.15 &&
+              readLine.data["drivenElementRanges"].toArray().first().toObject()["segmentIndex"]==2,
+              "inlet changes preserve friction");
+        auto impact=input;
+        impact.remove("pulleys");impact.remove("surfaceContacts");
+        impact["considerCableFriction"]=true;
+        impact["cableFrictionMu"]=.12;
+        const auto made=tools.execute({"analysis.create_dynamic_task",impact});
+        check(made.ok && made.data["considerCableFriction"]==true && made.data["cableFrictionMu"]==.12,
+              "impact supports sliding friction and inherited surface/pulley settings");
+        check(tools.execute({"analysis.update_contact_settings",{
+             {"taskId",made.data["taskId"]},{"cableFrictionMu",.23}}}).ok,"edit impact sliding friction");
+        auto savedFriction=tools.execute({"analysis.read_contact_settings",{{"taskId",made.data["taskId"]}}});
+        check(savedFriction.data["cableFrictionMu"]==.23 && savedFriction.data["effectivePulleyCount"]==1 &&
+              savedFriction.data["effectiveSurfaceContactCount"]==1,
+              "read impact sliding friction independent of selected contact pair");
     }
     auto task = gt::analysis::makeDynamicTask(7,"custom");
     check(gt::ai::dynamic::configure(input,model,nullptr,task).isEmpty() && !task.dynamicOptions.rigidBodyContact,
@@ -368,6 +409,48 @@ void verifySupportSurfaces(const QString& path) {
           "save and reopen keep contact geometry and per-pair methods");
 }
 
+void verifySlidingHistory() {
+    auto task = gt::analysis::makeDrivenSimulationTask(5, "timed");
+    task.hasResult = true;
+    for (int j=0;j<2;++j) {
+        auto& frame=task.drivenResult.steps.emplace_back();
+        frame.time=j*.2;
+        for(int k=1;k<=2;++k) {
+            auto& c=frame.frictionContacts.emplace_back();
+            c.elementId=11; c.contactIndex=k; c.subnodeId=10+k;
+            c.leftForce=5.+k; c.rightForce=6.+k; c.wrapAngle=.25;
+            c.state=j?"slip_forward":"stick"; c.slip=j*.01;
+            c.dissipatedEnergy=(j+1)*k*.125;
+        }
+    }
+    const auto read=[&](Obj p) {
+        p["taskId"]=5;
+        return gt::ai::sliding::read(p,&task);
+    };
+    auto end=read({{"limit",1}});
+    check(end.ok && end.data["sumDissipatedEnergy"]==.75 && end.data["nextOffset"]==1 &&
+          end.data["frame"]==2 && end.data["total"]==2,"single-frame energy independent of page size");
+    auto hist=read({{"elementId",11},{"contactIndex",2}});
+    check(hist.ok && hist.data["records"].toArray().size()==2 && hist.data["finalDissipatedEnergy"]==.5,
+          "history does not sum cumulative samples");
+    auto last=hist.data["records"].toArray().last().toObject();
+    check(last["time"]==.2 && last["leftForce"]==7. && last["rightForce"]==8. &&
+          last["state"]=="slip_forward" && last["wrapAngle"]==.25 && last["slip"]==.01,
+          "saved loading direction and segment tensions");
+    check(!read({{"contactIndex",1}}).ok && !read({{"offset",2}}).ok && !read({{"frame",0}}).ok,
+          "invalid filters and page rejected");
+    task.typeKey="dynamic";
+    task.staticResult.responseXAxisValues={.125};
+    auto& old=task.staticResult.frictionSteps.emplace_back().contacts.emplace_back();
+    old.elementId=3;old.contactIndex=1;
+    auto loaded=read({});
+    check(loaded.ok && loaded.data["sumDissipatedEnergy"].isNull() &&
+          loaded.data["records"].toArray().first().toObject()["time"]==.125,
+          "persisted dynamic friction history without energy remains readable");
+    task.typeKey="static";old.dissipatedEnergy=.8;
+    check(read({}).data["sumDissipatedEnergy"]==.8,"static contact energy");
+}
+
 void verifyTimedDrive(const QString& path) {
     gt::io::ProjectWorkspace project;
     auto& model=project.modellingModel;
@@ -388,7 +471,7 @@ void verifyTimedDrive(const QString& path) {
                    {"dynamicDrive",timing},{"stepCount",5}};
     auto invalid=args;
     invalid["frictionMode"]="enabled";
-    check(!tools.execute({"analysis.create_driven_task",invalid}).ok,"reject dynamic cable slip");
+    check(!tools.execute({"analysis.create_driven_task",invalid}).ok,"slip requires a continuous cable");
     const auto created=tools.execute({"analysis.create_driven_task",args});
     if(!created.ok || created.data["dynamicDrive"]!=timing) std::cerr
         << created.message.toStdString()<<" "<<QJsonDocument(created.data).toJson(QJsonDocument::Compact).left(1500).toStdString()<<std::endl;
@@ -437,6 +520,8 @@ void verifyTools(MainWindow& window, const QString& path) {
     check(window.loadProjectFromPath(path, &error), "load contact project");
     const auto packs = (window.*member(Route{}))("打开刚体碰撞和静动摩擦", {});
     check(packs.contains("joint_drives") && packs.contains("static_analysis"), "contact help routing");
+    const auto cableHelp=(window.*member(Route{}))("读取连续索的滑移和摩擦耗能", {});
+    check(cableHelp.contains("driven_simulation") && cableHelp.contains("result_reading"), "sliding cable help routing");
     check((window.*member(Route{}))("把第二对切换成增广拉格朗日法",{}).contains("joint_drives"),
           "route method-only requests to contact guidance");
     check((window.*member(Route{}))("把恢复系数设为 0.25",{}).contains("joint_drives"),
@@ -585,6 +670,7 @@ int main(int argc, char** argv) {
     first.options.considerGroundContact = first.dynamicOptions.considerGroundContact = false;
     first.dynamicOptions.frictionMu = 0.;
     verifyEditors(project, shots);
+    verifySlidingHistory();
     verifyMechanism();
     verifySupportSurfaces(temp.filePath("support.cgcs"));
     verifyTimedDrive(temp.filePath("timed.cgcs"));

@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 #include "analysis/ModelContactOptions.h"
 #include "AiDynamicAnalysis.h"
+#include "AiCableFrictionResults.h"
 #include "analysis/CableJumpProject.h"
 #include "analysis/JointDriveTasks.h"
 #include "io/ProjectFileService.h"
@@ -187,7 +188,7 @@ void MainWindow::registerAiAnalysisTools() {
 
     aiToolRegistry_.registerTool(
         {QStringLiteral("analysis.create_dynamic_task"),
-         QStringLiteral("创建动力时程任务。驱动用 driven + jointDrives 或 cableDrives，可混用。关节驱动默认理想位置、当前构形起步，时间 s，转角 rad，平移 m。地震 groundMotions，冲击 velocityImpacts/impactLoad，断索 cableRuptures。"),
+         QStringLiteral("创建动力时程任务。驱动用 driven + jointDrives 或 cableDrives，可混用。连续索滑动摩擦用 considerCableFriction + cableFrictionMu。关节驱动默认理想位置、当前构形起步，时间 s，转角 rad，平移 m。地震 groundMotions，冲击 velocityImpacts/impactLoad，断索 cableRuptures。"),
          gt::ai::dynamic::creationSchema()},
         [this](const QJsonObject& p) {
             const auto* model = analysisBaselineModel();
@@ -212,6 +213,14 @@ void MainWindow::registerAiAnalysisTools() {
         });
 
 #include "AiDriveResults.inl"
+    aiToolRegistry_.registerTool(
+        {"post.read_cable_friction",
+         QStringLiteral("读取静力、驱动模拟或动力任务的连续索摩擦。按帧读各导向点两侧索段张力、包角、滑移、粘滑状态和累计耗能。"
+                        "给 elementId 与 contactIndex 且不传 frame 可读该点历史。offset 从 0 起，按 nextOffset 翻页。"),
+         gt::ai::sliding::readSchema()},
+        [this](const QJsonObject& p) {
+            return gt::ai::sliding::read(p, findAnalysisTask(p.value("taskId").toInt()));
+        });
 #include "AiCableJump.inl"
 
     const auto contactData = [this](const gt::analysis::AnalysisTask& task) {
@@ -240,7 +249,7 @@ void MainWindow::registerAiAnalysisTools() {
     };
     aiToolRegistry_.registerTool(
         {"analysis.read_contact_settings",
-         QStringLiteral("读取任意动力任务（含关节驱动）的接触、摩擦、自动子步和模型地面开关。地面参数用 ground.get。"),
+         QStringLiteral("读取任意动力任务（含关节驱动）的接触、面摩擦、连续索摩擦、自动子步和模型地面开关。地面参数用 ground.get。"),
          gt::ai::dynamic::contactSchema(false)},
         [this, contactData](const QJsonObject& p) {
             const auto error = gt::ai::dynamic::checkFields(p, gt::ai::dynamic::contactSchema(false));
@@ -252,7 +261,7 @@ void MainWindow::registerAiAnalysisTools() {
         });
     aiToolRegistry_.registerTool(
         {"analysis.update_contact_settings",
-         QStringLiteral("局部修改任意动力任务（含关节驱动）的碰撞、地面、摩擦和自动子步。先用 ground.set 启用模型地面。设置变化时清除此任务旧结果，求解用 analysis.run_task。"),
+         QStringLiteral("局部修改任意动力任务（含关节驱动）的碰撞、地面、面摩擦、连续索摩擦和自动子步。先用 ground.set 启用模型地面。设置变化时清除此任务旧结果，求解用 analysis.run_task。"),
          gt::ai::dynamic::contactSchema(true)},
         [this, contactData, commitDriveTask](const QJsonObject& p) {
             const auto error = gt::ai::dynamic::checkFields(p, gt::ai::dynamic::contactSchema(true));
@@ -299,7 +308,7 @@ void MainWindow::registerAiAnalysisTools() {
 
     aiToolRegistry_.registerTool(
         {"analysis.update_drives",
-         QStringLiteral("编辑驱动动力任务，按运动副 ID 和轴合并关节字段，points 替换整条时程。索计划及物性数组均为全量替换。其他动力任务可整组更新 surfaceContacts 和 pulleys。设置成功后清除旧结果，重新运行 analysis.run_task。"),
+         QStringLiteral("编辑驱动动力任务，按运动副 ID 和轴合并关节字段，points 替换整条时程。索计划及物性数组均为全量替换。其他动力任务可整组更新 surfaceContacts 和 pulleys，也可单独设置 considerCableFriction 和 cableFrictionMu。设置成功后清除旧结果，重新运行 analysis.run_task。"),
          gt::ai::drives::editSchema()},
         [this,commitDriveTask](const QJsonObject& p) {
             auto* current=findAnalysisTask(p.value("taskId").toInt());

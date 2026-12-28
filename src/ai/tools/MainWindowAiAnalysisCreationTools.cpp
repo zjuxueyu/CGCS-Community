@@ -104,10 +104,10 @@ QJsonObject drivenSettings(const gt::analysis::AnalysisTask &task) {
     data["driverMode"] = o.driverMode;
     data["stepCount"] = o.stepCount;
     data["dynamicDrive"] = driveTimeSettings(o.dynamicDrive);
-    if (o.driverMode == "support" || o.returnToStart || !o.contactOptions.isEmpty()) {
+    if (o.driverMode == "support" || o.returnToStart)
         data["returnToStart"] = o.returnToStart;
+    if (o.driverMode == "support" || !o.contactOptions.isEmpty())
         data["contactOptions"] = o.contactOptions;
-    }
     data["considerGroundContact"] = o.considerGroundContact;
     data["activeLoadGroupIds"] = gt::ai::tools::intContainerToJson(o.activeLoadGroupIds);
     data["frictionMode"] = o.frictionMode;
@@ -380,7 +380,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
             "airDriveMode":{"type":"string","enum":["volume_delta","pressure"]},
             "stepCount":{"type":"integer","description":"2..1000 or 2..10001 for support. Defaults to 5. Joint and support infer maximum specified endStep."},
             "returnToStart":{"type":"boolean","description":"Support mode. Reverse after reaching the target. Quasi-static: 2 * stepCount frames. Dynamic: elapsed time = 2 * duration."},
-            "dynamicDrive":{"type":"object","description":"Enable inertia for line, air, joint or support drives. Nested updates preserve other settings. Incompatible with cable slip friction.","properties":{
+            "dynamicDrive":{"type":"object","description":"Enable inertia for line, air, joint or support drives. Nested updates preserve other settings. Sliding cables are available in line and support mode.","properties":{
                 "enabled":{"type":"boolean","description":"Default false for quasi-static equilibrium."},
                 "duration":{"type":"number","description":"One-way duration in seconds, positive. Default 1."},
                 "timeStep":{"type":"number","description":"Requested maximum integration step in seconds, > 0 and <= duration. Default 0.001."},
@@ -390,17 +390,17 @@ void MainWindow::registerAiAnalysisCreationTools() {
                 "frictionMu":{"type":"number","minimum":0,"maximum":10,"description":"Ground and automatic rigid contact friction coefficient, default 0. Explicit face coefficients take priority. Independent of cable slip."},
                 "smooth":{"type":"boolean","description":"Use a quintic transition. Default true."}
             }},
-            "contactOptions":{"type":"object","description":"Support mode. Provide complete surfaceContacts and pulleys. Use {} to clear task settings. SI units. Incompatible with cable slip friction.","properties":{
+            "contactOptions":{"type":"object","description":"Line or support mode. Supply complete surfaceContacts and pulleys. Use {} to clear task settings. Model-level definitions take priority. SI units.","properties":{
                 "pulleys":{"type":"array","items":{"type":"object","required":["elementId","radius"],"properties":{
-                    "elementId":{"type":"integer","description":"Three-site cable A, centre, B"},"radius":{"type":"number"},"side":{"type":"integer"},"plane":{"type":"string","enum":["XY","XZ","YX","YZ","ZX","ZY"]}
+                    "elementId":{"type":"integer","description":"Three-site A-C-B or five-site D-A-C-B-E cable with centre C"},"radius":{"type":"number"},"side":{"type":"integer"},"plane":{"type":"string","enum":["XY","XZ","YX","YZ","ZX","ZY"]}
                 }}}
             }},
-            "drivenElementRanges":{"type":"array","description":"driverMode=line 时必填","items":{"type":"object","required":["elementId"],"properties":{"elementId":{"type":"integer"},"segmentIndex":{"type":"integer","description":"frictionMode=enabled 时连续索（type1、≥3 子节点）必填 1..段数，ΔL 只作用在这一段；其它情况忽略，整根驱动"},"startDelta":{"type":"number","description":"相对基准原长的变化量，m"},"endDelta":{"type":"number"},"startStep":{"type":"integer"},"endStep":{"type":"integer"}}}},
+            "drivenElementRanges":{"type":"array","description":"driverMode=line 时必填","items":{"type":"object","required":["elementId"],"properties":{"elementId":{"type":"integer"},"segmentIndex":{"type":"integer","minimum":0,"description":"启用连续索摩擦时为收放索段，按子节点顺序从 1 起算。省略或 0 表示入口第 1 段。关闭时驱动整根索。"},"startDelta":{"type":"number","description":"相对基准原长的变化量，m"},"endDelta":{"type":"number"},"startStep":{"type":"integer"},"endStep":{"type":"integer"}}}},
             "drivenInflationRanges":{"type":"array","description":"driverMode=air 时必填","items":{"type":"object","properties":{"loadId":{"type":"integer"},"chamberId":{"type":"integer"},"targetGasChamberSeedElementId":{"type":"integer"},"targetGasChamberSeedElementIds":{"type":"array","items":{"type":"integer"}},"targetMembraneElementId":{"type":"integer"},"targetMembraneElementIds":{"type":"array","items":{"type":"integer"}},"startVolumeDelta":{"type":"number"},"endVolumeDelta":{"type":"number"},"startGaugePressure":{"type":"number"},"endGaugePressure":{"type":"number"},"pressureUnit":{"type":"string","enum":["Pa","kPa"]},"externalPressure":{"type":"number"},"gasTemperature":{"type":"number"},"volumeRegularization":{"type":"number"},"closureMode":{"type":"string","enum":["closed_surface","auto_planar_cap"]},"reverseDirection":{"type":"boolean"},"startStep":{"type":"integer"},"endStep":{"type":"integer"}}}},
             "activeLoadGroupIds":{"type":"array","items":{"type":"integer"}},
             "considerGroundContact":{"type":"boolean"},
-            "frictionMode":{"type":"string","enum":["disabled","enabled"]},
-            "globalFrictionMu":{"type":"number"},
+            "frictionMode":{"type":"string","enum":["disabled","enabled"],"description":"线驱动或支座驱动下启用连续索过节点、滑轮的摩擦滑移。可配合动力效应与接触。"},
+            "globalFrictionMu":{"type":"number","minimum":0,"description":"连续索摩擦系数，与接触对 mu、动力接触 frictionMu 分别设置。"},
             "solverAlgorithm":{"type":"string","enum":["improved_lm","damped_newton","lm_unit_damping","lm_membrane","lm","lm_x","lm_qr","broyden"],"description":"默认 improved_lm；梁与长索混合模型用 damped_newton 或 lm_unit_damping；含 type0 索用 lm_membrane"},
             "autoResidualTolerance":{"type":"boolean"},
             "residualTolerance":{"type":"number"},
@@ -467,9 +467,11 @@ void MainWindow::registerAiAnalysisCreationTools() {
             if (!changes.contains(rangeKeys[driverMode]))
                 return invalid("Supply new ranges when changing driverMode.");
             parameters.remove("airDriveMode");
-            parameters.remove("frictionMode");
-            parameters.remove("globalFrictionMu");
-            parameters.remove("contactOptions");
+            if (driverMode != "line" && driverMode != "support") {
+                parameters.remove("frictionMode");
+                parameters.remove("globalFrictionMu");
+                parameters.remove("contactOptions");
+            }
             parameters.remove("returnToStart");
         }
         if (existing && driverMode == "air" && changes.contains("airDriveMode") &&
@@ -517,8 +519,11 @@ void MainWindow::registerAiAnalysisCreationTools() {
         const int maxSteps = driverMode == "support" ? 10001 : 1000;
         if (stepCount < 2 || stepCount > maxSteps)
             return invalid(QString("stepCount must be an integer from 2 to %1.").arg(maxSteps));
-        if (driverMode != "support" && (changes.contains("contactOptions") || changes.contains("returnToStart")))
-            return invalid("Use driverMode=support to set returnToStart or contactOptions.");
+        const bool cableMode = driverMode == "line" || driverMode == "support";
+        if (!cableMode && changes.contains("contactOptions"))
+            return invalid("Use driverMode=line or support to set contactOptions.");
+        if (driverMode != "support" && changes.contains("returnToStart"))
+            return invalid("Use driverMode=support to set returnToStart.");
         if ((changes.contains("contactOptions") && !changes.value("contactOptions").isObject()) ||
             (changes.contains("returnToStart") && !changes.value("returnToStart").isBool()))
             return invalid("contactOptions must be an object and returnToStart must be a boolean.");
@@ -552,21 +557,22 @@ void MainWindow::registerAiAnalysisCreationTools() {
                 } catch (const std::exception& e) {return invalid(QString::fromUtf8(e.what()));}
             }
         }
-        if (driverMode == "support") {
+        if (cableMode) {
             const auto error = DrivenSimulationTaskDialog::contactError(contact, model);
             if (!error.isEmpty()) return invalid(error);
         }
         const QString airDriveMode = parameters.value("airDriveMode").toString("volume_delta").trimmed().toLower();
-        const QString frictionMode = gt::analysis::normalizedStaticFrictionMode(parameters.value("frictionMode").toString("disabled"));
+        const QString frictionMode = parameters.contains("frictionMode")
+            ? parameters.value("frictionMode").toString().trimmed().toLower() : QStringLiteral("disabled");
+        if (frictionMode != "disabled" && frictionMode != "enabled")
+            return invalid("frictionMode must be enabled or disabled.");
         const bool frictionEnabled = frictionMode == "enabled";
-        if (timing.value("enabled").toBool() && frictionEnabled)
-            return invalid("Set frictionMode=disabled when dynamicDrive.enabled is true.");
-        if (driverMode == "support" && frictionEnabled &&
-            (!contact.value("surfaceContacts").toArray().isEmpty() || !contact.value("pulleys").toArray().isEmpty()))
-            return invalid("Set frictionMode=disabled for surface contacts and pulleys. Set mu per surface pair.");
-        if (driverMode == "joint" && frictionEnabled)
-            return invalid("The quasi-static joint solver does not support cable slip friction.");
-        const double mu = parameters.value("globalFrictionMu").toDouble(0.);
+        if (frictionEnabled && !cableMode)
+            return invalid("Use driverMode=line or support for sliding cable friction.");
+        if (frictionEnabled && std::none_of(model->elements().begin(), model->elements().end(),
+                                            gt::analysis::isDrivenFrictionSegmentCable))
+            return invalid("Sliding friction requires a continuous type 1 cable with at least three sites.");
+        const double mu = parameters.contains("globalFrictionMu") ? parameters.value("globalFrictionMu").toDouble(-1.) : 0.;
         if (!std::isfinite(mu) || mu < 0.)
             return invalid("globalFrictionMu must be finite and nonnegative.");
         if (parameters.contains("maxIterations") && parameters["maxIterations"].toInt() <= 0)
@@ -866,9 +872,8 @@ void MainWindow::registerAiAnalysisCreationTools() {
                 const QJsonObject object = value.toObject();
                 gt::analysis::DrivenElementDriveRange range;
                 range.elementId = object.value(QStringLiteral("elementId")).toInt(0);
-                range.segmentIndex = frictionEnabled
-                                         ? std::max(0, object.value(QStringLiteral("segmentIndex")).toInt(0))
-                                         : 0;
+                range.segmentIndex = object.contains("segmentIndex") ? object.value("segmentIndex").toInt(-1) : 0;
+                if (range.segmentIndex < 0) return invalid("segmentIndex must be a nonnegative integer.");
                 range.startDelta = object.value(QStringLiteral("startDelta")).toDouble(0.0);
                 range.endDelta = object.value(QStringLiteral("endDelta")).toDouble(0.0);
                 range.startStep = object.contains(QStringLiteral("startStep"))
@@ -893,18 +898,18 @@ void MainWindow::registerAiAnalysisCreationTools() {
                 }
                 if (!gt::model::isLineElement(*drivenElement) || drivenElement->subnodeIds.size() < 2)
                     return invalid("Select a line element for line driving.");
-                // 考虑摩擦时连续索拆成索段求解，ΔL 必须落在一段上；其它单元整根驱动。
+                // Canonicalise the inlet alias before checking duplicate commands.
                 if (frictionEnabled && gt::analysis::isDrivenFrictionSegmentCable(*drivenElement)) {
                     const int segmentCount = static_cast<int>(drivenElement->subnodeIds.size()) - 1;
-                    if (range.segmentIndex < 1 || range.segmentIndex > segmentCount) {
+                    if (range.segmentIndex == 0) range.segmentIndex = 1;
+                    if (range.segmentIndex > segmentCount) {
                         QJsonObject data;
                         data.insert(QStringLiteral("elementId"), range.elementId);
                         data.insert(QStringLiteral("segmentIndex"), range.segmentIndex);
                         data.insert(QStringLiteral("segmentCount"), segmentCount);
                         return gt::ai::ToolResult{
                             false,
-                            QStringLiteral("With friction enabled this element is a continuous cable: drive one of its "
-                                           "segments by giving segmentIndex 1..segmentCount, not the whole cable."),
+                            QStringLiteral("segmentIndex exceeds the cable segment count."),
                             data};
                     }
                 } else {
@@ -982,7 +987,8 @@ void MainWindow::registerAiAnalysisCreationTools() {
          QStringLiteral("Create a driven simulation. Choose line/drivenElementRanges, air/drivenInflationRanges, "
                         "joint/drivenJointRanges (revolute or prismatic), or support/drivenSupportRanges. "
                         "Set dynamicDrive.enabled=true for inertia and time integration. Default is quasi-static. "
-                        "Support mode accepts returnToStart and contactOptions (surfaceContacts, pulleys). "
+                        "Line/support modes accept contactOptions and frictionMode=enabled with globalFrictionMu. "
+                        "Support mode accepts returnToStart. Read slip and dissipation via post.read_cable_friction. "
                         "Each range uses one-based startStep and endStep. Run with analysis.run_task."),
          drivenSchema},
         [writeDriven](const QJsonObject &input) { return writeDriven(input, false); });

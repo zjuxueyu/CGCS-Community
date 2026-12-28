@@ -11,6 +11,7 @@
 #include <QString>
 
 #include "analysis/FrictionalCasadiEquilibriumSystemBuilder.h"
+#include "analysis/DrivenSimulationTypes.h"
 #include "math/LinearAlgebra.h"
 
 namespace gt::analysis {
@@ -199,13 +200,13 @@ struct DynamicAnalysisOptions {
     int contactStepsPerPeriod = 40;
     int maxAutomaticContactSubsteps = 1000;
 
-    // 连续索摩擦（动力）：frictionalCables 由上游收集（段单元/包角/EA/μ，包角全程取
-    // 传入值不随几何更新——v1 限制）。开启后 slip 未知量随 Frictional 构建器进 KKT
-    // （伪装成约束行，质量/求解结构不变），滑移律 = 光滑超锥量 −φ（锥内≈0，粘滞为
-    // 蠕滑近似，与地面摩擦同哲学）+ 对角正则 D·(s−s_prev)，D_i = 弛豫系数·EA_i/L̄_i。
+    // Friction is integrated at every accepted substep using current wrap angles.
+    // Explicit segmented definitions are also accepted for prestressed legacy bases.
     bool considerCableFriction = false;
     std::vector<FrictionalCableDefinition> frictionalCables; // 运行期收集，不持久化
     double cableFrictionMu = 0.3;
+    std::shared_ptr<SlidingCableLaw> slidingLaw; // runtime only
+    std::shared_ptr<const gt::model::GuiModel> slidingModel;
     double cableFrictionSlipRelaxation = 1.0;
 
     // 静力平衡起步模式的初始状态来源：引用一个已求解的静力分析任务 id（0=未指定）。
@@ -318,6 +319,7 @@ struct DynamicStepState {
     gt::math::Vector acceleration;
     // 与 DynamicAnalysisResult::frictionSegmentElementIds 同下标的逐帧有效原长。
     std::vector<double> frictionSegmentRestLengths;
+    std::vector<DrivenFrictionContactStepResult> frictionContacts;
     gt::math::Matrix nodeTable; // 仅 storeDeformedNodeTables 时填充
     std::vector<FrameForce> frameForces;
 };

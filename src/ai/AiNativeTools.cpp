@@ -168,6 +168,7 @@ QJsonArray nativeToolDefinitions(const std::vector<ToolSpec>& specs, bool respon
                 || spec.name == QStringLiteral("analysis.get_driven_task")
                 || spec.name == QStringLiteral("analysis.update_driven_task")
                 || spec.name == QStringLiteral("post.read_result_steps")
+                || spec.name == QStringLiteral("post.read_cable_friction")
                 || spec.name == QStringLiteral("post.read_drive_results")) {
                 function.insert(QStringLiteral("strict"), false);
             }

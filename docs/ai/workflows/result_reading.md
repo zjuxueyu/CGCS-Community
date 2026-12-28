@@ -4,6 +4,8 @@
 
 1. 刚运行完的任务，`analysis.run_task` 返回的 `resultSummary` 已有控制值，够用时直接引用。读取之前已有的结果时，先调用 `post.query_results` 确认 `taskId` 和可用结果。
 2. 动力任务的关节结果用 `post.read_drive_results`，先按 `taskId` 读各轴摘要，再给 `jointId` 和 `axis` 读保存帧，按 `nextOffset` 翻页。节点时程和线单元峰值用 `post.read_dynamic_results`。静力、分步驱动和单元内力表用 `post.read_result_steps`。
+   - 连续索摩擦结果用 `post.read_cable_friction {"taskId":3}` 查询末帧。指定 `frame` 可查任意保存帧。传 `{"taskId":3,"elementId":2,"contactIndex":1}` 可查第 2 根原索第 1 个导向点的时程。帧号、接触序号和索段序号均从 1 起算，分页按 `nextOffset`。
+   - 两侧索段力为 N，滑移量为 m，包角为 rad。每个接触点的 `dissipatedEnergy` 是截至该帧累计耗能（J），历史样本之间不能累加。按帧查询时 `sumDissipatedEnergy` 包含筛选范围内全部接触点，独立于分页。旧工程缺少耗能时返回 null。
 3. 读取梁内力时传 `beamElementIds` 或留空，并设置 `includeBeamForces=true`、`includeBeamMoments=true`。
 4. 读取线内力时传 `lineElementIds` 或留空，并设置 `includeLineForces=true`。
 5. 读取节点位移时传 `subnodeIds` 或留空，并设置 `includeNodes=true`。

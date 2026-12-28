@@ -150,7 +150,11 @@ QWidget* createFrictionRow(QWidget* parent,
     groundContactCheck = new QCheckBox(QCoreApplication::translate("CGCS", "\u8003\u8651\u5730\u9762"), row);
     layout->addWidget(groundContactCheck);
 
-    frictionEnabledCheck = new QCheckBox(QCoreApplication::translate("CGCS", "\u8003\u8651\u6469\u64e6"), row);
+    frictionEnabledCheck = new QCheckBox(gt::ui::isEnglish() ? "Cable slip" : "连续索摩擦", row);
+    frictionEnabledCheck->setObjectName("drivenCableSlip");
+    frictionEnabledCheck->setToolTip(gt::ui::isEnglish()
+        ? "Uses the current wrap at each guide. Select a span to drive it, or select a whole cable to feed span 1."
+        : "按各导向点的实时包角计算摩擦。点选索段可指定收放位置，选整根索时从第 1 段收放。");
     layout->addWidget(frictionEnabledCheck);
 
     frictionModeCombo = new QComboBox(row);
@@ -158,10 +162,12 @@ QWidget* createFrictionRow(QWidget* parent,
     frictionModeCombo->addItem(QCoreApplication::translate("CGCS", "\u8003\u8651\u6469\u64e6"), QStringLiteral("enabled"));
     frictionModeCombo->setVisible(false);
 
-    frictionMuLabel = new QLabel(QCoreApplication::translate("CGCS", "\u6469\u64e6\u7cfb\u6570 \u03bc"), row);
+    frictionMuLabel = new QLabel(QStringLiteral("μ"), row);
+    frictionMuLabel->setToolTip(gt::ui::isEnglish() ? "Cable friction coefficient" : "连续索摩擦系数");
     layout->addWidget(frictionMuLabel);
 
     frictionMuSpin = new QDoubleSpinBox(row);
+    frictionMuSpin->setObjectName("drivenCableMu");
     frictionMuSpin->setRange(0.0, 10.0);
     frictionMuSpin->setDecimals(6);
     frictionMuSpin->setSingleStep(0.01);
@@ -668,7 +674,8 @@ void DrivenSimulationTaskDialog::setTask(const gt::analysis::AnalysisTask& task)
     drivenOptions_.considerGroundContact = task.drivenOptions.considerGroundContact;
     drivenOptions_.frictionMode = gt::analysis::normalizedStaticFrictionMode(task.drivenOptions.frictionMode);
     drivenOptions_.globalFrictionMu =
-        task.drivenOptions.globalFrictionMu > 0.0 ? task.drivenOptions.globalFrictionMu : 0.15;
+        drivenOptions_.frictionMode == "enabled" || task.drivenOptions.globalFrictionMu > 0.0
+            ? task.drivenOptions.globalFrictionMu : 0.15;
     drivenOptions_.statusCallback = {};
     drivenOptions_.iterationCallback = {};
 
@@ -706,7 +713,7 @@ void DrivenSimulationTaskDialog::setTask(const gt::analysis::AnalysisTask& task)
         frictionModeCombo_->setCurrentIndex(frictionIndex >= 0 ? frictionIndex : 0);
     }
     if (frictionMuSpin_ != nullptr) {
-        frictionMuSpin_->setValue(drivenOptions_.globalFrictionMu > 0.0 ? drivenOptions_.globalFrictionMu : 0.15);
+        frictionMuSpin_->setValue(drivenOptions_.globalFrictionMu);
     }
     syncDriverModeUi();
     rebuildLoadGroupList();
@@ -801,19 +808,20 @@ QString DrivenSimulationTaskDialog::lineDriveSelectionError() const {
     if (drivenOptions_.driverMode != QStringLiteral("line") || !frictionEnabled()) {
         return QString();
     }
-    QStringList wholeCables;
+    QSet<QString> targets;
     for (const LineDriveGroup& group : lineGroups_) {
         for (const auto& [elementId, segmentIndex] : group.members) {
-            const QString label = QStringLiteral("E%1").arg(elementId);
-            if (segmentIndex <= 0 && frictionSegmentCableIds_.contains(elementId) && !wholeCables.contains(label)) {
-                wholeCables.push_back(label);
-            }
+            if (!frictionSegmentCableIds_.contains(elementId)) continue;
+            const int span = std::max(1, segmentIndex);
+            const QString key = drivenRangeKey(elementId, span);
+            if (targets.contains(key))
+                return (gt::ui::isEnglish() ? QString("Cable E%1 span %2 is driven twice. Whole cable feeds span 1.")
+                                             : QString("连续索 E%1 的第 %2 段重复驱动。整根收放对应第 1 段。"))
+                    .arg(elementId).arg(span);
+            targets.insert(key);
         }
     }
-    return wholeCables.isEmpty()
-               ? QString()
-               : QCoreApplication::translate("CGCS", "考虑摩擦时连续索要驱动具体的索段，请把 %1 改选为具体段。")
-                     .arg(wholeCables.join(QStringLiteral("、")));
+    return {};
 }
 
 QString DrivenSimulationTaskDialog::contactError(const QJsonObject& options, const gt::model::GuiModel* model) {
@@ -863,8 +871,6 @@ void DrivenSimulationTaskDialog::syncContactOptions() {
     contactButton_->setEnabled(!managed);
     const int contacts = int(data["surfaceContacts"].toArray().size());
     const int pulleys = int(data["pulleys"].toArray().size());
-    frictionEnabledCheck_->setText(support ? (gt::ui::isEnglish() ? "Cable slip" : "索段摩擦") :
-                                             QCoreApplication::translate("CGCS", "考虑摩擦"));
     const QString title = gt::ui::isEnglish() ? "Contacts / pulleys" : "接触面 / 滑轮";
     contactButton_->setText(managed
         ? (gt::ui::isEnglish() ? QString("Structure · %1 contacts / %2 pulleys")
@@ -1392,9 +1398,6 @@ void DrivenSimulationTaskDialog::tryAccept() {
         if (dt > duration)
             error = gt::ui::isEnglish() ? "The integration step cannot exceed the leg duration."
                                         : "积分步长不能大于单程时长。请注意毫秒与秒的换算。";
-        else if (frictionEnabled())
-            error = gt::ui::isEnglish() ? "Disable segmented cable slip before enabling inertia."
-                                        : "动力驱动暂不支持索段摩擦，请关闭索段摩擦后再运行。";
         else if (duration / dt > 1000000.)
             error = en ? "Use at most one million integration steps per leg." : "单程最多支持一百万个积分步，请增大步长。";
         else {
@@ -1418,10 +1421,6 @@ void DrivenSimulationTaskDialog::tryAccept() {
     if (error.isEmpty()) {
         const auto effective = driveContactDraft(contactModel_, drivenOptions_.contactOptions);
         error = contactError(effective, contactModel_);
-        if (error.isEmpty() && frictionEnabled() &&
-            (!effective["surfaceContacts"].toArray().isEmpty() || !effective["pulleys"].toArray().isEmpty()))
-            error = gt::ui::isEnglish() ? "Disable cable slip friction when using contact pairs or pulleys." :
-                                          "使用接触对或滑轮时，请关闭连续索分段摩擦。接触摩擦可在各接触对中设置。";
     }
     if (!error.isEmpty()) {
         QMessageBox::warning(this, QCoreApplication::translate("CGCS", "驱动模拟"), error);

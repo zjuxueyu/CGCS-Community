@@ -1,3 +1,4 @@
+#include "analysis/SlidingCableLaw.h"
 #include "analysis/DrivenTimeHistory.h"
 #include "analysis/DriveTimePath.h"
 #include "analysis/DynamicAnalysisService.h"
@@ -37,7 +38,7 @@ struct Row {
 DrivenSimulationResult runDrivenTimeHistory(DrivenSimulationResult result,
         const DrivenSimulationOptions& opt,const FormFindingResult& initial,
         const Series& targets,const Series& deltas,
-        const std::vector<math::Vector3>& supportDirections) {
+        const std::vector<math::Vector3>& supportDirections, std::shared_ptr<SlidingCableLaw> sliding) {
     if(initial.exitFlag<=0 || initial.solution.size()==0)
         throw std::runtime_error("动力驱动初始平衡未收敛，请检查第一个驱动位置或基准构形。");
     const auto& config=opt.dynamicDrive;
@@ -142,12 +143,21 @@ DrivenSimulationResult runDrivenTimeHistory(DrivenSimulationResult result,
             path.restLengthRows.push_back(int(tables.elementTable.rows()-(tables.lineElementIds.end()-it)));
         }
         path.updatePotential=[&](SolverTables& table,double time) {
-            for(size_t i=0;i<spans.size();++i)
+            for(size_t i=0;i<spans.size();++i){
+                const auto& r=opt.drivenElementRanges[i];
+                if(sliding && sliding->contains(r.elementId)) {
+                    sliding->prescribe(r.elementId,r.segmentIndex,value(deltas,i,time));
+                    continue;
+                }
                 table.elementTable(path.restLengthRows[i],4)=value(targets,i,time);
+            }
         };
     }
     DynamicAnalysisOptions dyn;
     dyn.analysisType="driven";
+    dyn.slidingLaw=sliding;
+    dyn.considerCableFriction=bool(sliding);
+    dyn.cableFrictionMu=opt.globalFrictionMu;
     dyn.useJointMotors=false;
     dyn.considerStaticLoads=true;
     dyn.considerGroundContact=opt.considerGroundContact;
@@ -155,9 +165,11 @@ DrivenSimulationResult runDrivenTimeHistory(DrivenSimulationResult result,
     // The displacement-drive timeline has no integrator override. Suppress
     // the alternating high-frequency mode after a contact projection or a
     // change in substep size (notably for stiff cable and pulley systems).
-    if(tables.modelContactOptions.value("unifiedContact").toBool() &&
-       (!tables.surfaceContacts.isEmpty() || !tables.contactMeshes.empty() ||
-        tables.groundContactTable.rows()>0)) {
+    // Stick/slip switches can excite the same high-frequency mode even
+    // without any rigid contact. Use the dissipative Newmark pair here too.
+    if (sliding || (tables.modelContactOptions.value("unifiedContact").toBool() &&
+        (!tables.surfaceContacts.isEmpty() || !tables.contactMeshes.empty() ||
+         tables.groundContactTable.rows()>0))) {
         dyn.newmarkGamma=.55;
         dyn.newmarkBeta=.25*std::pow(.5+dyn.newmarkGamma,2);
     }
@@ -207,6 +219,17 @@ DrivenSimulationResult runDrivenTimeHistory(DrivenSimulationResult result,
         step.index=int(result.steps.size());
         step.time=state.time;step.kineticEnergy=state.kineticEnergy;
         step.success=state.converged;step.residualNorm=state.residualNorm;step.exitFlag=full.exitFlag;
+        step.frictionContacts=state.frictionContacts;
+        for(const auto& contact:step.frictionContacts) {
+            auto& force=full.elementSegmentForces[contact.elementId];
+            if(contact.contactIndex==1){
+                force.clear();
+                force.push_back(contact.leftForce);
+                auto it=std::find(tables.modelElementIds.begin(),tables.modelElementIds.end(),contact.elementId);
+                if(it!=tables.modelElementIds.end())full.elementForces.at(it-tables.modelElementIds.begin())=contact.leftForce;
+            }
+            force.push_back(contact.rightForce);
+        }
         step.formFindingResult=makeRuntimeResultFrame(full);
         for(size_t i=0;i<spans.size();++i) {
             step.targetLengths.push_back(value(targets,i,state.time));

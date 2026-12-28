@@ -6613,6 +6613,18 @@ void MainWindow::populateTaskTree() {
             return;
         }
         QList<QTreeWidgetItem*> drivenResultGroups;
+        const auto addSlipHistory = [](QTreeWidgetItem* parent, const gt::analysis::AnalysisTask& task) {
+            const auto& driven = task.drivenResult.steps;
+            const auto& friction = task.staticResult.frictionSteps;
+            const bool hasGuides = task.typeKey == "drivensimulation"
+                ? std::any_of(driven.begin(), driven.end(), [](const auto& step) { return !step.frictionContacts.empty(); })
+                : std::any_of(friction.begin(), friction.end(), [](const auto& step) { return !step.contacts.empty(); });
+            if (!hasGuides) return;
+            auto* item = addAnalysisPreviewItem(parent,task.id,
+                gt::ui::isEnglish() ? QStringLiteral("Cable slip and tensions") : QStringLiteral("索段张力 / 摩擦滑移"),
+                QStringLiteral("static_friction_table"));
+            applyTaskSectionAppearance(item);
+        };
         const auto addForceDisplacement = [](QTreeWidgetItem* parent, int taskId) {
             auto* item = addAnalysisPreviewItem(parent, taskId,
                                                gt::ui::isEnglish() ? QStringLiteral("Force–displacement curve")
@@ -6679,6 +6691,7 @@ void MainWindow::populateTaskTree() {
                 applyTaskSectionAppearance(curveItem);
 
                 addForceDisplacement(resultItem, task.id);
+                addSlipHistory(resultItem, task);
                 drivenResultGroups.append(resultItem);
                 auto* stepsRootItem = new QTreeWidgetItem(resultItem, {QStringLiteral("Steps")});
                 stepsRootItem->setData(0, kTaskItemKindRole, QStringLiteral("analysis_result_group"));
@@ -6788,13 +6801,7 @@ void MainWindow::populateTaskTree() {
                                      !task.resultModel.beamElements().empty());
 
                 addForceDisplacement(resultItem, task.id);
-                if (!task.staticResult.frictionSteps.empty()) {
-                    auto* frictionItem = new QTreeWidgetItem(resultItem, {QStringLiteral("摩擦状态表")});
-                    frictionItem->setData(0, kTaskItemKindRole, QStringLiteral("analysis_preview"));
-                    frictionItem->setData(0, kTaskIdRole, task.id);
-                    frictionItem->setData(0, kTaskPreviewKindRole, QStringLiteral("static_friction_table"));
-                    applyTaskSectionAppearance(frictionItem);
-                }
+                addSlipHistory(resultItem, task);
 
                 if (task.staticResult.loadSteppingEnabled && !task.staticResult.steps.empty()) {
                     auto* animationItem = new QTreeWidgetItem(resultItem, {QStringLiteral("Animation")});
@@ -6877,6 +6884,7 @@ void MainWindow::populateTaskTree() {
                 applyTaskSectionAppearance(curveItem);
 
                 addForceDisplacement(resultItem, task.id);
+                addSlipHistory(resultItem, task);
                 auto* kinematicCurveItem =
                     new QTreeWidgetItem(resultItem, {task.dynamicResult.motorHistory.empty()
                         ? QStringLiteral("速度/加速度时程曲线")
@@ -9175,7 +9183,6 @@ void MainWindow::handleTaskTreeSelectionChanged() {
                 openDynamicResponseCurveDialog(*mutableTask);
             }
         } else if (previewKind == QStringLiteral("static_friction_table")
-                   && task->typeKey == QStringLiteral("static")
                    && task->hasResult) {
             gt::analysis::AnalysisTask* mutableTask = selectedAnalysisTask();
             if (mutableTask != nullptr) {

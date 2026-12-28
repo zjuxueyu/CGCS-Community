@@ -240,7 +240,9 @@ inline QString normalizedFormFindingAlgorithm(const QString& algorithmName) {
     return QStringLiteral("improved_lm");
 }
 
+class SlidingCableLaw;
 struct FormFindingOptions {
+    std::shared_ptr<SlidingCableLaw> slidingLaw; // transient, only for a coupled history
     struct LoadGroupFactor {
         int loadGroupId = 0;
         double factor = 1.0;

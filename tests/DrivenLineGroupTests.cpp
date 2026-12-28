@@ -7,6 +7,9 @@
 #include "MainWindow.h"
 #include "SceneViewportWidget.h"
 #include "dialogs/DrivenSimulationTaskDialog.h"
+#include "dialogs/CableFrictionHistoryDialog.h"
+#include "io/ProjectFileService.h"
+#include <QFile>
 #include "tasks/MainWindowTaskExecutionHelpers.h"
 #include "ui/UiScale.h"
 
@@ -146,6 +149,88 @@ void selectMember(DrivenSimulationTaskDialog& dialog, int elementId) {
     for (int row = 0; row < list->count(); ++row) {
         if (list->item(row)->data(Qt::UserRole).toInt() == elementId) {
             list->item(row)->setSelected(true);
+        }
+    }
+}
+
+void runSlipHistory() {
+    auto task = gt::analysis::makeDrivenSimulationTask(1, "A");
+    task.hasResult = true;
+    task.runtimeStatus = "completed";
+    task.drivenOptions.frictionMode = "enabled";
+    task.drivenOptions.dynamicDrive = {{"enabled", true},{"duration",0.2},{"timeStep",0.1}};
+    task.drivenResult.completedStepCount = task.drivenResult.stepCount = 3;
+    gt::analysis::AnalysisTask dynamic;
+    dynamic.id = 2;
+    dynamic.typeKey = "dynamic";
+    dynamic.hasResult = true;
+    dynamic.runtimeStatus = "completed";
+    dynamic.dynamicOptions.considerCableFriction = true;
+    dynamic.staticResult.stepCount = dynamic.staticResult.completedStepCount = 3;
+    for (int i = 0; i < 3; ++i) {
+        auto& s = task.drivenResult.steps.emplace_back();
+        s.success = true;
+        s.index = i+1;
+        s.time = .1*i;
+        auto& q = dynamic.staticResult.steps.emplace_back();
+        q.index = i+1;
+        q.success = true;
+        q.loadFactor = s.time;
+        dynamic.staticResult.responseXAxisValues.push_back(s.time);
+        auto& stored = dynamic.staticResult.frictionSteps.emplace_back();
+        stored.stepEndFactor = s.time;
+        for (int j : {1,2}) {
+            auto makeContact = [i,j](auto& c) {
+                c.elementId = 1;
+                c.contactIndex = j;
+                c.subnodeId = j+1;
+                c.state = i ? "slip_forward" : "stick";
+                c.leftForce = 4. + j;
+                c.rightForce = 5. + j;
+                c.slip = .001*i*j;
+                c.wrapAngle = std::numbers::pi/2.;
+                c.dissipatedEnergy = c.slip;
+            };
+            makeContact(s.frictionContacts.emplace_back());
+            makeContact(stored.contacts.emplace_back());
+        }
+    }
+    QTemporaryDir dir;
+    gt::io::ProjectWorkspace ws;
+    ws.analysisTaskState.tasks = {task,dynamic};
+    QString error;
+    const auto file = dir.filePath("slip.cgcs");
+    check(gt::io::ProjectFileService::saveProjectWorkspace(file,ws,&error), "save slip history");
+    gt::io::ProjectWorkspace reopened;
+    check(gt::io::ProjectFileService::loadProjectWorkspace(file,reopened,&error), "reload slip history");
+    check(reopened.analysisTaskState.tasks.size() == 2, "both task types restored");
+    for (const auto& result : reopened.analysisTaskState.tasks) {
+        gt::ui::CableFrictionHistoryDialog history(result);
+        check(history.available(), "friction data survives reload");
+        auto* table = history.findChild<QTableWidget*>("cableSlipGuides");
+        auto* frame = history.findChild<QSpinBox*>("cableSlipFrame");
+        auto* y = history.findChild<QComboBox*>("cableSlipQuantity");
+        check(table && frame && y && table->rowCount() == 2 && y->count() == 6,
+              "two guides and all force, slip, wrap and work channels");
+        check(history.curve().points.size() == 3 && history.curve().points.last() == QPointF(.2,5.),
+              "force curve follows physical time");
+        table->setCurrentCell(1,3);
+        y->setCurrentIndex(2);
+        check(history.curve().points.last().y() == 4., "selected guide slip in mm");
+        frame->setValue(2);
+        check(table->item(1,6)->text().toDouble() == 90. && table->item(1,5)->text().toDouble() == 2.,
+              "scrubbed angle and slip update");
+        y->setCurrentIndex(5);
+        check(std::abs(history.curve().points.last().y()-.006) < 1.e-10, "cumulative work summed across guides");
+        const auto path = dir.filePath("slip.csv");
+        check(history.writeCsv(path,&error), "export slip CSV");
+        QFile csv(path);
+        check(csv.open(QIODevice::ReadOnly | QIODevice::Text) && csv.readAll().count('\n') == 7,
+              "one CSV row per guide and frame");
+        if (!shotDir.isEmpty()) {
+            history.show();
+            drainEvents();
+            shot(history, "slip_" + result.typeKey);
         }
     }
 }
@@ -302,7 +387,7 @@ void runDialogOnly() {
     check(stepSpin(freshDialog, 0, 4)->value() == 1 && stepSpin(freshDialog, 0, 5)->value() == 5,
           "the empty group spans steps 1..stepCount");
 
-    // 考虑摩擦时连续索只能按具体段驱动：整根选了连续索 E1，确定被拦下；不考虑摩擦或改选段后放行。
+    // Whole-cable selection feeds the inlet span. An explicit span 1 would double-drive it.
     gt::analysis::AnalysisTask frictionTask = gt::analysis::makeDrivenSimulationTask(3, QStringLiteral("friction"));
     frictionTask.drivenOptions.driverMode = QStringLiteral("line");
     frictionTask.drivenOptions.frictionMode = QStringLiteral("enabled");
@@ -325,15 +410,8 @@ void runDialogOnly() {
     frictionDialog.setFrictionSegmentCableIds({1});
     frictionDialog.setTask(frictionTask);
     check(frictionDialog.frictionEnabled(), "a friction task opens with friction on");
-    const QString wholeError = frictionDialog.lineDriveSelectionError();
-    check(wholeError.contains(QStringLiteral("E1")) && !wholeError.contains(QStringLiteral("E2")),
-          "under friction the whole continuous cable E1 is refused, the ordinary element E2 is not");
-    QCheckBox* frictionCheck = nullptr;
-    for (QCheckBox* box : frictionDialog.findChildren<QCheckBox*>()) {
-        if (box->text() == QStringLiteral("考虑摩擦")) {
-            frictionCheck = box;
-        }
-    }
+    check(frictionDialog.lineDriveSelectionError().isEmpty(), "whole continuous cable feeds span 1");
+    auto* frictionCheck = frictionDialog.findChild<QCheckBox*>("drivenCableSlip");
     check(frictionCheck != nullptr, "friction check box exists");
     frictionCheck->setChecked(false);
     check(frictionDialog.lineDriveSelectionError().isEmpty(), "without friction the whole cable is accepted");
@@ -347,10 +425,26 @@ void runDialogOnly() {
     check(preview.size() == 1 && preview.front().segmentIndex == 2
           && preview.front().label.endsWith(QStringLiteral("E1-S2")), "segment preview keeps its segment number");
     check(frictionDialog.lineDriveSelectionError().isEmpty(), "re-picked as segment E1-S2 it is accepted");
-    const gt::analysis::DrivenElementDriveRange* segmentRange = rangeFor(frictionDialog.resultTask(), 1);
+    const auto selectedSegment = frictionDialog.resultTask();
+    const gt::analysis::DrivenElementDriveRange* segmentRange = rangeFor(selectedSegment, 1);
     check(segmentRange != nullptr && segmentRange->segmentIndex == 2
               && frictionDialog.resultTask().drivenOptions.frictionMode == QStringLiteral("enabled"),
           "the saved drive targets E1 segment 2 with friction on");
+    frictionTask.drivenOptions.dynamicDrive = {{"enabled",true},{"duration",1.0},{"timeStep",.001}};
+    frictionTask.drivenOptions.globalFrictionMu = 0.;
+    frictionDialog.setTask(frictionTask);
+    const auto timed = frictionDialog.resultTask();
+    check(timed.drivenOptions.dynamicDrive.value("enabled").toBool()
+              && timed.drivenOptions.frictionMode == "enabled"
+              && timed.drivenOptions.globalFrictionMu == 0.,
+          "inertia and zero coefficient are preserved with the inlet drive");
+    auto inlet = frictionTask.drivenOptions.drivenElementRanges.front();
+    inlet.segmentIndex = 1;
+    frictionTask.drivenOptions.drivenElementRanges.push_back(inlet);
+    frictionDialog.setTask(frictionTask);
+    check(frictionDialog.lineDriveSelectionError().contains("E1"),
+          "simultaneous inlet and span 1 schedules are rejected");
+
 }
 
 QTreeWidgetItem* taskItem(QTreeWidget& tree, int taskId) {
@@ -516,6 +610,7 @@ int main(int argc, char** argv) {
     int code = 0;
     try {
         runDialogOnly();
+        runSlipHistory();
         MainWindow window;
         window.resize(1600, 960);
         window.show();

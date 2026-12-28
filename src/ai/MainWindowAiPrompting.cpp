@@ -615,6 +615,11 @@ QStringList MainWindow::aiGuidePacksForRequest(const QString& userMessage,
         appendUnique(&packs, QStringLiteral("modelling"));
     if (containsAnyText(normalized, {"接触单元","点接触","吸附","排斥"}))
         appendUnique(&packs, QStringLiteral("line_elements"));
+    if (containsAnyText(normalized, {"连续索","滑索","索段张力","索孔","过孔摩擦","摩擦耗能",
+                                     "cable_friction","cablefriction","sliding cable"})) {
+        appendUnique(&packs, QStringLiteral("driven_simulation"));
+        appendUnique(&packs, QStringLiteral("result_reading"));
+    }
     if (jointDriveRequest || containsAnyText(normalized, {"碰撞","接触","摩擦","contact_settings","collision","面面接触","surfaceContacts","接触方法","摩擦锥","恢复系数","unifiedcontact","contactrestitution","restitution","friction cone","增广拉格朗日","罚函数","contactMethod","augmented_lagrangian","滑轮","落锤","多稳态","双稳态","支座位移"})) {
         appendUnique(&packs, QStringLiteral("joint_drives"));
     }
@@ -774,6 +779,7 @@ QStringList MainWindow::aiGuidePacksForTool(const QString& toolName) const {
         {QStringLiteral("analysis.create_dynamic_task"), {QStringLiteral("joint_drives"), QStringLiteral("static_analysis"), QStringLiteral("result_reading")}},
         {QStringLiteral("analysis.update_drives"), {QStringLiteral("joint_drives"), QStringLiteral("static_analysis")}},
         {QStringLiteral("analysis.optimize_drives"), {QStringLiteral("joint_drives"), QStringLiteral("result_reading")}},
+        {QStringLiteral("post.read_cable_friction"), {QStringLiteral("driven_simulation"), QStringLiteral("result_reading")}},
         {QStringLiteral("post.read_drive_results"), {QStringLiteral("joint_drives"), QStringLiteral("result_reading")}},
         {QStringLiteral("post.read_dynamic_results"), {QStringLiteral("static_analysis"), QStringLiteral("result_reading")}},
         {QStringLiteral("analysis.create_static_task"), {QStringLiteral("static_analysis")}},
@@ -930,8 +936,8 @@ QString MainWindow::currentWorkspaceContextText() const {
     } else if (currentWorkspaceTab_ == AnalysisTab) {
         workspaceKey = QStringLiteral("analysis");
         workspaceLabel = QStringLiteral("分析/后处理");
-        preferredTools = QStringLiteral("analysis.*, post.query_results, post.read_result_steps, post.read_drive_results, post.show_result/export");
-        workflowHint = QStringLiteral("优先处理分析任务和结果。查看已有结果时直接读取。关节电机时程查 analysis.read_drives，驱动模拟及其动力效应设置查 analysis.get_driven_task。");
+        preferredTools = QStringLiteral("analysis.*, post.query_results, post.read_result_steps, post.read_drive_results, post.read_cable_friction, post.show_result/export");
+        workflowHint = QStringLiteral("优先处理分析任务和结果。查看已有结果时直接读取。关节电机时程查 analysis.read_drives，驱动模拟及其动力效应设置查 analysis.get_driven_task。连续索分段张力、滑移与摩擦耗能查 post.read_cable_friction。");
     }
 
     QStringList lines;
@@ -1163,7 +1169,7 @@ QJsonObject MainWindow::buildAiRequestPayload(const QString& userMessage,
                       "只有必需参数无法推断、操作具有破坏性/高风险，或正确的 CGCS 任务/模块/工具路径确实不确定时，才询问用户。"
                       "始终把当前激活的工作区作为主要上下文，优先使用匹配当前工作区的工具。"
                       "除非用户明确要求，或任务无法用当前概念流程完成，否则不要切换概念工作流。"
-                      "按秒的关节、索长驱动用 analysis.read_drives 核对设置，已有轴结果用 post.read_drive_results。驱动模拟及其动力效应 dynamicDrive 用 analysis.get_driven_task 查设置。"
+                      "按秒的关节、索长驱动用 analysis.read_drives 核对设置，已有轴结果用 post.read_drive_results。连续索张力、滑移和累计耗能用 post.read_cable_friction。驱动模拟及其动力效应 dynamicDrive 用 analysis.get_driven_task 查设置。"
                       "驱动模拟的“自动细分”对应 dynamicDrive.autoContactTimeStep，默认开启。关闭后仍计算接触力，输出间隔按外层时间步计。"
                       "动力统一接触（摩擦锥）使用 model.set_contacts 的顶层 unifiedContact，仅在动力和考虑惯性的驱动中生效。可传 contactRestitution（0 到 1），clearContactRestitution=true 恢复按阻尼比换算。切换面接触方法先用 model.read_contacts，逐对修改 surfaceContacts 的 contactMethod，罚函数法为 penalty，增广拉格朗日法为 augmented_lagrangian，再用 model.set_contacts 回写整组。"
                       "建模请求需要先规划几何，按需创建节点/单元/荷载/约束，适配视图，然后给出简洁完成报告。"

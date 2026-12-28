@@ -1,3 +1,4 @@
+#include "analysis/SlidingCableLaw.h"
 #include "model/AxialSpring.h"
 #include "analysis/JointReactionGauge.h"
 #include "analysis/FormFindingService.h"
@@ -975,7 +976,12 @@ SingleSolveResult runSingleFormFindingSolve(const gt::model::GuiModel& guiModel,
     // Attach the contact operator exactly once, retaining its multiplier
     // update alongside the residual/tangent so AL iterations reuse the AD graph.
     auto surfaces=std::exchange(single.result.tables.surfaceContacts,QJsonArray{});
-    single.system = gt::analysis::CasadiEquilibriumSystemBuilder::build(single.result.tables);
+    if(options.slidingLaw){
+        auto elastic=single.result.tables;
+        options.slidingLaw->strip(elastic);
+        single.system=gt::analysis::CasadiEquilibriumSystemBuilder::build(elastic);
+        options.slidingLaw->attach(single.system,single.result.tables);
+    } else single.system = gt::analysis::CasadiEquilibriumSystemBuilder::build(single.result.tables);
     single.result.tables.surfaceContacts=std::move(surfaces);
     const auto augment=gt::analysis::addDrivenContact(single.system,single.result.tables);
     emitStage(options, QStringLiteral("build_casadi_system"), stageStart);
@@ -1139,6 +1145,30 @@ SingleSolveResult runSingleFormFindingSolve(const gt::model::GuiModel& guiModel,
                                                              scaledSparseJacobianFunction);
     };
     auto solveResult=solve(initialGuess);
+    // At the first take-up many guides can switch simultaneously. Continue
+    // the trial cone from zero to its specified width using one AD graph.
+    // No trial changes the accepted stock, surface multipliers or slip.
+    if(options.slidingLaw && solveResult.exitFlag<=0 && solveResult.exitFlag!=-2) {
+        auto& law=*options.slidingLaw;
+        struct Reset { gt::analysis::SlidingCableLaw& law; ~Reset(){law.trialFrictionFraction(1.);} } reset{law};
+        law.trialFrictionFraction(0.);
+        auto trial=solve(initialGuess);
+        if(trial.exitFlag==-2)solveResult=std::move(trial);
+        else if(trial.exitFlag>0){
+            double a=0.,h=.25;
+            for(int iteration=0;iteration<32 && h>=1./256.;++iteration) {
+                const double b=std::min(1.,a+h);
+                law.trialFrictionFraction(b);
+                auto next=solve(trial.x);
+                if(next.exitFlag==-2 || (b==1. && next.exitFlag>0)){
+                    solveResult=std::move(next);break;
+                }
+                if(next.exitFlag<=0){h*=.5;continue;}
+                trial=std::move(next);
+                a=b;h*=1.5;
+            }
+        }
+    }
     if(augment) {
         gt::analysis::LevenbergMarquardtOutput combined;
         constexpr int maxAugmentations=24;

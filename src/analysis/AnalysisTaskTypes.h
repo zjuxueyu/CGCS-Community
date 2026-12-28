@@ -1,5 +1,6 @@
 #pragma once
 
+#include <limits>
 #include <QString>
 #include <QVector>
 
@@ -55,6 +56,8 @@ struct AnalysisTask {
         double rightForce = 0.0;
         double logForceRatio = 0.0;
         double utilization = 0.0;
+        // Cumulative at this guide. Older projects did not store friction work.
+        double dissipatedEnergy = std::numeric_limits<double>::quiet_NaN();
     };
     struct StaticFrictionStepResult {
         int parentStepIndex = 0;

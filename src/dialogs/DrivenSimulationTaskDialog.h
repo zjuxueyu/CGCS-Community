@@ -109,10 +109,10 @@ public:
     // 返回当前组新增的成员数。
     int addElementsToCurrentGroup(const QVector<ElementOption>& elements);
     QString driverMode() const { return drivenOptions_.driverMode; }
-    // 考虑摩擦时会拆成索段的连续索；这些索只能按具体段驱动（见 isDrivenFrictionSegmentCable）。
+    // 连续索以原单元或具体段选取。启用摩擦后，整根收放对应第 1 段。
     void setFrictionSegmentCableIds(const QSet<int>& elementIds) { frictionSegmentCableIds_ = elementIds; }
     bool frictionEnabled() const;
-    // 线驱动选择不合法时的提示（考虑摩擦时整根选了连续索），合法时为空。确定按钮据此拦截。
+    // 启用摩擦时拒绝对同一段的重复驱动。
     QString lineDriveSelectionError() const;
     void addCurrentInflationLoadId(int loadId);
     void addCurrentJointId(int constraintId);
