@@ -1,6 +1,8 @@
 # CGCS
 
-[简体中文](../README.md) · [Windows installer](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS_Setup.exe) · [Portable ZIP](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS-portable.zip) · [Examples](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS-Examples.zip) · [Interactive site](https://zjuxueyu.github.io/CGCS-Community/?lang=en) · [Source](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/SOURCE.md)
+**[Project homepage](https://zjuxueyu.github.io/CGCS-Community/?lang=en)**
+
+[简体中文](../README.md) · [Windows installer](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS_Setup.exe) · [Portable ZIP](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS-portable.zip) · [Examples](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS-Examples.zip) · [Source](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/SOURCE.md)
 
 **CGCS** (Constrained General Cable Structures) is a desktop application for nonlinear analysis and optimization in structural engineering, mechanical engineering and robotics. You can combine cables, including continuous cables, with bars, beams, membranes and rigid bodies in a single 3D model, solve for static equilibrium and dynamic response, and replay the results.
 

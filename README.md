@@ -1,6 +1,8 @@
 # CGCS
 
-[English](docs/README.en.md) · [Windows 安装版](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS_Setup.exe) · [免安装版](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS-portable.zip) · [下载算例](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS-Examples.zip) · [交互主页](https://zjuxueyu.github.io/CGCS-Community/) · [源码导览](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/SOURCE.md)
+**[项目主页](https://zjuxueyu.github.io/CGCS-Community/)**
+
+[English](docs/README.en.md) · [Windows 安装版](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS_Setup.exe) · [免安装版](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS-portable.zip) · [下载算例](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS-Examples.zip) · [源码导览](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/SOURCE.md)
 
 **CGCS**（Constrained General Cable Structures）是一款面向结构工程、机械工程与机器人领域的非线性分析与优化软件。用户可以在三维视图中组合索（含连续索）、杆、梁、膜和刚体，求解结构的静力平衡与动力响应，并回放分析结果。
 
