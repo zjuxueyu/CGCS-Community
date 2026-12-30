@@ -54,9 +54,9 @@ A 1.5 kg hammer falls 510 mm along twin guides and strikes the carriage. The ini
 
 ![Hammer impact and cable response](images/drop-510-200.gif)
 
-[Interactive replay](https://zjuxueyu.github.io/CGCS-Community/?lang=en#impact) · [Download Drop-510_200.cgcs](https://github.com/zjuxueyu/CGCS-Community/raw/refs/heads/gh-pages/projects/Drop-510_200.cgcs) · [Offline website ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/gh-pages.zip)
+[Interactive replay](https://zjuxueyu.github.io/CGCS-Community/?lang=en#impact) · [Download Drop-510_200.cgcs](https://github.com/zjuxueyu/CGCS-Community/raw/refs/heads/gh-pages/projects/Drop-510_200.cgcs)
 
-Under **Modeling**, select **Go to impact** to view the first saved frame with hammer–carriage contact (0.325 s). Drag the timeline to inspect individual frames or export the data as CSV. For offline use, extract the ZIP and open `index.html`.
+Under **Modeling**, select **Go to impact** to view the first saved frame with hammer–carriage contact (0.325 s). Drag the timeline to inspect individual frames or export the data as CSV.
 
 ## Installation
 

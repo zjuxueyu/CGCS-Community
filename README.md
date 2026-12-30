@@ -54,9 +54,9 @@ CGCS 用**广义自由度**描述节点平移、梁截面转动和刚体运动�
 
 ![双稳态落锤碰撞与张紧索响应](docs/images/drop-510-200.gif)
 
-[在线回放](https://zjuxueyu.github.io/CGCS-Community/#impact) · [下载 Drop-510_200.cgcs](https://github.com/zjuxueyu/CGCS-Community/raw/refs/heads/gh-pages/projects/Drop-510_200.cgcs) · [离线主页 ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/gh-pages.zip)
+[在线回放](https://zjuxueyu.github.io/CGCS-Community/#impact) · [下载 Drop-510_200.cgcs](https://github.com/zjuxueyu/CGCS-Community/raw/refs/heads/gh-pages/projects/Drop-510_200.cgcs)
 
-在「刚柔耦合」中点击「定位碰撞」，即可查看首次记录到碰撞的输出帧（0.325 s）。拖动时间轴可逐帧查看，也可导出 CSV。离线浏览时解压 ZIP 后打开 `index.html`。
+在「刚柔耦合」中点击「定位碰撞」，即可查看首次记录到碰撞的输出帧（0.325 s）。拖动时间轴可逐帧查看，也可导出 CSV。
 
 ## 安装与编译
 
