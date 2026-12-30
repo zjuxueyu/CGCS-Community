@@ -2,7 +2,7 @@
 
 首次编译需要联网，建议预留数十 GB 磁盘空间。脚本会优先使用已有工具，按需下载依赖。没有缓存时，整个过程可能需要数小时。
 
-1. [下载源码](https://github.com/zjuxueyu/CGCS-Community/archive/refs/tags/v0.11.0.zip)，完整解压到路径较短、可写的目录，例如 `D:\CGCS`。
+1. [下载源码](https://github.com/zjuxueyu/CGCS-Community/archive/refs/tags/v0.12.0.zip)，完整解压到路径较短、可写的目录，例如 `D:\CGCS`。
 2. 双击 **`build.bat`**。如果缺少微软 C++ 编译工具，请阅读许可条款，确认同意后输入 `y`，按提示完成安装。若系统要求重启，请在重启后再次运行脚本。
 3. 看到 **构建完成** 后，打开 `build\Release\cgcs.exe`。修改源码后，再次双击 `build.bat` 即可增量编译。
 

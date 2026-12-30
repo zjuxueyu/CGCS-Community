@@ -10256,7 +10256,8 @@ void SceneViewportWidget::renderForegroundOverlay(QPainter& painter,
         painter.setFont(versionFont);
         painter.drawText(QRectF(safeRect.left() + sp(49.0), safeRect.top() + sp(22.0), sp(180.0), sp(14.0)),
                          Qt::AlignLeft | Qt::AlignVCenter,
-                         QCoreApplication::translate("CGCS", "%1 内测版").arg(QString::fromLatin1(gt::app::kDisplayVersion)));
+                         QStringLiteral("%1 %2").arg(QString::fromLatin1(gt::app::kDisplayVersion),
+                                                     QString::fromLatin1(gt::app::kReleaseChannel)));
     }
 
     if (displayOptions_.showAxis && !galleryCell) {

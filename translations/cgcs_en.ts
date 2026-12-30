@@ -473,8 +473,12 @@ Stage: %2 | Progress: %3 / %4</translation>
       <translation>%1 internal pressure</translation>
     </message>
     <message>
-      <source>%1 内测版</source>
-      <translation>%1 Internal edition</translation>
+      <source>单片拉回应力云图 (MPa)</source>
+      <translation>Single-panel pull-back stress map (MPa)</translation>
+    </message>
+    <message>
+      <source>已应用回代平衡模型，共 %1 个节点，更新 %2 个膜单元，保留 %3 个线单元</source>
+      <translation>Applied the equilibrated model with %1 nodes. Updated %2 membrane elements and retained %3 line elements.</translation>
     </message>
     <message>
       <source>%1 刚体</source>

@@ -61,7 +61,7 @@ def files(crt):
         tree(root / name, name)
     for name in ("CGCS-English.cmd", "START.html", "README.md", "BUILDING.md", "LICENSE.md", "THIRD_PARTY_NOTICES.md",
                  "docs/README.en.md", "docs/CONTRIBUTING.md", "docs/SECURITY.md",
-                 "docs/QUICKSTART.md", "docs/SOURCE.md", "docs/ROBOTICS.md", "CGCS-Robots.cmd",
+                 "docs/QUICKSTART.md", "docs/SOURCE.md", "docs/MEMBRANE_CUTTING.md", "docs/ROBOTICS.md", "CGCS-Robots.cmd",
                  "docs/SURFACE_CONTACT_PLAYBACK.md", "docs/VIEWPORT_RENDERING.md",
                  "docs/SLIDING_CABLES.md", "docs/REDUNDANT_CONSTRAINTS.md", "docs/AXIAL_SPRINGS.md"):
         add(root / name, name)

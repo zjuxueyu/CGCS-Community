@@ -8,10 +8,10 @@ CGCS 打开工程后直接读取两个刚体、两个支座、一根连续索和
 
 ## 自动复现
 
-先编译 CGCS Release。应用内导入使用 OpenCASCADE。若直接测试软件界面，把环境变量 CGCS_GUIDE_DRAWINGS 设为图纸目录、CGCS_INTERACTIVE 设为 1，运行下方的 AiGuideProjectsTests.cpp 即可。离线网格也可按下列方式生成。以下 PowerShell 命令在仓库根目录执行，使用已配置的 VCVARS64 和 QT_ROOT_DIR。图纸目录里需要有 1010加工_上部.igs（移动件）和 1215下半部分结构.igs（固定件，带张紧弹簧）。如旧网格仍保存在本地，请为新网格使用另一个空目录。
+先编译 CGCS Release。应用内导入使用 OpenCASCADE。若直接测试软件界面，把环境变量 CGCS_GUIDE_DRAWINGS 设为图纸目录、CGCS_INTERACTIVE 设为 1，运行下方的 AiGuideProjectsTests.cpp 即可。离线网格也可按下列方式生成。以下 PowerShell 命令在仓库根目录执行，使用已配置的 VCVARS64 和 QT_ROOT_DIR。示例路径请替换为本机路径。图纸目录里需要有 1010加工_上部.igs（移动件）和 1215下半部分结构.igs（固定件，带张紧弹簧）。如旧网格仍保存在本地，请为新网格使用另一个空目录。
 
 ```powershell
-$drawings = "D:\工作\2026\nc_revise\图纸"
+$drawings = "D:\CGCS-data\drawings"
 $folder = Join-Path (Get-Location) "build/guide-example"
 $env:CGCS_GUIDE_CAD = Join-Path $folder "iges-upper-1010"
 python tools/examples/import_guide_iges.py $drawings --out $env:CGCS_GUIDE_CAD
@@ -28,10 +28,10 @@ python tests/run_solid_modeling_integration_tests.py --source tests/AiGuideProje
 
 每次运行会写入 Input.cgcs、Solved.cgcs、Curve.json。请使用空输出目录。测试先保存并重新打开工程，调用 analysis.run_task，重开已求解工程，再分页读取 post.read_result_steps 的力–位移数据。省略 CGCS_GUIDE_CAD 时运行独立平轨测试。若需要截图，可事先设置环境变量 CGCS_RENDER 为 1。
 
-用论文试验目录或已提取的 measurements.json 对照。输入也可以换成荷载–位移窗口导出的 CSV，前两列应为同一支座的 Uz 和 Fz。
+用本地试验数据目录或已提取的 measurements.json 对照。输入也可以换成荷载–位移窗口导出的 CSV，前两列应为同一支座的 Uz 和 Fz。
 
 ```powershell
-python tools/validate_sliding_interface.py "D:\工作\2026\nc_revise\submit\data and code" "$folder/compare" --trilinear "$folder/trilinear/Curve.json" --bistable "$folder/bistable/Curve.json"
+python tools/validate_sliding_interface.py "D:\CGCS-data\measurements" "$folder/compare" --trilinear "$folder/trilinear/Curve.json" --bistable "$folder/bistable/Curve.json"
 ```
 
 ## 动力驱动

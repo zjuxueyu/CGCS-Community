@@ -5,7 +5,7 @@ if(CGCS_ENABLE_MKL)
     list(APPEND VCPKG_MANIFEST_FEATURES "mkl")
 endif()
 
-project(GeneralTensegrityNative VERSION 0.11.0 LANGUAGES CXX)
+project(GeneralTensegrityNative VERSION 0.12.0 LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 20)
