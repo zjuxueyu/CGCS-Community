@@ -141,12 +141,6 @@ const names = {
     "输电塔与悬链线",
     "Transmission line and towers"
   ],
-  "toll": [
-    "索膜",
-    "Membranes",
-    "索膜收费大棚",
-    "Tensile toll canopy"
-  ],
   "arch": [
     "刚柔耦合",
     "Rigid–flexible",
@@ -225,8 +219,7 @@ const more = [
   "air",
   "susp",
   "continuous",
-  "modal",
-  "toll"
+  "modal"
 ];
 const projectKeys = {
   "art": "art",

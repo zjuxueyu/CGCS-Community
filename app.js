@@ -33,7 +33,9 @@ const url = (k, ext) => media(k + "." + ext);
 let picked = new Set();
 try {
   picked = new Set(
-    JSON.parse(localStorage.getItem("cgcs-v9-selection") || "[]").filter((k) => allKeys.includes(k)),
+    JSON.parse(localStorage.getItem("cgcs-v9-selection") || "[]")
+      .map((k) => k === "toll" ? "m30" : k) // Keep bookmarks for the canopy's 3D model.
+      .filter((k) => allKeys.includes(k)),
   );
 } catch {}
 function label(el, s) {
