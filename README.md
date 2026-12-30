@@ -1,18 +1,30 @@
 # CGCS
 
-[English](docs/README.en.md) · [项目主页与演示](https://zjuxueyu.github.io/CGCS-Community/) · [下载 Windows 版](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe) · [源码导览](docs/SOURCE.md)
+[English](docs/README.en.md) · [Windows 安装版](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.11.0/CGCS_Setup.exe) · [免安装版](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.11.0/CGCS-portable.zip) · [下载算例](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.11.0/CGCS-Examples.zip) · [交互主页 ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/gh-pages.zip) · [源码导览](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/docs/SOURCE.md)
 
 **CGCS**（Constrained General Cable Structures）是一款面向结构工程、机械工程与机器人领域的非线性分析与优化软件。用户可以在三维视图中组合索（含连续索）、杆、梁、膜和刚体，求解结构的静力平衡与动力响应，并回放分析结果。
 
+<details>
+<summary><strong>v0.11.0 · 更新记录</strong>　2026-12-30</summary>
+
+- 支持[点选接触面、预览碰撞外形](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/docs/SURFACE_CONTACT_PLAYBACK.md)和自动检测刚体碰撞。可在[双稳态落锤算例](#双稳态落锤碰撞)中同步查看滑座运动和索力变化。
+- [连续索](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/docs/SLIDING_CABLES.md)可绕有限半径滑轮滑移，支持[轴向弹簧和阻尼器](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/docs/AXIAL_SPRINGS.md)。
+- 关节可采用理想位置驱动或有限输出电机。按 **Ctrl+Alt+R** 打开[刚柔四足算例](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/docs/ROBOTICS.md)。
+- [动力回放](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/docs/VIEWPORT_RENDERING.md)可同步显示响应曲线，改进了平衡、冲击和稳定性分析中的[冗余约束反力计算](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/docs/REDUNDANT_CONSTRAINTS.md)。
+
+[版本源码](https://github.com/zjuxueyu/CGCS-Community/tree/v0.11.0) · [历史版本](https://github.com/zjuxueyu/CGCS-Community/releases)
+
+</details>
+
 CGCS 用**广义自由度**描述节点平移、梁截面转动和刚体运动，将单元应变能、外力势能和约束项写成**统一的能量表达式**。求解器通过**自动微分**建立平衡方程和约束方程，并计算相应的雅可比矩阵。针对不同的分析与优化任务，CGCS 采用信赖域法、同伦法等通用的非线性数值求解策略。
 
-**[刚柔耦合建模](https://zjuxueyu.github.io/CGCS-Community/#coupled)**　通过连接点的运动协调条件和力学平衡条件，联立求解刚体运动与柔性构件变形。连续索在导向点滑移时，相邻索段的无应力长度随之重新分配，摩擦系数和包角限定两侧索力之比。
+**刚柔耦合建模**　通过连接点的运动协调条件和力学平衡条件，联立求解刚体运动与柔性构件变形。关节和索可按给定时程驱动，模拟机械臂运动、四足起跳与落地。连续索在导向点滑移时，相邻索段的无应力长度随之重新分配，摩擦系数和包角限定两侧索力之比。
 
-**[非线性分析](https://zjuxueyu.github.io/CGCS-Community/#solver)**　静力分析根据当前构形更新内力和切线刚度，迭代求解平衡方程。变量缩放和自适应阻尼有助于改善强非线性和病态问题的收敛性。动力分析采用 Newmark 法或 HHT-α 法离散运动方程，在每个时间步内迭代求解动力平衡。
+**非线性分析**　静力分析根据当前构形更新内力和切线刚度，迭代求解平衡方程。变量缩放和自适应阻尼有助于改善强非线性和病态问题的收敛性。动力分析采用 Newmark 法或 HHT-α 法离散运动方程，在每个时间步内迭代求解动力平衡。可采用摩擦锥模型统一求解面接触、刚体碰撞和地面接触。
 
-**[形态设计与优化](https://zjuxueyu.github.io/CGCS-Community/#design)**　找形根据给定的内力和边界条件求解平衡构形。找力在给定构形和约束条件下，通过平衡矩阵的零空间分析求解自应力模态。对平衡方程进行隐式求导，可得到结构响应对设计变量的灵敏度，用于联合优化节点位置、预应力和截面参数。
+**形态设计与优化**　找形根据给定的内力和边界条件求解平衡构形。找力在给定构形和约束条件下，通过平衡矩阵的零空间分析求解自应力模态。对平衡方程进行隐式求导，可得到结构响应对设计变量的灵敏度，用于联合优化节点位置、预应力和截面参数。
 
-**[内置 AI 智能体](https://zjuxueyu.github.io/CGCS-Community/#ai)**　接入 AI 服务后，智能体结合当前模型和选中的构件解析自然语言指令，将设计目标分解为具体步骤，直接调用 CGCS 的建模、分析与优化工具。智能体根据模型状态、计算结果和求解日志检查设计约束、诊断收敛问题，并调整后续操作。
+**内置 AI 智能体**　接入 AI 服务后，智能体结合当前模型和选中的构件解析自然语言指令，将设计目标分解为具体步骤，直接调用 CGCS 的建模、分析与优化工具。智能体根据模型状态、计算结果和求解日志检查设计约束、诊断收敛问题，并调整后续操作。
 
 ## 快速上手
 
@@ -29,11 +41,21 @@ CGCS 用**广义自由度**描述节点平移、梁截面转动和刚体运动�
 
 [算例操作指南](docs/QUICKSTART.md) · [单独下载算例](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-Examples.zip)
 
+### 双稳态落锤碰撞
+
+1.5 kg 的落锤沿双导杆下落，撞击滑座。落高为 510 mm，张紧索初始索力为 200 N。左侧为台架全景和滑座特写，右侧同步显示落锤下移量 Δz 和索力 T。
+
+![双稳态落锤碰撞与张紧索响应](docs/images/drop-510-200.gif)
+
+[下载 Drop-510_200.cgcs](https://github.com/zjuxueyu/CGCS-Community/raw/refs/heads/gh-pages/projects/Drop-510_200.cgcs) · [下载交互主页](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/gh-pages.zip)
+
+解压主页后打开 `index.html`，在「刚柔耦合」中点击「定位碰撞」，即可查看首次记录到碰撞的输出帧（0.325 s）。拖动时间轴可逐帧查看，也可导出 CSV。
+
 ## 安装与编译
 
 **Windows x64**　运行[安装程序](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe)，或完整解压[免安装版](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-portable.zip) 后运行 `cgcs.exe`。
 
-**从源码编译**　解压[源码 ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/main.zip)，双击 `build.bat`。首次构建需要联网。详见[构建与测试](BUILDING.md)。
+**从源码编译**　解压[源码 ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/tags/v0.11.0.zip)，双击 `build.bat`。首次构建需要联网。详见[构建与测试](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/BUILDING.md)。
 
 ## 参与项目
 
@@ -43,7 +65,7 @@ CGCS 用**广义自由度**描述节点平移、梁截面转动和刚体运动�
 
 ## 许可与联系
 
-CGCS Community v0.10.0 按[使用与分发条款](LICENSE.md) 公开源码。商业分发须另行获得书面授权。[第三方组件](THIRD_PARTY_NOTICES.md) 遵循各自的许可。
+CGCS Community v0.11.0 按[使用与分发条款](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/LICENSE.md) 公开源码。商业分发须另行获得书面授权。[第三方组件](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/THIRD_PARTY_NOTICES.md) 遵循各自的许可。
 
 科研合作、工程交流或商业授权咨询，欢迎联系 [xueyu@bjut.edu.cn](mailto:xueyu@bjut.edu.cn)。
 

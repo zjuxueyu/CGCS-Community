@@ -1,18 +1,30 @@
 # CGCS
 
-[简体中文](../README.md) · [Website and demos](https://zjuxueyu.github.io/CGCS-Community/?lang=en) · [Download for Windows](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe) · [Source guide](SOURCE.md)
+[简体中文](../README.md) · [Windows installer](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.11.0/CGCS_Setup.exe) · [Portable ZIP](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.11.0/CGCS-portable.zip) · [Examples](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.11.0/CGCS-Examples.zip) · [Interactive site ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/gh-pages.zip) · [Source](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/docs/SOURCE.md)
 
 **CGCS** (Constrained General Cable Structures) is a desktop application for nonlinear analysis and optimization in structural engineering, mechanical engineering and robotics. You can combine cables, including continuous cables, with bars, beams, membranes and rigid bodies in a single 3D model, solve for static equilibrium and dynamic response, and replay the results.
 
+<details>
+<summary><strong>v0.11.0 · What’s new</strong>　2026-12-30</summary>
+
+- Select [contact surfaces](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/docs/SURFACE_CONTACT_PLAYBACK.md), preview collision shapes or detect rigid-body collisions automatically. Follow the carriage and cable tension in the [bistable drop test](#bistable-drop-test).
+- Combine [sliding cables](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/docs/SLIDING_CABLES.md) and finite-radius pulleys with [axial springs and dampers](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/docs/AXIAL_SPRINGS.md).
+- Compare prescribed joint motion with motor limits. Press **Ctrl+Alt+R** to open the [rigid–flexible quadruped](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/docs/ROBOTICS.md).
+- Follow response curves during [playback](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/docs/VIEWPORT_RENDERING.md). Reaction calculations now account for [redundant constraints](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/docs/REDUNDANT_CONSTRAINTS.md) during impact, equilibrium and stability analysis.
+
+[Version source](https://github.com/zjuxueyu/CGCS-Community/tree/v0.11.0) · [Previous versions](https://github.com/zjuxueyu/CGCS-Community/releases)
+
+</details>
+
 CGCS uses **generalized degrees of freedom** to describe nodal translations, rotations of beam cross-sections and rigid-body motion. A **single energy functional** combines element strain energies, the potential of external loads and constraint terms. **Automatic differentiation** yields the equilibrium and constraint equations and their Jacobian. Depending on the analysis or optimization task, CGCS uses general-purpose nonlinear solution strategies such as trust-region methods and homotopy continuation.
 
-**[Rigid–flexible modeling](https://zjuxueyu.github.io/CGCS-Community/?lang=en#coupled)**　CGCS solves for rigid-body motion and flexible deformation together by enforcing compatibility and equilibrium at their connections. As a continuous cable slides through a guide, unstressed length transfers between adjacent segments. The friction coefficient and wrap angle bound the ratio of tensions on either side.
+**Rigid–flexible modeling**　CGCS solves for rigid-body motion, joint drives and flexible deformation together by enforcing compatibility and equilibrium at their connections. As a continuous cable slides through a guide, unstressed length transfers between adjacent segments. The friction coefficient and wrap angle bound the ratio of tensions on either side.
 
-**[Nonlinear analysis](https://zjuxueyu.github.io/CGCS-Community/?lang=en#solver)**　The static solver updates internal forces and tangent stiffness at the current configuration and iterates to equilibrium. Variable scaling and adaptive damping help improve convergence in highly nonlinear or ill-conditioned problems. For dynamics, CGCS discretizes the equations of motion with the Newmark or HHT-α method and iterates to dynamic equilibrium within each time step.
+**Nonlinear analysis**　The static solver updates internal forces and tangent stiffness at the current configuration and iterates to equilibrium. Variable scaling and adaptive damping help improve convergence in highly nonlinear or ill-conditioned problems. For dynamics, CGCS discretizes the equations of motion with the Newmark or HHT-α method and iterates to dynamic equilibrium within each time step. The friction-cone solver handles surface contact, rigid-body collisions and ground contact together.
 
-**[Form design and optimization](https://zjuxueyu.github.io/CGCS-Community/?lang=en#design)**　Form-finding determines the equilibrium geometry for prescribed internal forces and boundary conditions. For a given geometry, force-finding projects out constraint reactions and extracts self-stress modes from the null space of the projected equilibrium matrix. Implicit differentiation of the equilibrium equations yields the response sensitivities needed to optimize node positions, prestress and cross-sectional properties together.
+**Form design and optimization**　Form-finding determines the equilibrium geometry for prescribed internal forces and boundary conditions. For a given geometry, force-finding projects out constraint reactions and extracts self-stress modes from the null space of the projected equilibrium matrix. Implicit differentiation of the equilibrium equations yields the response sensitivities needed to optimize node positions, prestress and cross-sectional properties together.
 
-**[Built-in AI agent](https://zjuxueyu.github.io/CGCS-Community/?lang=en#ai)**　Once connected to an AI service, the agent interprets natural language instructions in the context of the current model and selection. It breaks design goals into modeling, analysis and optimization steps and calls CGCS tools to carry them out. The agent uses the updated model state, analysis results and solver logs to check design requirements, diagnose convergence issues and adjust subsequent steps.
+**Built-in AI agent**　Once connected to an AI service, the agent interprets natural language instructions in the context of the current model and selection. It breaks design goals into modeling, analysis and optimization steps and calls CGCS tools to carry them out. The agent uses the updated model state, analysis results and solver logs to check design requirements, diagnose convergence issues and adjust subsequent steps.
 
 ## Getting started
 
@@ -29,11 +41,21 @@ To try the agent, select several lower cables in the space frame, right-click an
 
 [Example walkthrough](QUICKSTART.md#english) · [Download the examples](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-Examples.zip)
 
+### Bistable drop test
+
+A 1.5 kg hammer falls 510 mm along twin guides and strikes the carriage. The initial cable tension is 200 N. The two views show the test rig and the carriage alongside hammer travel Δz and cable tension T.
+
+![Hammer impact and cable response](images/drop-510-200.gif)
+
+[Download Drop-510_200.cgcs](https://github.com/zjuxueyu/CGCS-Community/raw/refs/heads/gh-pages/projects/Drop-510_200.cgcs) · [Download the interactive website](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/gh-pages.zip)
+
+Extract the website and open `index.html`. Under **Modeling**, select **Go to impact** to view the first saved frame with hammer–carriage contact (0.325 s). Drag the timeline to inspect individual frames or export the data as CSV.
+
 ## Installation
 
 **Windows x64**　Run the [installer](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe) or extract the entire [portable ZIP](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-portable.zip) and open `cgcs.exe`.
 
-**Building from source**　Extract the [source ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/main.zip) and double-click `build.bat`. The first build needs internet access. See the [build and test guide](../BUILDING.md).
+**Building from source**　Extract the [source ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/tags/v0.11.0.zip) and double-click `build.bat`. The first build needs internet access. See the [build and test guide](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/BUILDING.md).
 
 ## Contributing
 
@@ -43,7 +65,7 @@ If CGCS helps with your research or design work, consider starring the project o
 
 ## License and contact
 
-CGCS Community v0.10.0 is available in source form under the [CGCS Community terms](../LICENSE.md). Commercial redistribution requires separate written permission. [Third-party components](../THIRD_PARTY_NOTICES.md) retain their own licenses.
+CGCS Community v0.11.0 is available in source form under the [CGCS Community terms](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/LICENSE.md). Commercial redistribution requires separate written permission. [Third-party components](https://github.com/zjuxueyu/CGCS-Community/blob/v0.11.0/THIRD_PARTY_NOTICES.md) retain their own licenses.
 
 For research collaborations, engineering questions or commercial licensing, contact [xueyu@bjut.edu.cn](mailto:xueyu@bjut.edu.cn).
 
