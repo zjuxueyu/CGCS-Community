@@ -30,6 +30,10 @@ Windows x64 用户可运行 `CGCS_Setup.exe`，或完整解压 `CGCS-portable.zi
 
 打开 [03-Membrane.cgcs](../examples/03-Membrane.cgcs)，在“形态”中查看平衡找形结果。只显示膜单元，避免边索影响色标。指定膜力 2 kN/m 除以膜厚 1 mm，得到约 2 MPa 的均匀应力。这是找形状态下的结果。
 
+### 04　碰撞和机器人
+
+从程序目录或算例包打开 `examples/contact/01-Collision.cgcs` 和 `05-Offset.cgcs`，回放时比较两组方块的转动。按 **Ctrl+Alt+R** 打开刚柔四足算例，编辑关节驱动后求解。
+
 ## English
 
 Run the installer or extract the portable ZIP and open `cgcs.exe`. For a single session in English, open `CGCS-English.cmd` in the application folder or run `cgcs.exe --lang=en`. To save your preference, click **中/EN** below the settings icon in the lower-left corner, confirm and restart CGCS. Calculation books and report exports are available in Chinese only.
@@ -41,3 +45,7 @@ Press **F1** to open a copy in Documents / CGCS / Examples. All three projects i
 | `01-Robot.cgcs` | Replay `动力时程 1`. Cable 25 breaks at 0.50 s. Contact is first recorded at 0.79 s and again at 1.12 s. The sampling interval is 0.01 s. |
 | `02-Frame.cgcs` | Under `自重 + 上弦 2 kN/m²`, node 54 moves about 42.96 mm. Cable tensions are already adjusted. Check APDL loads before comparing with ANSYS. One temperature load was skipped during export. |
 | `03-Membrane.cgcs` | Isolate the membrane in the form-finding result. The prescribed 2 kN/m tension and 1 mm thickness give about 2 MPa. |
+
+### Collisions and robotics
+
+Open `01-Collision.cgcs` and `05-Offset.cgcs` under `examples/contact` and compare the spin after impact. Press **Ctrl+Alt+R** to open the flexible quadruped, edit joint commands and run the solver.

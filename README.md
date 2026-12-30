@@ -16,6 +16,8 @@ CGCS 用**广义自由度**描述节点平移、梁截面转动和刚体运动�
 
 **[机器人动力学](docs/ROBOTICS.md)**　按 **Ctrl+Alt+R** 在新窗口打开刚柔四足算例，在分析页编辑各轴时程、求解和回放。运动副可采用理想位置驱动或有限输出电机，与索、杆、梁和刚体在同一动力时程中求解。工具箱还提供四足后空翻、运动副与弹性索、索驱动优化算例。
 
+**[接触与碰撞](docs/SURFACE_CONTACT_PLAYBACK.md)**　在 **结构 → 接触面** 点选两个工作面，或启用刚体碰撞检测。在动力分析中选择「统一接触（摩擦锥）」，可联合求解面接触、刚体碰撞和地面接触。打开[正面对撞](examples/contact/01-Collision.cgcs)和[偏心碰撞](examples/contact/05-Offset.cgcs)，对比碰撞后的平移与自转。
+
 ## 快速上手
 
 按 **F1** 打开任一内置算例，直接查看保存的结果。无需配置 AI。
@@ -35,7 +37,7 @@ CGCS 用**广义自由度**描述节点平移、梁截面转动和刚体运动�
 
 **Windows x64**　运行[安装程序](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe)，或完整解压[免安装版](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-portable.zip) 后运行 `cgcs.exe`。
 
-**从源码编译**　解压[源码 ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/main.zip)，双击 `build.bat`。首次构建需要联网。详见[构建与测试](BUILDING.md)。
+**从源码编译**　解压[源码 ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/tags/v0.11.0.zip)，双击 `build.bat`。首次构建需要联网。详见[构建与测试](BUILDING.md)。
 
 ## 参与项目
 
@@ -45,7 +47,7 @@ CGCS 用**广义自由度**描述节点平移、梁截面转动和刚体运动�
 
 ## 许可与联系
 
-CGCS Community v0.10.0 按[使用与分发条款](LICENSE.md) 公开源码。商业分发须另行获得书面授权。[第三方组件](THIRD_PARTY_NOTICES.md) 遵循各自的许可。
+CGCS Community v0.11.0 按[使用与分发条款](LICENSE.md) 公开源码。商业分发须另行获得书面授权。[第三方组件](THIRD_PARTY_NOTICES.md) 遵循各自的许可。
 
 科研合作、工程交流或商业授权咨询，欢迎联系 [xueyu@bjut.edu.cn](mailto:xueyu@bjut.edu.cn)。
 

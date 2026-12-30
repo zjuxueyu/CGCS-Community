@@ -1,6 +1,6 @@
 # CGCS Community 使用与分发条款
 
-**权利人已批准 CGCS Community v0.10.0 正式版采用本条款。** 只有权利人明确批准本条款并在官方仓库发布引用本条款的正式版本后，本条款才适用于该版本。私有预览、草稿及未获批准的副本不因此取得分发许可。版权归各自权利人所有。此文件是 CGCS 独立拟定的授权文本。OpenSees 项目及加州大学未向 CGCS 授权或背书。
+**权利人已批准 CGCS Community v0.10.0 和 v0.11.0 正式版采用本条款。** 只有权利人明确批准本条款并在官方仓库发布引用本条款的正式版本后，本条款才适用于该版本。私有预览、草稿及未获批准的副本不因此取得分发许可。版权归各自权利人所有。此文件是 CGCS 独立拟定的授权文本。OpenSees 项目及加州大学未向 CGCS 授权或背书。
 
 ## 适用范围
 本条款仅覆盖权利人有权许可的 CGCS 自研代码、应用与随附原创材料。第三方组件、其源代码、文档及衍生部分遵守各自的许可，见 THIRD_PARTY_NOTICES.md。对第三方许可授予的权利不另加限制。使用软件生成的模型与计算结果不因使用本软件自动归 CGCS 所有。
@@ -13,6 +13,6 @@
 5. 未授予的权利由相应权利人保留。在适用法律允许的范围内，软件按现状提供，不保证适销性、特定用途适用性、无错误或计算结果的准确性。工程应用须独立校核。权利人和贡献者在法律允许范围内不承担使用本软件造成的损失。
 
 ## English summary
-The rights holder has approved these terms for the official release of CGCS Community v0.10.0. These terms apply only to official releases that explicitly adopt them with the rights holder’s approval. The Chinese terms above govern. Individuals and educational, research and non-profit organizations may use, study, copy, modify and redistribute for noncommercial purposes. Other organizations may use, copy and modify internally. Commercial redistribution and other external distribution outside those permissions require separate written authorization. Retain notices, all terms and disclaimers, mark modifications and respect third-party licenses. The software is provided as is, without warranty to the extent permitted by law. Verify engineering results independently.
+The rights holder has approved these terms for the official releases of CGCS Community v0.10.0 and v0.11.0. These terms apply only to official releases that explicitly adopt them with the rights holder’s approval. The Chinese terms above govern. Individuals and educational, research and non-profit organizations may use, study, copy, modify and redistribute for noncommercial purposes. Other organizations may use, copy and modify internally. Commercial redistribution and other external distribution outside those permissions require separate written authorization. Retain notices, all terms and disclaimers, mark modifications and respect third-party licenses. The software is provided as is, without warranty to the extent permitted by law. Verify engineering results independently.
 
 This is a source-available license with restrictions on redistribution. It is not an OSI-approved open-source license.

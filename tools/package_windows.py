@@ -61,7 +61,9 @@ def files(crt):
         tree(root / name, name)
     for name in ("CGCS-English.cmd", "START.html", "README.md", "BUILDING.md", "LICENSE.md", "THIRD_PARTY_NOTICES.md",
                  "docs/README.en.md", "docs/CONTRIBUTING.md", "docs/SECURITY.md",
-                 "docs/QUICKSTART.md", "docs/SOURCE.md", "docs/ROBOTICS.md", "CGCS-Robots.cmd"):
+                 "docs/QUICKSTART.md", "docs/SOURCE.md", "docs/ROBOTICS.md", "CGCS-Robots.cmd",
+                 "docs/SURFACE_CONTACT_PLAYBACK.md", "docs/VIEWPORT_RENDERING.md",
+                 "docs/SLIDING_CABLES.md", "docs/REDUNDANT_CONSTRAINTS.md", "docs/AXIAL_SPRINGS.md"):
         add(root / name, name)
     tree(reader, "tools/import-reader")
     for name in ("Jump.cgcs", "Motor-cable.cgcs", "Backflip.cgcs"):
@@ -152,6 +154,17 @@ def make(dist, crt):
         subprocess.run([str(app / "cgcs.exe"), "--verify-examples"], cwd=app, env=env, check=True, timeout=90)
         subprocess.run([str(app / "cgcs.exe"), "--lang=en", "--verify-examples"],
                        cwd=app, env=env, check=True, timeout=90)
+        for name in ("01-Collision", "02-Stack", "03-ElasticNode", "04-MeshFloor", "05-Offset"):
+            source = app / "examples/contact" / (name + ".cgcs")
+            report = stage / (name + ".json")
+            subprocess.run([str(app / "cgcs.exe"), "--dump-cgcs-json", str(source), str(report)],
+                           cwd=app, env=env, check=True, timeout=90)
+            task = json.loads(report.read_text(encoding="utf-8"))["analysis"]["tasks"][0]
+            series = task["staticResult"]
+            if (not task["dynamicResult"]["completed"] or len(series["steps"]) < 2
+                    or len(series["steps"]) != len(series["responseXAxisValues"])):
+                raise RuntimeError(f"Incomplete collision playback in {source.name}")
+            print(f"OK {source.name} ({len(series['steps'])} frames)")
         solved = stage / "backflip.cgcs"
         subprocess.run([str(app / "cgcs.exe"), "--solve-drive",
                         str(app / "tools/robotics/Backflip.cgcs"), str(solved), "1"],

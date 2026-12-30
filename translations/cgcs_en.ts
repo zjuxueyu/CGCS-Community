@@ -17331,5 +17331,29 @@ Solve a static case and select it under Initial static case. For free release, c
       <source>空气驱动气室引用的 %1 个膜单元在当前模型中已不存在（平衡态重划膜网格后单元编号会改变），请重新选择气室。</source>
       <translation>The chamber references %1 missing membrane elements. Remeshing can change element IDs. Select the chamber again.</translation>
     </message>
+    <message>
+      <source>导出图片</source>
+      <translation>Export image</translation>
+    </message>
+    <message>
+      <source>清空全部几何对象及对应的结构刚体和连接？（可撤销）</source>
+      <translation>Remove all geometry objects and their associated rigid bodies and connections? You can undo this action.</translation>
+    </message>
+    <message>
+      <source>该驱动分析任务没有任何驱动计划，结构会保持平衡（变形为 0）。
+请在分析页的关节驱动中启用至少一个轴，或添加索原长变化计划。</source>
+      <translation>No drive schedule is defined. The structure will remain in equilibrium with zero deformation.
+Enable at least one axis under Joint drives in the Analysis workspace or add a schedule for cable rest length.</translation>
+    </message>
+    <message>
+      <source>该冲击任务既没有冲击荷载，也没有非零初速度。
+请设置冲击荷载或速度冲击。自由落体可选从当前状态直接起步并开启自重。</source>
+      <translation>This impact task has neither an impact load nor a nonzero initial velocity.
+Specify an impact load or a velocity impulse. For free fall, start from the current state and enable self-weight.</translation>
+    </message>
+    <message>
+      <source>弹簧或阻尼器通过端点运动受力，请驱动支座或关节。</source>
+      <translation>Drive a support or joint to load the spring or damper through the motion of its endpoints.</translation>
+    </message>
   </context>
 </TS>

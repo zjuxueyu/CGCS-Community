@@ -16,6 +16,8 @@ CGCS uses **generalized degrees of freedom** to describe nodal translations, rot
 
 **[Robot dynamics](ROBOTICS.md)**　Press **Ctrl+Alt+R** to open the rigid–flexible quadruped example in a new window. Edit joint commands, solve the time history and replay the motion in the analysis workspace. Prescribed joint motion and finite-output motors use the same dynamics solver as cables, bars, beams and rigid bodies.
 
+**[Contact and collisions](SURFACE_CONTACT_PLAYBACK.md)**　Use **Model → Contacts** to pick a surface pair or enable automatic rigid-body collisions. In dynamic analysis, **Unified (friction cone)** solves surface pairs, rigid bodies and ground contact together. Compare [head-on impact](../examples/contact/01-Collision.cgcs) with [off-center impact](../examples/contact/05-Offset.cgcs) to see how an offset changes the spin.
+
 ## Getting started
 
 Press **F1** to open a bundled example and inspect its saved results. No AI service is required.
@@ -35,7 +37,7 @@ To try the agent, select several lower cables in the space frame, right-click an
 
 **Windows x64**　Run the [installer](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe) or extract the entire [portable ZIP](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-portable.zip) and open `cgcs.exe`.
 
-**Building from source**　Extract the [source ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/heads/main.zip) and double-click `build.bat`. The first build needs internet access. See the [build and test guide](../BUILDING.md).
+**Building from source**　Extract the [source ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/tags/v0.11.0.zip) and double-click `build.bat`. The first build needs internet access. See the [build and test guide](../BUILDING.md).
 
 ## Contributing
 
@@ -45,7 +47,7 @@ If CGCS helps with your research or design work, consider starring the project o
 
 ## License and contact
 
-CGCS Community v0.10.0 is available in source form under the [CGCS Community terms](../LICENSE.md). Commercial redistribution requires separate written permission. [Third-party components](../THIRD_PARTY_NOTICES.md) retain their own licenses.
+CGCS Community v0.11.0 is available in source form under the [CGCS Community terms](../LICENSE.md). Commercial redistribution requires separate written permission. [Third-party components](../THIRD_PARTY_NOTICES.md) retain their own licenses.
 
 For research collaborations, engineering questions or commercial licensing, contact [xueyu@bjut.edu.cn](mailto:xueyu@bjut.edu.cn).
 
