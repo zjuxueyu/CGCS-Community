@@ -9,7 +9,7 @@
 [下载全部 12 个演示工程 · Download all 12 demo projects](CGCS-Projects.zip)
 
 - 双击解压后的 `index.html` 或单文件版 `CGCS-offline.html` 即可离线浏览。部署网站时保留本目录的相对路径。点击视频封面直接播放，放大后可下载 MP4 和配套工程。播放器提供中英文字幕轨道。书签可将算例加入“已选”并导出清单。
-- 站点有 8 段主题视频。更多算例含 7 段视频、4 个三维模型和 6 张图片。封面上的弦支穹顶也可以旋转。
+- 站点有 8 段主题视频。更多算例含 6 段视频、4 个三维模型和 6 张图片。封面上的弦支穹顶也可以旋转。
 - `gallery.js` 管理标题、分区、顺序与工程编号，`features.js` 管理播放器，`experiments.js` 管理点查与对比。`cases.js` 包含视频时长和交互数据。媒体位于 `media/`，工程和膜面应力表位于 `projects/`。
 - 在此目录运行 `python pack.py`，用 Python 3 标准库重建 `media.js` 和上一级目录中的 `CGCS-offline.html`。可传入另一个输出文件名。打包前请确认两个资源目录内的内容均适合公开，脚本会收录其中所有支持的文件。
 
@@ -75,7 +75,7 @@
 
 Model structures, machines and robots with cables (including continuous cables), bars, beams, membranes and rigid bodies. Run nonlinear static and dynamic analyses and optimize the design.
 
-Open `index.html?lang=en` for the English site or use the language switch in the offline file. Play any of the eight featured videos in place. Expand the player to download an MP4 or a project. There are 17 additional examples. To deploy, keep all asset paths intact. Run `python pack.py` in this folder to rebuild the media index and portable HTML.
+Open `index.html?lang=en` for the English site or use the language switch in the offline file. Play any of the eight featured videos in place. Expand the player to download an MP4 or a project. There are 16 additional examples. To deploy, keep all asset paths intact. Run `python pack.py` in this folder to rebuild the media index and portable HTML.
 
 - **Form-finding** shows 1,674 umbrella membrane elements at 2.000000 MPa under a prescribed 2 kN/m force and 1 mm thickness. The RMS residual was about 0.04983 N for a 0.05 N tolerance. A stricter 0.001 N trial did not converge.
 - **Force-finding** uses the original thick-panel origami geometry with four rigid bodies, four revolute joints and three supports. The sliding cable runs through points 11, 1, 51 and 61. The second cable joins points 32 and 111. The 33 constraint equations have rank 23. The two-member equilibrium matrix has rank one. The single mode has normalized components 1 and 0.31771566, with a residual norm of about 3.48 × 10⁻¹⁵. These values give the ratio only. The included copy replaces the original drive analysis with the saved mode.

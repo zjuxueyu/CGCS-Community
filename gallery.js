@@ -93,12 +93,6 @@ const names = {
     "气量控制充气",
     "Inflation by gas volume"
   ],
-  "winch": [
-    "机构",
-    "Mechanisms",
-    "索驱动回收",
-    "Cable retraction"
-  ],
   "liftspace": [
     "施工",
     "Erection",
@@ -215,7 +209,6 @@ const more = [
   "arch",
   "blow",
   "change",
-  "winch",
   "air",
   "susp",
   "continuous",
