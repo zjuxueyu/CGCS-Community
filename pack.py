@@ -6,11 +6,13 @@ import sys
 import zipfile
 from pathlib import Path
 
+import impact_data
+
 root = Path(__file__).resolve().parent
 assets = sorted(
     f for folder in ("media", "projects")
     for f in (root / folder).iterdir() if f.is_file()
-    and f.suffix in (".jpg", ".png", ".vtt", ".mp4", ".csv", ".cgcs")
+    and f.suffix in (".jpg", ".png", ".webp", ".vtt", ".mp4", ".csv", ".cgcs")
 )
 
 
@@ -22,6 +24,7 @@ def embed(f):
     mime = {
         ".jpg": "image/jpeg",
         ".png": "image/png",
+        ".webp": "image/webp",
         ".svg": "image/svg+xml",
         ".vtt": "text/vtt;charset=utf-8",
         ".mp4": "video/mp4",
@@ -39,8 +42,9 @@ def registry(offline):
 
 
 def build():
+    impact_data.build()
     projects = ("art", "both", "drop", "findforce", "frame", "hall", "hallScene",
-                "park", "raise10", "tune", "umbrella")
+                "park", "raise10", "tune", "umbrella", "Drop-510_200")
     archive = root / "CGCS-Projects.zip"
     with zipfile.ZipFile(archive, "w") as z:
         for key in projects:

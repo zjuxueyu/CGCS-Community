@@ -43,6 +43,7 @@ function putTracks(v, k) {
   }
 }
 function pauseOthers(except) {
+  if (except !== "impact") stopImpact();
   for (const [k, v] of inlinePlayers) {
     if (v === except) continue;
     v.pause();

@@ -293,3 +293,42 @@
 #getApp{padding:9px 14px;border-radius:6px;background:#ff8047;color:#131e2b!important}
 @media(max-width:1000px){#downloads{gap:8px 10px;font-size:12px}#getApp{padding:9px 10px}}
 @media(max-width:750px){#downloads{justify-content:center;margin:15px auto 10px}}
+
+
+/* Keep the current version and its downloads together on the home page. */
+.news { background: white; border-bottom: 1px solid var(--line); }
+#updates { max-width: 1110px; }
+#updates summary {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  padding: 16px 0;
+  cursor: pointer;
+  list-style: none;
+}
+#updates summary::-webkit-details-marker { display: none; }
+#updates summary:hover strong, #updates[open] summary strong { color: #ad3908; }
+#updates summary:focus-visible { outline: 2px solid #458cff; outline-offset: 3px; }
+.releaseVersion { font: 700 15px Consolas,monospace; color: #b64410; }
+#updates time { color: var(--sub); font-size: 13px; font-variant-numeric: tabular-nums; }
+#updateArrow { display: flex; margin-left: auto; }
+#updates[open] #updateArrow { transform: rotate(180deg); }
+#updateList { border-top: 1px solid var(--line); padding: 12px 0 20px; }
+#updateList > div { display: grid; grid-template-columns: 13em 1fr; align-items: baseline; padding-block: 6px; }
+#updateList a { justify-self: start; font-weight: 600; color: #1c4c75; font-size: 14px; }
+#updateList a:hover { text-decoration: underline; }
+#updateList svg { width: 14px; height: 14px; }
+#updateList p { margin: 0; color: #445365; font-size: 14px; line-height: 1.65; }
+#updateList .updateFiles { display: flex; gap: 15px 28px; flex-wrap: wrap; margin-top: 10px; }
+#updateList .updateFiles a { font-size: 13px; }
+@media (min-width: 1001px) and (max-width: 1250px) {
+  .bar { gap: 24px; }
+  nav { gap: 18px; font-size: 13px; }
+  #downloads { gap: 8px 12px; font-size: 13px; }
+}
+@media(max-width: 750px) {
+  #updates summary { font-size: 14px; padding-block: 14px; gap: 12px; }
+  #updates time { font-size: 12px; }
+  #updateList > div { grid-template-columns: 1fr; gap: 3px; padding-block: 8px; }
+  #updateList .updateFiles { gap: 12px 18px; }
+}

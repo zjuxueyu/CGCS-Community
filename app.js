@@ -163,6 +163,42 @@ function showSaved() {
   gallery();
   $("gallery").scrollIntoView({ behavior: "instant" });
 }
+function renderUpdates() {
+  const root = "https://github.com/zjuxueyu/CGCS-Community";
+  const guide = root + "/blob/v0.11.0/docs/";
+  const changes = [
+    ["#impact", "接触与碰撞", "Contact and collisions",
+     "可点选接触面或自动检测刚体碰撞。在双稳态落锤算例中，同步查看滑座运动和张紧索的索力变化。",
+     "Select contact surfaces or detect rigid-body collisions automatically. Follow the carriage motion and cable tension in the bistable drop test."],
+    [guide + "SLIDING_CABLES.md", "索、弹簧与阻尼器", "Cables, springs and dampers",
+     "连续索可绕有限半径滑轮滑移。模型中可加入拉簧、压簧、双向弹簧和阻尼器。",
+     "Model sliding cables over finite-radius pulleys and add tension, compression or two-way springs and dampers."],
+    [guide + "ROBOTICS.md", "关节与索驱动", "Joint and cable drives",
+     "按 Ctrl+Alt+R 打开刚柔四足算例，对比理想位置驱动与有限输出电机。工具箱新增后空翻和索驱动跳跃优化。",
+     "Press Ctrl+Alt+R to compare prescribed motion and motor limits on a flexible quadruped. Try the backflip and cable-driven jump examples."],
+    [guide + "VIEWPORT_RENDERING.md", "建模与回放", "Modeling and playback",
+     "选中刚体即可编辑外观。动力回放可同步显示响应曲线，拖动时间轴查看碰撞前后的变化。",
+     "Edit appearance on a selected body. Scrub the timeline to follow motion and response curves together."],
+    [guide + "REDUNDANT_CONSTRAINTS.md", "约束反力", "Constraint reactions",
+     "改进了冗余约束下的平衡、冲击与稳定性分析，保留原模型中的关节和支座编号。",
+     "Improved reaction calculations with redundant constraints in equilibrium, impact and stability analyses."]
+  ];
+  $("updateTitle").textContent = t("更新记录", "What’s new");
+  $("updateArrow").innerHTML = icon("down");
+  $("updateList").innerHTML = changes.map(([href,zh,eng,a,b]) =>
+    `<div><a href="${href}">${t(zh,eng)}${icon(href.startsWith("#") ? "down" : "arrow")}</a><p>${t(a,b)}</p></div>`).join("") +
+    `<div class="updateFiles"><a href="${root}/releases/download/v0.11.0/CGCS-Source.zip">${icon("export")}${t("下载源码", "Source ZIP")}</a><a href="${root}/releases/download/v0.11.0/SHA256SUMS.txt">SHA-256</a><a href="${root}/releases">${t("历史版本", "All versions")}${icon("arrow")}</a></div>`;
+}
+function revealUpdates() {
+  $("updates").open = true;
+}
+$("nav").addEventListener("click", e => {
+  if (e.target.closest('a[href="#updates"]')) revealUpdates();
+});
+window.addEventListener("hashchange", () => {
+  if (location.hash === "#updates") revealUpdates();
+});
+if (location.hash === "#updates") revealUpdates();
 const introZh = $("intro").innerHTML;
 const scopeZh = $("scope").innerHTML;
 function view() {
@@ -171,13 +207,15 @@ function view() {
   document.title = "CGCS · " + t("非线性分析与优化", "Nonlinear analysis & optimization");
   $("nav").innerHTML =
     groups.map((g) => `<a href="#${g[0]}">${g[3 + Number(en)]}</a>`).join("") +
-    `<a href="#gallery">${t("更多算例", "Examples")}</a>`;
+    `<a href="#gallery">${t("更多算例", "Examples")}</a><a href="#updates">${t("更新记录", "Updates")}</a>`;
   $("lang").innerHTML = icon("world") + t("EN", "中文");
   label($("lang"), t("Switch to English", "切换到中文"));
   action("menu", "menu", t("菜单", "Menu"));
   $("getApp").textContent = t("下载 Windows 版","Download for Windows");
-  $("firstRun").textContent = t("新手算例","Examples ZIP");
-  $("projectsZip").innerHTML = icon("export") + t("下载全部 11 个演示工程", "Download all 11 demo projects");
+  $("portable").textContent = t("免安装版", "Portable ZIP");
+  $("firstRun").textContent = t("算例包", "Examples");
+  renderUpdates();
+  $("projectsZip").innerHTML = icon("export") + t("下载全部 12 个演示工程", "Download all 12 demo projects");
   $("intro").innerHTML = t(introZh, "Nonlinear analysis<br>&amp; optimization<em>.</em>");
   $("scope").innerHTML = t(scopeZh, "Model structures, machines and robots with cables (including continuous cables), bars, beams, membranes and rigid bodies. Run nonlinear static and dynamic analyses and optimize the design.");
   document.querySelector('meta[name="description"]').content = $("scope").textContent;
@@ -192,6 +230,9 @@ function view() {
     )
     .join("");
   $("top").innerHTML = t("回到顶部", "Back to top") + icon("up");
+  const pair = document.querySelector("#coupled .pair");
+  pair.insertAdjacentHTML("beforeend", '<article id="impact"></article>');
+  initImpact($("impact"));
   activateFeatures();
   changeHero(0);
   gallery();
@@ -292,7 +333,7 @@ $("modal").onclick = (e) => {
 };
 $("close").onclick = () => $("modal").close();
 $("lang").onclick = () => {
-  let a = [...document.querySelectorAll(".theme,#gallery")].findLast(
+  let a = [...document.querySelectorAll("#updates,.theme,#impact,#gallery")].findLast(
       (e) => e.getBoundingClientRect().top < innerHeight * 0.35,
     ),
     y = a?.getBoundingClientRect().top;
