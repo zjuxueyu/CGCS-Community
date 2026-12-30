@@ -13,9 +13,14 @@
 - `gallery.js` 管理标题、分区、顺序与工程编号，`features.js` 管理播放器，`experiments.js` 管理点查与对比。`cases.js` 包含视频时长和交互数据。媒体位于 `media/`，工程和膜面应力表位于 `projects/`。
 - 在此目录运行 `python pack.py`，用 Python 3 标准库重建 `media.js` 和上一级目录中的 `CGCS-offline.html`。可传入另一个输出文件名。打包前请确认两个资源目录内的内容均适合公开，脚本会收录其中所有支持的文件。
 
+## 更新记录
+
+- **v0.12.0**　[膜结构裁剪与裁剪后反算](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/MEMBRANE_CUTTING.md)支持沿索梁共边编辑裁剪线、展平裁片并导出 DXF。可在相同荷载下比较原设计与裁片回代后的平衡结果。
+- **v0.11.0**　[接触与碰撞](index.html#impact)、索与弹簧、关节驱动、同步回放和约束反力计算。详见[主页更新记录](index.html#updates)。
+
 ## 接触与碰撞
 
-[双稳态落锤碰撞](index.html#impact)采用 [Drop-510_200.cgcs](projects/Drop-510_200.cgcs) 中保存的 63 帧求解结果。1.5 kg 落锤沿双导杆下落，初始间隙 510 mm，初始索力 200 N。0.325 s 是首次记录到锤头与滑座接触的输出帧。可慢放或拖动时间轴，同时查看台架全景、滑座特写与索力曲线，也可下载工程和 CSV。主页提供[更新记录](index.html#updates)。
+[双稳态落锤碰撞](index.html#impact)采用 [Drop-510_200.cgcs](projects/Drop-510_200.cgcs) 中保存的 63 帧求解结果。1.5 kg 落锤沿双导杆下落，初始间隙 510 mm，初始索力 200 N。0.325 s 是首次记录到锤头与滑座接触的输出帧。可慢放或拖动时间轴，同时查看台架全景、滑座特写与索力曲线，也可下载工程和 CSV。
 
 `impact_data.py` 从工程读取每帧的时间、落锤位移、张紧索轴力和锤座接触状态。`media/impact-0.webp` 至 `impact-20.webp` 是 CGCS 原生视图导出的画面。每张从上到下包含三个连续时刻，每帧 1080 × 900，左侧 420 像素为全景，右侧 660 像素为特写。替换算例时须同步导出画面并更新工程校验值。
 

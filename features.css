@@ -314,6 +314,7 @@
 #updateArrow { display: flex; margin-left: auto; }
 #updates[open] #updateArrow { transform: rotate(180deg); }
 #updateList { border-top: 1px solid var(--line); padding: 12px 0 20px; }
+#updateList h3.releaseVersion { margin: 12px 0 6px; padding-top: 16px; border-top: 1px solid var(--line); }
 #updateList > div { display: grid; grid-template-columns: 13em 1fr; align-items: baseline; padding-block: 6px; }
 #updateList a { justify-self: start; font-weight: 600; color: #1c4c75; font-size: 14px; }
 #updateList a:hover { text-decoration: underline; }

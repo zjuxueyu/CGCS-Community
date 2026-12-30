@@ -167,8 +167,18 @@ function showSaved() {
 }
 function renderUpdates() {
   const root = "https://github.com/zjuxueyu/CGCS-Community";
-  const guide = root + "/blob/v0.11.0/docs/";
+  const version = $("updateVersion").textContent;
+  const guide = root + "/blob/" + version + "/docs/";
+  const downloads = root + "/releases/download/" + version + "/";
   const changes = [
+    [guide + "MEMBRANE_CUTTING.md", "膜结构裁剪", "Membrane patterning",
+     "沿索、梁与膜网格的共边生成裁剪线，可逐条删除或手动补线。划分并展平后，核对相邻裁片的共缝长度，导出 DXF 下料图。",
+     "Generate cut lines along mesh edges shared with cables and beams. Remove or add lines, flatten the panels, compare shared seam lengths and export DXF cutting drawings."],
+    [guide + "MEMBRANE_CUTTING.md", "裁剪后反算", "Equilibrium check",
+     "选择「回代与平衡校核」，在相同荷载下分别求解原设计模型与裁片回代模型。查看膜面偏差云图，对比膜力、索力和支座反力，确认后再应用结果。",
+     "Solve the design and the model reconstructed from the flat panels under the same loads. Inspect the shape deviation map and compare membrane forces, cable tensions and support reactions before applying the result."]
+  ];
+  const previous = [
     ["#impact", "接触与碰撞", "Contact and collisions",
      "可点选接触面或自动检测刚体碰撞。在双稳态落锤算例中，同步查看滑座运动和张紧索的索力变化。",
      "Select contact surfaces or detect rigid-body collisions automatically. Follow the carriage motion and cable tension in the bistable drop test."],
@@ -187,9 +197,11 @@ function renderUpdates() {
   ];
   $("updateTitle").textContent = t("更新记录", "What’s new");
   $("updateArrow").innerHTML = icon("down");
-  $("updateList").innerHTML = changes.map(([href,zh,eng,a,b]) =>
-    `<div><a href="${href}">${t(zh,eng)}${icon(href.startsWith("#") ? "down" : "arrow")}</a><p>${t(a,b)}</p></div>`).join("") +
-    `<div class="updateFiles"><a href="${root}/releases/download/v0.11.0/CGCS-Source.zip">${icon("export")}${t("下载源码", "Source ZIP")}</a><a href="${root}/releases/download/v0.11.0/SHA256SUMS.txt">SHA-256</a><a href="${root}/releases">${t("历史版本", "All versions")}${icon("arrow")}</a></div>`;
+  const rows = entries => entries.map(([href,zh,eng,a,b]) =>
+    `<div><a href="${href}">${t(zh,eng)}${icon(href.startsWith("#") ? "down" : "arrow")}</a><p>${t(a,b)}</p></div>`).join("");
+  $("updateList").innerHTML = rows(changes) +
+    `<div class="updateFiles"><a href="${downloads}CGCS-Source.zip">${icon("export")}${t("下载源码", "Source ZIP")}</a><a href="${downloads}SHA256SUMS.txt">SHA-256</a><a href="${root}/releases">${t("历史版本", "All versions")}${icon("arrow")}</a></div>` +
+    '<h3 class="releaseVersion">v0.11.0</h3>' + rows(previous);
 }
 function revealUpdates() {
   $("updates").open = true;
