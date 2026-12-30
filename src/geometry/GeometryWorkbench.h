@@ -135,6 +135,7 @@ public:
     void setObjectBodyNode(int id, int nodeId);
     void finishExternalChanges();
     void refreshBodyProperties(const gt::model::GuiModel& model);
+    void refreshRetainedMeshes(const gt::model::GuiModel* model);
 
     // —— 随工程保存 ——
     QJsonObject saveState() const;
@@ -393,6 +394,8 @@ private:
     std::function<bool()> redoHandler_;
 
     std::vector<WorkspaceObject> objects_;
+    // 无法转成封闭实体的结构网格只参与选择，不进入 CAD 对象、撤销快照或工程文件。
+    QHash<int, WorkspaceObject> retainedMeshes_;
     int nextId_ = 1;
     qint64 revisionCounter_ = 0;
     // 本次会话中出现过的各对象版本的形体（重建刚体时按旧外形映射子节点）。

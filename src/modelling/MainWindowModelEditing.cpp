@@ -5791,6 +5791,7 @@ void MainWindow::handleEditSelection() {
                                          seedNode != nullptr ? seedNode->density : 0.0,
                                          this,
                                          true);
+        dialog.setBodies(guiModel_, ownerIds);
         dialog.setDialogTitles(QStringLiteral("Batch Edit Nodes"),
                                QStringLiteral("Batch Edit %1").arg(selectionText),
                                QStringLiteral("Apply one generalized-node transform or mass update to all selected nodes."));
@@ -5799,6 +5800,10 @@ void MainWindow::handleEditSelection() {
         }
 
         const GeneralizedNodeEditDialog::Result editResult = dialog.result();
+        if (editResult.mode == GeneralizedNodeEditDialog::EditMode::Appearance) {
+            applyBodyAppearance(dialog.appearanceEditor());
+            return;
+        }
         const QVector3D center = generalizedNodeEditCenter(guiModel_, ownerIds);
         const QVector3D axis = axisVectorFromName(editResult.axisName);
         const double angleRad = editResult.angleDeg * 3.14159265358979323846 / 180.0;
@@ -5855,11 +5860,16 @@ void MainWindow::handleEditSelection() {
         }
 
         GeneralizedNodeEditDialog dialog(node->name, node->mass, node->density, this);
+        dialog.setBodies(guiModel_, {itemRef.id});
         if (dialog.exec() != QDialog::Accepted) {
             return;
         }
 
         const GeneralizedNodeEditDialog::Result editResult = dialog.result();
+        if (editResult.mode == GeneralizedNodeEditDialog::EditMode::Appearance) {
+            applyBodyAppearance(dialog.appearanceEditor());
+            return;
+        }
         const QVector3D center = generalizedNodeEditCenter(guiModel_, QVector<int>{itemRef.id});
 
         bool success = false;

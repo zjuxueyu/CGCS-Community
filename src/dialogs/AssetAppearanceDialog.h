@@ -4,7 +4,9 @@
 #include <QSet>
 #include <memory>
 
+class QComboBox;
 namespace gt::model { class GuiModel; }
+namespace gt::ui { void populateAppearanceMaterials(QComboBox* combo); }
 
 class AssetAppearanceDialog final : public QDialog {
 public:

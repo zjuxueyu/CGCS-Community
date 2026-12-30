@@ -1826,6 +1826,10 @@ void GeometryWorkbench::submitCommandLine(const QString& text) {
 }
 
 const GeometryWorkbench::WorkspaceObject* GeometryWorkbench::findObject(int id) const {
+    if (id < 0) {
+        const auto it = retainedMeshes_.constFind(id);
+        return it == retainedMeshes_.cend() ? nullptr : &it.value();
+    }
     for (const WorkspaceObject& object : objects_) {
         if (object.id == id) {
             return &object;
@@ -2009,6 +2013,25 @@ void GeometryWorkbench::setObjectBodyNode(int id, int nodeId) {
     }
 }
 
+void GeometryWorkbench::refreshRetainedMeshes(const gt::model::GuiModel* model) {
+    // 在关联同步和网格转实体之后调用。临时对象没有 CAD 形体，只把选择映射回结构刚体。
+    retainedMeshes_.clear();
+    if (model) {
+        for (const auto& body : model->generalizedNodes()) {
+            if (body.id <= 0 || !body.geometryLink.isEmpty() || body.meshVertices.empty() || body.meshFaces.empty()) continue;
+            const int id = GeometryViewLayer::retainedMeshId(body.id);
+            auto& object = retainedMeshes_[id];
+            object.id = id;
+            object.name = body.name;
+            object.bodyNodeId = body.id;
+        }
+    }
+    // 删除、重载或成功转成实体后，不保留已经失效的临时选择。
+    if (std::any_of(selection_.cbegin(), selection_.cend(), [this](int id) {
+            return id < 0 && !retainedMeshes_.contains(id);
+        })) refreshAll();
+}
+
 void GeometryWorkbench::refreshBodyProperties(const gt::model::GuiModel& model) {
     bool redraw = false;
     for (WorkspaceObject& object : objects_) {
@@ -2019,6 +2042,13 @@ void GeometryWorkbench::refreshBodyProperties(const gt::model::GuiModel& model) 
         object.appearance = body->appearance;
         object.collision = body->collision;
         object.density = body->density;
+    }
+    for (auto& object : retainedMeshes_) {
+        if (const auto* body = model.findGeneralizedNode(object.bodyNodeId)) {
+            object.appearance = body->appearance;
+            object.collision = body->collision;
+            object.density = body->density;
+        }
     }
     // 显示缓存不参与形体版本管理，不应触发重建或使分析结果失效。
     if (redraw) refreshPreview();
@@ -2247,6 +2277,13 @@ bool GeometryWorkbench::executeCommand(const QString& commandKey, const QHash<QS
     };
     if (spec == nullptr) {
         return fail(QStringLiteral("未知命令。"));
+    }
+    for (const auto& param : spec->params) {
+        if (param.type != ParamType::Object && param.type != ParamType::Objects) continue;
+        for (int id : variantIds(values, param.key)) {
+            if (id < 0) return fail(gt::ui::isEnglish() ? QStringLiteral("Edit retained meshes in Structure.")
+                                                       : QStringLiteral("请在结构区编辑保留原网格的刚体。"));
+        }
     }
     if (!solid::kernelAvailable()) {
         return fail(QStringLiteral("当前构建未启用 OpenCASCADE。"));
@@ -2966,7 +3003,10 @@ QString GeometryWorkbench::selectionContext() const {
     }
     if (selection_.size() == 1) {
         const WorkspaceObject* object = findObject(selection_.front());
-        return object != nullptr ? QStringLiteral("%1 · %2").arg(solid::kindLabel(object->shape.kind()), object->name) : QString();
+        if (!object) return {};
+        const QString type = object->id < 0 ? (gt::ui::isEnglish() ? QStringLiteral("Mesh") : QStringLiteral("原网格"))
+                                            : solid::kindLabel(object->shape.kind());
+        return QStringLiteral("%1 · %2").arg(type, object->name);
     }
     return QCoreApplication::translate("CGCS", "已选 %1 个几何对象").arg(selection_.size());
 }
@@ -2978,9 +3018,14 @@ QList<QPair<QString, QString>> GeometryWorkbench::selectionProperties() const {
         if (object == nullptr) {
             return properties;
         }
+        properties.push_back({QStringLiteral("名称"), object->name});
+        if (object->id < 0) {
+            properties.push_back({QStringLiteral("类型"), gt::ui::isEnglish() ? QStringLiteral("Mesh") : QStringLiteral("原网格")});
+            properties.push_back({QStringLiteral("刚体"), QString::number(object->bodyNodeId)});
+            return properties;
+        }
         const solid::Properties props = solid::properties(object->shape);
         const QVector3D size = props.boundsMax - props.boundsMin;
-        properties.push_back({QStringLiteral("名称"), object->name});
         properties.push_back({QStringLiteral("类型"), solid::kindLabel(object->shape.kind())});
         if (object->shape.kind() == solid::ShapeKind::Solid) {
             properties.push_back({QStringLiteral("体积"), QStringLiteral("%1 m³").arg(formatNumber(props.volume))});
@@ -2994,6 +3039,7 @@ QList<QPair<QString, QString>> GeometryWorkbench::selectionProperties() const {
         return properties;
     }
     int counts[3] = {0, 0, 0};
+    int meshCount = 0;
     double volume = 0.0;
     for (int id : selection_) {
         const WorkspaceObject* object = findObject(id);
@@ -3012,9 +3058,11 @@ QList<QPair<QString, QString>> GeometryWorkbench::selectionProperties() const {
             ++counts[2];
             break;
         case solid::ShapeKind::Empty:
+            ++meshCount;
             break;
         }
     }
+    if (meshCount > 0) properties.push_back({gt::ui::isEnglish() ? QStringLiteral("Mesh") : QStringLiteral("原网格"), QString::number(meshCount)});
     properties.push_back({QStringLiteral("实体"), QString::number(counts[0])});
     properties.push_back({QStringLiteral("轮廓"), QString::number(counts[1])});
     properties.push_back({QStringLiteral("路径"), QString::number(counts[2])});
@@ -3029,7 +3077,10 @@ void GeometryWorkbench::renameSelected() {
         return;
     }
     const WorkspaceObject* object = findObject(selection_.front());
-    if (object == nullptr) {
+    if (object == nullptr) return;
+    if (object->id < 0) {
+        appendLog(gt::ui::isEnglish() ? QStringLiteral("Rename retained meshes in Structure.")
+                                     : QStringLiteral("请在结构区重命名保留原网格的刚体。"), true);
         return;
     }
     bool ok = false;
@@ -4177,10 +4228,10 @@ void GeometryWorkbench::handlePreviewClick(const QPointF& position, int itemId, 
         const bool additive = modifiers & (Qt::ControlModifier | Qt::ShiftModifier);
         if (!additive) {
             ids.clear();
-            if (itemId > 0) {
+            if (itemId != 0) {
                 ids.push_back(itemId);
             }
-        } else if (itemId > 0) {
+        } else if (itemId != 0) {
             if (ids.contains(itemId)) {
                 ids.removeAll(itemId);
             } else {
@@ -5130,6 +5181,11 @@ bool GeometryWorkbench::handleKeyPress(QKeyEvent* event) {
         for (const WorkspaceObject& object : objects_) {
             if (object.visible) {
                 all.push_back(object.id);
+            }
+        }
+        if (layer_) {
+            for (const auto& item : layer_->items()) {
+                if (item.kind == GeometryViewLayer::ItemKind::RetainedMesh) all.push_back(item.id);
             }
         }
         setSelectedObjectIds(all);

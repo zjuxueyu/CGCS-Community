@@ -1081,6 +1081,7 @@ private:
     // 层激活且没有其他拾取模式：左键/右键单击与光标移动交给层。
     bool geometryLayerInteractive() const noexcept;
     void handleGeometryLayerActiveChanged(bool active);
+    void refreshRetainedMeshPicking();
     void freezeLayerFrame();
     void releaseLayerFrame();
     // 结构模型与几何对象合起来的包围盒。

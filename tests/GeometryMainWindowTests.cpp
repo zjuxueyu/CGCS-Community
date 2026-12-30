@@ -771,7 +771,10 @@ void run(MainWindow& window) {
     // 旧工程只存结构网格。在几何页打开时直接可编辑，不能弹窗或记为用户改动。
     gt::io::ProjectWorkspace legacy;
     const int oldBlock = legacy.modellingModel.addCuboidNode("legacy block", {0,0,0}, 1., 1., 1.);
-    const int openPlate = legacy.modellingModel.addTriangleNode("open plate", {2,0,0}, {3,0,0}, {2,1,0});
+    // Reverse winding relative to the top view. Open plates must be selectable from both sides.
+    const int openPlate = legacy.modellingModel.addTriangleNode("open plate", {2,0,0}, {2,1,0}, {3,0,0});
+    const int twoAnchor = legacy.modellingModel.addMeshSolidNode("two-anchor plate", "Solid body",
+        {{4,0,0}, {4,1,0}, {5,0,0}}, {{0,1,2}}, {{0,"A",{4,0,0}}, {0,"B",{5,0,0}}});
     const QString legacyPath = QDir(projectDir.path()).filePath(QStringLiteral("legacy.cgcs"));
     check(gt::io::ProjectFileService::saveProjectWorkspace(legacyPath, legacy, &loadError), "save structure-only fixture");
     const auto messagesBefore = messageBoxTexts.size();
@@ -783,6 +786,71 @@ void run(MainWindow& window) {
     const auto* plateNode = model.findGeneralizedNode(openPlate);
     check(plateNode && plateNode->geometryLink.isEmpty() && !(window.*member(HiddenOwners())).contains(openPlate),
           "an open plate remains visible as a structural mesh");
+    {
+        const auto originalPlate = *plateNode;
+        layer->setViewPreset(gt::geometry::GeometryViewLayer::ViewPreset::Top);
+        layer->fitAll();
+        drainEvents();
+        const auto originalOptions = view->displayOptions();
+        const auto originalRender = view->renderSettings();
+        auto options = originalOptions;
+        auto render = originalRender;
+        options.showSolidEdges = false;
+        render.mode = gt::rendering::RenderMode::Wireframe;
+        view->setRenderSettings(render);
+        view->setDisplayOptions(options);
+        const auto meshHit = [&]() { return layer->pickAt(layer->worldToScreen({4.25f,0.35f,0.f})); };
+        const int lineId = layer->pickAt(layer->worldToScreen({4.5f,0.f,0.f}));
+        const auto* line = bench->findObject(lineId);
+        check(twoAnchor > 0 && line && line->bodyNodeId == twoAnchor && meshHit() == 0,
+              "wireframe picks the displayed link and ignores its hidden surface");
+        options.showSolidEdges = true;
+        view->setDisplayOptions(options);
+        check(meshHit() == lineId, "enabling rigid body 3D picks the original mesh surface");
+        options.showEntities = false;
+        view->setDisplayOptions(options);
+        check(meshHit() == 0, "hidden original meshes do not intercept hits");
+        QKeyEvent selectAll(QEvent::KeyPress, Qt::Key_A, Qt::ControlModifier);
+        check(bench->handleKeyPress(&selectAll) && !bench->selectedObjectIds().contains(lineId),
+              "select all excludes hidden meshes");
+        options.showEntities = true;
+        options.showSolidEdges = false;
+        view->setDisplayOptions(options);
+        render.mode = gt::rendering::RenderMode::Presentation;
+        view->setRenderSettings(render);
+        check(meshHit() == lineId, "presentation picks the full mesh after a schematic view");
+        check(bench->handleKeyPress(&selectAll) && bench->selectedObjectIds().size() == 3
+                  && bench->selectedObjectIds().contains(lineId), "select all includes visible meshes and solids");
+        bench->setSelectedObjectIds({});
+        view->setRenderSettings(originalRender);
+        view->setDisplayOptions(originalOptions);
+        // Pick inside the open triangle, away from corners, edges, and the closed block.
+        const QPointF inside = layer->worldToScreen({2.25f, 0.25f, 0.f});
+        const QPointF gap = layer->worldToScreen({1.25f, 0.25f, 0.f});
+        const int plateId = layer->pickAt(inside);
+        const auto* picked = bench->findObject(plateId);
+        check(plateId != 0 && picked && picked->bodyNodeId == openPlate,
+              "a retained mesh hit resolves to the structural owner");
+        click(*view, inside);
+        check(bench->selectedObjectIds() == QList<int>{plateId}, "click selects a retained mesh");
+        click(*view, gap);
+        check(bench->selectedObjectIds().isEmpty(), "clicking empty space clears the retained mesh selection");
+        layer->handleBoxSelection(QRectF(inside - QPointF(3,3), inside + QPointF(3,3)), true, Qt::NoModifier);
+        check(bench->selectedObjectIds() == QList<int>{plateId}, "crossing box selects a retained mesh by its face");
+        layer->handleClick(layer->worldToScreen({0,0,0.5f}), Qt::ControlModifier);
+        check(bench->selectedObjectIds().size() == 2 && layer->selectedIds().contains(plateId)
+                  && layer->selectedIds().contains(oldObject), "mixed mesh and solid selection");
+        check(!bench->executeCommand("erase", {{"objects", QVariant::fromValue(bench->selectedObjectIds())}})
+                  && bench->findObject(oldObject), "a CAD command cannot partially erase a mixed selection");
+        layer->handleClick(inside, Qt::ControlModifier);
+        check(bench->selectedObjectIds() == QList<int>{oldObject}, "Ctrl toggles the mesh without losing the solid");
+        click(*view, gap);
+        const auto* after = model.findGeneralizedNode(openPlate);
+        check(after && after->geometryLink.isEmpty() && after->meshVertices == originalPlate.meshVertices
+                  && after->meshFaces == originalPlate.meshFaces && bench->objects().size() == 1
+                  && bench->selectedObjectIds().isEmpty() && !(window.*member(ProjectDirty())),
+              "mesh selection leaves the structural mesh and persistent geometry unchanged");
+    }
     modellingTab->click();
     geometryTab->click();
     drainEvents();

@@ -1,5 +1,6 @@
 #include "model/AxialSpring.h"
 #include "model/GuiModel.h"
+#include "model/SolvedContactGeometry.h"
 #include "model/LineElementLength.h"
 
 #include "analysis/BeamBending.h"
@@ -903,14 +904,8 @@ bool bestFitRigidTransform(const std::vector<QVector3D>& sourcePoints,
 }
 
 void transformPointListRigid(std::vector<QVector3D>& points,
-                             const std::vector<QVector3D>& sourcePoints,
-                             const std::vector<QVector3D>& targetPoints) {
-    gt::math::Matrix3 rotation;
-    QVector3D translation(0.0f, 0.0f, 0.0f);
-    if (!bestFitRigidTransform(sourcePoints, targetPoints, &rotation, &translation)) {
-        return;
-    }
-
+                             const gt::math::Matrix3& rotation,
+                             const QVector3D& translation) {
     for (QVector3D& point : points) {
         const gt::math::Vector3 value(point.x(), point.y(), point.z());
         const gt::math::Vector3 transformed = rotation * value;
@@ -919,6 +914,18 @@ void transformPointListRigid(std::vector<QVector3D>& points,
                           static_cast<float>(transformed(2)))
                 + translation;
     }
+}
+
+void transformPointListRigid(std::vector<QVector3D>& points,
+                             const std::vector<QVector3D>& sourcePoints,
+                             const std::vector<QVector3D>& targetPoints) {
+    gt::math::Matrix3 rotation;
+    QVector3D translation(0.0f, 0.0f, 0.0f);
+    if (!bestFitRigidTransform(sourcePoints, targetPoints, &rotation, &translation)) {
+        return;
+    }
+
+    transformPointListRigid(points, rotation, translation);
 }
 
 void addTriangleFace(std::vector<std::array<int, 3>>& faces, int a, int b, int c) {
@@ -7922,6 +7929,14 @@ bool GuiModel::applySolvedSubnodeCoords(const std::unordered_map<int, gt::math::
         return false;
     }
 
+    auto contacts = modelContactOptions_.value("surfaceContacts").toArray();
+    QSet<int> contactBodies;
+    for (const auto& item : contacts) {
+        const auto row = item.toObject();
+        contactBodies.insert(row.value("masterBody").toInt());
+        contactBodies.insert(row.value("slaveBody").toInt());
+    }
+    bool updatedContacts = false;
     bool changed = false;
     for (GeneralizedNode& node : generalizedNodes_) {
         bool nodeChanged = false;
@@ -7945,21 +7960,38 @@ bool GuiModel::applySolvedSubnodeCoords(const std::unordered_map<int, gt::math::
             continue;
         }
 
-        if (isStlNode(node) || hasExternalRigidMesh(node)) {
+        const bool external = isStlNode(node) || hasExternalRigidMesh(node);
+        const bool attached = contactBodies.contains(node.id);
+        QString oldKey;
+        detail::SolvedContactPose pose;
+        if (external || attached) {
             std::vector<QVector3D> displayCoords;
             displayCoords.reserve(node.subnodes.size());
             for (const Subnode& subnode : node.subnodes) {
                 displayCoords.push_back(subnode.localCoord);
             }
-            if (!node.meshVertices.empty()) {
-                transformPointListRigid(node.meshVertices, oldCoords, displayCoords);
+            QVector3D shift;
+            if (displayCoords != oldCoords
+                && bestFitRigidTransform(oldCoords, displayCoords, &pose.rotation, &shift)) {
+                if (attached) {
+                    pose.translation = gt::math::Vector3(shift.x(), shift.y(), shift.z());
+                    if (pose.matches(oldCoords, displayCoords)) oldKey = faceGeometryKey(node);
+                }
+                if (external) transformPointListRigid(node.meshVertices, pose.rotation, shift);
             }
+        }
+        if (external) {
             syncExternalMeshAnchorState(node);
         } else {
             syncPrimitiveMeshVertices(node);
         }
+        if (!oldKey.isEmpty()) {
+            pose.apply(node, oldKey, contacts);
+            updatedContacts = true;
+        }
         changed = true;
     }
+    if (updatedContacts) modelContactOptions_.insert("surfaceContacts", contacts);
 
     if (changed && syncDerivedState) {
         for (Constraint& constraint : constraints_) {

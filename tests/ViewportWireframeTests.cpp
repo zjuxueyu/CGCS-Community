@@ -18,6 +18,13 @@ void check(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+void sendMouse(SceneViewportWidget& view, QEvent::Type type, const QPointF& pos) {
+    QMouseEvent event(type, pos, view.mapToGlobal(pos),
+                      type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                      type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
+    QApplication::sendEvent(&view, &event);
+}
+
 // Two overlapping boxes check front-most picking, the third checks moving and
 // clearing selection without touching the camera or the lighting cache.
 void checkRigidSelection() {
@@ -40,8 +47,13 @@ void checkRigidSelection() {
         return node;
     };
     gt::model::GuiModel model;
+    gt::model::Element cable;
+    cable.id = 1;
+    cable.role = "Cable";
+    cable.subnodeIds = {12, 21, 29}; // endpoints and an intermediate guide on three different solids
+    cable.area = .0001;
     model.replaceData({box(1, -.5f, .85f, "Rigid body"), box(2, -.5f, 0.f, "Rigid body"),
-                       box(3, .5f, 0.f, "STL")}, {}, {}, {}, {}, {}, {});
+                       box(3, .5f, 0.f, "STL")}, {cable}, {}, {}, {}, {}, {});
     SceneViewportWidget view;
     view.setAttribute(Qt::WA_ShowWithoutActivating);
     view.resize(900, 540);
@@ -87,8 +99,54 @@ void checkRigidSelection() {
         view.setDisplaySelection({}, {});
         check(capture() == original, "highlight remained after deselection");
     }
+
+    QVector<int> pickedOwners, pickedElements;
+    QObject::connect(&view, &SceneViewportWidget::boxSelectionRequested, &view,
+        [&](const QVector<int>& subnodes, const QVector<int>& elements) {
+            pickedOwners = subnodes;
+            pickedElements = elements;
+        });
+    auto visible = [&](const QString& kind) {
+        return view.visibleItemsInRegion(QRectF(0., 0., 1., 1.), {kind}, 10);
+    };
+    auto isolate = [&](bool enabled) {
+        auto display = view.displayOptions();
+        display.showOnlySelection = enabled;
+        view.setDisplayOptions(display);
+        capture();
+    };
+    for (auto mode : {RenderMode::Wireframe, RenderMode::Engineering, RenderMode::Realistic, RenderMode::Presentation}) {
+        auto settings = view.renderSettings();
+        settings.mode = mode;
+        view.setRenderSettings(settings);
+        view.setDisplaySelection({}, {1});
+        isolate(true);
+        view.setDisplaySelection({}, {}); // the eye keeps the captured selection
+        check(visible("ownerNode").isEmpty(), "isolating cable revealed its anchor or guide bodies");
+        check(visible("lineElement").size() == 1, "isolated cable missing");
+        const auto hit = view.hitTestAt(view.layerProjectToScreen({-.43f, -.3f, .37f}));
+        check(hit.kind != "ownerNode", "hidden rigid body still pickable");
+        const auto end = view.layerProjectToScreen({.8f, -.3f, .6f});
+        pickedElements.clear();
+        sendMouse(view, QEvent::MouseButtonPress, end);
+        sendMouse(view, QEvent::MouseButtonRelease, end);
+        check(pickedOwners.isEmpty() && pickedElements == QVector<int>{1}, "endpoint picked a hidden body");
+        pickedElements.clear();
+        sendMouse(view, QEvent::MouseButtonPress, end + QPointF(15, -15));
+        sendMouse(view, QEvent::MouseMove, end - QPointF(15, -15));
+        sendMouse(view, QEvent::MouseButtonRelease, end - QPointF(15, -15));
+        check(pickedOwners.isEmpty() && pickedElements == QVector<int>{1}, "box picked a hidden body");
+        isolate(false);
+        check(visible("ownerNode").size() == 3, "eye did not restore all bodies");
+
+        view.setDisplaySelection({2}, {1});
+        isolate(true);
+        const auto bodies = visible("ownerNode");
+        check(bodies.size() == 1 && bodies.front().id == 2, "mixed isolation lost or added bodies");
+        isolate(false);
+    }
     view.hide();
-    std::cout << "PASS front-most hit, rigid selection and clean presentation export\n";
+    std::cout << "PASS cable isolation, front-most hit, rigid selection and clean presentation export\n";
 }
 
 void checkPresentationSelection() {
@@ -189,19 +247,13 @@ void checkPresentationSelection() {
             picked = elements;
             pickedMarkers = !subnodes.isEmpty() || !loads.isEmpty() || !constraints.isEmpty();
         });
-    auto send = [&](QEvent::Type type, QPointF pos) {
-        QMouseEvent event(type, pos, view.mapToGlobal(pos),
-                          type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
-                          type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton, Qt::NoModifier);
-        QApplication::sendEvent(&view, &event);
-    };
     auto drag = [&](QPointF start, QPointF end) {
         picked.clear();
-        send(QEvent::MouseButtonPress, start);
-        send(QEvent::MouseMove, end);
+        sendMouse(view, QEvent::MouseButtonPress, start);
+        sendMouse(view, QEvent::MouseMove, end);
         check(capture() != original, "missing selection box");
         check(view.renderToImage(view.size()) == clean, "selection box leaked into export");
-        send(QEvent::MouseButtonRelease, end);
+        sendMouse(view, QEvent::MouseButtonRelease, end);
         check(capture() == original, "stale selection box");
         check(picked == QVector<int>{1} && !pickedMarkers, "box picked hidden markers or missed the cable");
     };
@@ -211,8 +263,8 @@ void checkPresentationSelection() {
     drag(left - QPointF(16, 16), right + QPointF(16, 16));
     drag(middle + QPointF(32, -12), middle + QPointF(-32, 12));
     picked.clear();
-    send(QEvent::MouseButtonPress, left);
-    send(QEvent::MouseButtonRelease, left);
+    sendMouse(view, QEvent::MouseButtonPress, left);
+    sendMouse(view, QEvent::MouseButtonRelease, left);
     check(picked == QVector<int>{1} && !pickedMarkers, "point picked hidden markers or missed the cable");
     check(view.hitTestAt(left).kind == "lineElement", "hidden marker masked the cable endpoint");
     view.hide();

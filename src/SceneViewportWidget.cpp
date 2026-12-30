@@ -1768,6 +1768,7 @@ void SceneViewportWidget::setGuiModel(const gt::model::GuiModel* guiModel) {
     invalidateRuntimeTopologyCache(guiModel_);
     invalidateModelCache();
     rebuildSelectionFilterCache();
+    refreshRetainedMeshPicking();
     update();
 }
 
@@ -2148,6 +2149,8 @@ void SceneViewportWidget::setViewAngles(float yawDeg, float pitchDeg) {
 void SceneViewportWidget::setDisplayOptions(const DisplayOptions& options) {
     const bool wasSelectionOnly = displayOptions_.showOnlySelection;
     const bool modelCacheNeedsRefresh = displayOptions_.showSolidEdges != options.showSolidEdges;
+    const bool meshPickingChanged = modelCacheNeedsRefresh || displayOptions_.showEntities != options.showEntities
+        || wasSelectionOnly != options.showOnlySelection;
     displayOptions_ = options;
     if (displayOptions_.showOnlySelection && !wasSelectionOnly) {
         captureSelectionOnlyFilter();
@@ -2160,6 +2163,7 @@ void SceneViewportWidget::setDisplayOptions(const DisplayOptions& options) {
         invalidateSectionGpuCache();
         invalidateBeamLineCache();
     }
+    if (meshPickingChanged) refreshRetainedMeshPicking();
     update();
 }
 
@@ -3995,7 +3999,8 @@ void SceneViewportWidget::paintGL() {
             if (geometryLayerActive()) {
                 // 曲线、轮廓与命令预览只属于编辑视图，不写入展示导出。
                 for (const auto& item : geometryLayer_->items()) {
-                    if ((!item.ghost && item.kind == gt::geometry::GeometryViewLayer::ItemKind::Solid)
+                    if (item.kind == gt::geometry::GeometryViewLayer::ItemKind::RetainedMesh
+                        || (!item.ghost && item.kind == gt::geometry::GeometryViewLayer::ItemKind::Solid)
                         || geometryLayer_->selectedIds().contains(item.id)) continue;
                     const QColor color = item.ghost ? geometryLayer_->itemEdgeColor(item) : item.color.lighter(125);
                     painter.setPen(QPen(color, geometryLayer_->itemEdgeWidth(item)));
@@ -6656,7 +6661,9 @@ void SceneViewportWidget::setRenderSettings(const gt::rendering::RenderSettings&
     if (renderSettings_.mode != settings.mode && geometryLayerGpu_) {
         geometryLayerGpu_->uploadPending = true;
     }
+    const bool meshPickingChanged = renderSettings_.studio() != settings.studio();
     renderSettings_ = settings;
+    if (meshPickingChanged) refreshRetainedMeshPicking();
     update();
 }
 
@@ -7003,9 +7010,10 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
         const bool presentation = renderSettings_.mode == gt::rendering::RenderMode::Presentation;
         if (renderSettings_.transparentBackground || (presentation && imageExport)) return true;
 
+        const bool geometrySelection = geometryLayerActive() && !geometryLayer_->selectedIds().isEmpty();
         const bool showOwners = displayOptions_.showEntities &&
-            (!selectedOwnerIds_.isEmpty() || !highlightedOwnerIds_.isEmpty() || !flashingOwnerIds_.isEmpty());
-        const bool showSolids = presentation && geometryLayerActive() && !geometryLayer_->selectedIds().isEmpty();
+            (geometrySelection || !selectedOwnerIds_.isEmpty() || !highlightedOwnerIds_.isEmpty() || !flashingOwnerIds_.isEmpty());
+        const bool showSolids = presentation && geometrySelection;
         if (showOwners || showSolids) {
             const QColor tint(255, 197, 42, 61);
             const QColor halo(255, 180, 18, 144);
@@ -7037,7 +7045,8 @@ bool SceneViewportWidget::renderSceneModernGL(const QRectF& canvasRect,
             // The normal geometry overlay is hidden in presentation mode.
             if (showSolids) {
                 for (const auto& item : geometryLayer_->items()) {
-                    if (item.ghost || !geometryLayer_->selectedIds().contains(item.id)) continue;
+                    if (item.kind == gt::geometry::GeometryViewLayer::ItemKind::RetainedMesh
+                        || item.ghost || !geometryLayer_->selectedIds().contains(item.id)) continue;
                     for (const auto& polyline : item.edges) {
                         for (size_t i = 1; i < polyline.size(); ++i) edge(polyline[i - 1], polyline[i]);
                     }
@@ -11537,19 +11546,21 @@ bool SceneViewportWidget::shouldRenderOwnerBySelection(const gt::model::Generali
     if (!selectionOnlyActive()) {
         return true;
     }
-    if (hasFrozenSelectionOnlyFilter()) {
-        if (selectionOnlyOwnerIdSet_.contains(node.id)) {
-            return true;
-        }
-        for (const auto& subnode : node.subnodes) {
-            if (selectionOnlySubnodeIdSet_.contains(subnode.id)) {
-                return true;
-            }
-        }
-        return false;
-    }
-    if (isOwnerSelected(node.id) || isOwnerHighlighted(node.id)) {
+    const bool frozen = hasFrozenSelectionOnlyFilter();
+    if (frozen ? selectionOnlyOwnerIdSet_.contains(node.id)
+               : (isOwnerSelected(node.id) || isOwnerHighlighted(node.id))) {
         return true;
+    }
+
+    // Endpoints, guides and pulley centres define the isolated element's path.
+    // Keep those points available without bringing their parent solids into view.
+    const bool hasElements = frozen
+        ? !selectionOnlyElementIdSet_.isEmpty() || !selectionOnlyBeamElementIdSet_.isEmpty()
+              || !selectionOnlySuperElementIdSet_.isEmpty()
+        : !selectedElementIdSet_.isEmpty() || !selectedBeamElementIdSet_.isEmpty()
+              || !selectedSuperElementIdSet_.isEmpty();
+    if (hasElements) {
+        return false;
     }
     for (const auto& subnode : node.subnodes) {
         if (selectionFilterHasSubnode(subnode.id)) {
@@ -12562,7 +12573,8 @@ SceneViewportWidget::ViewportHit SceneViewportWidget::hitTestAt(const QPointF& p
     if (subnodeId > 0 && subnodeDistance <= std::max(8.0, picked.distance + 2.0)) {
         const int ownerId = guiModel_->ownerNodeIdForSubnode(subnodeId);
         const gt::model::GeneralizedNode* owner = ownerId > 0 ? guiModel_->findGeneralizedNode(ownerId) : nullptr;
-        if (owner != nullptr && owner->subnodes.size() <= 1) {
+        if (owner != nullptr && owner->subnodes.size() <= 1
+            && (!selectionOnlyActive() || shouldRenderOwnerBySelection(*owner))) {
             hit.kind = QStringLiteral("ownerNode");
             hit.id = ownerId;
         } else {
@@ -12724,7 +12736,12 @@ bool SceneViewportWidget::isElementSegmentHighlighted(int elementId, std::size_t
 }
 
 bool SceneViewportWidget::isOwnerSelected(int ownerId) const {
-    return ownerId > 0 && selectedOwnerIdSet_.contains(ownerId);
+    // 原网格沿用结构层的分件材质和选中轮廓，几何选择不写回结构区。
+    if (ownerId <= 0) return false;
+    if (geometryLayerInteractive()) {
+        return geometryLayer_->selectedIds().contains(gt::geometry::GeometryViewLayer::retainedMeshId(ownerId));
+    }
+    return selectedOwnerIdSet_.contains(ownerId);
 }
 
 QVector<int> SceneViewportWidget::selectedOwnerIds() const {
@@ -13002,6 +13019,10 @@ int SceneViewportWidget::ownerAt(const QPointF& screenPoint,
     if (nearestSubnodeId > 0 && guiModel_ != nullptr) {
         const int ownerId = cachedOwnerIdForSubnode(nearestSubnodeId);
         if (ownerId > 0) {
+            if (selectionOnlyActive()) {
+                const auto* owner = guiModel_->findGeneralizedNode(ownerId);
+                if (!owner || !shouldRenderOwnerBySelection(*owner)) return 0;
+            }
             return ownerId;
         }
     }
@@ -13723,10 +13744,10 @@ bool SceneViewportWidget::ownerHitsRect(const gt::model::GeneralizedNode& node,
         return false;
     }
 
-    const RuntimeNodeTopology& topology = runtimeNodeTopology(node, guiModel_, studioRendered_ || displayOptions_.showSolidEdges);
     const bool presentation = presentationPicking(*this);
-    if (presentation && (!displayOptions_.showEntities || !shouldRenderOwnerBySelection(node)
-                         || !topology.hasRenderableEntity())) return false;
+    if ((presentation || selectionOnlyActive()) && !shouldRenderOwnerBySelection(node)) return false;
+    const RuntimeNodeTopology& topology = runtimeNodeTopology(node, guiModel_, studioRendered_ || displayOptions_.showSolidEdges);
+    if (presentation && (!displayOptions_.showEntities || !topology.hasRenderableEntity())) return false;
     if (topology.hasRenderableEntity()) {
         std::vector<QPointF> projectedMesh;
         projectedMesh.reserve(topology.vertices.size());
@@ -15374,6 +15395,7 @@ void SceneViewportWidget::setHiddenOwnerIds(const QSet<int>& ownerIds, const QSe
     }
     hiddenOwnerIds_ = ownerIds;
     hiddenSubnodeOwnerIds_ = subnodeOwnerIds;
+    refreshRetainedMeshPicking();
     update();
 }
 
@@ -15484,11 +15506,48 @@ bool SceneViewportWidget::geometryLayerInteractive() const noexcept {
     return geometryLayerActive() && pickMode_ == PickMode::None;
 }
 
+void SceneViewportWidget::refreshRetainedMeshPicking() {
+    if (!geometryLayer_ || !geometryLayer_->isActive()) return;
+    using Layer = gt::geometry::GeometryViewLayer;
+    std::vector<Layer::Item> meshes;
+    // 与结构绘制共用坐标、可见性和简化拓扑。关闭刚体 3D 时，连杆可能只显示为线段。
+    const bool fullMesh = displayOptions_.showSolidEdges || renderSettings_.studio();
+    if (guiModel_ && displayOptions_.showEntities) {
+        for (const auto& node : guiModel_->generalizedNodes()) {
+            if (node.id <= 0 || !node.geometryLink.isEmpty() || node.meshVertices.empty() || node.meshFaces.empty()
+                || !shouldRenderOwnerBySelection(node)) continue;
+            const auto& topology = runtimeNodeTopology(node, guiModel_, fullMesh);
+            if (std::any_of(topology.vertices.begin(), topology.vertices.end(), [](const QVector3D& v) {
+                    return !std::isfinite(v.x()) || !std::isfinite(v.y()) || !std::isfinite(v.z());
+                })) continue;
+            auto& item = meshes.emplace_back();
+            item.id = Layer::retainedMeshId(node.id);
+            item.kind = Layer::ItemKind::RetainedMesh;
+            item.bodyNodeId = node.id;
+            if (!topology.hasRenderableEntity()) {
+                const auto point = representativePointForNode(node);
+                item.edges.push_back({point, point});
+                continue;
+            }
+            item.vertices = topology.vertices;
+            item.faces = topology.faces;
+            if (!fullMesh) {
+                for (const auto& edge : topology.edges) {
+                    item.edges.push_back({topology.vertices[edge[0]], topology.vertices[edge[1]]});
+                }
+            }
+        }
+    }
+    geometryLayer_->setRetainedMeshes(std::move(meshes));
+}
+
 void SceneViewportWidget::handleGeometryLayerActiveChanged(bool active) {
     cancelMouseInteraction();
     if (active) {
+        refreshRetainedMeshPicking();
         freezeLayerFrame();
     } else {
+        geometryLayer_->setRetainedMeshes({});
         releaseLayerFrame();
     }
     if (geometryLayerGpu_ != nullptr) {
@@ -15709,6 +15768,7 @@ void SceneViewportWidget::ensureGeometryLayerGpuCache() {
     const QColor glowColor(selectedGlowColor().red(), selectedGlowColor().green(), selectedGlowColor().blue(), 61);
     const QSet<int>& selected = geometryLayer_->selectedIds();
     for (const Layer::Item& item : geometryLayer_->items()) {
+        if (item.kind == Layer::ItemKind::RetainedMesh) continue;
         // 实体就是刚体：颜色、透明度与建模中的刚体一致；选中时（实体、面域、路径）同刚体一样不变色，
         // 只让棱线发光。
         const bool solidBody = item.kind == Layer::ItemKind::Solid && !item.ghost;

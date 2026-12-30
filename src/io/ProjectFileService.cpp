@@ -1,5 +1,6 @@
 #include "io/ProjectFileService.h"
 #include "model/ModelContact.h"
+#include "model/FaceSelection.h"
 #include "model/SurfaceMigration.h"
 
 #include <QByteArray>
@@ -28,6 +29,48 @@ constexpr int kDynamicFrictionForceRecoveryVersion = 2;
 
 const gt::model::GuiModel* nonEmptyModel(const gt::model::GuiModel* model) {
     return model != nullptr && !model->generalizedNodes().empty() ? model : nullptr;
+}
+
+// Older equilibria stored moved meshes alongside a byte-for-byte copy of
+// the original face picks. Replay only that known transition. Both the
+// original and the replayed picks must validate against their own meshes.
+void restoreSolvedContacts(const gt::model::GuiModel& original, gt::model::GuiModel& solved) {
+    const auto rows = solved.modelContactOptions().value("surfaceContacts").toArray();
+    if (rows.isEmpty() || rows != original.modelContactOptions().value("surfaceContacts").toArray()
+        || gt::model::checkFaceReferences(solved, solved.modelContactOptions()).isEmpty()
+        || !gt::model::checkFaceReferences(original, original.modelContactOptions()).isEmpty()) return;
+
+    QSet<int> bodies;
+    for (const auto& item : rows) {
+        const auto row = item.toObject();
+        for (const auto key : {"masterBody","slaveBody"}) bodies.insert(row.value(key).toInt());
+    }
+    std::unordered_map<int, gt::math::Vector3> coords;
+    for (int id : bodies) {
+        const auto* before = original.findGeneralizedNode(id);
+        const auto* after = solved.findGeneralizedNode(id);
+        if (!before || !after || before->kind != after->kind || before->meshFaces != after->meshFaces
+            || before->meshFaceGroups != after->meshFaceGroups || before->meshParts != after->meshParts
+            || before->subnodes.size() != after->subnodes.size()) return;
+        for (size_t i=0; i<after->subnodes.size(); ++i) {
+            const auto& s = after->subnodes[i];
+            if (before->subnodes[i].id != s.id) return;
+            coords.emplace(s.id, s.preciseLocalCoord);
+        }
+    }
+    auto replay = original;
+    if (!replay.applySolvedSubnodeCoords(coords, false)) return;
+    for (int id : bodies)
+        if (gt::model::faceGeometryKey(*replay.findGeneralizedNode(id))
+            != gt::model::faceGeometryKey(*solved.findGeneralizedNode(id))) return;
+    auto options = solved.modelContactOptions();
+    options.insert("surfaceContacts", replay.modelContactOptions().value("surfaceContacts"));
+    if (!gt::model::checkFaceReferences(solved, options).isEmpty()) return;
+    const auto guess = solved.solutionGuess();
+    if (!gt::model::setModelContactOptions(solved, options, nullptr, false)) return;
+    solved.setSolutionGuess(guess);
+    for (int id : bodies)
+        solved.findGeneralizedNodeMutable(id)->meshParts = replay.findGeneralizedNode(id)->meshParts;
 }
 
 double roundedMeshCoordinate(double value) {
@@ -5212,6 +5255,8 @@ bool ProjectFileService::loadProjectWorkspaceObject(const QJsonObject& root,
         workspace.designedModelWorkflowKey.clear();
         workspace.designedModelStageKey = QStringLiteral("modelling_baseline");
     }
+    if (workspace.designedModelStageKey == QStringLiteral("equilibrium"))
+        restoreSolvedContacts(workspace.modellingModel, workspace.designedModel);
     workspace.designedModel.setGroundContactOptions(workspace.modellingModel.groundContactOptions(), false);
 
       reportProgress(progressCallback, 92, 100, QStringLiteral("Restoring analysis results..."));

@@ -955,6 +955,7 @@ void MainWindow::refreshGeometryDisplayState() {
     geometryHiddenOwnerIds_.clear();
     geometryHiddenSubnodeOwnerIds_.clear();
     if (geometryWorkbench_ != nullptr) {
+        geometryWorkbench_->refreshRetainedMeshes(currentWorkspaceTab_ == GeometryTab ? &guiModel_ : nullptr);
         geometryWorkbench_->refreshBodyProperties(guiModel_);
         for (const LinkedBody& linked : linkedBodies(guiModel_)) {
             const gt::model::GeneralizedNode* node = guiModel_.findGeneralizedNode(linked.nodeId);
@@ -1053,7 +1054,12 @@ void MainWindow::editBodyInGeometry(int nodeId) {
     else reconcileGeometry();
     const auto* node = guiModel_.findGeneralizedNode(nodeId);
     BodyLink link;
-    if (!node || !BodyLink::fromJson(node->geometryLink, &link)) return;
+    if (!node) return;
+    if (!BodyLink::fromJson(node->geometryLink, &link)) {
+        const int id = gt::geometry::GeometryViewLayer::retainedMeshId(nodeId);
+        if (!geometryWorkbench_->findObject(id)) return;
+        link.objectIds = {id};
+    }
     geometryWorkbench_->setSelectedObjectIds(link.objectIds);
     geometryWorkbench_->applyViewPreset(QStringLiteral("fit"));
 }

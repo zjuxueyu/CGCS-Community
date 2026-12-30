@@ -117,7 +117,25 @@ void GeometryViewLayer::repaint() {
 }
 
 void GeometryViewLayer::setItems(std::vector<Item> items) {
+    // CAD 命令会频繁刷新预览。原网格只随结构模型更新，沿用已有的顶点和三角形。
+    for (auto& item : items_) {
+        if (item.kind == ItemKind::RetainedMesh) items.push_back(std::move(item));
+    }
     items_ = std::move(items);
+    itemsChanged();
+}
+
+void GeometryViewLayer::setRetainedMeshes(std::vector<Item> meshes) {
+    const auto first = std::find_if(items_.begin(), items_.end(), [](const Item& item) {
+        return item.kind == ItemKind::RetainedMesh;
+    });
+    if (first == items_.end() && meshes.empty()) return;
+    items_.erase(first, items_.end());
+    for (auto& item : meshes) items_.push_back(std::move(item));
+    itemsChanged();
+}
+
+void GeometryViewLayer::itemsChanged() {
     ++itemsRevision_;
     ++displayRevision_;
     projectedValid_ = false;
@@ -445,7 +463,7 @@ bool GeometryViewLayer::hitAt(const QPointF& position, bool trianglesOnly, doubl
     for (std::size_t itemIndex = 0; itemIndex < items_.size() && itemIndex < projected.size(); ++itemIndex) {
         const Item& item = items_[itemIndex];
         const ProjectedItem& projectedItem = projected[itemIndex];
-        if (projectedItem.bounds.isNull()
+        if ((projectedItem.points.empty() && projectedItem.edgePoints.empty())
             || !projectedItem.bounds.adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(position)) {
             continue;
         }
@@ -620,6 +638,7 @@ void GeometryViewLayer::paintItemsSoftware(QPainter& painter) const {
     std::vector<Primitive> primitives;
     for (int itemIndex = 0; itemIndex < static_cast<int>(items_.size()); ++itemIndex) {
         const Item& item = items_[static_cast<std::size_t>(itemIndex)];
+        if (item.kind == ItemKind::RetainedMesh) continue;
         const QColor faceColor = itemFaceColor(item);
         std::vector<QPointF> screen;
         std::vector<float> depth;

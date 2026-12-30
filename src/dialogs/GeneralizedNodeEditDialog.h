@@ -2,6 +2,13 @@
 
 #include <QDialog>
 #include <QVector3D>
+#include "rendering/AssetAppearance.h"
+
+#include <optional>
+
+namespace gt::model { class GuiModel; }
+class QFormLayout;
+class QToolButton;
 
 class QComboBox;
 class QDoubleSpinBox;
@@ -11,6 +18,30 @@ namespace gt::ui {
 class UnitValueWidget;
 }
 
+// The inspector commits one change at a time. The node dialog stages the
+// same changes locally until accepted, including mixed multi-selections.
+class BodyAppearanceEditor final : public QWidget {
+    Q_OBJECT
+public:
+    explicit BodyAppearanceEditor(QWidget* parent = nullptr);
+    bool setBodies(const gt::model::GuiModel& model, const QVector<int>& ids);
+    const QVector<int>& bodyIds() const { return ids_; }
+    gt::rendering::AssetAppearance edited(gt::rendering::AssetAppearance original) const;
+
+signals:
+    void editedByUser();
+
+private:
+    void updateControls();
+    QVector<int> ids_;
+    QVector<gt::rendering::AssetAppearance> originals_;
+    std::optional<QString> material_;
+    std::optional<QColor> color_;
+    QComboBox* materialCombo_ = nullptr;
+    QPushButton* colorButton_ = nullptr;
+    QToolButton* resetButton_ = nullptr;
+};
+
 class GeneralizedNodeEditDialog : public QDialog {
     Q_OBJECT
 
@@ -19,7 +50,8 @@ public:
         Rotate,
         Scale,
         Mass,
-        Density
+        Density,
+        Appearance
     };
 
     struct Result {
@@ -39,12 +71,16 @@ public:
                                        bool batchMode = false);
 
     Result result() const;
+    void setBodies(const gt::model::GuiModel& model, const QVector<int>& ids);
+    const BodyAppearanceEditor& appearanceEditor() const { return *appearance_; }
     void setDialogTitles(const QString& windowTitle, const QString& headline, const QString& hint = QString());
 
 private:
     void updateUiState();
 
     bool batchMode_ = false;
+    BodyAppearanceEditor* appearance_ = nullptr;
+    QFormLayout* form_ = nullptr;
     QComboBox* modeCombo_ = nullptr;
     QComboBox* axisCombo_ = nullptr;
     QDoubleSpinBox* angleSpin_ = nullptr;

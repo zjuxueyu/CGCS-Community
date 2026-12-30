@@ -5419,6 +5419,13 @@ QWidget* MainWindow::buildContextInspectorPanel() {
         propertyLayout->addWidget(valueLabel, row, 1);
         inspectorPropertyValueLabels_.push_back(valueLabel);
     }
+    inspectorBodyAppearance_ = new BodyAppearanceEditor(inspectorPropertyCard_);
+    inspectorBodyAppearance_->setObjectName("inspectorBodyAppearance");
+    inspectorBodyAppearance_->hide();
+    propertyLayout->addWidget(inspectorBodyAppearance_, inspectorPropertyNameLabels_.size(), 0, 1, 2);
+    connect(inspectorBodyAppearance_, &BodyAppearanceEditor::editedByUser, this, [this] {
+        applyBodyAppearance(*inspectorBodyAppearance_);
+    });
     layout->addWidget(inspectorPropertyCard_, 0);
 
     inspectorEmptyLabel_ = new QLabel(QCoreApplication::translate("CGCS", "未选择对象"), frame);
@@ -5443,6 +5450,7 @@ QWidget* MainWindow::buildContextInspectorPanel() {
 }
 
 void MainWindow::refreshContextInspector() {
+    QVector<int> bodyIds;
     QString context;
     QList<QPair<QString, QString>> properties;
     bool editable = false;
@@ -5651,6 +5659,7 @@ void MainWindow::refreshContextInspector() {
                             {QStringLiteral("质量"), numberText(node->mass, QStringLiteral("kg"))},
                             {QStringLiteral("密度"), numberText(node->density, QStringLiteral("kg/m³"))}
                         };
+                        for (const auto& item : itemRefs) bodyIds.append(item.id);
                         editable = true;
                     }
                 } else if (ref.kind == ModelTreeModel::ItemKind::Subnode) {
@@ -5932,6 +5941,10 @@ void MainWindow::refreshContextInspector() {
     if (inspectorContextLabel_ != nullptr) {
         inspectorContextLabel_->setText(context);
         inspectorContextLabel_->setVisible(showProperties);
+    }
+    if (inspectorBodyAppearance_) {
+        const bool hasBodies = inspectorBodyAppearance_->setBodies(guiModel_, bodyIds);
+        inspectorBodyAppearance_->setVisible(showProperties && hasBodies);
     }
     if (inspectorPropertyCard_ != nullptr) {
         inspectorPropertyCard_->setVisible(showProperties);
@@ -6381,10 +6394,6 @@ QWidget* MainWindow::buildViewportPanel() {
         gt::ui::isEnglish() ? QStringLiteral("Rendering settings…") : QStringLiteral("渲染设置…"));
     settingsAction->setObjectName(QStringLiteral("renderSettingsAction"));
     connect(settingsAction, &QAction::triggered, this, &MainWindow::editViewportRenderSettings);
-    auto* assetAction = threeDimensionalMenu->addAction(
-        gt::ui::isEnglish() ? QStringLiteral("Appearance and collision…") : QStringLiteral("外观与碰撞…"));
-    assetAction->setObjectName(QStringLiteral("assetAppearanceAction"));
-    connect(assetAction, &QAction::triggered, this, &MainWindow::editAssetAppearance);
     viewportActualSectionButton_->setMenu(threeDimensionalMenu);
     viewportActualSectionButton_->setPopupMode(QToolButton::MenuButtonPopup);
     connect(viewportActualSectionButton_, &QToolButton::toggled, this, [this](bool on) {
@@ -13235,6 +13244,32 @@ bool MainWindow::assetEditingBusy() const {
                        [](const auto& job) { return job.running; });
 }
 
+void MainWindow::applyBodyAppearance(const BodyAppearanceEditor& editor) {
+    const QString title = gt::ui::isEnglish() ? QStringLiteral("Body appearance") : QStringLiteral("刚体外观");
+    if (assetEditingBusy()) {
+        refreshContextInspector();
+        QMessageBox::information(this, title, gt::ui::isEnglish()
+            ? QStringLiteral("Wait for the current task to finish before editing the model.")
+            : QStringLiteral("请在当前任务完成后编辑模型。"));
+        return;
+    }
+    QVector<QPair<int, gt::rendering::AssetAppearance>> changes;
+    for (int id : editor.bodyIds()) {
+        const auto* node = guiModel_.findGeneralizedNode(id);
+        if (!node) return;
+        const auto appearance = editor.edited(node->appearance);
+        if (appearance != node->appearance) changes.append({id, appearance});
+    }
+    if (changes.isEmpty()) return;
+    if (!prepareModellingMutation(ModellingMutationImpact::DisplayOnly, title)) {
+        refreshContextInspector();
+        return;
+    }
+    for (const auto& [id, appearance] : std::as_const(changes))
+        guiModel_.findGeneralizedNodeMutable(id)->appearance = appearance;
+    finishAssetChanges(false);
+}
+
 void MainWindow::editAssetAppearance() {
     const QString title = gt::ui::isEnglish() ? QStringLiteral("Appearance and collision") : QStringLiteral("外观与碰撞");
     if (assetEditingBusy()) {
@@ -13335,8 +13370,14 @@ void MainWindow::synchronizeAssetAppearances(const gt::model::GuiModel& previous
     invalidateAiToolCache(QStringLiteral("appearance"));
     if (designedModelSourceVersion_ == modellingModelVersion_) ++designedModelSourceVersion_;
     completeModellingMutation(ModellingMutationImpact::DisplayOnly);
-    refreshSceneModelBindings();
-    if (viewport_) viewport_->update();
+    // Rebinding the tree clears its selection. A finish change only requires
+    // an in-place viewport refresh when editing the modelling model.
+    if (currentWorkspaceTab_ == ModellingTab) {
+        if (viewport_) viewport_->setGuiModel(activeSceneModel());
+    } else {
+        refreshSceneModelBindings();
+    }
+    refreshContextInspector();
 }
 
 void MainWindow::updateViewportDisplayOptions() {

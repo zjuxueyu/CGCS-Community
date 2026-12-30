@@ -83,6 +83,7 @@ class DrivenResponseCurveDialog;
 class GlobalStabilityWindow;
 class DynamicResponseCurveDialog;
 class NodeCreationDialog;
+class BodyAppearanceEditor;
 class SectionOptimizationMonitorDialog;
 class SolveMonitorDialog;
 class StructuralOptimizationWindow;
@@ -708,6 +709,7 @@ private:
     void editViewportRenderSettings();
     bool assetEditingBusy() const;
     void editAssetAppearance();
+    void applyBodyAppearance(const BodyAppearanceEditor& editor);
     void finishAssetChanges(bool physicsChanged);
     void synchronizeAssetAppearances(const gt::model::GuiModel& previous, const gt::model::GuiModel& next);
     QVector<int> selectedTreeSubnodeIds() const;
@@ -1011,6 +1013,7 @@ private:
     QLineEdit* projectSearchEdit_ = nullptr;
     QLabel* inspectorContextLabel_ = nullptr;
     QWidget* inspectorPropertyCard_ = nullptr;
+    BodyAppearanceEditor* inspectorBodyAppearance_ = nullptr;
     QLabel* inspectorEmptyLabel_ = nullptr;
     QVector<QLabel*> inspectorPropertyNameLabels_;
     QVector<QLabel*> inspectorPropertyValueLabels_;

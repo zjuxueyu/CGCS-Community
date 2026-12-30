@@ -186,6 +186,100 @@ void emptyAndStale() {
     check(refused,"stale pick reached the solver");
 }
 
+void solvedFaceReferences() {
+    Fixture f;
+    const auto picked=[&](const Model& model) {
+        auto plane=gt::model::planarFromFaces(model,f.base,2,f.slider,0,7.e5,.25,true);
+        auto surface=gt::model::surfaceFromFaces(model,f.slider,2,f.base,0,8.e5,.5,true);
+        surface["dampingRatio"]=.125;
+        return O{{"surfaceContacts",A{plane,surface}},{"unifiedContact",true}};
+    };
+    const auto original=picked(f.model);
+    check(gt::model::setModelContactOptions(f.model,original),"install selected contacts");
+    std::unordered_map<int,gt::math::Vector3> solved;
+    for (const auto& s:f.model.findGeneralizedNode(f.slider)->subnodes) {
+        // Rotate 90 degrees about Y and translate. The slider occurs on both sides.
+        const auto& p=s.preciseLocalCoord;
+        solved.emplace(s.id,gt::math::Vector3(.125+p.z(),p.y(),.25-p.x()));
+    }
+    const auto verify=[&](const Model& model) {
+        const auto expected=picked(model);
+        check(expected!=original,"slider pose did not change");
+        check(gt::model::checkFaceReferences(model,model.modelContactOptions()).isEmpty(),
+              "rigid motion invalidated picked faces");
+        check(model.modelContactOptions()==expected,"working faces or contact law differ from fresh picks");
+        const auto tables=gt::analysis::FormFindingModelBuilder::build(model);
+        check(tables.surfaceContacts==expected["surfaceContacts"].toArray(),"stale faces in next analysis");
+    };
+    for (bool sync:{false,true}) {
+        auto moved=f.model;
+        check(moved.applySolvedSubnodeCoords(solved,sync),"apply solved pose");
+        verify(moved);
+        check(moved.applySolvedSubnodeCoords(solved,sync),"reapply same solved pose");
+        verify(moved);
+        if (sync) {
+            Workspace ws;
+            ws.modellingModel=moved;
+            verify(roundTrip(ws).modellingModel);
+
+            // A pre-fix file stores the equilibrium pose but has the source picks.
+            ws.modellingModel=f.model;
+            ws.designedModel=moved;
+            ws.hasDesignedModel=true;
+            ws.designedModelStageKey="equilibrium";
+            ws.designedModelWorkflowKey="parameter";
+            check(gt::model::setModelContactOptions(ws.designedModel,original),"seed old equilibrium");
+            auto restored=roundTrip(ws);
+            verify(restored.designedModel);
+            verify(roundTrip(restored).designedModel);
+            check(restored.modellingModel.modelContactOptions()==original,"repair changed design input");
+
+            // An edited equilibrium cannot be reproduced by moving the source mesh.
+            ws.designedModel.findGeneralizedNodeMutable(f.slider)->meshFaces.front()[0]=4;
+            const auto edited=roundTrip(ws);
+            check(!gt::model::checkFaceReferences(edited.designedModel,
+                    edited.designedModel.modelContactOptions()).isEmpty(),"accepted edited topology");
+        }
+    }
+    check(f.model.modelContactOptions()==original,"preview modified original contact definitions");
+
+    // A pre-existing edit must not be silently accepted when applying results.
+    f.model.findGeneralizedNodeMutable(f.slider)->meshVertices.front().setX(-.2f);
+    check(!gt::model::checkFaceReferences(f.model,original).isEmpty(),"undetected mesh edit");
+    check(f.model.applySolvedSubnodeCoords(solved,true),"apply pose to edited model");
+    check(!gt::model::checkFaceReferences(f.model,f.model.modelContactOptions()).isEmpty(),
+          "solved pose silently accepted stale face references");
+}
+
+void solvedAnalyticSurfaces() {
+    Fixture f;
+    auto settings=oldRows(A{f.section()});
+    check(gt::model::upgradeSurfaceContacts(f.model,settings,nullptr),"create analytic working faces");
+    check(gt::model::setModelContactOptions(f.model,settings),"install analytic contacts");
+    const auto before=at(settings)["surfacePair"].toObject();
+    const gt::math::Vector3 shift(.125,.25,.5);
+    std::unordered_map<int,gt::math::Vector3> coords;
+    for (const auto& body:f.model.generalizedNodes())
+        for (const auto& s:body.subnodes) coords.emplace(s.id,s.preciseLocalCoord+shift);
+    check(f.model.applySolvedSubnodeCoords(coords),"translate analytic contacts");
+    const auto after=at(f.model.modelContactOptions())["surfacePair"].toObject();
+    for (auto key:{"master","slave"}) {
+        const auto original=before[key].toObject(),moved=after[key].toObject();
+        check(original["kind"]==moved["kind"],"analytic working face lost");
+        for (int i:{0,1})
+            check(moved["range"].toArray().at(i).toDouble()==original["range"].toArray().at(i).toDouble()+shift.x(),
+                  "wrong world range");
+    }
+    const auto path=after["master"].toObject()["points"].toArray();
+    check(path.first().toArray()==A{.375,.25},"extrusion path did not follow body in ZY");
+    const auto center=after["slave"].toObject()["center"].toArray();
+    for (int i:{0,1,2})
+        check(center.at(i).toDouble()==before["slave"].toObject()["center"].toArray().at(i).toDouble()+shift[i],
+              "cylinder center did not follow body");
+    check(gt::analysis::FormFindingModelBuilder::build(f.model).surfaceContacts.size()==1,
+          "analytic contact dropped after motion");
+}
+
 void resultSnapshots() {
     const Fixture current,previous(.125f);
     const auto model=Files::modelObject(current.model);
@@ -262,6 +356,8 @@ int main(int argc,char** argv) {
     try {
         ordinary();
         emptyAndStale();
+        solvedFaceReferences();
+        solvedAnalyticSurfaces();
         resultSnapshots();
         malformed();
         std::cout<<"Surface migration regressions passed\n";

@@ -56,6 +56,16 @@ QDoubleSpinBox* number(QWidget* parent, const char* name, bool length = false) {
 }
 } // namespace
 
+void gt::ui::populateAppearanceMaterials(QComboBox* combo) {
+    combo->addItem(txt("默认", "Default"), QString());
+    combo->addItem(txt("钢材", "Steel"), "steel");
+    combo->addItem(txt("铝合金", "Aluminum"), "aluminum");
+    combo->addItem(txt("塑料", "Plastic"), "plastic");
+    combo->addItem(txt("橡胶", "Rubber"), "rubber");
+    combo->addItem(txt("钢索", "Steel cable"), "cable");
+    combo->addItem(txt("烤漆", "Paint"), "paint");
+}
+
 struct AssetAppearanceDialog::Impl {
     QListWidget* list = nullptr;
     QComboBox *filter = nullptr, *material = nullptr, *shape = nullptr;
@@ -236,13 +246,7 @@ AssetAppearanceDialog::AssetAppearanceDialog(const gt::model::GuiModel& model, Q
     d->material = new QComboBox(this);
     d->material->setObjectName("assetMaterial");
     d->material->setPlaceholderText(txt("多个值", "Mixed"));
-    d->material->addItem(txt("默认", "Default"), QString());
-    d->material->addItem(txt("钢材", "Steel"), "steel");
-    d->material->addItem(txt("铝合金", "Aluminum"), "aluminum");
-    d->material->addItem(txt("塑料", "Plastic"), "plastic");
-    d->material->addItem(txt("橡胶", "Rubber"), "rubber");
-    d->material->addItem(txt("钢索", "Steel cable"), "cable");
-    d->material->addItem(txt("烤漆", "Paint"), "paint");
+    gt::ui::populateAppearanceMaterials(d->material);
     d->surface->addRow(txt("材质", "Material"), d->material);
     auto* colors = new QHBoxLayout;
     d->color = new QPushButton(this);

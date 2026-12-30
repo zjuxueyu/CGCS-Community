@@ -29,7 +29,8 @@ public:
     enum class ItemKind {
         Solid = 0,
         Profile,
-        Path
+        Path,
+        RetainedMesh  // 结构层负责绘制，几何层按双面三角形拾取。
     };
 
     struct Item {
@@ -120,7 +121,10 @@ public:
     void setActive(bool active);
     bool isActive() const noexcept { return active_; }
 
+    // CAD 对象为正，0 表示背景或虚影，原网格用结构节点 ID 的相反数。
+    static int retainedMeshId(int bodyNodeId) noexcept { return -bodyNodeId; }
     void setItems(std::vector<Item> items);
+    void setRetainedMeshes(std::vector<Item> meshes);
     const std::vector<Item>& items() const noexcept { return items_; }
     quint64 itemsRevision() const noexcept { return itemsRevision_; }
     // 图元或选中状态（颜色）每变化一次加一，宿主据此重建显示缓冲。
@@ -195,6 +199,7 @@ signals:
     void activeChanged(bool active);
 
 private:
+    void itemsChanged();
     struct ProjectedItem {
         std::vector<QPointF> points;
         std::vector<float> depths;
