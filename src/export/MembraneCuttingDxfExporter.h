@@ -64,6 +64,14 @@ struct MembraneCuttingDrawingSummary {
     QStringList warnings;
 };
 
+// 保存前检查整个批次。perPanelFiles=true 时还会拒绝超幅或需要重新裁剪的
+// 单片下料文件。仅预检时不排版，sheetName 与 scaleDenominator 在导出后确定。
+bool preflightMembraneCuttingDxf(const gt::model::MembraneCuttingPatternResult& result,
+                                 const MembraneCuttingDrawingOptions& options,
+                                 bool perPanelFiles,
+                                 MembraneCuttingDrawingSummary* summaryOut = nullptr,
+                                 QString* errorMessage = nullptr);
+
 // 整套裁剪施工图：全部裁剪片 + 对位标记 + 尺寸 + 角点坐标表 + 明细表 +
 // 布片索引图 + 说明 + 图框标题栏，写入单个 DXF。
 bool exportMembraneCuttingDxf(const gt::model::MembraneCuttingPatternResult& result,

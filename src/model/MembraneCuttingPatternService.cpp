@@ -120,6 +120,7 @@ bool sameManualLineSeed(const MembraneCuttingManualLineSeed& a,
     return a.startPointId == b.startPointId
            && a.endPointId == b.endPointId
            && a.lineMode == b.lineMode
+           && a.structuralSubnodes == b.structuralSubnodes
            && a.hasUv == b.hasUv
            && a.startOnBoundary == b.startOnBoundary
            && a.endOnBoundary == b.endOnBoundary
@@ -183,6 +184,8 @@ struct ParamCurve {
     }
 };
 
+enum class StressTargetIssue { None, Compression, Invalid };
+
 struct SourceTriangle {
     int elementId = 0;
     std::array<int, 3> subnodeIds = {0, 0, 0};
@@ -216,6 +219,7 @@ struct SourceTriangle {
     int analysisType = 0;
     bool orthotropic = false;
     bool hasReferenceMetric = false;
+    StressTargetIssue stressTargetIssue = StressTargetIssue::None;
     std::array<double, 3> referenceMetric = {0.0, 0.0, 0.0};
     double targetN1 = 0.0;
     double targetN2 = 0.0;
@@ -1394,18 +1398,6 @@ struct PanelDraft {
     std::vector<int> sourceElementIds;
 };
 
-struct SharedBoundarySamplingStats {
-    int totalEdges = 0;
-    int directedSharedEdges = 0;
-    int resampledVertices = 0;
-    int keyedResampledVertices = 0;
-    int skippedMismatchedEdges = 0;
-    int skippedDegenerateResampled = 0;
-    int skippedSelfIntersectingResampled = 0;
-    // 采样基底成功换回原始边界折线的源边界语义边数（3D 曲线重采样）。
-    int sourceBoundarySubstitutedEdges = 0;
-};
-
 struct SourceBoundary {
     std::vector<ParamPoint> points;
     std::vector<int> subnodeIds;
@@ -1438,7 +1430,6 @@ struct BuildStages {
     MembraneCuttingPatternResult compensated;
     double targetSpacing = 0.4;
     QString panelTopologyNote;
-    SharedBoundarySamplingStats sharedBoundaryStats;
     int sourceBoundaryStructuralEdges = 0;
     int sourceBoundaryAnchors = 0;
     // 需要用户注意的情况，最终写入结果的 warnings。
@@ -2402,7 +2393,7 @@ bool isValidMetric(const std::array<double, 3>& metric) {
     const double det = metric[0] * metric[2] - metric[1] * metric[1];
     return metric[0] > 1.0e-12
            && metric[2] > 1.0e-12
-           && det > 1.0e-12
+           && det > 1.0e-12 && std::isfinite(det)
            && std::isfinite(metric[0])
            && std::isfinite(metric[1])
            && std::isfinite(metric[2]);
@@ -2543,15 +2534,17 @@ double stressShrinkTargetArea(double stressedArea, const SourceTriangle& materia
 
     double strain1 = 0.0;
     double strain2 = 0.0;
+    double shear = 0.0;
     const double E1h = material.membraneE1 * material.thickness;
     const double E2h = material.membraneE2 * material.thickness;
     const double G12h = material.membraneG12 * material.thickness;
-    const double nu12 = std::clamp(material.membraneNu12, -0.49, 0.49);
+    const double nu12 = material.membraneNu12;
     if (material.orthotropic
         && validOrthotropicStiffness(E1h, E2h, G12h, nu12, nullptr)) {
         const double nu21 = nu12 * E2h / E1h;
         strain1 = (material.targetN1 - nu12 * material.targetN2) / E1h;
         strain2 = (material.targetN2 - nu21 * material.targetN1) / E2h;
+        shear = material.targetN12 / G12h;
     } else {
         double surfaceStiffness = material.stiffness;
         if (!(surfaceStiffness > 0.0) || !std::isfinite(surfaceStiffness)) {
@@ -2563,13 +2556,17 @@ double stressShrinkTargetArea(double stressedArea, const SourceTriangle& materia
         const double nu = std::clamp(material.poissonRatio, -0.49, 0.49);
         strain1 = (material.targetN1 - nu * material.targetN2) / surfaceStiffness;
         strain2 = (material.targetN2 - nu * material.targetN1) / surfaceStiffness;
+        shear = 2.0 * (1.0 + nu) * material.targetN12 / surfaceStiffness;
     }
 
-    const double areaScale = 1.0 - strain1 - strain2;
-    if (!(areaScale > 0.0) || !std::isfinite(areaScale)) {
+    // 本构采用 Green-Lagrange 应变。面积伸长比 J = sqrt(det(I + 2E))。
+    const double c11 = 1.0 + 2.0 * strain1;
+    const double c22 = 1.0 + 2.0 * strain2;
+    const double det = c11 * c22 - shear * shear;
+    if (!(c11 > 0.0) || !(c22 > 0.0) || !(det > 0.0) || !std::isfinite(det)) {
         return stressedArea;
     }
-    return stressedArea * std::clamp(areaScale, 0.05, 4.0);
+    return stressedArea / std::sqrt(det);
 }
 
 bool choleskyFromMetric(const std::array<double, 3>& metric,
@@ -2728,34 +2725,67 @@ bool targetReferenceMetricForStress(const std::array<double, 3>& currentMetric,
     return true;
 }
 
-void setSourceTargetStress(SourceTriangle* triangle) {
-    if (triangle == nullptr) {
-        return;
+bool hasValidCuttingMaterial(const SourceTriangle& material) {
+    if (!(material.thickness > 0.0) || !std::isfinite(material.thickness)
+        || !(material.stiffness > 0.0) || !std::isfinite(material.stiffness)
+        || !(material.elasticModulus > 0.0) || !std::isfinite(material.elasticModulus)
+        || !std::isfinite(material.materialAngle) || !std::isfinite(material.poissonRatio)) {
+        return false;
     }
-    const double fallbackForce = std::isfinite(triangle->forceValue) ? std::abs(triangle->forceValue) : 0.0;
-    triangle->targetN1 = fallbackForce;
-    triangle->targetN2 = fallbackForce;
-    triangle->targetN12 = 0.0;
-    if (triangle->analysisType != 1 || !triangle->hasReferenceMetric) {
+    return !material.orthotropic
+        || validOrthotropicStiffness(material.membraneE1 * material.thickness,
+                                     material.membraneE2 * material.thickness,
+                                     material.membraneG12 * material.thickness,
+                                     material.membraneNu12, nullptr);
+}
+
+void setSourceTargetStress(SourceTriangle* triangle) {
+    // 目标与展平残差均在材料轴中以参考长度计量。不能用膜力标量的绝对值
+    // 替换无法恢复的张量，否则受压、纯剪或强各向异性也会被评为等双轴受拉。
+    triangle->stressTargetIssue = StressTargetIssue::Invalid;
+    if (!hasValidCuttingMaterial(*triangle)) {
         return;
     }
     CuttingStress stress;
-    if (computeCuttingStress(metricFrom3d(triangle->xyz[0], triangle->xyz[1], triangle->xyz[2]),
-                             triangle->referenceMetric,
-                             *triangle,
-                             &stress)) {
-        const double fallbackMagnitude = std::max(1.0, std::abs(fallbackForce));
-        const bool usableTensionState =
-            stress.N1 > 0.0
-            && stress.N2 > 0.0
-            && std::abs(stress.N1) <= 20.0 * fallbackMagnitude
-            && std::abs(stress.N2) <= 20.0 * fallbackMagnitude
-            && std::abs(stress.N12) <= 5.0 * fallbackMagnitude;
-        if (usableTensionState) {
-            triangle->targetN1 = stress.N1;
-            triangle->targetN2 = stress.N2;
-            triangle->targetN12 = stress.N12;
+    if (triangle->analysisType == 0
+        && (!triangle->orthotropic || std::abs(triangle->forceValue) <= kNoStressTargetThreshold)) {
+        if (!std::isfinite(triangle->forceValue)) {
+            return;
         }
+        stress.N1 = stress.N2 = triangle->forceValue;
+    } else {
+        std::array<double, 3> metric = triangle->referenceMetric;
+        const auto& xyz = triangle->xyz;
+        if (triangle->analysisType == 0) {
+            // 正交异性膜的空间等张力通常对应不等的材料膜力。与设计基线转换一致。
+            if (!gt::analysis::computeOrthotropicReferenceMetricFromIsotropicTension(
+                    xyz[0], xyz[1], xyz[2], triangle->forceValue,
+                    triangle->membraneE1, triangle->membraneE2, triangle->membraneG12,
+                    triangle->membraneNu12, triangle->thickness, triangle->materialAngle, &metric)) {
+                return;
+            }
+        } else if (triangle->analysisType != 1 || !triangle->hasReferenceMetric) {
+            return;
+        }
+        if (!computeCuttingStress(metricFrom3d(xyz[0], xyz[1], xyz[2]), metric, *triangle, &stress)) {
+            return;
+        }
+    }
+    const double norm = stressTensorNorm(stress.N1, stress.N2, stress.N12);
+    if (!std::isfinite(norm)) {
+        return;
+    }
+    triangle->stressTargetIssue = StressTargetIssue::None;
+    if (norm <= kNoStressTargetThreshold) {
+        return;
+    }
+    triangle->targetN1 = stress.N1;
+    triangle->targetN2 = stress.N2;
+    triangle->targetN12 = stress.N12;
+    const double minPrincipal = 0.5 * (stress.N1 + stress.N2)
+                              - std::hypot(0.5 * (stress.N1 - stress.N2), stress.N12);
+    if (minPrincipal < -std::max(kNoStressTargetThreshold, 1.0e-10 * norm)) {
+        triangle->stressTargetIssue = StressTargetIssue::Compression;
     }
 }
 
@@ -3198,10 +3228,12 @@ SourceBoundary extractBoundary(const SourceData& source) {
     return extractBoundaries(source).outer;
 }
 
-std::map<std::pair<int, int>, std::uint64_t> structuralBoundaryEdgeKeysBySubnodePair(const GuiModel& model) {
+std::map<std::pair<int, int>, std::uint64_t> structuralBoundaryEdgeKeysBySubnodePair(
+    const GuiModel& model, bool cablesAndBeamsOnly = false) {
     std::map<std::pair<int, int>, std::uint64_t> keys;
     for (const Element& element : model.elements()) {
-        if (gt::model::isMembraneElement(element) || element.subnodeIds.size() < 2) {
+        if (!gt::model::isLineElement(element) || element.subnodeIds.size() < 2
+            || (cablesAndBeamsOnly && !gt::model::isCableRole(element.role))) {
             continue;
         }
         for (std::size_t idx = 0; idx + 1 < element.subnodeIds.size(); ++idx) {
@@ -3214,7 +3246,8 @@ std::map<std::pair<int, int>, std::uint64_t> structuralBoundaryEdgeKeysBySubnode
         }
     }
     for (const BeamElement& beam : model.beamElements()) {
-        if (beam.startSubnodeId <= 0 || beam.endSubnodeId <= 0 || beam.startSubnodeId == beam.endSubnodeId) {
+        if (!beam.enabled || beam.startSubnodeId <= 0 || beam.endSubnodeId <= 0
+            || beam.startSubnodeId == beam.endSubnodeId) {
             continue;
         }
         keys[edgeKey(beam.startSubnodeId, beam.endSubnodeId)] = structuralBoundaryEdgeKey(5, beam.id, 1);
@@ -6242,7 +6275,8 @@ std::vector<PanelDraft> makeManualPanelDrafts(const SourceData& source,
     }
 
     for (ParamCurve& row : rows) {
-        row = resampleCurveBySpacingPreserveCorners(surface, row.points, targetSpacing);
+        // 只重采样点列，保留每根手工线自己的线型和 T 端点位置。
+        row.points = resampleCurveBySpacingPreserveCorners(surface, row.points, targetSpacing).points;
         orientCurveLeftToRight(&row);
     }
 
@@ -6310,9 +6344,6 @@ std::vector<PanelDraft> makeManualPanelDrafts(const SourceData& source,
         *offsetsOut = std::move(offsets);
     }
     if (rowsOut != nullptr) {
-        for (ParamCurve& row : rows) {
-            row.lineMode = patternOptions.lineMode; // strip 回退行用全局线型
-        }
         // rows 首/末是膜外边界弧，不是裁剪线 → 标记，继承切分时跳过。
         if (!rows.empty()) {
             rows.front().isMembraneBoundary = true;
@@ -6511,25 +6542,15 @@ MeshCurve rowToMeshCurve(const SourceUvGrid& grid,
         return curve;
     }
     if (mode == MembraneCuttingLineMode::Planar) {
-        std::vector<Vector3> pts;
-        pts.reserve(row.points.size());
-        Vector3 centroid = Vector3::Zero();
-        for (const ParamPoint& p : row.points) {
-            const Vector3 x = surface.point(p.u, p.v);
-            pts.push_back(x);
-            centroid += x;
-        }
-        centroid /= static_cast<double>(pts.size());
-        gt::math::Matrix3 cov = gt::math::Matrix3::Zero();
-        for (const Vector3& x : pts) {
-            const Vector3 d = x - centroid;
-            cov += d * d.transpose();
-        }
-        Eigen::SelfAdjointEigenSolver<gt::math::Matrix3> solver(cov);
-        if (solver.info() == Eigen::Success) {
-            const Vector3 normal = solver.eigenvectors().col(0); // 最小特征值=平面法向
+        // 垂直线在拟合面 uv 中为直线。用该直线与拟合面法向定截面，
+        // 避免整条线共线时 PCA 的两个零特征值任意选取截面。
+        const ParamPoint& start = row.points.front();
+        const ParamPoint& end = row.points.back();
+        const Vector3 normal = (end.u - start.u) * surface.axisV - (end.v - start.v) * surface.axisU;
+        if (normal.squaredNorm() > 1.0e-24) {
+            const Vector3 planePoint = surface.origin + start.u * surface.axisU + start.v * surface.axisV;
             std::vector<MeshCurve> chains;
-            curve = mesh.curveFromPlane(centroid, normal, &chains);
+            curve = mesh.curveFromPlane(planePoint, normal, &chains);
             if (chains.size() > 1) {
                 // 平面与膜面可能交出多段（马鞍、伞面），取离计划线最近的一段，
                 // 而不是节点最多的一段。
@@ -6562,7 +6583,14 @@ MeshCurve rowToMeshCurve(const SourceUvGrid& grid,
                     report->planarChainReselected = true;
                 }
             }
+            if (!row.startOnBoundary || !row.endOnBoundary) {
+                // T 支线只取指定的那一段。网格交线自身的方向与种子方向可能相反。
+                curve = mesh.trimCurveToEndpoints(curve, liftToMesh(grid, surface, start),
+                                                   liftToMesh(grid, surface, end));
+            }
             if (curve.nodes.size() >= 2) {
+                curve.startOnBoundary = row.startOnBoundary;
+                curve.endOnBoundary = row.endOnBoundary;
                 return curve;
             }
         }
@@ -7447,6 +7475,10 @@ void updatePanelQualityDiagnostics(MembranePatternPanel* panel) {
                                      ? QStringLiteral("Flat pattern geometry exceeds recommended limits and the stress target remains incompatible; subdivide the panel or review cut lines/material stress.")
                                      : QStringLiteral("Flat pattern geometry exceeds recommended limits; check cut lines, mesh quality, or panel subdivision.");
         }
+    } else if (panel->invalidStressTargetCount > 0) {
+        panel->qualityStatus = QStringLiteral("STRESS_CONFLICT");
+        panel->qualityNote = QStringLiteral("%1 个单元存在受压或无法恢复的膜力目标，请核对材料与设计应力。")
+                                 .arg(panel->invalidStressTargetCount);
     } else if (!panel->hasStressTarget) {
         panel->qualityStatus = QStringLiteral("NO_STRESS_TARGET");
         panel->qualityNote =
@@ -7473,6 +7505,7 @@ void updatePanelStressMetrics(MembranePatternPanel* panel,
     if (panel == nullptr) {
         return;
     }
+    panel->invalidStressTargetCount = 0;
 
     double weightedSquared = 0.0;
     double areaWeight = 0.0;
@@ -7503,6 +7536,10 @@ void updatePanelStressMetrics(MembranePatternPanel* panel,
         triangle.stressCloudValue = 0.0;
         triangle.stressError = 0.0;
 
+        const auto materialIt = sourceById.find(triangle.sourceElementId);
+        if (materialIt == sourceById.end() || materialIt->second.stressTargetIssue != StressTargetIssue::None) {
+            ++panel->invalidStressTargetCount;
+        }
         const int ia = triangle.vertexIndices[0];
         const int ib = triangle.vertexIndices[1];
         const int ic = triangle.vertexIndices[2];
@@ -7521,7 +7558,6 @@ void updatePanelStressMetrics(MembranePatternPanel* panel,
         }
         targetAreaFallback += area;
 
-        const auto materialIt = sourceById.find(triangle.sourceElementId);
         if (materialIt == sourceById.end()) {
             targetArea2d += area;
             continue;
@@ -7531,6 +7567,9 @@ void updatePanelStressMetrics(MembranePatternPanel* panel,
             materialInTriangleFrame(materialIt->second, a.xyz, b.xyz, c.xyz);
         const std::array<double, 3> currentMetric = metricFrom3d(a.xyz, b.xyz, c.xyz);
         targetArea2d += stressShrinkTargetArea(area, material);
+        triangle.targetN1 = material.targetN1;
+        triangle.targetN2 = material.targetN2;
+        triangle.targetN12 = material.targetN12;
 
         CuttingStress stress;
         if (!computeCuttingStress(currentMetric,
@@ -7543,9 +7582,6 @@ void updatePanelStressMetrics(MembranePatternPanel* panel,
         triangle.actualN1 = stress.N1;
         triangle.actualN2 = stress.N2;
         triangle.actualN12 = stress.N12;
-        triangle.targetN1 = material.targetN1;
-        triangle.targetN2 = material.targetN2;
-        triangle.targetN12 = material.targetN12;
         triangle.stressMagnitude = std::max(std::abs(stress.N1), std::abs(stress.N2));
         triangle.stressCloudValue = stressCloudValuePa(stress, material);
         minStress = std::min(minStress, triangle.stressMagnitude);
@@ -7607,206 +7643,6 @@ void updatePanelStressMetrics(MembranePatternPanel* panel,
         panel->stressCloudMax = 0.0;
     }
     updatePanelQualityDiagnostics(panel);
-}
-
-struct GlobalCutNode {
-    Vector3 xyz = Vector3::Zero();
-    ParamPoint uv;
-    // 该焊接节点对应的原结构 subnode id（由顶点 anchorKey 还原；0=无对应，按 uv 焊接）。
-    // 回代按它精确复用原结构节点/索/支座（拓扑不变）。
-    int sourceSubnodeId = 0;
-};
-
-struct GlobalCutTriangle {
-    std::array<int, 3> nodeIndices = {0, 0, 0};
-    std::array<double, 3> referenceMetric = {0.0, 0.0, 0.0};
-    std::array<std::array<double, 2>, 3> flatCorners = {{{0.0, 0.0}, {0.0, 0.0}, {0.0, 0.0}}};
-    int sourceElementId = 0;
-    const SourceTriangle* material = nullptr;
-    std::size_t panelIndex = 0;
-    std::size_t triangleIndex = 0;
-};
-
-struct QuantizedUvKey {
-    long long u = 0;
-    long long v = 0;
-
-    bool operator==(const QuantizedUvKey& other) const {
-        return u == other.u && v == other.v;
-    }
-};
-
-struct QuantizedUvHash {
-    std::size_t operator()(const QuantizedUvKey& key) const {
-        const std::size_t a = std::hash<long long>{}(key.u);
-        const std::size_t b = std::hash<long long>{}(key.v);
-        return a ^ (b + 0x9e3779b97f4a7c15ull + (a << 6) + (a >> 2));
-    }
-};
-
-QuantizedUvKey quantizedUvKey(const MembranePatternVertex& vertex, double tolerance) {
-    const double inv = 1.0 / std::max(tolerance, 1.0e-12);
-    return {static_cast<long long>(std::llround(vertex.u * inv)),
-            static_cast<long long>(std::llround(vertex.v * inv))};
-}
-
-bool buildGlobalCutMesh(const std::vector<MembranePatternPanel>& panels,
-                        const std::unordered_map<int, SourceTriangle>& sourceById,
-                        std::vector<GlobalCutNode>* nodesOut,
-                        std::vector<GlobalCutTriangle>* trianglesOut,
-                        int* droppedTrianglesOut = nullptr) {
-    if (droppedTrianglesOut != nullptr) {
-        *droppedTrianglesOut = 0;
-    }
-    if (nodesOut == nullptr || trianglesOut == nullptr) {
-        return false;
-    }
-    nodesOut->clear();
-    trianglesOut->clear();
-
-    std::unordered_map<QuantizedUvKey, int, QuantizedUvHash> nodeByUv;
-    std::unordered_map<std::uint64_t, int> nodeByAnchor;
-    constexpr double kMergeTolerance = 1.0e-6;
-    std::vector<std::vector<int>> localToGlobal(panels.size());
-    for (std::size_t panelIndex = 0; panelIndex < panels.size(); ++panelIndex) {
-        const MembranePatternPanel& panel = panels[panelIndex];
-        localToGlobal[panelIndex].resize(panel.vertices.size(), -1);
-        for (std::size_t vertexIndex = 0; vertexIndex < panel.vertices.size(); ++vertexIndex) {
-            const MembranePatternVertex& vertex = panel.vertices[vertexIndex];
-            const QuantizedUvKey key = quantizedUvKey(vertex, kMergeTolerance);
-            int globalNodeIndex = -1;
-            bool inserted = false;
-            if (vertex.anchorKey != 0) {
-                const auto anchorIt = nodeByAnchor.find(vertex.anchorKey);
-                if (anchorIt != nodeByAnchor.end()) {
-                    globalNodeIndex = anchorIt->second;
-                    inserted = false;
-                } else {
-                    // 该锚点键首次出现：先看同一位置是否已有节点。裁剪线与边界的交点
-                    // (连接点)在相邻两片可能被赋了不一致的键——一片是源节点锚点键、
-                    // 另一片当作缝点键（因该点在两片 draft 的 boundaryVertexKey 一零一非零），
-                    // 但位置一致，按 UV 焊成一个点，避免该交点裂成两个点。
-                    // 源 subnode 锚点不参与：不同 subnode 就是不同节点，投影不单值的
-                    // 膜面上它们可能 uv 重合。
-                    const bool sourceSubnodeAnchor = subnodeIdFromSourceAnchorKey(vertex.anchorKey) > 0;
-                    const auto uvIt = sourceSubnodeAnchor ? nodeByUv.end() : nodeByUv.find(key);
-                    if (uvIt != nodeByUv.end()) {
-                        globalNodeIndex = uvIt->second;
-                        inserted = false;
-                    } else {
-                        globalNodeIndex = static_cast<int>(nodesOut->size());
-                        inserted = true;
-                        nodeByUv.emplace(key, globalNodeIndex);
-                    }
-                    nodeByAnchor.emplace(vertex.anchorKey, globalNodeIndex);
-                }
-            } else {
-                auto [uvIt, uvInserted] = nodeByUv.emplace(key, static_cast<int>(nodesOut->size()));
-                globalNodeIndex = uvIt->second;
-                inserted = uvInserted;
-            }
-            if (inserted) {
-                GlobalCutNode node;
-                node.xyz = vertex.xyz;
-                node.uv = {vertex.u, vertex.v};
-                node.sourceSubnodeId = subnodeIdFromSourceAnchorKey(vertex.anchorKey);
-                nodesOut->push_back(node);
-            } else {
-                GlobalCutNode& node = (*nodesOut)[static_cast<std::size_t>(globalNodeIndex)];
-                node.xyz = 0.5 * (node.xyz + vertex.xyz);
-                node.uv.u = 0.5 * (node.uv.u + vertex.u);
-                node.uv.v = 0.5 * (node.uv.v + vertex.v);
-                if (node.sourceSubnodeId == 0) {
-                    node.sourceSubnodeId = subnodeIdFromSourceAnchorKey(vertex.anchorKey);
-                }
-            }
-            localToGlobal[panelIndex][vertexIndex] = globalNodeIndex;
-        }
-    }
-
-    // 丢弃的三角形在集成回代里意味着「原膜单元参考度量不更新但节点已移动」=
-    // 静默应变错误，必须计数上报，不能只 continue。
-    const auto dropTriangle = [&] {
-        if (droppedTrianglesOut != nullptr) {
-            ++*droppedTrianglesOut;
-        }
-    };
-    for (std::size_t panelIndex = 0; panelIndex < panels.size(); ++panelIndex) {
-        const MembranePatternPanel& panel = panels[panelIndex];
-        for (std::size_t triangleIndex = 0; triangleIndex < panel.triangles.size(); ++triangleIndex) {
-            const MembranePatternTriangle& triangle = panel.triangles[triangleIndex];
-            const auto materialIt = sourceById.find(triangle.sourceElementId);
-            if (materialIt == sourceById.end()) {
-                dropTriangle();
-                continue;
-            }
-            const int ia = triangle.vertexIndices[0];
-            const int ib = triangle.vertexIndices[1];
-            const int ic = triangle.vertexIndices[2];
-            if (ia < 0 || ib < 0 || ic < 0
-                || static_cast<std::size_t>(ia) >= panel.vertices.size()
-                || static_cast<std::size_t>(ib) >= panel.vertices.size()
-                || static_cast<std::size_t>(ic) >= panel.vertices.size()) {
-                dropTriangle();
-                continue;
-            }
-            const std::array<int, 3> global = {
-                localToGlobal[panelIndex][static_cast<std::size_t>(ia)],
-                localToGlobal[panelIndex][static_cast<std::size_t>(ib)],
-                localToGlobal[panelIndex][static_cast<std::size_t>(ic)]
-            };
-            if (global[0] == global[1] || global[1] == global[2] || global[2] == global[0]) {
-                dropTriangle();
-                continue;
-            }
-            const MembranePatternVertex& a = panel.vertices[static_cast<std::size_t>(ia)];
-            const MembranePatternVertex& b = panel.vertices[static_cast<std::size_t>(ib)];
-            const MembranePatternVertex& c = panel.vertices[static_cast<std::size_t>(ic)];
-            const std::array<std::array<double, 2>, 3> flatCorners = {
-                {{a.x, a.y}, {b.x, b.y}, {c.x, c.y}}
-            };
-            const std::array<double, 3> referenceMetric = metricFrom2d(a.x, a.y, b.x, b.y, c.x, c.y);
-            if (!isValidMetric(referenceMetric)) {
-                dropTriangle();
-                continue;
-            }
-            trianglesOut->push_back({global,
-                                     referenceMetric,
-                                     flatCorners,
-                                     triangle.sourceElementId,
-                                     &materialIt->second,
-                                     panelIndex,
-                                     triangleIndex});
-        }
-    }
-
-    return !nodesOut->empty() && !trianglesOut->empty();
-}
-
-QVector3D toQVector3D(const Vector3& value) {
-    return QVector3D(static_cast<float>(value.x()),
-                     static_cast<float>(value.y()),
-                     static_cast<float>(value.z()));
-}
-
-double solverMembraneStiffness(const SourceTriangle& material) {
-    double stiffness = material.stiffness;
-    if (!(stiffness > 0.0) || !std::isfinite(stiffness)) {
-        stiffness = material.elasticModulus * material.thickness;
-    }
-    if ((!(stiffness > 0.0) || !std::isfinite(stiffness)) && material.orthotropic) {
-        stiffness = std::max({material.membraneE1 * material.thickness,
-                              material.membraneE2 * material.thickness,
-                              material.membraneG12 * material.thickness});
-    }
-    if (!(stiffness > 0.0) || !std::isfinite(stiffness)) {
-        stiffness = std::max({std::abs(material.targetN1),
-                              std::abs(material.targetN2),
-                              std::abs(material.targetN12),
-                              std::abs(material.forceValue),
-                              1.0});
-    }
-    return stiffness;
 }
 
 // 绕序由参数域 (u,v) 的有向面积唯一确定，与当前 2D 布局 (x,y) 无关。
@@ -9064,6 +8900,64 @@ void relaxPanel(MembranePatternPanel* panel,
 // 展平结果附近的支撑项。各片独立展平后参考度量在缝上不相容，缝合时强迫应变
 // 会集中在缝边一层单元；耦合求解让两侧按"对应力目标伤害最小"的方式在整个面
 // 内分摊缝长差。只在所有片均无塌缩、无边界自交时采纳质量能量更低的解。
+struct SeamSide {
+    int panel;
+    int a;
+    int b;
+};
+using SeamPair = std::pair<SeamSide, SeamSide>;
+
+// 继承网格按原节点 ID 缝合，贴合但未连接的膜面不能靠坐标误配。
+// 旧数据没有拓扑锚点时保留 3D 端点量化匹配。
+std::vector<SeamPair> matchPanelSeams(
+    const std::vector<MembranePatternPanel>& panels,
+    std::vector<std::vector<std::pair<int, int>>>* edgesOut = nullptr,
+    int* totalEdges = nullptr) {
+    using PointKey = std::tuple<std::uint64_t, long long, long long, long long>;
+    const auto keyOf = [](const MembranePatternVertex& v) {
+        if (v.anchorKey != 0) {
+            return PointKey{v.anchorKey, 0, 0, 0};
+        }
+        constexpr double q = 1.0e-7;
+        return PointKey{0, std::llround(v.xyz.x() / q), std::llround(v.xyz.y() / q),
+                        std::llround(v.xyz.z() / q)};
+    };
+    std::map<std::pair<PointKey, PointKey>, std::vector<SeamSide>> owners;
+    int boundaryCount = 0;
+    if (edgesOut != nullptr) {
+        edgesOut->resize(panels.size());
+    }
+    for (std::size_t i = 0; i < panels.size(); ++i) {
+        const auto& panel = panels[i];
+        auto edges = panelBoundaryEdges(panel);
+        boundaryCount += static_cast<int>(edges.size());
+        for (const auto& [a, b] : edges) {
+            PointKey u = keyOf(panel.vertices[static_cast<std::size_t>(a)]);
+            PointKey v = keyOf(panel.vertices[static_cast<std::size_t>(b)]);
+            if (u == v) {
+                continue;
+            }
+            if (v < u) {
+                std::swap(u, v);
+            }
+            owners[{u, v}].push_back({static_cast<int>(i), a, b});
+        }
+        if (edgesOut != nullptr) {
+            (*edgesOut)[i] = std::move(edges);
+        }
+    }
+    if (totalEdges != nullptr) {
+        *totalEdges = boundaryCount;
+    }
+    std::vector<SeamPair> matches;
+    for (const auto& [edge, sides] : owners) {
+        if (sides.size() == 2 && sides[0].panel != sides[1].panel) {
+            matches.emplace_back(sides[0], sides[1]);
+        }
+    }
+    return matches;
+}
+
 void coupledSeamStressRefinement(std::vector<MembranePatternPanel>* panelsInOut,
                                  const std::unordered_map<int, SourceTriangle>& sourceById,
                                  const MembraneCuttingPatternOptions& options,
@@ -9102,47 +8996,8 @@ void coupledSeamStressRefinement(std::vector<MembranePatternPanel>* panelsInOut,
         return panelOffset[static_cast<std::size_t>(panelIndex)] + 2 * vertexIndex;
     };
 
-    // 缝边配对：与 updateSeamLengthMismatchStats 相同的 3D 端点量化判据。
-    struct SeamSide {
-        int panel = -1;
-        int a = 0;
-        int b = 0;
-    };
-    struct SeamPair {
-        SeamSide first;
-        SeamSide second;
-    };
-    using PointKey = std::tuple<long long, long long, long long>;
-    const auto pointKey = [](const Vector3& point) {
-        constexpr double kQuantum = 1.0e-7;
-        return PointKey{static_cast<long long>(std::llround(point.x() / kQuantum)),
-                        static_cast<long long>(std::llround(point.y() / kQuantum)),
-                        static_cast<long long>(std::llround(point.z() / kQuantum))};
-    };
-    std::vector<std::vector<std::pair<int, int>>> boundaryEdgesByPanel(panels.size());
-    std::map<std::pair<PointKey, PointKey>, std::vector<SeamSide>> sidesByKey;
-    for (std::size_t panelIndex = 0; panelIndex < panels.size(); ++panelIndex) {
-        boundaryEdgesByPanel[panelIndex] = panelBoundaryEdges(panels[panelIndex]);
-        for (const auto& [ia, ib] : boundaryEdgesByPanel[panelIndex]) {
-            const MembranePatternVertex& a = panels[panelIndex].vertices[static_cast<std::size_t>(ia)];
-            const MembranePatternVertex& b = panels[panelIndex].vertices[static_cast<std::size_t>(ib)];
-            PointKey keyA = pointKey(a.xyz);
-            PointKey keyB = pointKey(b.xyz);
-            if (keyA == keyB) {
-                continue;
-            }
-            if (keyB < keyA) {
-                std::swap(keyA, keyB);
-            }
-            sidesByKey[{keyA, keyB}].push_back({static_cast<int>(panelIndex), ia, ib});
-        }
-    }
-    std::vector<SeamPair> seamPairs;
-    for (const auto& [key, sides] : sidesByKey) {
-        if (sides.size() == 2) {
-            seamPairs.push_back({sides[0], sides[1]});
-        }
-    }
+    std::vector<std::vector<std::pair<int, int>>> boundaryEdgesByPanel;
+    const std::vector<SeamPair> seamPairs = matchPanelSeams(panels, &boundaryEdgesByPanel);
     if (seamPairs.empty()) {
         setNote(QStringLiteral("skipped: no matched seam edge pairs"));
         return;
@@ -9613,62 +9468,52 @@ void updateSeamLengthMismatchStats(MembraneCuttingPatternResult* result) {
     if (result == nullptr) {
         return;
     }
-    // 共享缝两侧的边界采样点来自同一次重采样，3D 坐标按构造一致，
-    // 量化 3D 端点坐标即可跨片配对同一条缝边。
-    using PointKey = std::tuple<long long, long long, long long>;
-    const auto pointKey = [](const gt::math::Vector3& point) {
-        constexpr double kQuantum = 1.0e-7;
-        return PointKey{static_cast<long long>(std::llround(point.x() / kQuantum)),
-                        static_cast<long long>(std::llround(point.y() / kQuantum)),
-                        static_cast<long long>(std::llround(point.z() / kQuantum))};
+    const auto pairs = matchPanelSeams(result->panels, nullptr, &result->sharedBoundaryTotalEdges);
+    result->panelSeams.clear();
+    std::map<std::pair<int,int>, MembraneCuttingPatternResult::PanelSeam> byPanel;
+    result->sharedBoundaryUndirectedEdges = static_cast<int>(pairs.size());
+    result->sharedBoundaryDirectedEdges = 2 * result->sharedBoundaryUndirectedEdges;
+    result->partitionBoundaryEdges = 0;
+    const auto length = [&](const SeamSide& side) {
+        const auto& vertices = result->panels[static_cast<std::size_t>(side.panel)].vertices;
+        const auto& a = vertices[static_cast<std::size_t>(side.a)];
+        const auto& b = vertices[static_cast<std::size_t>(side.b)];
+        return std::hypot(b.x - a.x, b.y - a.y);
     };
-    std::map<std::pair<PointKey, PointKey>, std::vector<double>> lengthsByKey;
-    for (const MembranePatternPanel& panel : result->panels) {
-        for (const auto& [ia, ib] : panelBoundaryEdges(panel)) {
-            const MembranePatternVertex& a = panel.vertices[static_cast<std::size_t>(ia)];
-            const MembranePatternVertex& b = panel.vertices[static_cast<std::size_t>(ib)];
-            PointKey keyA = pointKey(a.xyz);
-            PointKey keyB = pointKey(b.xyz);
-            if (keyA == keyB) {
-                continue;
-            }
-            if (keyB < keyA) {
-                std::swap(keyA, keyB);
-            }
-            lengthsByKey[{keyA, keyB}].push_back(std::hypot(b.x - a.x, b.y - a.y));
-        }
-    }
-
     int matchedEdges = 0;
     double sumSquared = 0.0;
     double maxRelative = 0.0;
-    for (const auto& [key, lengths] : lengthsByKey) {
-        if (lengths.size() != 2) {
+    for (const auto& [first, second] : pairs) {
+        if (result->panels[static_cast<std::size_t>(first.panel)].partitionIndex
+            != result->panels[static_cast<std::size_t>(second.panel)].partitionIndex) {
+            ++result->partitionBoundaryEdges;
+        }
+        const double a = length(first);
+        const double b = length(second);
+        const double mean = 0.5 * (a + b);
+        if (!(mean > 1.0e-12) || !std::isfinite(mean)) {
             continue;
         }
-        const double mean = 0.5 * (lengths[0] + lengths[1]);
-        if (!(mean > 1.0e-12)) {
-            continue;
-        }
-        const double relative = std::abs(lengths[0] - lengths[1]) / mean;
+        const double relative = std::abs(a - b) / mean;
+        const auto key = std::minmax(first.panel, second.panel);
+        auto& summary = byPanel[key];
+        ++summary.edges;
+        summary.firstLength += first.panel == key.first ? a : b;
+        summary.secondLength += first.panel == key.first ? b : a;
+        summary.maxRelative = std::max(summary.maxRelative, relative);
         sumSquared += relative * relative;
         maxRelative = std::max(maxRelative, relative);
         ++matchedEdges;
+    }
+    for (auto& [key, seam] : byPanel) {
+        seam.firstPanel = result->panels[key.first].name;
+        seam.secondPanel = result->panels[key.second].name;
+        result->panelSeams.push_back(std::move(seam));
     }
     result->seamMatchedEdges = matchedEdges;
     result->seamLengthMismatchRms =
         matchedEdges > 0 ? std::sqrt(sumSquared / static_cast<double>(matchedEdges)) : 0.0;
     result->seamLengthMismatchMax = maxRelative;
-}
-
-void applySharedBoundaryStats(const SharedBoundarySamplingStats& stats,
-                              MembraneCuttingPatternResult* result) {
-    if (result == nullptr) {
-        return;
-    }
-    result->sharedBoundaryTotalEdges = stats.totalEdges;
-    result->sharedBoundaryDirectedEdges = stats.directedSharedEdges;
-    result->sharedBoundaryUndirectedEdges = stats.directedSharedEdges / 2;
 }
 
 void reportProgress(const MembraneCuttingProgressCallback& callback,
@@ -9885,136 +9730,21 @@ QString debugStepTitle(gt::model::MembraneCuttingDebugStep step) {
     }
     return QStringLiteral("\u819c\u88c1\u526a\u8c03\u8bd5");
 }
-bool prepareDebugSourceStages(const GuiModel& guiModel,
-                              const std::vector<int>& membraneElementIds,
-                              const MembraneCuttingPatternOptions& options,
-                              BuildStages* stages,
-                              QString* errorMessage) {
-    if (stages == nullptr) {
-        if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("Internal membrane cutting debug stage output is null.");
-        }
-        return false;
-    }
-    *stages = BuildStages{};
-    if (!collectSource(guiModel, membraneElementIds, &stages->source, errorMessage)) {
-        return false;
-    }
-    stages->surface = fitSurface(&stages->source, options.directionAngle);
-    if (!stages->surface.valid) {
-        if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("Failed to fit a continuous membrane surface.");
-        }
-        return false;
-    }
-    stages->sourceBoundaries = extractBoundaries(stages->source);
-    annotateSourceBoundariesStructuralEdges(guiModel, &stages->sourceBoundaries);
-    stages->sourceBoundary = stages->sourceBoundaries.outer;
-    stages->boundary = stages->sourceBoundary.points;
-    if (stages->boundary.size() < 3 || isClosedSurface(stages->source)) {
-        if (errorMessage != nullptr) {
-            *errorMessage = boundaryFailureMessage(stages->source);
-        }
-        return false;
-    }
-
-    return true;
-}
-
-bool prepareDebugDraftStages(const GuiModel& guiModel,
-                             const std::vector<int>& membraneElementIds,
-                             const MembraneCuttingPatternOptions& options,
-                             const MembraneCuttingInteractiveOptions* interactiveOptions,
-                             BuildStages* stages,
-                             QString* errorMessage) {
-    if (!prepareDebugSourceStages(guiModel, membraneElementIds, options, stages, errorMessage)) {
-        return false;
-    }
-
-    const bool customMode = options.lineMode == MembraneCuttingLineMode::Custom;
-    const bool interactiveUncut =
-        interactiveOptions != nullptr && interactiveOptions->manualLines.empty();
-    if (interactiveOptions != nullptr && !interactiveOptions->manualLines.empty()) {
-        const std::vector<MembraneCuttingControlPoint> boundaryControls =
-            sampledBoundaryControls(stages->surface,
-                                    stages->sourceBoundaries,
-                                    interactiveOptions->boundaryPointCount,
-                                    &stages->source);
-        stages->drafts = makeManualNetworkPanelDrafts(stages->source,
-                                                       stages->surface,
-                                                       stages->boundary,
-                                                       options,
-                                                       *interactiveOptions,
-                                                       &boundaryControls,
-                                                       &stages->offsets,
-                                                       &stages->rows,
-                                                       &stages->targetSpacing,
-                                                       &stages->panelTopologyNote);
-        if (stages->drafts.empty()) {
-            stages->drafts = makeManualPanelDrafts(stages->source,
-                                                   stages->surface,
-                                                   stages->boundary,
-                                                   options,
-                                                   *interactiveOptions,
-                                                   &boundaryControls,
-                                                   &stages->offsets,
-                                                   &stages->rows,
-                                                   &stages->targetSpacing);
-            stages->panelTopologyNote =
-                stages->panelTopologyNote.isEmpty()
-                    ? QStringLiteral("manual_strip_fallback")
-                    : stages->panelTopologyNote + QStringLiteral(" -> manual_strip_fallback");
-        }
-    }
-    if (customMode && stages->drafts.empty() && !interactiveUncut) {
-        if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("自定义裁剪线模式下，请先在预览中选择边界点生成裁剪线。");
-        }
-        return false;
-    }
-    if (stages->drafts.empty()
-        && options.lineMode != MembraneCuttingLineMode::Custom
-        && !interactiveUncut) {
-        stages->drafts = makePanelDrafts(stages->source,
-                                         stages->surface,
-                                         stages->sourceBoundary,
-                                         options,
-                                         &stages->offsets,
-                                         &stages->rows,
-                                         &stages->targetSpacing,
-                                         &stages->sourceBoundaryStructuralEdges,
-                                         &stages->sourceBoundaryAnchors);
-        stages->panelTopologyNote = QStringLiteral("automatic_strips");
-    }
-    if (stages->drafts.empty()) {
-        if (interactiveUncut) {
-            stages->targetSpacing = resolveTargetSpacing(options, options.stripWidth);
-            stages->panelTopologyNote = QStringLiteral("uncut_whole_panel");
-            return true;
-        }
-        if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("No membrane cutting panels were generated.");
-        }
-        return false;
-    }
-    return true;
-}
-
 // 全程基于 3D 网格的面片生成（无 uv 中间量、无 gmsh 重剖）：割线(uv 行)按模式→
 // MeshCurve→沿网格边路径切开继承原网格→面片=原三角形子集（节点 anchorKey=源
 // subnode）。buildCleanStages 与 buildDebugStep 共用。
-bool buildInheritedSplitPanels(const FittedSurface& surface,
+bool buildInheritedSplitPanels(const GuiModel& guiModel,
+                               const FittedSurface& surface,
                                const std::vector<ParamCurve>& rows,
-                               MembraneCuttingLineMode lineMode,
                                const std::unordered_map<int, SourceTriangle>& sourceById,
-                               std::vector<MembranePatternPanel>* panelsOut,
-                               std::vector<std::vector<int>>* outlineIndicesOut,
+                               MembraneCuttingPatternResult* result,
                                const MembraneCuttingProgressCallback& progressCallback,
                                QString* errorMessage,
                                MembraneMesh::CutSnapDebug* snapDebug = nullptr,
                                QStringList* warningsOut = nullptr,
-                               double maxCutLineDeviation = 0.0) {
-    if (panelsOut == nullptr || outlineIndicesOut == nullptr) {
+                               double maxCutLineDeviation = 0.0,
+                               const std::vector<std::vector<int>>& structuralPaths = {}) {
+    if (result == nullptr) {
         return false;
     }
     if (!surface.sourceGrid || surface.sourceGrid->empty()) {
@@ -10043,6 +9773,24 @@ bool buildInheritedSplitPanels(const FittedSurface& surface,
         return false;
     }
     std::vector<MeshCurve> cutCurves;
+    if (!structuralPaths.empty()) {
+        std::unordered_map<int, int> vertexOf;
+        for (int i = 0; i < arrMesh.vertexCount(); ++i) vertexOf.emplace(arrMesh.vertexSubnodeId(i), i);
+        for (const auto& path : structuralPaths) {
+            auto& curve = cutCurves.emplace_back();
+            curve.exactEdgePath = true;
+            for (int id : path) {
+                const auto it = vertexOf.find(id);
+                if (it == vertexOf.end()) {
+                    if (errorMessage) *errorMessage = QStringLiteral("索梁裁剪线的节点 %1 不在膜网格中。").arg(id);
+                    return false;
+                }
+                auto& node = curve.nodes.emplace_back();
+                node.kind = MeshSurfacePoint::Kind::Vertex;
+                node.vertex = it->second;
+            }
+        }
+    }
     int droppedRows = 0;
     int shortcutRows = 0;
     double worstShortcutDeviation = 0.0;
@@ -10080,7 +9828,7 @@ bool buildInheritedSplitPanels(const FittedSurface& surface,
             ++droppedRows;
         }
     }
-    (void)lineMode;
+    result->cutLineCount = static_cast<int>(cutCurves.size());
     if (warningsOut != nullptr) {
         if (shortcutRows > 0) {
             warningsOut->push_back(
@@ -10101,7 +9849,20 @@ bool buildInheritedSplitPanels(const FittedSurface& surface,
                                "生成的裁剪片会比计划的少。").arg(droppedRows));
         }
     }
-    const std::vector<CutPanelMesh> cutPanels = arrMesh.cutMeshAlongCurves(cutCurves, 0.45, snapDebug);
+    // 分区的其他膜单元也视为未选区域，保证两侧对同一节点使用完全相同的几何。
+    std::set<int> lockedSubnodes;
+    for (const Constraint& constraint : guiModel.constraints()) {
+        if (constraint.type.trimmed().compare(QStringLiteral("Support"), Qt::CaseInsensitive) == 0) {
+            lockedSubnodes.insert(constraint.subnodeIds.begin(), constraint.subnodeIds.end());
+        }
+    }
+    for (const Element& element : guiModel.elements()) {
+        if (gt::model::isMembraneElement(element) && !sourceById.contains(element.id)) {
+            lockedSubnodes.insert(element.subnodeIds.begin(), element.subnodeIds.end());
+        }
+    }
+    const std::vector<CutPanelMesh> cutPanels =
+        arrMesh.cutMeshAlongCurves(cutCurves, 0.45, snapDebug, lockedSubnodes);
     if (cutPanels.empty()) {
         if (errorMessage != nullptr) {
             *errorMessage = QStringLiteral("继承网格切分未产生面片。");
@@ -10120,8 +9881,7 @@ bool buildInheritedSplitPanels(const FittedSurface& surface,
         initializePanelByPcaProjection(&panel);
         updateMetrics(&panel);
         updatePanelStressMetrics(&panel, sourceById);
-        panelsOut->push_back(std::move(panel));
-        outlineIndicesOut->push_back({});
+        result->panels.push_back(std::move(panel));
     }
     return true;
 }
@@ -10151,17 +9911,29 @@ void appendPanelResultWarnings(const std::vector<MembranePatternPanel>& panels, 
     QStringList slivers;
     QStringList stressWarnings;
     QStringList rejected;
+    QStringList targetIssues;
+    int invalidTargetCount = 0;
     for (const MembranePatternPanel& panel : panels) {
+        if (panel.invalidStressTargetCount > 0) {
+            invalidTargetCount += panel.invalidStressTargetCount;
+            targetIssues << panel.name;
+        }
         if (panel.triangles.size() < kMinPanelTriangles
             || (panels.size() >= 3 && panel.area3d < kSliverAreaFraction * medianArea)) {
             slivers << panel.name;
         }
         if (panel.qualityStatus == QStringLiteral("STRESS_WARNING")) {
             stressWarnings << panel.name;
-        } else if (panel.qualityStatus == QStringLiteral("STRESS_CONFLICT")
+        } else if ((panel.qualityStatus == QStringLiteral("STRESS_CONFLICT") && panel.invalidStressTargetCount == 0)
                    || panel.qualityStatus == QStringLiteral("GEOMETRY_LIMITED")) {
             rejected << panel.name;
         }
+    }
+    if (!targetIssues.isEmpty()) {
+        warnings->push_back(
+            QStringLiteral("%1 个膜单元的主膜力受压或目标无效，涉及 %2。请检查材料与设计膜力，"
+                           "当前结果仅供诊断，不可用于下料。")
+                .arg(invalidTargetCount).arg(panelNameList(targetIssues)));
     }
     if (!slivers.isEmpty()) {
         warnings->push_back(QStringLiteral("有 %1 片是碎片（三角形少于 %2 个或面积不到中位片的 %3%）：%4。"
@@ -10184,13 +9956,15 @@ void appendPanelResultWarnings(const std::vector<MembranePatternPanel>& panels, 
     }
 }
 
-bool buildCleanStages(const GuiModel& guiModel,
+bool buildRegionMesh(const GuiModel& guiModel,
                       const std::vector<int>& membraneElementIds,
                       const MembraneCuttingPatternOptions& options,
                       const MembraneCuttingInteractiveOptions* interactiveOptions,
                       BuildStages* stages,
+                      bool debug,
                       const MembraneCuttingProgressCallback& progressCallback,
-                      QString* errorMessage) {
+                      QString* errorMessage,
+                      const std::vector<std::vector<int>>& structuralPaths = {}) {
     if (stages == nullptr) {
         if (errorMessage != nullptr) {
             *errorMessage = QStringLiteral("Internal membrane cutting stage output is null.");
@@ -10237,46 +10011,50 @@ bool buildCleanStages(const GuiModel& guiModel,
         for (const SourceTriangle& triangle : stages->source.triangles) {
             totalTarget += stressTensorNorm(triangle.targetN1, triangle.targetN2, triangle.targetN12);
         }
-        if (!(totalTarget > kNoStressTargetThreshold)) {
+        if (!(totalTarget > kNoStressTargetThreshold)
+            && std::none_of(stages->source.triangles.begin(), stages->source.triangles.end(),
+                            [](const SourceTriangle& t) {
+                                return t.stressTargetIssue == StressTargetIssue::Invalid;
+                            })) {
             stages->warnings.push_back(
                 QStringLiteral("膜面没有预张力目标（应力全为 0）：裁剪片按无应力几何展平，没有做应力补偿。"
                                "充气膜请先完成充气分析，再基于分析应力裁剪。"));
         }
     }
 
-    reportProgress(progressCallback, QStringLiteral("生成测地线分割"));
+    reportProgress(progressCallback, options.partitionByStructure
+                       ? QStringLiteral("按当前裁剪线划分膜网格") : QStringLiteral("生成测地线分割"));
     const bool interactiveUncut =
-        interactiveOptions != nullptr && interactiveOptions->manualLines.empty();
+        options.partitionByStructure || (interactiveOptions != nullptr && interactiveOptions->manualLines.empty());
     if (interactiveOptions != nullptr && !interactiveOptions->manualLines.empty()) {
         const std::vector<MembraneCuttingControlPoint> boundaryControls =
             sampledBoundaryControls(stages->surface,
                                     stages->sourceBoundaries,
                                     interactiveOptions->boundaryPointCount,
                                     &stages->source);
-        stages->drafts = makeManualNetworkPanelDrafts(stages->source,
-                                                       stages->surface,
-                                                       stages->boundary,
-                                                       options,
-                                                       *interactiveOptions,
-                                                       &boundaryControls,
-                                                       &stages->offsets,
-                                                       &stages->rows,
-                                                       &stages->targetSpacing,
-                                                       &stages->panelTopologyNote);
-        if (stages->drafts.empty()) {
-            stages->drafts = makeManualPanelDrafts(stages->source,
-                                                   stages->surface,
-                                                   stages->boundary,
-                                                   options,
-                                                   *interactiveOptions,
-                                                   &boundaryControls,
-                                                   &stages->offsets,
-                                                   &stages->rows,
-                                                   &stages->targetSpacing);
-            stages->panelTopologyNote =
-                stages->panelTopologyNote.isEmpty()
-                    ? QStringLiteral("manual_strip_fallback")
-                    : stages->panelTopologyNote + QStringLiteral(" -> manual_strip_fallback");
+        if (options.partitionByStructure) {
+            // A hand-drawn branch may end on an exact structural path. It
+            // need not split the membrane by itself to be a valid cut.
+            stages->rows = manualCutCurvesInInputOrder(stages->surface, stages->boundary,
+                                                       *interactiveOptions, &boundaryControls);
+            if (stages->rows.size() != interactiveOptions->manualLines.size()) {
+                if (errorMessage) *errorMessage = QStringLiteral("手工裁剪线端点无效，请检查并重新选点。");
+                return false;
+            }
+        } else {
+            stages->drafts = makeManualNetworkPanelDrafts(stages->source, stages->surface, stages->boundary,
+                                                           options, *interactiveOptions, &boundaryControls,
+                                                           &stages->offsets, &stages->rows, &stages->targetSpacing,
+                                                           &stages->panelTopologyNote);
+            if (stages->drafts.empty()) {
+                stages->drafts = makeManualPanelDrafts(stages->source, stages->surface, stages->boundary,
+                                                        options, *interactiveOptions, &boundaryControls,
+                                                        &stages->offsets, &stages->rows, &stages->targetSpacing);
+                stages->panelTopologyNote =
+                    stages->panelTopologyNote.isEmpty()
+                        ? QStringLiteral("manual_strip_fallback")
+                        : stages->panelTopologyNote + QStringLiteral(" -> manual_strip_fallback");
+            }
         }
     }
     if (stages->drafts.empty()
@@ -10307,7 +10085,7 @@ bool buildCleanStages(const GuiModel& guiModel,
                                          &stages->sourceBoundaryAnchors);
         stages->panelTopologyNote = QStringLiteral("automatic_strips");
     }
-    if (stages->drafts.empty()) {
+    if (stages->drafts.empty() && stages->rows.empty()) {
         if (interactiveUncut) {
             stages->targetSpacing = resolveTargetSpacing(options, options.stripWidth);
             stages->panelTopologyNote = QStringLiteral("uncut_whole_panel");
@@ -10318,22 +10096,284 @@ bool buildCleanStages(const GuiModel& guiModel,
             return false;
         }
     }
-    stages->sharedBoundaryStats = SharedBoundarySamplingStats{};
-
     stages->parametric = makeBaseResult(stages->source, stages->surface, options, stages->offsets);
     stages->parametric.stressEvaluationMode = QStringLiteral("parametric_source_surface");
-    const std::unordered_map<int, SourceTriangle> sourceById = sourceTriangleLookup(stages->source);
-    std::vector<std::vector<int>> outlineIndices;
-    if (!buildInheritedSplitPanels(stages->surface, stages->rows, options.lineMode, sourceById,
-                                   &stages->parametric.panels, &outlineIndices,
-                                   progressCallback, errorMessage, nullptr, &stages->warnings,
-                                   0.5 * options.stripWidth)) {
+    const auto sourceById = sourceTriangleLookup(stages->source);
+    MembraneMesh::CutSnapDebug snap;
+    if (!buildInheritedSplitPanels(guiModel, stages->surface, stages->rows, sourceById,
+                                   &stages->parametric, progressCallback, errorMessage,
+                                   debug ? &snap : nullptr, &stages->warnings, 0.5 * options.stripWidth,
+                                   structuralPaths)) {
         return false;
     }
-    finalizeResultTotals(&stages->parametric);
-    applySharedBoundaryStats(stages->sharedBoundaryStats, &stages->parametric);
+    stages->parametric.debugSnapMoves = std::move(snap.moves);
+    stages->parametric.debugSnapCrossings = std::move(snap.crossings);
+    return true;
+}
 
-    stages->flattened = stages->parametric;
+struct StructuralPartitions {
+    std::vector<std::vector<int>> regions;
+    std::vector<std::vector<int>> paths;
+    std::set<int> boundaryNodes;
+    int cutEdges = 0;
+};
+
+// 仅完整共边才能阻断两个三角形的邻接。点接触、空间交叉和单元组均不参与。
+bool structuralPartitions(const GuiModel& model, const SourceData& source,
+                          StructuralPartitions& result, QString* errorMessage,
+                          const MembraneCuttingInteractiveOptions* edited = nullptr) {
+    auto structuralEdges = structuralBoundaryEdgeKeysBySubnodePair(model, true);
+    std::map<std::pair<int, int>, std::vector<int>> owners;
+    for (const auto& triangle : source.triangles) {
+        const auto& ids = triangle.subnodeIds;
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            const auto edge = edgeKey(ids[i], ids[(i + 1) % 3]);
+            owners[edge].push_back(triangle.elementId);
+        }
+    }
+    // An edited list is authoritative, even when the last line was removed.
+    // Reject stale paths instead of silently cutting new members or drawing a chord.
+    if (edited) {
+        decltype(structuralEdges) kept;
+        for (const auto& seed : edited->manualLines) {
+            const auto& path = seed.structuralSubnodes;
+            if (path.empty()) continue;
+            if (path.size() < 2) {
+                if (errorMessage) *errorMessage = QStringLiteral("索梁裁剪线缺少节点，请重新生成。");
+                return false;
+            }
+            for (std::size_t i = 1; i < path.size(); ++i) {
+                const auto edge = edgeKey(path[i-1], path[i]);
+                const auto it = structuralEdges.find(edge);
+                if (it == structuralEdges.end() || !owners.contains(edge) || owners.at(edge).size() != 2
+                    || !kept.insert(*it).second) {
+                    if (errorMessage) *errorMessage = QStringLiteral("索梁裁剪线的边 %1–%2 已失效或重复，请重新生成。")
+                        .arg(edge.first).arg(edge.second);
+                    return false;
+                }
+            }
+            result.paths.push_back(path);
+        }
+        structuralEdges.swap(kept);
+    }
+    std::unordered_map<int, std::vector<int>> neighbours;
+    for (const auto& [edge, ids] : owners) {
+        if (ids.size() > 2) {
+            if (errorMessage) *errorMessage = QStringLiteral("膜边 %1–%2 被多个面共用，请检查非流形网格。")
+                .arg(edge.first).arg(edge.second);
+            return false;
+        }
+        if (ids.size() == 1) {
+            result.boundaryNodes.insert(edge.first);
+            result.boundaryNodes.insert(edge.second);
+        } else if (ids.size() == 2 && !structuralEdges.contains(edge)) {
+            neighbours[ids[0]].push_back(ids[1]);
+            neighbours[ids[1]].push_back(ids[0]);
+        }
+    }
+    std::unordered_map<int, std::size_t> regionOf;
+    for (int id : source.elementIds) {
+        const auto region = result.regions.size();
+        if (!regionOf.emplace(id, region).second) {
+            continue;
+        }
+        auto& part = result.regions.emplace_back();
+        part.push_back(id);
+        for (std::size_t i = 0; i < part.size(); ++i) {
+            for (int next : neighbours[part[i]]) {
+                if (regionOf.emplace(next, region).second) {
+                    part.push_back(next);
+                }
+            }
+        }
+        std::sort(part.begin(), part.end());
+    }
+    // Generate one editable chain per continuous cable/beam. Stop at a fork or
+    // the membrane rim, so deleting a single leg never removes its neighbour.
+    std::map<std::pair<int, int>, std::vector<int>> adjacent;
+    for (const auto& [edge, key] : structuralEdges) {
+        const auto it = owners.find(edge);
+        if (it == owners.end() || it->second.size() != 2) continue;
+        const auto& ids = it->second;
+        if (regionOf.at(ids[0]) == regionOf.at(ids[1])) continue;
+        ++result.cutEdges;
+        if (edited) continue;
+        const int category = static_cast<int>(key >> 48);
+        adjacent[{category, edge.first}].push_back(edge.second);
+        adjacent[{category, edge.second}].push_back(edge.first);
+    }
+    std::set<std::pair<int, int>> visited;
+    // Open chains first, then the remaining closed loops (repeat the first node).
+    for (bool loops : {false, true}) {
+        for (const auto& [key, nodes] : adjacent) {
+            const auto [category, start] = key;
+            if (!loops && nodes.size() == 2 && !result.boundaryNodes.contains(start)) continue;
+            for (int next : nodes) {
+                if (visited.contains(edgeKey(start, next))) continue;
+                auto& path = result.paths.emplace_back();
+                path.push_back(start);
+                while (visited.insert(edgeKey(path.back(), next)).second) {
+                    const int prev = path.back();
+                    path.push_back(next);
+                    const auto& links = adjacent.at({category, next});
+                    if (links.size() != 2 || next == start || result.boundaryNodes.contains(next)) break;
+                    next = links.front() == prev ? links.back() : links.front();
+                }
+            }
+        }
+    }
+    return true;
+}
+
+// 三个入口都先完成同一次继承网格切分。局部 uv 只用于本区画线和校正经向，
+// 所有裁剪片再一起做缝长精修，分区交界也按原节点 ID 配对。
+bool buildMeshStages(const GuiModel& guiModel,
+                     const std::vector<int>& membraneElementIds,
+                     const MembraneCuttingPatternOptions& options,
+                     const MembraneCuttingInteractiveOptions* interactiveOptions,
+                     BuildStages* stages,
+                     bool debug,
+                     const MembraneCuttingProgressCallback& progressCallback,
+                     QString* errorMessage) {
+    const auto fail = [&](const QString& message) {
+        if (errorMessage != nullptr) {
+            *errorMessage = message;
+        }
+        return false;
+    };
+    const auto structuralCount = interactiveOptions
+        ? static_cast<std::size_t>(std::count_if(interactiveOptions->manualLines.begin(), interactiveOptions->manualLines.end(),
+                                                 [](const auto& s) { return !s.structuralSubnodes.empty(); }))
+        : 0;
+    if (!options.partitionByStructure && structuralCount == 0) {
+        if (!buildRegionMesh(guiModel, membraneElementIds, options, interactiveOptions, stages,
+                             debug, progressCallback, errorMessage)) {
+            return false;
+        }
+    } else if (interactiveOptions && structuralCount < interactiveOptions->manualLines.size()) {
+        // Solve all cuts on one inherited mesh. A single new line may cross
+        // multiple regions, or terminate at an interior node of an existing cut.
+        StructuralPartitions layout;
+        SourceData source;
+        if (!collectSource(guiModel, membraneElementIds, &source, errorMessage)
+            || !structuralPartitions(guiModel, source, layout, errorMessage, interactiveOptions)) return false;
+        auto drawn = *interactiveOptions;
+        std::erase_if(drawn.manualLines, [](const auto& s) { return !s.structuralSubnodes.empty(); });
+        auto mixed = options;
+        mixed.partitionByStructure = true;
+        mixed.stripWidth = 0.;
+        mixed.directionAngle = drawn.directionAngle;
+        if (!buildRegionMesh(guiModel, membraneElementIds, mixed, &drawn, stages,
+                             debug, progressCallback, errorMessage, layout.paths)) return false;
+        auto& mesh = stages->parametric;
+        if (mesh.cutLineCount != static_cast<int>(interactiveOptions->manualLines.size()))
+            return fail(QStringLiteral("有手工裁剪线未能落在膜面上，请检查端点。"));
+        mesh.partitionCount = static_cast<int>(layout.regions.size());
+        mesh.surfaceDescription = QStringLiteral("沿当前索梁线和手工线划分膜面");
+        mesh.parameterNote = QStringLiteral("保留 %1 条索梁线，叠加 %2 条手工线。")
+                                 .arg(structuralCount).arg(drawn.manualLines.size());
+        std::unordered_map<int, int> regionOf;
+        for (int i = 0; i < mesh.partitionCount; ++i)
+            for (int id : layout.regions[i]) regionOf[id] = i + 1;
+        for (auto& panel : mesh.panels) {
+            for (const auto& t : panel.triangles) {
+                const int region = regionOf.at(t.sourceElementId);
+                if (region != regionOf.at(panel.triangles.front().sourceElementId))
+                    return fail(QStringLiteral("裁剪片跨过了保留的索梁线，请检查膜网格连接。"));
+                panel.partitionIndex = region;
+            }
+        }
+    } else {
+        if (!collectSource(guiModel, membraneElementIds, &stages->source, errorMessage)) {
+            return false;
+        }
+        StructuralPartitions layout;
+        if (!structuralPartitions(guiModel, stages->source, layout, errorMessage, interactiveOptions)) return false;
+        const auto& regions = layout.regions;
+        const auto frame = baseSurfaceFrame(stages->source);
+        auto& merged = stages->parametric;
+        merged.sourceMembraneElementIds = stages->source.elementIds;
+        merged.origin = frame.origin;
+        merged.axisU = frame.axisU;
+        merged.axisV = frame.axisV;
+        merged.axisN = frame.axisN;
+        merged.stripWidth = 0.0;
+        merged.seamAllowance = options.seamAllowance;
+        merged.partitionCount = static_cast<int>(regions.size());
+        merged.cutLineCount = static_cast<int>(layout.paths.size());
+        merged.surfaceDescription = QStringLiteral("按索和梁边界划分 %1 个区域").arg(regions.size());
+        merged.parameterNote = QStringLiteral("仅沿索和梁共边分区，每区一片，沿用原网格节点。");
+        auto regionOptions = options;
+        regionOptions.partitionByStructure = true;
+        regionOptions.directionAngle = 0.0;
+        regionOptions.lineMode = MembraneCuttingLineMode::Custom;
+        regionOptions.stripWidth = 0.0;
+        for (std::size_t i = 0; i < regions.size(); ++i) {
+            const QString regionName = QStringLiteral("分区 %1").arg(i + 1);
+            reportProgress(progressCallback, regionName, {}, static_cast<int>(i + 1), merged.partitionCount);
+            BuildStages local;
+            QString error;
+            if (!buildRegionMesh(guiModel, regions[i], regionOptions, nullptr, &local, debug, progressCallback, &error)) {
+                return fail(QStringLiteral("%1（首单元 %2）划分失败，%3")
+                                .arg(regionName).arg(regions[i].front()).arg(error));
+            }
+            for (const auto& warning : local.warnings) {
+                stages->warnings.push_back(regionName + QStringLiteral("　") + warning);
+            }
+            auto& source = local.parametric;
+            if (source.panels.size() != 1 || source.cutLineCount != 0)
+                return fail(QStringLiteral("%1 内出现额外切分，请检查膜网格连接。").arg(regionName));
+            for (auto& panel : source.panels) {
+                panel.partitionIndex = static_cast<int>(i + 1);
+                panel.index = static_cast<int>(merged.panels.size()) + 1;
+                panel.name = formatPanelName(panel.index);
+                merged.panels.push_back(std::move(panel));
+            }
+            merged.debugSnapMoves.insert(merged.debugSnapMoves.end(),
+                                          source.debugSnapMoves.begin(), source.debugSnapMoves.end());
+            merged.debugSnapCrossings.insert(merged.debugSnapCrossings.end(),
+                                              source.debugSnapCrossings.begin(), source.debugSnapCrossings.end());
+        }
+        if (matchPanelSeams(merged.panels).size() != static_cast<std::size_t>(layout.cutEdges))
+            return fail(QStringLiteral("分片共缝与索、梁共边不一致，请检查膜网格连接。"));
+    }
+    // 禁止将退化、焊接或网格过滤导致的单元遗漏带入展平、下料或回代。
+    std::set<int> pending(membraneElementIds.begin(), membraneElementIds.end());
+    if (pending.empty()) {
+        for (const auto& element : guiModel.elements()) {
+            if (gt::model::isMembraneElement(element)) {
+                pending.insert(element.id);
+            }
+        }
+    }
+    for (const auto& panel : stages->parametric.panels) {
+        for (const auto& triangle : panel.triangles) {
+            if (pending.erase(triangle.sourceElementId) != 1) {
+                return fail(QStringLiteral("裁剪片 %1 引用了重复或未选择的膜单元 %2。")
+                                .arg(panel.name).arg(triangle.sourceElementId));
+            }
+        }
+    }
+    if (!pending.empty()) {
+        return fail(QStringLiteral("有 %1 个膜单元未能划入裁剪片，请检查单元 %2 等处的网格。")
+                        .arg(pending.size()).arg(*pending.begin()));
+    }
+    return true;
+}
+
+bool buildCleanStages(const GuiModel& guiModel,
+                      const std::vector<int>& membraneElementIds,
+                      const MembraneCuttingPatternOptions& options,
+                      const MembraneCuttingInteractiveOptions* interactiveOptions,
+                      BuildStages* stages,
+                      const MembraneCuttingProgressCallback& progressCallback,
+                      QString* errorMessage) {
+    if (!buildMeshStages(guiModel, membraneElementIds, options, interactiveOptions, stages,
+                         false, progressCallback, errorMessage)) {
+        return false;
+    }
+    const auto sourceById = sourceTriangleLookup(stages->source);
+    stages->flattened = std::move(stages->parametric);
     for (std::size_t idx = 0; idx < stages->flattened.panels.size(); ++idx) {
         reportProgress(progressCallback,
                        QStringLiteral("应力目标展平"),
@@ -10361,29 +10401,18 @@ bool buildCleanStages(const GuiModel& guiModel,
     for (std::size_t idx = 0; idx < stages->flattened.panels.size(); ++idx) {
         MembranePatternPanel& panel = stages->flattened.panels[idx];
         alignPanelToParamFrame(&panel);
-        // 继承网格切分不产出结构化外轮廓下标，按展平网格边界重建外轮廓与孔。
-        if (outlineIndices[idx].empty()) {
-            gt::model::rebuildMembranePatternOutline(&panel);
-        } else {
-            rebuildOutline(&panel, outlineIndices[idx]);
-        }
+        gt::model::rebuildMembranePatternOutline(&panel);
         updatePanelWarpDirection(&panel, sourceById);
         updatePanelStressMetrics(&panel, sourceById);
     }
     finalizeResultTotals(&stages->flattened);
-    applySharedBoundaryStats(stages->sharedBoundaryStats, &stages->flattened);
     updateSeamLengthMismatchStats(&stages->flattened);
     stages->flattened.stressEvaluationMode = QStringLiteral("single_panel_pullback");
 
     appendPanelResultWarnings(stages->flattened.panels, &stages->warnings);
-    stages->parametric.warnings = stages->warnings;
     stages->flattened.warnings = stages->warnings;
 
-    stages->compensated = stages->flattened;
-    finalizeResultTotals(&stages->compensated);
-    applySharedBoundaryStats(stages->sharedBoundaryStats, &stages->compensated);
-    updateSeamLengthMismatchStats(&stages->compensated);
-    stages->compensated.stressEvaluationMode = QStringLiteral("single_panel_pullback");
+    stages->compensated = std::move(stages->flattened);
     reportProgress(progressCallback, QStringLiteral("完成裁剪分析"));
     return true;
 }
@@ -10578,541 +10607,8 @@ bool sameParamPoint(const ParamPoint& a, const ParamPoint& b, double tolerance2)
 }
 
 
-// 回代组装诊断计数（供 summary 回填）。
-struct CutBackDiagnosticStats {
-    int draftGuiNodes = 0;
-    int draftGuiMembraneElements = 0;
-    int draftGuiLineElements = 0;
-    int draftGuiBeamElements = 0;
-    int draftGuiSupportConstraints = 0;
-    int removedOrphanNodes = 0;
-    // 全局缝合网格里被丢弃的三角形（材料缺失/下标越界/焊接塌角/展平度量退化）。
-    int droppedGlobalTriangles = 0;
-    // 集成模式：待替换的原膜单元里「参考度量没被更新」的个数——这些单元节点已移
-    // 动到 as-cut 位置但仍持有旧度量，装配应变是错的，必须提示用户。
-    int staleSourceMembranes = 0;
-    // standalone 模式：addMembraneElement 失败被跳过的三角形数。
-    int skippedDraftMembranes = 0;
-};
-
-// 拓扑不变（继承原网格）的回代组装：集成模式直接复用原 subnode/膜单元 id，仅改节点
-// 坐标与膜单元参考度量，原索/梁/支座自然保留；standalone 模式按 subnode 精确重建。
-bool buildCutBackDraftGuiModel(const GuiModel& sourceModel,
-                               const std::vector<int>& membraneElementIdsToReplace,
-                               const std::vector<GlobalCutNode>& originalNodes,
-                               const std::vector<GlobalCutNode>& solvedNodes,
-                               const std::vector<GlobalCutTriangle>& triangles,
-                               bool solved,
-                               bool integrateWithSourceModel,
-                               GuiModel* draftModel,
-                               CutBackDiagnosticStats* stats) {
-    if (draftModel == nullptr || originalNodes.empty()) {
-        return false;
-    }
-    if (integrateWithSourceModel) {
-        *draftModel = sourceModel;
-    } else {
-        draftModel->clear();
-    }
-
-    // 拓扑不变（继承原网格）：集成模式直接复用原 subnode / 原膜单元 id，仅更新节点坐标
-    // 与膜单元参考度量；原索/梁/支座自然保留。standalone 模式按 subnode 精确对应重建。
-    std::unordered_map<int, std::vector<const Constraint*>> supportsBySourceSubnode;
-    for (const Constraint& constraint : sourceModel.constraints()) {
-        if (constraint.type.compare(QStringLiteral("Support"), Qt::CaseInsensitive) != 0
-            || constraint.subnodeIds.empty()) {
-            continue;
-        }
-        supportsBySourceSubnode[constraint.subnodeIds.front()].push_back(&constraint);
-    }
-
-    // standalone 模式没有原结构节点可复用：为链上的原结构顶点创建草稿节点，
-    // 并把支座拷贝过去。integrate 模式直接用原 subnode。
-    std::unordered_map<int, int> draftSubnodeBySource;
-    std::set<std::pair<int, int>> copiedSupportTargets;
-    auto draftSubnodeForSource = [&](int sourceSubnodeId, const Vector3& position) -> int {
-        if (integrateWithSourceModel) {
-            return sourceSubnodeId;
-        }
-        const auto existing = draftSubnodeBySource.find(sourceSubnodeId);
-        if (existing != draftSubnodeBySource.end()) {
-            return existing->second;
-        }
-        const int nodeId = draftModel->addSingleNode(
-            QStringLiteral("CutBack Source Node %1").arg(sourceSubnodeId),
-            toQVector3D(position));
-        const GeneralizedNode* node = draftModel->findGeneralizedNode(nodeId);
-        if (node == nullptr || node->subnodes.empty()) {
-            return 0;
-        }
-        const int draftSubnodeId = node->subnodes.front().id;
-        draftSubnodeBySource.emplace(sourceSubnodeId, draftSubnodeId);
-        const auto supportIt = supportsBySourceSubnode.find(sourceSubnodeId);
-        if (supportIt != supportsBySourceSubnode.end()) {
-            for (const Constraint* support : supportIt->second) {
-                if (support == nullptr
-                    || !copiedSupportTargets.insert({support->id, draftSubnodeId}).second) {
-                    continue;
-                }
-                draftModel->addSupportConstraint(QStringLiteral("%1 CutBack").arg(support->name),
-                                                 draftSubnodeId,
-                                                 support->fixedTranslations,
-                                                 support->prescribedTranslation,
-                                                 support->fixedRotations,
-                                                 support->prescribedRotation);
-            }
-        }
-        return draftSubnodeId;
-    };
-
-    // 裁剪节点 → 草稿 subnode：按 sourceSubnodeId 精确对应（拓扑不变）。
-    //  · 集成模式：直接复用原 subnode（原索/梁/支座本就挂着，原样保留）。
-    //  · standalone：每个 subnode 建一个草稿节点，并把支座拷过去；供线单元重建用。
-    std::vector<int> cutSubnodeIds(originalNodes.size(), 0);
-    for (std::size_t idx = 0; idx < originalNodes.size(); ++idx) {
-        const int srcSubnode = originalNodes[idx].sourceSubnodeId;
-        Vector3 coord = originalNodes[idx].xyz;
-        if (solved && idx < solvedNodes.size()) {
-            coord = solvedNodes[idx].xyz;
-        }
-        if (integrateWithSourceModel) {
-            if (srcSubnode > 0) {
-                if (draftModel->findSubnode(srcSubnode) == nullptr) {
-                    return false;
-                }
-                cutSubnodeIds[idx] = srcSubnode; // 复用原结构 subnode
-                continue;
-            }
-            return false;
-        } else {
-            const int draftSubnode = srcSubnode > 0
-                                         ? draftSubnodeForSource(srcSubnode, coord)
-                                         : 0;
-            if (draftSubnode > 0) {
-                cutSubnodeIds[idx] = draftSubnode;
-                continue;
-            }
-            const int nodeId =
-                draftModel->addSingleNode(QStringLiteral("CutBack Node %1").arg(idx + 1),
-                                          toQVector3D(coord));
-            const GeneralizedNode* node = draftModel->findGeneralizedNode(nodeId);
-            if (node == nullptr || node->subnodes.empty()) {
-                return false;
-            }
-            cutSubnodeIds[idx] = node->subnodes.front().id;
-        }
-    }
-
-    int membraneCount = 0;
-    std::set<int> updatedSourceElementIds; // 集成模式：参考度量已更新的原膜单元
-    for (std::size_t triangleIndex = 0; triangleIndex < triangles.size(); ++triangleIndex) {
-        const GlobalCutTriangle& triangle = triangles[triangleIndex];
-        if (triangle.material == nullptr) {
-            continue;
-        }
-        const int ia = triangle.nodeIndices[0];
-        const int ib = triangle.nodeIndices[1];
-        const int ic = triangle.nodeIndices[2];
-        if (ia < 0 || ib < 0 || ic < 0
-            || static_cast<std::size_t>(ia) >= cutSubnodeIds.size()
-            || static_cast<std::size_t>(ib) >= cutSubnodeIds.size()
-            || static_cast<std::size_t>(ic) >= cutSubnodeIds.size()) {
-            continue;
-        }
-        if (integrateWithSourceModel) {
-            const Element* existing = draftModel->findElement(triangle.sourceElementId);
-            if (existing == nullptr || !isMembraneElement(*existing) || existing->subnodeIds.size() != 3) {
-                return false;
-            }
-            std::array<int, 3> orderedNodes = {-1, -1, -1};
-            std::array<int, 3> orderedCorners = {-1, -1, -1};
-            const std::array<int, 3> triangleNodes = {ia, ib, ic};
-            for (int corner = 0; corner < 3; ++corner) {
-                const int wantedSubnode = existing->subnodeIds[static_cast<std::size_t>(corner)];
-                for (int localCorner = 0; localCorner < 3; ++localCorner) {
-                    const int nodeIndex = triangleNodes[static_cast<std::size_t>(localCorner)];
-                    if (nodeIndex < 0 || static_cast<std::size_t>(nodeIndex) >= originalNodes.size()) {
-                        continue;
-                    }
-                    if (originalNodes[static_cast<std::size_t>(nodeIndex)].sourceSubnodeId == wantedSubnode) {
-                        orderedNodes[static_cast<std::size_t>(corner)] = nodeIndex;
-                        orderedCorners[static_cast<std::size_t>(corner)] = localCorner;
-                        break;
-                    }
-                }
-                if (orderedNodes[static_cast<std::size_t>(corner)] < 0
-                    || orderedCorners[static_cast<std::size_t>(corner)] < 0) {
-                    return false;
-                }
-            }
-            const auto& flatA = triangle.flatCorners[static_cast<std::size_t>(orderedCorners[0])];
-            const auto& flatB = triangle.flatCorners[static_cast<std::size_t>(orderedCorners[1])];
-            const auto& flatC = triangle.flatCorners[static_cast<std::size_t>(orderedCorners[2])];
-            const std::array<double, 3> referenceMetric =
-                metricFrom2d(flatA[0], flatA[1], flatB[0], flatB[1], flatC[0], flatC[1]);
-            if (!isValidMetric(referenceMetric)) {
-                return false;
-            }
-
-            const GlobalCutNode& a = originalNodes[static_cast<std::size_t>(orderedNodes[0])];
-            const GlobalCutNode& b = originalNodes[static_cast<std::size_t>(orderedNodes[1])];
-            const GlobalCutNode& c = originalNodes[static_cast<std::size_t>(orderedNodes[2])];
-            const Element sourceElement = *existing;
-            if (!draftModel->updateMembraneElement(sourceElement.id,
-                                                   sourceElement.analysisType,
-                                                   sourceElement.stiffness,
-                                                   sourceElement.forceValue,
-                                                   sourceElement.poissonRatio,
-                                                   referenceMetric,
-                                                   sourceElement.rhoOverE,
-                                                   sourceElement.elasticModulus,
-                                                   sourceElement.thickness,
-                                                   sourceElement.density)) {
-                return false;
-            }
-            if (triangle.material->orthotropic) {
-                const double frameAngle = materialAngleInTriangleFrame(*triangle.material,
-                                                                       a.xyz,
-                                                                       b.xyz,
-                                                                       c.xyz);
-                draftModel->updateMembraneMaterialModel(sourceElement.id,
-                                                        QStringLiteral("orthotropic"),
-                                                        triangle.material->membraneE1,
-                                                        triangle.material->membraneE2,
-                                                        triangle.material->membraneG12,
-                                                        triangle.material->membraneNu12,
-                                                        frameAngle);
-            }
-            updatedSourceElementIds.insert(sourceElement.id);
-        } else {
-            QString error;
-            const int elementId =
-                draftModel->addMembraneElement(QStringLiteral("CutBack Membrane %1").arg(triangleIndex + 1),
-                                               {cutSubnodeIds[static_cast<std::size_t>(ia)],
-                                                cutSubnodeIds[static_cast<std::size_t>(ib)],
-                                                cutSubnodeIds[static_cast<std::size_t>(ic)]},
-                                               1,
-                                               solverMembraneStiffness(*triangle.material),
-                                               0.0,
-                                               triangle.material->poissonRatio,
-                                               triangle.referenceMetric,
-                                               0.0,
-                                               triangle.material->elasticModulus,
-                                               triangle.material->thickness,
-                                               0.0,
-                                               &error);
-            if (elementId <= 0) {
-                if (stats != nullptr) {
-                    ++stats->skippedDraftMembranes;
-                }
-                continue;
-            }
-            if (triangle.material->orthotropic) {
-                // 材料角换算到回代膜元自己的边框架（节点顺序 = 这里的 ia,ib,ic），
-                // 求解器按"相对第一条边"解释该角。
-                const double frameAngle = materialAngleInTriangleFrame(
-                    *triangle.material,
-                    originalNodes[static_cast<std::size_t>(ia)].xyz,
-                    originalNodes[static_cast<std::size_t>(ib)].xyz,
-                    originalNodes[static_cast<std::size_t>(ic)].xyz);
-                draftModel->updateMembraneMaterialModel(elementId,
-                                                        QStringLiteral("orthotropic"),
-                                                        triangle.material->membraneE1,
-                                                        triangle.material->membraneE2,
-                                                        triangle.material->membraneG12,
-                                                        triangle.material->membraneNu12,
-                                                        frameAngle);
-            }
-        }
-        ++membraneCount;
-    }
-
-    // 集成模式：待替换的原膜单元若没被任何裁剪三角形更新参考度量（三角形在缝合/
-    // 组装环节被丢），其节点已移到 as-cut 位置而度量还是旧的——装配应变错误。计数
-    // 上报给摘要，让用户看到而不是静默错下去。
-    if (integrateWithSourceModel && stats != nullptr) {
-        for (int elementId : membraneElementIdsToReplace) {
-            const Element* element = sourceModel.findElement(elementId);
-            if (element == nullptr || !isMembraneElement(*element)
-                || element->subnodeIds.size() != 3) {
-                continue;
-            }
-            if (updatedSourceElementIds.count(elementId) == 0) {
-                ++stats->staleSourceMembranes;
-            }
-        }
-    }
-
-    int lineCount = 0;
-    int beamCount = 0;
-    // 集成模式：原索/梁本就挂在复用的原 subnode 上，原样保留（初应变完全不变），
-    // 无需重建。standalone 模式：按 subnode 精确对应重建「所有 subnode 都落在膜上」
-    // 的线单元（边界索 + 内部脊/谷索）与梁；支座已在建节点时随 draftSubnodeForSource
-    // 拷贝。
-    if (!integrateWithSourceModel) {
-        const auto mapSubnode = [&](int srcSub) -> int {
-            const auto it = draftSubnodeBySource.find(srcSub);
-            return it != draftSubnodeBySource.end() ? it->second : 0;
-        };
-        for (const Element& element : sourceModel.elements()) {
-            if (isMembraneElement(element) || element.subnodeIds.size() < 2) {
-                continue;
-            }
-            std::vector<int> mapped;
-            mapped.reserve(element.subnodeIds.size());
-            bool allOnMembrane = true;
-            for (int srcSub : element.subnodeIds) {
-                const int draftSub = mapSubnode(srcSub);
-                if (draftSub <= 0) {
-                    allOnMembrane = false;
-                    break;
-                }
-                mapped.push_back(draftSub);
-            }
-            if (!allOnMembrane || mapped.size() < 2) {
-                continue;
-            }
-            // 初应变一致：直接继承源 restLength。standalone 节点在原几何位置，弦长
-            // 与设计一致 → 装配应变完全一致。
-            QString error;
-            const int lineId = draftModel->addElement(QStringLiteral("%1 CutBack").arg(element.name),
-                                                      mapped,
-                                                      element.analysisType,
-                                                      element.role,
-                                                      element.stiffness,
-                                                      element.restLength,
-                                                      element.forceValue,
-                                                      element.rhoOverE,
-                                                      &error);
-            if (lineId > 0) {
-                draftModel->updateElementMaterial(lineId,
-                                                  element.elasticModulus,
-                                                  element.area,
-                                                  element.density);
-                draftModel->setLineElementSection(lineId,
-                                                  element.sectionLibraryKind,
-                                                  element.sectionName,
-                                                  element.sectionParameters);
-                ++lineCount;
-            }
-        }
-        for (const BeamElement& beam : sourceModel.beamElements()) {
-            const int fromSub = mapSubnode(beam.startSubnodeId);
-            const int toSub = mapSubnode(beam.endSubnodeId);
-            if (fromSub <= 0 || toSub <= 0 || fromSub == toSub) {
-                continue;
-            }
-            const int beamId = draftModel->addBeamElement(QStringLiteral("%1 CutBack").arg(beam.name),
-                                                          fromSub,
-                                                          toSub,
-                                                          beam.elasticModulus,
-                                                          beam.area,
-                                                          beam.inertiaY,
-                                                          beam.inertiaZ,
-                                                          beam.torsionConstant,
-                                                          beam.density,
-                                                          beam.poissonRatio,
-                                                          beam.enabled,
-                                                          beam.localYHint);
-            if (beamId > 0) {
-                draftModel->setBeamElementSection(beamId,
-                                                  beam.sectionLibraryKind,
-                                                  beam.sectionName,
-                                                  beam.sectionParameters);
-                ++beamCount;
-            }
-        }
-    }
-
-    // 集成模式：把复用的原 subnode 移到 as-cut 几何（cutMeshAlongCurves 产出的位置，
-    // 边界点已吸附到裁剪线），作为回代可视化与求解初值。只移动「确实变了位置」的节点
-    // （边界/缝点），内部点保留原双精度位置不动。索/梁端点随之移动 → 线元原长按比例
-    // 重算保初应变（restLength ×= 新长/旧长）；梁无初应变，直接采用 as-cut 几何。
-    if (integrateWithSourceModel) {
-        std::unordered_map<int, Vector3> movedTarget; // subnodeId -> as-cut xyz
-        for (std::size_t idx = 0; idx < originalNodes.size(); ++idx) {
-            const int sub = cutSubnodeIds[idx];
-            if (sub <= 0) {
-                continue;
-            }
-            const Subnode* sn = draftModel->findSubnode(sub);
-            if (sn == nullptr) {
-                continue;
-            }
-            const Vector3 target = solved && idx < solvedNodes.size() ? solvedNodes[idx].xyz
-                                                                      : originalNodes[idx].xyz;
-            if ((target - sn->preciseLocalCoord).norm() <= 1.0e-9) {
-                continue; // 内部点未动，保留原位置
-            }
-            movedTarget[sub] = target;
-        }
-        if (!movedTarget.empty()) {
-            std::unordered_map<int, double> oldLen; // 受影响线元移动前长度
-            std::vector<BeamElement> beamsToRefresh;
-            std::vector<Constraint> supportsToRefresh;
-            for (const Element& element : draftModel->elements()) {
-                if (isMembraneElement(element) || element.restLength <= 0.0) {
-                    continue;
-                }
-                bool touches = false;
-                for (int s : element.subnodeIds) {
-                    if (movedTarget.count(s) > 0) {
-                        touches = true;
-                        break;
-                    }
-                }
-                if (touches) {
-                    oldLen[element.id] = draftModel->sequenceLengthPrecise(element.subnodeIds);
-                }
-            }
-            for (const BeamElement& beam : draftModel->beamElements()) {
-                if (movedTarget.count(beam.startSubnodeId) > 0
-                    || movedTarget.count(beam.endSubnodeId) > 0) {
-                    beamsToRefresh.push_back(beam);
-                }
-            }
-            for (const Constraint& constraint : draftModel->constraints()) {
-                if (constraint.type.compare(QStringLiteral("Support"), Qt::CaseInsensitive) != 0
-                    || constraint.subnodeIds.empty()
-                    || movedTarget.count(constraint.subnodeIds.front()) == 0) {
-                    continue;
-                }
-                supportsToRefresh.push_back(constraint);
-            }
-            for (const auto& [sub, target] : movedTarget) {
-                const Subnode* sn = draftModel->findSubnode(sub);
-                if (sn != nullptr) {
-                    // 双精度重载：as-cut 坐标不经 QVector3D 截断，膜参考度量(double)
-                    // 与节点坐标同精度，否则大坐标模型装配应变误差可达预应力量级。
-                    draftModel->updateSubnode(sub, sn->name, target, sn->active);
-                }
-            }
-            for (const BeamElement& beam : beamsToRefresh) {
-                // The cut-back model keeps beam ids/properties, but its corotational
-                // reference geometry must follow the moved as-cut endpoints.
-                if (!draftModel->updateBeamElement(beam.id,
-                                                   beam.name,
-                                                   beam.startSubnodeId,
-                                                   beam.endSubnodeId,
-                                                   beam.elasticModulus,
-                                                   beam.area,
-                                                   beam.inertiaY,
-                                                   beam.inertiaZ,
-                                                   beam.torsionConstant,
-                                                   beam.density,
-                                                   beam.poissonRatio,
-                                                   beam.enabled,
-                                                   beam.localYHint,
-                                                   true)) {
-                    return false;
-                }
-                draftModel->setBeamElementSection(beam.id,
-                                                  beam.sectionLibraryKind,
-                                                  beam.sectionName,
-                                                  beam.sectionParameters);
-            }
-            for (const Constraint& support : supportsToRefresh) {
-                const int subnodeId = support.subnodeIds.empty() ? 0 : support.subnodeIds.front();
-                const Subnode* sn = draftModel->findSubnode(subnodeId);
-                // 双精度重载：float 截断的支座位置在大坐标下超出 snap 容差，会把
-                // 节点压回 float 位置、抵消 as-cut 双精度几何。
-                if (sn == nullptr
-                    || !draftModel->updateSupportConstraint(support.id,
-                                                            subnodeId,
-                                                            support.fixedTranslations,
-                                                            sn->preciseLocalCoord,
-                                                            support.fixedRotations,
-                                                            support.precisePrescribedRotation)) {
-                    return false;
-                }
-            }
-            std::vector<int> ids;
-            std::vector<double> rests;
-            ids.reserve(oldLen.size());
-            rests.reserve(oldLen.size());
-            for (const auto& [elementId, lold] : oldLen) {
-                const Element* element = draftModel->findElement(elementId);
-                if (element == nullptr || lold <= 1.0e-12) {
-                    continue;
-                }
-                const double lnew = draftModel->sequenceLengthPrecise(element->subnodeIds);
-                ids.push_back(elementId);
-                rests.push_back(element->restLength * lnew / lold);
-            }
-            if (!ids.empty()) {
-                draftModel->applyLineElementRestLengths(ids, rests);
-            }
-        }
-    }
-
-    if (integrateWithSourceModel) {
-        std::set<int> liveSubnodes;
-        for (const Element& element : draftModel->elements()) {
-            liveSubnodes.insert(element.subnodeIds.begin(), element.subnodeIds.end());
-        }
-        for (const BeamElement& beam : draftModel->beamElements()) {
-            liveSubnodes.insert(beam.startSubnodeId);
-            liveSubnodes.insert(beam.endSubnodeId);
-        }
-        for (const Constraint& constraint : draftModel->constraints()) {
-            liveSubnodes.insert(constraint.subnodeIds.begin(), constraint.subnodeIds.end());
-        }
-        for (const auto& superElement : draftModel->superElements()) {
-            liveSubnodes.insert(superElement.subnodeIds.begin(), superElement.subnodeIds.end());
-        }
-        for (const auto& load : draftModel->loads()) {
-            liveSubnodes.insert(load.targetSubnodeId);
-        }
-        for (const auto& load : draftModel->surfaceLoads()) {
-            liveSubnodes.insert(load.targetSubnodeIds.begin(), load.targetSubnodeIds.end());
-            liveSubnodes.insert(load.projectedHullSubnodeIds.begin(),
-                                load.projectedHullSubnodeIds.end());
-        }
-
-        // 复用原 subnode 后，被替换的原膜单元节点几乎都被新膜元重新引用；仅当某膜
-        // 顶点无 subnode 锚点（按 uv 焊接、另建了新节点）时原节点才可能成为孤立零刚度
-        // 自由节点 → 作为清理候选。
-        std::set<int> replacedSourceSubnodes;
-        for (int elementId : membraneElementIdsToReplace) {
-            const Element* element = sourceModel.findElement(elementId);
-            if (element != nullptr && isMembraneElement(*element)) {
-                replacedSourceSubnodes.insert(element->subnodeIds.begin(),
-                                              element->subnodeIds.end());
-            }
-        }
-        std::vector<int> orphanSubnodes;
-        for (int subnodeId : replacedSourceSubnodes) {
-            if (!liveSubnodes.contains(subnodeId)) {
-                orphanSubnodes.push_back(subnodeId);
-            }
-        }
-        for (int subnodeId : orphanSubnodes) {
-            if (draftModel->removeSubnode(subnodeId) && stats != nullptr) {
-                ++stats->removedOrphanNodes;
-            }
-        }
-    }
-
-    if (stats != nullptr) {
-        // 报告草稿模型里的「实际」构件数（集成模式索/梁是保留的原构件，lineCount/
-        // beamCount 这种「新建计数」为 0，会误导），而不是新建计数。
-        int actualLineElements = 0;
-        for (const Element& element : draftModel->elements()) {
-            if (isLineElement(element)) {
-                ++actualLineElements;
-            }
-        }
-        (void)lineCount;
-        (void)beamCount;
-        stats->draftGuiNodes = static_cast<int>(draftModel->generalizedNodes().size());
-        stats->draftGuiMembraneElements = membraneCount;
-        stats->draftGuiLineElements = actualLineElements;
-        stats->draftGuiBeamElements = static_cast<int>(draftModel->beamElements().size());
-        stats->draftGuiSupportConstraints = static_cast<int>(draftModel->constraints().size());
-    }
-    return !draftModel->generalizedNodes().empty() && membraneCount > 0;
-}
-
+// 始终继承源拓扑。源单元 ID 决定材料，顶点锚点决定原 subnode 和角点顺序。
+// 各片的 UV 参数域可以不同，不能以相近 UV 或三维位置代替上述两个对应关系。
 bool assembleCutBackDraftModelFromResult(
     const GuiModel& guiModel,
     const std::vector<int>& membraneElementIds,
@@ -11122,62 +10618,224 @@ bool assembleCutBackDraftModelFromResult(
     gt::model::MembraneCuttingCutBackModelSummary* summaryOut,
     QString* errorMessage,
     MembraneCuttingProgressCallback progressCallback) {
-    if (draftModelOut == nullptr) {
+    gt::model::MembraneCuttingCutBackModelSummary summary;
+    const auto fail = [&](const QString& reason) {
+        if (summaryOut != nullptr) {
+            *summaryOut = summary;
+        }
         if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("Cut-back draft model output is null.");
+            *errorMessage = reason;
         }
         return false;
+    };
+    if (draftModelOut == nullptr || draftModelOut == &guiModel || cuttingResult.panels.empty()) {
+        return fail(QStringLiteral("请先生成有效裁片，并使用独立模型接收回代结果。"));
     }
-    if (cuttingResult.panels.empty()) {
-        if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("No membrane cutting panels are available for the cut-back draft model.");
+    const auto& targetIds = membraneElementIds.empty()
+        ? cuttingResult.sourceMembraneElementIds : membraneElementIds;
+    if ((!targetIds.empty() && sortedUnique(targetIds) != source.elementIds)
+        || (!cuttingResult.sourceMembraneElementIds.empty()
+            && sortedUnique(cuttingResult.sourceMembraneElementIds) != source.elementIds)) {
+        return fail(QStringLiteral("当前选区与裁剪结果不匹配，或存在已删除、退化的膜单元。请重新裁剪。"));
+    }
+
+    std::unordered_map<int, const SourceTriangle*> sourceById;
+    sourceById.reserve(source.triangles.size());
+    for (const auto& triangle : source.triangles) {
+        sourceById.emplace(triangle.elementId, &triangle);
+    }
+
+    // 保护源支座的坐标和规定值，不将缝线吸附造成的移动写成支座位移。
+    // 支座在随后的平衡求解中仍按原有自由度工作。未裁剪膜区的共享节点也不移动。
+    std::unordered_set<int> protectedNodes;
+    for (const Constraint& c : guiModel.constraints()) {
+        if (c.type.trimmed().compare(QStringLiteral("Support"), Qt::CaseInsensitive) == 0) {
+            ++summary.supportConstraints;
+            protectedNodes.insert(c.subnodeIds.begin(), c.subnodeIds.end());
         }
-        return false;
     }
-
-    const std::unordered_map<int, SourceTriangle> sourceById = sourceTriangleLookup(source);
-    std::vector<GlobalCutNode> nodes;
-    std::vector<GlobalCutTriangle> triangles;
-    int droppedTriangles = 0;
-    if (!buildGlobalCutMesh(cuttingResult.panels, sourceById, &nodes, &triangles, &droppedTriangles)) {
-        if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("Failed to build the global cut-back membrane mesh.");
+    for (const Element& e : guiModel.elements()) {
+        if (isMembraneElement(e) && !sourceById.contains(e.id)) {
+            protectedNodes.insert(e.subnodeIds.begin(), e.subnodeIds.end());
+        } else if (isLineElement(e)) {
+            ++summary.lineElements;
         }
-        return false;
     }
 
-    CutBackDiagnosticStats stats;
-    stats.droppedGlobalTriangles = droppedTriangles;
-
-    // 拓扑不变 → 按 subnode 精确对应复用原结构（集成模式直接复用原 subnode、保留索/
-    // 梁/支座）。不再做几何边界链匹配，省掉脆弱且耗时的匹配。
-    reportProgress(progressCallback, QStringLiteral("组装裁剪回代 GuiModel"));
-    GuiModel nextModel;
-    if (!buildCutBackDraftGuiModel(guiModel,
-                                   membraneElementIds,
-                                   nodes,
-                                   nodes,
-                                   triangles,
-                                   false,
-                                   true,
-                                   &nextModel,
-                                   &stats)) {
-        if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("Failed to assemble the cut-back draft GuiModel.");
+    reportProgress(progressCallback, QStringLiteral("核对裁片、膜单元与连接节点"));
+    std::unordered_set<int> covered;
+    std::unordered_map<int, Vector3> positions;
+    std::vector<Element> updates;
+    covered.reserve(sourceById.size());
+    updates.reserve(sourceById.size());
+    positions.reserve(source.xyzBySubnode.size());
+    constexpr double positionTolerance = 1.0e-9;
+    for (const auto& panel : cuttingResult.panels) {
+        if (panel.triangles.empty() || panel.flippedTriangleCount > 0
+            || panel.boundarySelfIntersectionCount > 0) {
+            return fail(QStringLiteral("裁片 %1 为空或存在翻转、自交，请调整后重新划分。").arg(panel.name));
         }
-        return false;
+        for (const auto& triangle : panel.triangles) {
+            const int id = triangle.sourceElementId;
+            const auto reject = [&](const QString& reason) {
+                ++summary.droppedTriangles;
+                return fail(QStringLiteral("裁片 %1 的源膜单元 %2 %3。未生成回代模型。")
+                                .arg(panel.name).arg(id).arg(reason));
+            };
+            auto it = sourceById.find(id);
+            const Element* original = guiModel.findElement(id);
+            if (it == sourceById.end() || !original) {
+                return reject(QStringLiteral("不在裁剪选区内"));
+            }
+            if (!covered.insert(id).second) {
+                return reject(QStringLiteral("重复出现"));
+            }
+            const SourceTriangle& material = *it->second;
+            if (!hasValidCuttingMaterial(material)
+                || material.stressTargetIssue == StressTargetIssue::Invalid) {
+                return reject(QStringLiteral("的材料、厚度或参考度量无效"));
+            }
+
+            std::array<const MembranePatternVertex*, 3> ordered{};
+            for (int index : triangle.vertexIndices) {
+                if (index < 0 || static_cast<std::size_t>(index) >= panel.vertices.size()) {
+                    return reject(QStringLiteral("的顶点索引越界"));
+                }
+                const auto& vertex = panel.vertices[static_cast<std::size_t>(index)];
+                if (!vertex.xyz.allFinite() || !std::isfinite(vertex.x) || !std::isfinite(vertex.y)) {
+                    return reject(QStringLiteral("的顶点坐标无效"));
+                }
+                const int sub = subnodeIdFromSourceAnchorKey(vertex.anchorKey);
+                const auto& ids = material.subnodeIds;
+                const auto corner = std::find(ids.begin(), ids.end(), sub);
+                if (corner == ids.end() || vertex.anchorKey != sourceSubnodeAnchorKey(sub)) {
+                    return reject(QStringLiteral("的节点与原模型不匹配"));
+                }
+                const auto k = static_cast<std::size_t>(corner - ids.begin());
+                if (ordered[k] != nullptr) {
+                    return reject(QStringLiteral("存在重复节点"));
+                }
+                ordered[k] = &vertex;
+                const Vector3& target = protectedNodes.contains(sub) ? material.xyz[k] : vertex.xyz;
+                const auto [pos, inserted] = positions.emplace(sub, target);
+                if (!inserted && (pos->second - target).norm() > positionTolerance) {
+                    return reject(QStringLiteral("与相邻裁片的节点 %1 位置不一致").arg(sub));
+                }
+            }
+            const auto& vi = triangle.vertexIndices;
+            if (!(triangleArea2d(panel.vertices[vi[0]], panel.vertices[vi[1]], panel.vertices[vi[2]]) > 0.0)) {
+                return reject(QStringLiteral("展平后翻转或退化"));
+            }
+
+            // 转为弹性膜后，主求解器及后续设计基线都使用这里的裁片参考度量。
+            Element element = *original;
+            element.analysisType = 1;
+            element.referenceMetric = metricFrom2d(ordered[0]->x, ordered[0]->y,
+                                                   ordered[1]->x, ordered[1]->y,
+                                                   ordered[2]->x, ordered[2]->y);
+            if (!isValidMetric(element.referenceMetric)) {
+                return reject(QStringLiteral("的二维参考度量退化"));
+            }
+            const Vector3& a = positions.at(material.subnodeIds[0]);
+            const Vector3& b = positions.at(material.subnodeIds[1]);
+            const Vector3& c = positions.at(material.subnodeIds[2]);
+            if (!isValidMetric(metricFrom3d(a, b, c))
+                || (b - a).cross(c - a).dot((material.xyz[1] - material.xyz[0])
+                                               .cross(material.xyz[2] - material.xyz[0])) <= 0.0) {
+                return reject(QStringLiteral("在三维装配后退化或翻转"));
+            }
+            if (material.orthotropic) {
+                element.membraneMaterialAngle = materialAngleInTriangleFrame(material, a, b, c);
+            }
+            updates.push_back(std::move(element));
+        }
+        if (panelBoundarySelfIntersections(panel) > 0) {
+            return fail(QStringLiteral("裁片 %1 的展平边界自交，请重新划分。").arg(panel.name));
+        }
     }
 
+    if (covered.size() != sourceById.size()) {
+        QStringList ids;
+        for (int id : source.elementIds) {
+            if (!covered.contains(id)) {
+                ++summary.staleSourceMembranes;
+                if (ids.size() < 10) {
+                    ids << QString::number(id);
+                }
+            }
+        }
+        return fail(QStringLiteral("有 %1 个源膜单元未被裁片覆盖，包括 %2。请重新划分。")
+                        .arg(summary.staleSourceMembranes).arg(ids.join(QStringLiteral("、"))));
+    }
+    std::erase_if(positions, [&](const auto& entry) {
+        return (entry.second - source.xyzBySubnode.at(entry.first)).norm() <= positionTolerance;
+    });
+
+    reportProgress(progressCallback, QStringLiteral("组装裁剪回代模型"));
+    GuiModel nextModel = guiModel;
+    {
+        // 必须在坐标、参考面积、梁参考几何和索原长全部写完后再同步自重。
+        // 作用域结束后才移动 nextModel，确保刷新发生于输出前。
+        auto bulk = nextModel.beginBulkMutation();
+        int failed = 0;
+        if (nextModel.updateMembraneElementsBatch(updates, &failed) != static_cast<int>(updates.size())
+            || failed != 0) {
+            return fail(QStringLiteral("膜单元批量更新失败，请检查材料与参考度量。"));
+        }
+        for (const Element& e : updates) {
+            const Element* stored = nextModel.findElement(e.id);
+            // 通用更新接口会在度量过小时退回原三维几何。回代必须精确采用二维值。
+            if (!stored || stored->analysisType != 1 || stored->referenceMetric != e.referenceMetric) {
+                ++summary.staleSourceMembranes;
+                return fail(QStringLiteral("膜单元 %1 未能写入裁片参考度量，请检查裁片尺寸和网格。")
+                                .arg(e.id));
+            }
+        }
+        if (!positions.empty()) {
+            if (!nextModel.applySolvedSubnodeCoords(positions, true)) {
+                return fail(QStringLiteral("未能写入回代节点坐标。"));
+            }
+            std::vector<int> lineIds;
+            std::vector<double> restLengths;
+            for (const Element& e : guiModel.elements()) {
+                if (!isLineElement(e) || !(e.restLength > 0.0)
+                    || std::none_of(e.subnodeIds.begin(), e.subnodeIds.end(),
+                                    [&](int id) { return positions.contains(id); })) {
+                    continue;
+                }
+                const double oldLength = guiModel.sequenceLengthPrecise(e.subnodeIds);
+                const double newLength = nextModel.sequenceLengthPrecise(e.subnodeIds);
+                if (!(oldLength > 1.0e-12) || !(newLength > 1.0e-12)
+                    || !std::isfinite(oldLength) || !std::isfinite(newLength)) {
+                    return fail(QStringLiteral("线单元 %1 在回代前后长度无效。").arg(e.id));
+                }
+                const double rest = e.restLength * (newLength / oldLength);
+                if (!(rest > 0.0) || !std::isfinite(rest)) {
+                    return fail(QStringLiteral("线单元 %1 的回代原长无效。").arg(e.id));
+                }
+                lineIds.push_back(e.id);
+                restLengths.push_back(rest);
+            }
+            nextModel.applyLineElementRestLengths(lineIds, restLengths);
+            for (const BeamElement& beam : guiModel.beamElements()) {
+                if (!positions.contains(beam.startSubnodeId) && !positions.contains(beam.endSubnodeId)) {
+                    continue;
+                }
+                const auto* start = nextModel.findSubnode(beam.startSubnodeId);
+                const auto* end = nextModel.findSubnode(beam.endSubnodeId);
+                if (!start || !end || !nextModel.setBeamElementReferenceGeometry(
+                        beam.id, start->preciseLocalCoord, end->preciseLocalCoord)) {
+                    return fail(QStringLiteral("梁单元 %1 的参考几何更新失败。").arg(beam.id));
+                }
+            }
+        }
+    }
+    summary.nodes = static_cast<int>(nextModel.generalizedNodes().size());
+    summary.membraneElements = static_cast<int>(updates.size());
+    summary.beamElements = static_cast<int>(nextModel.beamElements().size());
     *draftModelOut = std::move(nextModel);
     if (summaryOut != nullptr) {
-        summaryOut->nodes = stats.draftGuiNodes;
-        summaryOut->membraneElements = stats.draftGuiMembraneElements;
-        summaryOut->lineElements = stats.draftGuiLineElements;
-        summaryOut->beamElements = stats.draftGuiBeamElements;
-        summaryOut->supportConstraints = stats.draftGuiSupportConstraints;
-        summaryOut->removedOrphanNodes = stats.removedOrphanNodes;
-        summaryOut->droppedTriangles = stats.droppedGlobalTriangles + stats.skippedDraftMembranes;
-        summaryOut->staleSourceMembranes = stats.staleSourceMembranes;
+        *summaryOut = summary;
     }
     reportProgress(progressCallback, QStringLiteral("完成裁剪回代模型"));
     return true;
@@ -11266,6 +10924,36 @@ bool MembraneCuttingPatternService::buildPreview(const GuiModel& guiModel,
             *errorMessage = QStringLiteral("Preview output is null.");
         }
         return false;
+    }
+    if (options.partitionByStructure) {
+        BuildStages stages;
+        if (!buildMeshStages(guiModel, membraneElementIds, options, nullptr, &stages, false, {}, errorMessage)) {
+            return false;
+        }
+        const auto& mesh = stages.parametric;
+        *previewOut = MembraneCuttingPatternPreview{};
+        previewOut->sourceMembraneElementIds = mesh.sourceMembraneElementIds;
+        previewOut->origin = mesh.origin;
+        previewOut->axisU = mesh.axisU;
+        previewOut->axisV = mesh.axisV;
+        previewOut->axisN = mesh.axisN;
+        // 从实际切分结果画缝，不把不同区的局部 uv 当作同一坐标系。
+        MembraneCuttingPreviewPlane seams;
+        seams.showPlane = false;
+        const auto pairs = matchPanelSeams(mesh.panels);
+        for (const auto& [side, other] : pairs) {
+            const auto& vertices = mesh.panels[static_cast<std::size_t>(side.panel)].vertices;
+            seams.intersectionSegments.push_back({vertices[static_cast<std::size_t>(side.a)].xyz,
+                                                   vertices[static_cast<std::size_t>(side.b)].xyz});
+        }
+        if (!seams.intersectionSegments.empty()) {
+            previewOut->planes.push_back(std::move(seams));
+        }
+        previewOut->note = pairs.empty()
+            ? QStringLiteral("没有形成分区的索、梁内边，保留原有 %1 片连通膜面。").arg(mesh.panels.size())
+            : QStringLiteral("仅沿索和梁边界裁剪，共 %1 片，%2 对共缝边段。")
+                  .arg(mesh.panels.size()).arg(pairs.size());
+        return true;
     }
     SourceData source;
     if (!collectSource(guiModel, membraneElementIds, &source, errorMessage)) {
@@ -11584,9 +11272,40 @@ bool MembraneCuttingPatternService::buildInteractivePreview(
         });
     }
 
+    StructuralPartitions structural;
+    if (std::any_of(options.manualLines.begin(), options.manualLines.end(),
+                    [](const auto& seed) { return !seed.structuralSubnodes.empty(); })
+        && !structuralPartitions(guiModel, source, structural, errorMessage, &options)) return false;
     int nextLineId = 1;
     for (std::size_t seedIndex = 0; seedIndex < options.manualLines.size(); ++seedIndex) {
         const MembraneCuttingManualLineSeed& seed = options.manualLines[seedIndex];
+        if (!seed.structuralSubnodes.empty()) {
+            // Use every mesh edge, including the closing edge of a loop. The
+            // control density affects picking only, never the displayed path.
+            auto& line = previewOut->manualLines.emplace_back();
+            line.id = nextLineId++;
+            line.seedIndex = static_cast<int>(seedIndex);
+            line.structural = true;
+            const auto& path = seed.structuralSubnodes;
+            for (int id : path) line.polyline.push_back(source.xyzBySubnode.at(id));
+            updateLineLength(&line);
+            const int count = std::min(static_cast<int>(path.size()), std::clamp(options.linePointCount, 2, 240));
+            for (int i = 0; i < count; ++i) {
+                const int id = path[std::lround(double(i) * (path.size()-1) / (count-1))];
+                const auto& uv = source.uvBySubnode.at(id);
+                auto& control = line.controlPoints.emplace_back();
+                control.id = nextPointId++;
+                control.label = QStringLiteral("L%1-%2").arg(line.id, 3, 10, QLatin1Char('0'))
+                                                        .arg(i+1, 2, 10, QLatin1Char('0'));
+                control.onBoundary = structural.boundaryNodes.contains(id);
+                control.ownerLineId = line.id;
+                control.u = uv.u;
+                control.v = uv.v;
+                control.xyz = source.xyzBySubnode.at(id);
+            }
+            rememberControlPoints(line);
+            continue;
+        }
         ParamPoint seedStart;
         ParamPoint seedEnd;
         if (!resolveManualSeedEndpoints(pointById, seed, &seedStart, &seedEnd)) {
@@ -11787,6 +11506,31 @@ bool MembraneCuttingPatternService::materializeAutoCutLineSeeds(
         return false;
     }
     seedsOut->clear();
+    if (options.partitionByStructure) {
+        SourceData source;
+        StructuralPartitions layout;
+        if (!collectSource(guiModel, membraneElementIds, &source, errorMessage)
+            || !structuralPartitions(guiModel, source, layout, errorMessage)) return false;
+        if (!fitSurface(&source, options.directionAngle).valid) {
+            if (errorMessage) *errorMessage = QStringLiteral("无法拟合索梁裁剪线所在的膜面。");
+            return false;
+        }
+        for (auto& path : layout.paths) {
+            const auto& start = source.uvBySubnode.at(path.front());
+            const auto& end = source.uvBySubnode.at(path.back());
+            auto& seed = seedsOut->emplace_back();
+            seed.lineMode = MembraneCuttingLineMode::Custom;
+            seed.startOnBoundary = layout.boundaryNodes.contains(path.front());
+            seed.endOnBoundary = layout.boundaryNodes.contains(path.back());
+            seed.hasUv = true;
+            seed.startU = start.u;
+            seed.startV = start.v;
+            seed.endU = end.u;
+            seed.endV = end.v;
+            seed.structuralSubnodes = std::move(path);
+        }
+        return true;
+    }
     if (options.lineMode == MembraneCuttingLineMode::Custom) {
         return true;
     }
@@ -11971,7 +11715,8 @@ bool MembraneCuttingPatternService::transformCutLineSeed(
     clipChordToBoundary(boundary, &start, &end);
 
     MembraneCuttingManualLineSeed result;
-    result.lineMode = interactiveOptions.manualLines[static_cast<std::size_t>(seedIndex)].lineMode;
+    const auto& original = interactiveOptions.manualLines[static_cast<std::size_t>(seedIndex)];
+    result.lineMode = original.structuralSubnodes.empty() ? original.lineMode : interactiveOptions.lineMode;
     result.hasUv = true;
     result.startU = start.u;
     result.startV = start.v;
@@ -12003,7 +11748,7 @@ bool MembraneCuttingPatternService::build(const GuiModel& guiModel,
                           errorMessage)) {
         return false;
     }
-    *resultOut = stages.compensated;
+    *resultOut = std::move(stages.compensated);
     return true;
 }
 
@@ -12031,7 +11776,7 @@ bool MembraneCuttingPatternService::buildInteractive(
                           errorMessage)) {
         return false;
     }
-    *resultOut = stages.compensated;
+    *resultOut = std::move(stages.compensated);
     return true;
 }
 
@@ -12055,91 +11800,24 @@ bool MembraneCuttingPatternService::buildDebugStep(
 
     BuildStages stages;
 
-    if (!prepareDebugDraftStages(guiModel,
-                                 membraneElementIds,
-                                 patternOptions,
-                                 interactiveOptions,
-                                 &stages,
-                                 errorMessage)) {
+    if (!buildMeshStages(guiModel, membraneElementIds, patternOptions, interactiveOptions,
+                         &stages, true, {}, errorMessage)) {
         return false;
     }
-
-    stages.sharedBoundaryStats = SharedBoundarySamplingStats{};
-
-    MembraneCuttingPatternResult meshResult =
-        makeBaseResult(stages.source, stages.surface, patternOptions, stages.offsets);
-    meshResult.stressEvaluationMode = QStringLiteral("debug_panel_meshing");
-    meshResult.parameterNote =
-        QStringLiteral("Debug step: panels inherit source mesh triangles split along cut lines; no flattening yet.");
-    const std::unordered_map<int, SourceTriangle> sourceById = sourceTriangleLookup(stages.source);
-    std::vector<std::vector<int>> outlineIndices;
-    MembraneMesh::CutSnapDebug snapDebug;
-    if (!buildInheritedSplitPanels(stages.surface, stages.rows, patternOptions.lineMode, sourceById,
-                                   &meshResult.panels, &outlineIndices,
-                                   MembraneCuttingProgressCallback{}, errorMessage, &snapDebug)) {
-        return false;
-    }
-    meshResult.debugSnapMoves = std::move(snapDebug.moves);
-    meshResult.debugSnapCrossings = std::move(snapDebug.crossings);
-    int totalVertices = 0;
-    int totalTriangles = 0;
-    int totalFlipped = 0;
-    int totalMeshingControlPoints = 0;
-    for (const MembranePatternPanel& panel : meshResult.panels) {
-        totalVertices += static_cast<int>(panel.vertices.size());
-        totalTriangles += static_cast<int>(panel.triangles.size());
-        totalFlipped += panel.flippedTriangleCount;
-    }
-    finalizeResultTotals(&meshResult);
-    applySharedBoundaryStats(stages.sharedBoundaryStats, &meshResult);
-    resultOut->previewResult = std::move(meshResult);
+    auto& mesh = resultOut->previewResult;
+    mesh = std::move(stages.parametric);
+    mesh.stressEvaluationMode = QStringLiteral("debug_panel_meshing");
+    mesh.parameterNote = QStringLiteral("继承原网格并沿裁剪线切分，尚未进行应力目标展平。");
+    mesh.warnings = std::move(stages.warnings);
+    finalizeResultTotals(&mesh);
+    updateSeamLengthMismatchStats(&mesh);
     resultOut->summary =
-        QStringLiteral("%1\n"
-                       "裁剪片：%2\n"
-                       "网格节点：%3\n"
-                       "三角形：%4\n"
-                       "翻面三角形：%5\n"
-                       "3D 面积：%6\n"
-                       "参数域面积：%7\n"
-                       "目标网格间距：%8 m\n"
-                       "共用无向边：%9，共用方向边：%10，候选语义边：%11\n"
-                       "说明：网格划分使用边缘同步重采样后的边界；这里只到参数域/拟合曲面网格，还没有 2D 展平和应力目标 LM。")
-            .arg(resultOut->title)
-            .arg(resultOut->previewResult.panels.size())
-            .arg(totalVertices)
-            .arg(totalTriangles)
-            .arg(totalFlipped)
-            .arg(resultOut->previewResult.totalArea3d, 0, 'f', 6)
-            .arg(resultOut->previewResult.totalArea2d, 0, 'f', 6)
-            .arg(stages.targetSpacing, 0, 'f', 6)
-            .arg(totalMeshingControlPoints)
-            .arg(resultOut->previewResult.sharedBoundaryUndirectedEdges)
-            .arg(resultOut->previewResult.sharedBoundaryDirectedEdges)
-            .arg(resultOut->previewResult.sharedBoundaryTotalEdges);
-    resultOut->summary =
-        QStringLiteral("%1\n"
-                       "裁剪片：%2\n"
-                       "网格节点：%3\n"
-                       "三角形：%4\n"
-                       "翻面三角形：%5\n"
-                       "3D 面积：%6\n"
-                       "参数域面积：%7\n"
-                       "目标网格间距：%8 m\n"
-                       "网格划分控制点：%9\n"
-                       "共享无向边：%10，共享方向边：%11，候选语义边：%12\n"
-                       "说明：红点是每片膜实际送进网格器的同步重采样边界控制点；这些点只用于网格预览显示，不参与三角形和面积统计。")
-            .arg(resultOut->title)
-            .arg(resultOut->previewResult.panels.size())
-            .arg(totalVertices)
-            .arg(totalTriangles)
-            .arg(totalFlipped)
-            .arg(resultOut->previewResult.totalArea3d, 0, 'f', 6)
-            .arg(resultOut->previewResult.totalArea2d, 0, 'f', 6)
-            .arg(stages.targetSpacing, 0, 'f', 6)
-            .arg(totalMeshingControlPoints)
-            .arg(resultOut->previewResult.sharedBoundaryUndirectedEdges)
-            .arg(resultOut->previewResult.sharedBoundaryDirectedEdges)
-            .arg(resultOut->previewResult.sharedBoundaryTotalEdges);
+        QStringLiteral("%1\n分区 %2 个，裁剪线 %3 条，裁剪片 %4 片。\n"
+                       "源膜单元 %5 个，共缝边段 %6 对，其中跨分区 %7 对。\n%8")
+            .arg(resultOut->title).arg(mesh.partitionCount).arg(mesh.cutLineCount)
+            .arg(mesh.panels.size()).arg(mesh.sourceMembraneElementIds.size())
+            .arg(mesh.sharedBoundaryUndirectedEdges).arg(mesh.partitionBoundaryEdges)
+            .arg(mesh.parameterNote);
     return true;
 }
 
@@ -12152,6 +11830,12 @@ bool MembraneCuttingPatternService::buildCutBackDraftModel(
     QString* errorMessage,
     MembraneCuttingProgressCallback progressCallback) {
     reportProgress(progressCallback, QStringLiteral("\u751f\u6210\u88c1\u526a\u56de\u4ee3\u6a21\u578b"));
+    if (summaryOut != nullptr) {
+        *summaryOut = {};
+    }
+    if (errorMessage != nullptr) {
+        errorMessage->clear();
+    }
     SourceData source;
     const std::vector<int>& sourceIds =
         cuttingResult.sourceMembraneElementIds.empty()
@@ -12182,12 +11866,20 @@ bool MembraneCuttingPatternService::exportCsv(const MembraneCuttingPatternResult
         return false;
     }
     QTextStream stream(&file);
+    stream.setRealNumberPrecision(15);
     std::map<QString, int> qualityCounts;
     for (const MembranePatternPanel& panel : result.panels) {
         ++qualityCounts[panelQualityStatusOrDefault(panel)];
     }
     stream << "metadata,key,value\n"
            << "metadata,stress_evaluation_mode," << csvQuote(result.stressEvaluationMode) << '\n'
+           << "metadata,partitions," << result.partitionCount << '\n'
+           << "metadata,cut_lines," << result.cutLineCount << '\n'
+           << "metadata,inter_partition_edges," << result.partitionBoundaryEdges << '\n'
+           << "metadata,seam_matched_edges," << result.seamMatchedEdges << '\n'
+           << "metadata,seam_relative_rms," << (result.seamMatchedEdges ? QString::number(result.seamLengthMismatchRms,'g',15) : QStringLiteral("NA")) << '\n'
+           << "metadata,seam_relative_max," << (result.seamMatchedEdges ? QString::number(result.seamLengthMismatchMax,'g',15) : QStringLiteral("NA")) << '\n'
+           << "metadata,seam_coupling," << csvQuote(result.seamCouplingNote) << '\n'
            << "metadata,shared_boundary_total_edges," << result.sharedBoundaryTotalEdges << '\n'
            << "metadata,shared_boundary_directed_edges," << result.sharedBoundaryDirectedEdges << '\n'
            << "metadata,shared_boundary_undirected_edges," << result.sharedBoundaryUndirectedEdges << "\n\n";
@@ -12224,7 +11916,7 @@ bool MembraneCuttingPatternService::exportCsv(const MembraneCuttingPatternResult
     stream << "\nsummary,panel,area3d,area2d,areaRatio,targetArea2d,areaError,edgeErrorRms,"
               "edgeErrorMax,stressErrorRms,stressErrorMax,stressMin,stressMax,"
               "stressCloudMinPa,stressCloudMaxPa,stressCloudMinMPa,stressCloudMaxMPa,flipped,"
-              "qualityScore,qualityStatus,qualityNote\n";
+              "qualityScore,qualityStatus,qualityNote,partition,invalidStressTargets,boundaryIntersections\n";
     for (const MembranePatternPanel& panel : result.panels) {
         stream << "summary,"
                << csvQuote(panel.name) << ','
@@ -12235,8 +11927,8 @@ bool MembraneCuttingPatternService::exportCsv(const MembraneCuttingPatternResult
                << panel.areaError << ','
                << panel.edgeErrorRms << ','
                << panel.edgeErrorMax << ','
-               << panel.stressErrorRms << ','
-               << panel.stressErrorMax << ','
+               << (panel.hasStressTarget && !panel.invalidStressTargetCount ? QString::number(panel.stressErrorRms,'g',15) : QStringLiteral("NA")) << ','
+               << (panel.hasStressTarget && !panel.invalidStressTargetCount ? QString::number(panel.stressErrorMax,'g',15) : QStringLiteral("NA")) << ','
                << panel.stressMin << ','
                << panel.stressMax << ','
                << panel.stressCloudMin << ','
@@ -12246,7 +11938,19 @@ bool MembraneCuttingPatternService::exportCsv(const MembraneCuttingPatternResult
                << panel.flippedTriangleCount << ','
                << panel.qualityScore << ','
                << csvQuote(panelQualityStatusOrDefault(panel)) << ','
-               << csvQuote(panel.qualityNote) << '\n';
+               << csvQuote(panel.qualityNote) << ',' << panel.partitionIndex << ','
+               << panel.invalidStressTargetCount << ',' << panel.boundarySelfIntersectionCount << '\n';
+    }
+    stream << "\nseam,panelA,panelB,edges,lengthA_m,lengthB_m,difference_mm,maxEdgeRelative\n";
+    for (const auto& seam : result.panelSeams) {
+        stream << "seam," << csvQuote(seam.firstPanel) << ',' << csvQuote(seam.secondPanel) << ','
+               << seam.edges << ',' << seam.firstLength << ',' << seam.secondLength << ','
+               << 1000. * std::abs(seam.firstLength - seam.secondLength) << ',' << seam.maxRelative << '\n';
+    }
+    stream.flush();
+    if (stream.status() != QTextStream::Ok || !file.flush()) {
+        if (errorMessage) *errorMessage = file.errorString();
+        return false;
     }
     return true;
 }

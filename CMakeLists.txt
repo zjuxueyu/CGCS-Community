@@ -641,6 +641,8 @@ add_executable(general_tensegrity_native
     src/model/MembraneDirectionFieldService.h
     src/model/MembraneCuttingPatternService.cpp
     src/model/MembraneCuttingPatternService.h
+    src/analysis/MembraneCutBackAnalysis.cpp
+    src/analysis/MembraneCutBackAnalysis.h
     src/model/MembranePatternGeometry.cpp
     src/model/MembranePatternGeometry.h
     src/model/MembraneRefinementService.cpp
@@ -770,6 +772,10 @@ add_executable(general_tensegrity_native
     src/dialogs/ElementCreationDialog.h
     src/dialogs/MembraneCuttingPatternDialog.cpp
     src/dialogs/MembraneCuttingPatternDialog.h
+    src/dialogs/MembranePatternPreviewLayout.cpp
+    src/dialogs/MembranePatternPreviewLayout.h
+    src/dialogs/MembraneCutBackDialog.cpp
+    src/dialogs/MembraneCutBackDialog.h
     src/dialogs/MembraneElementDialog.cpp
     src/dialogs/MembraneElementDialog.h
     src/dialogs/GeneralizedNodeEditDialog.cpp

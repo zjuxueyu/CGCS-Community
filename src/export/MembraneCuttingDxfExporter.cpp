@@ -2,13 +2,14 @@
 
 #include <QDate>
 #include <QDir>
-#include <QFile>
 #include <QFileInfo>
+#include <QSaveFile>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <set>
@@ -27,6 +28,8 @@ using gt::model::MembranePatternVertex;
 
 constexpr double kMmPerM = 1000.0;
 constexpr double kPi = 3.14159265358979323846;
+// dxfNumber 保留四位小数。两个端点按坐标舍入后可能重合的距离上界（mm）。
+constexpr double kDxfToleranceMm = 1.5e-4;
 
 // ---------------------------------------------------------------------------
 // 平面几何
@@ -112,29 +115,63 @@ double distanceToSegment(const Pt& p, const Pt& a, const Pt& b) {
     return length(p - (a + ab * t));
 }
 
-bool segmentsCross(const Pt& a, const Pt& b, const Pt& c, const Pt& d) {
+bool segmentsIntersect(const Pt& a, const Pt& b, const Pt& c, const Pt& d) {
+    if (std::max(a.x, b.x) + kDxfToleranceMm < std::min(c.x, d.x)
+        || std::max(c.x, d.x) + kDxfToleranceMm < std::min(a.x, b.x)
+        || std::max(a.y, b.y) + kDxfToleranceMm < std::min(c.y, d.y)
+        || std::max(c.y, d.y) + kDxfToleranceMm < std::min(a.y, b.y)) {
+        return false;
+    }
     const double d1 = cross(b - a, c - a);
     const double d2 = cross(b - a, d - a);
     const double d3 = cross(d - c, a - c);
     const double d4 = cross(d - c, b - c);
-    return ((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
-           && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0));
+    if (((d1 > 0.0 && d2 < 0.0) || (d1 < 0.0 && d2 > 0.0))
+        && ((d3 > 0.0 && d4 < 0.0) || (d3 < 0.0 && d4 > 0.0))) {
+        return true;
+    }
+    // 非相邻边相切、共线重叠或在 DXF 精度内相触也不能用于下料。
+    return distanceToSegment(a, c, d) <= kDxfToleranceMm
+           || distanceToSegment(b, c, d) <= kDxfToleranceMm
+           || distanceToSegment(c, a, b) <= kDxfToleranceMm
+           || distanceToSegment(d, a, b) <= kDxfToleranceMm;
 }
 
-int countSelfIntersections(const std::vector<Pt>& loop) {
+bool loopsIntersect(const std::vector<Pt>& a, const std::vector<Pt>& b) {
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        for (std::size_t j = 0; j < b.size(); ++j) {
+            if (segmentsIntersect(a[i], a[(i + 1) % a.size()], b[j], b[(j + 1) % b.size()])) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+bool simpleLoop(const std::vector<Pt>& loop) {
     const std::size_t count = loop.size();
-    int crossings = 0;
+    if (count < 3) {
+        return false;
+    }
     for (std::size_t i = 0; i < count; ++i) {
+        const Pt& a = loop[i];
+        const Pt& b = loop[(i + 1) % count];
+        const Pt& c = loop[(i + 2) % count];
+        if (length(b - a) <= kDxfToleranceMm
+            || (dot(b - a, c - b) < 0.0 && (distanceToSegment(a, b, c) <= kDxfToleranceMm
+                                            || distanceToSegment(c, a, b) <= kDxfToleranceMm))) {
+            return false;
+        }
         for (std::size_t j = i + 2; j < count; ++j) {
             if (i == 0 && j == count - 1) {
                 continue;
             }
-            if (segmentsCross(loop[i], loop[(i + 1) % count], loop[j], loop[(j + 1) % count])) {
-                ++crossings;
+            if (segmentsIntersect(a, b, loop[j], loop[(j + 1) % count])) {
+                return false;
             }
         }
     }
-    return crossings;
+    return true;
 }
 
 // 逐边按各自外放距离平移，相邻偏移线求交（斜接）。凸角斜接过长时倒角；
@@ -220,7 +257,11 @@ std::vector<Pt> offsetLoop(const std::vector<Pt>& loop, const std::vector<double
                 }
             }
         }
-        if (!anyDrop || kept.size() < 3 || pass == maxPasses) {
+        if (anyDrop && (kept.size() < 3 || pass == maxPasses)) {
+            // 孔被外放吃尽时，反向偏移边的交点仍可能围成貌似合法的小孔。
+            return {};
+        }
+        if (!anyDrop) {
             for (const std::vector<Pt>& points : cornerPoints) {
                 for (const Pt& p : points) {
                     if (result.empty() || length(p - result.back()) > 1.0e-6) {
@@ -550,15 +591,15 @@ public:
         g(0, QStringLiteral("EOF"));
 
         QDir().mkpath(QFileInfo(filePath).absolutePath());
-        QFile file(filePath);
-        if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        QSaveFile file(filePath);
+        if (!file.open(QIODevice::WriteOnly)) {
             if (errorMessage != nullptr) {
                 *errorMessage = QStringLiteral("无法写入 DXF 文件：%1").arg(filePath);
             }
             return false;
         }
         const QByteArray bytes = out.toLatin1();
-        if (file.write(bytes) != bytes.size()) {
+        if (file.write(bytes) != bytes.size() || !file.commit()) {
             if (errorMessage != nullptr) {
                 *errorMessage = QStringLiteral("DXF 文件写入不完整：%1").arg(filePath);
             }
@@ -612,7 +653,6 @@ struct LoopGeom {
     std::vector<int> seam;         // 缝编号，-1 表示非缝
     std::vector<double> allowance; // 外放，mm
     std::vector<Pt> cut;
-    int cutSelfIntersections = 0;
 };
 
 struct EdgeRun {
@@ -646,8 +686,11 @@ struct PanelGeom {
     double warpAngleLocal = 0.0;
     bool warpFromMaterial = false;
     std::vector<LoopGeom> loops;
+    // 图面包围盒只用于布局和坐标标注，卷材尺寸始终在经纬轴上量取。
     Box netBox;
     Box cutBox;
+    Box netWarpBox;
+    Box cutWarpBox;
     double netArea = 0.0; // mm²
     double cutArea = 0.0; // mm²
     std::set<int> neighbours;
@@ -660,29 +703,114 @@ struct PanelGeom {
     std::vector<std::pair<Pt, Pt>> meshEdges;
 };
 
+bool noStressTarget(const MembranePatternPanel& panel) {
+    return !panel.hasStressTarget || panel.qualityStatus == QStringLiteral("NO_STRESS_TARGET");
+}
+
+bool needsReview(const MembranePatternPanel& panel) {
+    return panel.invalidStressTargetCount > 0 || panel.qualityStatus == QStringLiteral("STRESS_CONFLICT")
+           || panel.qualityStatus == QStringLiteral("GEOMETRY_LIMITED");
+}
+
+QString panelInputError(const MembranePatternPanel& panel) {
+    if (panel.flippedTriangleCount > 0 || panel.boundarySelfIntersectionCount > 0) {
+        return QStringLiteral("有 %1 个翻转三角形和 %2 处边界自交，请调整裁剪线并重新展平。")
+            .arg(panel.flippedTriangleCount).arg(panel.boundarySelfIntersectionCount);
+    }
+    const auto validVertex = [](const MembranePatternVertex& v) {
+        // 缝配对的三维点键用 1e-7 m 量化到 int64。
+        return v.xyz.allFinite() && v.xyz.cwiseAbs().maxCoeff() < 9.0e11
+               && std::isfinite(v.x * kMmPerM) && std::isfinite(v.y * kMmPerM);
+    };
+    const auto validVertices = [&](const std::vector<MembranePatternVertex>& vertices) {
+        return std::all_of(vertices.begin(), vertices.end(), validVertex);
+    };
+    if (!std::isfinite(panel.warpAngle) || !validVertices(panel.vertices) || !validVertices(panel.outline)
+        || !std::all_of(panel.holes.begin(), panel.holes.end(), validVertices)) {
+        return QStringLiteral("的坐标或经向角无效。");
+    }
+    const auto validIndex = [&](int i) { return i >= 0 && static_cast<std::size_t>(i) < panel.vertices.size(); };
+    const auto validLoop = [&](const std::vector<int>& loop) {
+        return loop.size() >= 3 && std::all_of(loop.begin(), loop.end(), validIndex);
+    };
+    if ((!panel.outlineIndices.empty() && !validLoop(panel.outlineIndices))
+        || !std::all_of(panel.holeIndices.begin(), panel.holeIndices.end(), validLoop)) {
+        return QStringLiteral("的外轮廓或孔洞索引无效。");
+    }
+    for (const auto& tri : panel.triangles) {
+        if (!std::all_of(tri.vertexIndices.begin(), tri.vertexIndices.end(), validIndex)) {
+            return QStringLiteral("的三角形顶点索引无效。");
+        }
+        const auto& a = panel.vertices[tri.vertexIndices[0]];
+        const auto& b = panel.vertices[tri.vertexIndices[1]];
+        const auto& c = panel.vertices[tri.vertexIndices[2]];
+        const double area2 = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if (!std::isfinite(area2) || area2 <= 0.0) {
+            return QStringLiteral("存在翻转或退化三角形，请重新展平。");
+        }
+    }
+    return {};
+}
+
+// 先逐环检查净线或下料线，再判定孔是否严格在外环内且彼此分离。
+QString contourError(const PanelGeom& geom, bool cut) {
+    const auto contour = [cut](const LoopGeom& loop) -> const std::vector<Pt>& {
+        return cut ? loop.cut : loop.net;
+    };
+    for (std::size_t i = 0; i < geom.loops.size(); ++i) {
+        const LoopGeom& loop = geom.loops[i];
+        const auto& points = contour(loop);
+        const QString label = (i == 0 ? QStringLiteral("外轮廓") : QStringLiteral("孔 %1").arg(i))
+                              + (cut ? QStringLiteral("的外放线") : QStringLiteral("的净尺寸线"));
+        const double area = signedArea(points);
+        if (!std::isfinite(area) || std::abs(area) <= kDxfToleranceMm * kDxfToleranceMm
+            || !simpleLoop(points) || (i == 0 ? area < 0.0 : area > 0.0)
+            || (cut && area < signedArea(loop.net) - 1.0e-6)) {
+            return label + (cut ? QStringLiteral("退化、自交或反向，请减小外放量。")
+                                : QStringLiteral("退化或自交，请重新划分。"));
+        }
+        if (i == 0) {
+            continue;
+        }
+        if (cut && *std::min_element(loop.allowance.begin(), loop.allowance.end()) > kDxfToleranceMm
+            && (!pointInPolygon(points.front(), loop.net) || loopsIntersect(points, loop.net))) {
+            return label + QStringLiteral("超出原孔，请减小外放量。");
+        }
+        const auto& outer = contour(geom.loops.front());
+        if (!pointInPolygon(points.front(), outer) || loopsIntersect(points, outer)) {
+            return label + QStringLiteral("超出或接触外轮廓。");
+        }
+        for (std::size_t j = 1; j < i; ++j) {
+            const auto& other = contour(geom.loops[j]);
+            if (loopsIntersect(points, other) || pointInPolygon(points.front(), other)
+                || pointInPolygon(other.front(), points)) {
+                return label + QStringLiteral("与孔 %1 相交、相切或嵌套。").arg(j);
+            }
+        }
+    }
+    return {};
+}
+
 struct SeamInfo {
     QString name;
 };
 
-using PointKey = std::tuple<long long, long long, long long>;
+using PointKey = std::tuple<std::uint64_t, long long, long long, long long>;
 
-PointKey pointKey(const gt::math::Vector3& point) {
-    // 与 updateSeamLengthMismatchStats 一致：两侧缝节点是同一网格节点的副本，
-    // 3D 坐标按构造相同。
+PointKey pointKey(const MembranePatternVertex& vertex) {
+    // 优先按原网格锚点配对，避免重合但不相连的膜面被误判为缝。
+    if (vertex.anchorKey != 0) {
+        return PointKey{vertex.anchorKey, 0, 0, 0};
+    }
+    const auto& point = vertex.xyz;
     constexpr double kQuantum = 1.0e-7;
-    return PointKey{static_cast<long long>(std::llround(point.x() / kQuantum)),
+    return PointKey{0, static_cast<long long>(std::llround(point.x() / kQuantum)),
                     static_cast<long long>(std::llround(point.y() / kQuantum)),
                     static_cast<long long>(std::llround(point.z() / kQuantum))};
 }
 
 std::vector<std::vector<MembranePatternVertex>> panelLoops(const MembranePatternPanel& panel) {
     std::vector<std::vector<MembranePatternVertex>> loops;
-    const auto validIndices = [&panel](const std::vector<int>& indices) {
-        return indices.size() >= 3
-               && std::all_of(indices.begin(), indices.end(), [&panel](int index) {
-                      return index >= 0 && static_cast<std::size_t>(index) < panel.vertices.size();
-                  });
-    };
     const auto appendIndices = [&](const std::vector<int>& indices) {
         std::vector<MembranePatternVertex> loop;
         loop.reserve(indices.size());
@@ -691,13 +819,8 @@ std::vector<std::vector<MembranePatternVertex>> panelLoops(const MembranePattern
         }
         loops.push_back(std::move(loop));
     };
-    if (validIndices(panel.outlineIndices)) {
+    if (!panel.outlineIndices.empty()) {
         appendIndices(panel.outlineIndices);
-        for (const std::vector<int>& hole : panel.holeIndices) {
-            if (validIndices(hole)) {
-                appendIndices(hole);
-            }
-        }
     } else if (!panel.triangles.empty()) {
         for (const std::vector<int>& loop : gt::model::membranePatternBoundaryLoops(panel, true)) {
             appendIndices(loop);
@@ -705,10 +828,14 @@ std::vector<std::vector<MembranePatternVertex>> panelLoops(const MembranePattern
     }
     if (loops.empty() && panel.outline.size() >= 3) {
         loops.push_back(panel.outline);
-        for (const auto& hole : panel.holes) {
-            if (hole.size() >= 3) {
-                loops.push_back(hole);
+    }
+    if (loops.size() == 1) {
+        if (!panel.holeIndices.empty()) {
+            for (const auto& hole : panel.holeIndices) {
+                appendIndices(hole);
             }
+        } else {
+            loops.insert(loops.end(), panel.holes.begin(), panel.holes.end());
         }
     }
     // 去掉首尾重合点和零长边。
@@ -717,7 +844,7 @@ std::vector<std::vector<MembranePatternVertex>> panelLoops(const MembranePattern
         for (const MembranePatternVertex& vertex : loop) {
             if (!cleaned.empty()
                 && std::hypot(vertex.x - cleaned.back().x, vertex.y - cleaned.back().y) <= 1.0e-10
-                && pointKey(vertex.xyz) == pointKey(cleaned.back().xyz)) {
+                && pointKey(vertex) == pointKey(cleaned.back())) {
                 continue;
             }
             cleaned.push_back(vertex);
@@ -728,8 +855,10 @@ std::vector<std::vector<MembranePatternVertex>> panelLoops(const MembranePattern
         }
         loop = std::move(cleaned);
     }
-    loops.erase(std::remove_if(loops.begin(), loops.end(), [](const auto& loop) { return loop.size() < 3; }),
-                loops.end());
+    if (loops.size() < 1 + std::max(panel.holes.size(), panel.holeIndices.size())
+        || std::any_of(loops.begin(), loops.end(), [](const auto& loop) { return loop.size() < 3; })) {
+        return {}; // 不允许跳过坏孔，或将首个孔当作外轮廓。
+    }
     return loops;
 }
 
@@ -851,8 +980,15 @@ double normalizedTextAngle(const Pt& direction) {
 std::vector<PanelGeom> buildPanelGeometry(const MembraneCuttingPatternResult& result,
                                           const MembraneCuttingDrawingOptions& options,
                                           std::vector<SeamInfo>* seamsOut,
-                                          QStringList* warnings) {
+                                          QString* errorMessage,
+                                          bool preflightOnly) {
     std::vector<PanelGeom> panels(result.panels.size());
+    const auto fail = [errorMessage](const QString& reason) {
+        if (errorMessage != nullptr) {
+            *errorMessage = reason;
+        }
+        return std::vector<PanelGeom>{};
+    };
 
     // 1. 环、旋转（经向水平）与平移（净尺寸外包矩形左下角为原点）。
     for (std::size_t p = 0; p < result.panels.size(); ++p) {
@@ -860,7 +996,15 @@ std::vector<PanelGeom> buildPanelGeometry(const MembraneCuttingPatternResult& re
         PanelGeom& geom = panels[p];
         geom.name = source.name.isEmpty() ? QStringLiteral("P%1").arg(p + 1, 3, 10, QLatin1Char('0'))
                                           : source.name;
+        if (const QString error = panelInputError(source); !error.isEmpty()) {
+            return fail(geom.name + QStringLiteral(" ") + error);
+        }
         geom.quality = source.qualityStatus.isEmpty() ? QStringLiteral("-") : source.qualityStatus;
+        if (needsReview(source)) {
+            geom.quality = QStringLiteral("待复核");
+        } else if (noStressTarget(source)) {
+            geom.quality = QStringLiteral("仅几何展平");
+        }
         geom.warpFromMaterial = source.warpFromMaterial;
         geom.rotation = options.alignWarpHorizontal ? -source.warpAngle : 0.0;
         geom.warpAngleLocal = source.warpAngle + geom.rotation;
@@ -870,10 +1014,7 @@ std::vector<PanelGeom> buildPanelGeometry(const MembraneCuttingPatternResult& re
             geom.loops.push_back(std::move(loop));
         }
         if (geom.loops.empty()) {
-            if (warnings != nullptr) {
-                warnings->push_back(QStringLiteral("%1 没有可用的外轮廓，已跳过。").arg(geom.name));
-            }
-            continue;
+            return fail(QStringLiteral("%1 外轮廓或孔洞不完整，请重新划分。").arg(geom.name));
         }
         Box rotated;
         for (LoopGeom& loop : geom.loops) {
@@ -887,6 +1028,7 @@ std::vector<PanelGeom> buildPanelGeometry(const MembraneCuttingPatternResult& re
             for (const MembranePatternVertex& vertex : loop.vertices) {
                 loop.net.push_back(panelLocalPoint(geom, vertex.x, vertex.y));
                 geom.netBox.add(loop.net.back());
+                geom.netWarpBox.add(rotate(loop.net.back(), -geom.warpAngleLocal));
             }
             // 统一"材料在左侧"：外环逆时针，孔顺时针。
             const double area = signedArea(loop.net);
@@ -900,16 +1042,19 @@ std::vector<PanelGeom> buildPanelGeometry(const MembraneCuttingPatternResult& re
             loop.seam.assign(edgeCount, -1);
             loop.allowance.assign(edgeCount, 0.0);
         }
+        if (const QString error = contourError(geom, false); !error.isEmpty()) {
+            return fail(geom.name + QStringLiteral(" ") + error);
+        }
     }
 
-    // 2. 跨片缝识别：同一条 3D 边（两端点量化坐标）出现在两条环边上即为缝。
+    // 2. 跨片缝识别：同一条原网格边出现在两条环边上即为缝。
     std::map<std::pair<PointKey, PointKey>, std::vector<EdgeRef>> edgeOccurrences;
     for (std::size_t p = 0; p < panels.size(); ++p) {
         for (std::size_t l = 0; l < panels[p].loops.size(); ++l) {
             const LoopGeom& loop = panels[p].loops[l];
             for (std::size_t e = 0; e < loop.vertices.size(); ++e) {
-                PointKey a = pointKey(loop.vertices[e].xyz);
-                PointKey b = pointKey(loop.vertices[(e + 1) % loop.vertices.size()].xyz);
+                PointKey a = pointKey(loop.vertices[e]);
+                PointKey b = pointKey(loop.vertices[(e + 1) % loop.vertices.size()]);
                 if (a == b) {
                     continue;
                 }
@@ -938,8 +1083,8 @@ std::vector<PanelGeom> buildPanelGeometry(const MembraneCuttingPatternResult& re
             ++nonManifoldEdges;
         }
     }
-    if (nonManifoldEdges > 0 && warnings != nullptr) {
-        warnings->push_back(QStringLiteral("有 %1 条边被两片以上共用（非流形），按膜边界处理。").arg(nonManifoldEdges));
+    if (nonManifoldEdges > 0) {
+        return fail(QStringLiteral("有 %1 条边被两片以上共用，无法确定缝边外放，请检查分片。").arg(nonManifoldEdges));
     }
 
     // 3. 缝编号：按主侧（EdgeRef 较小的一侧）连续同邻片的边成段，两侧同号。
@@ -994,13 +1139,16 @@ std::vector<PanelGeom> buildPanelGeometry(const MembraneCuttingPatternResult& re
                 loop.allowance[e] = loop.partner[e] >= 0 ? seamAllowanceMm : boundaryAllowanceMm;
             }
             loop.cut = offsetLoop(loop.net, loop.allowance);
-            loop.cutSelfIntersections = countSelfIntersections(loop.cut);
             geom.netArea += signedArea(loop.net);
             geom.cutArea += signedArea(loop.cut);
             for (const Pt& p : loop.cut) {
                 geom.cutBox.add(p);
+                geom.cutWarpBox.add(rotate(p, -geom.warpAngleLocal));
             }
             geom.cutBox.add(geom.netBox);
+        }
+        if (const QString error = contourError(geom, true); !error.isEmpty()) {
+            return fail(geom.name + QStringLiteral(" ") + error);
         }
     }
 
@@ -1055,6 +1203,9 @@ std::vector<PanelGeom> buildPanelGeometry(const MembraneCuttingPatternResult& re
                 if (!(total > 0.0)) {
                     continue;
                 }
+                if (spacing > 0.0 && total / spacing >= std::numeric_limits<int>::max() - 1.0) {
+                    return fail(QStringLiteral("%1 对位标记过密，请增大间距。").arg(panels[p].name));
+                }
                 const int divisions = spacing > 0.0 ? std::max(1, static_cast<int>(std::lround(total / spacing))) : 1;
                 std::size_t edgeCursor = 0;
                 double edgeStart = 0.0;
@@ -1071,7 +1222,7 @@ std::vector<PanelGeom> buildPanelGeometry(const MembraneCuttingPatternResult& re
                     const EdgeRef twin = loop.twin[static_cast<std::size_t>(edges[edgeCursor])];
                     const QString label = QStringLiteral("%1-%2").arg(seams[static_cast<std::size_t>(seamId)].name).arg(i);
                     addMark(self, t, label);
-                    const bool sameDirection = pointKey(edgeVertex(twin, 0).xyz) == pointKey(edgeVertex(self, 0).xyz);
+                    const bool sameDirection = pointKey(edgeVertex(twin, 0)) == pointKey(edgeVertex(self, 0));
                     addMark(twin, sameDirection ? t : 1.0 - t, label);
                 }
             }
@@ -1173,6 +1324,9 @@ std::vector<PanelGeom> buildPanelGeometry(const MembraneCuttingPatternResult& re
                     CornerPoint{++cornerNumber, loop.net[static_cast<std::size_t>(v)], inward, allowance});
             }
         }
+        if (preflightOnly) {
+            continue; // 保留角点计数，省去文字布局和网格绘图。
+        }
         geom.labelAnchor = interiorLabelPoint(geom, &geom.labelClearance);
 
         // 索引图用的 3D 位置：离文字锚点最近的展平顶点。
@@ -1207,9 +1361,7 @@ std::vector<PanelGeom> buildPanelGeometry(const MembraneCuttingPatternResult& re
         }
     }
 
-    if (seamsOut != nullptr) {
-        *seamsOut = std::move(seams);
-    }
+    *seamsOut = std::move(seams);
     return panels;
 }
 
@@ -1376,7 +1528,7 @@ void drawPanel(DxfDocument& doc,
              QStringLiteral("净面积 %1 ㎡  裁剪面积 %2 ㎡").arg(formatArea(geom.netArea), formatArea(geom.cutArea)),
              0.0, HAlign::Center, VAlign::Middle);
     doc.text("TEXT", at(anchor + Pt{0.0, -4.0 * u}), 3.0 * u,
-             QStringLiteral("L×W = %1×%2").arg(formatLength(geom.netBox.width()), formatLength(geom.netBox.height())),
+             QStringLiteral("L×W = %1×%2").arg(formatLength(geom.netWarpBox.width()), formatLength(geom.netWarpBox.height())),
              0.0, HAlign::Center, VAlign::Middle);
     const Pt warp{std::cos(geom.warpAngleLocal), std::sin(geom.warpAngleLocal)};
     const double grainLength = std::min(std::clamp(0.3 * geom.netBox.width(), 25.0 * u, 90.0 * u), 0.9 * geom.netBox.width());
@@ -1534,17 +1686,30 @@ QStringList drawingNotes(const MembraneCuttingPatternResult& result,
     double area2d = 0.0;
     double area3d = 0.0;
     bool anyMaterialWarp = false;
+    int geometryOnly = 0;
+    int reviewCount = 0;
     for (std::size_t p = 0; p < result.panels.size(); ++p) {
         area2d += result.panels[p].area2d;
         area3d += result.panels[p].area3d;
         anyMaterialWarp = anyMaterialWarp || result.panels[p].warpFromMaterial;
+        geometryOnly += noStressTarget(result.panels[p]) ? 1 : 0;
+        reviewCount += needsReview(result.panels[p]) ? 1 : 0;
     }
     QStringList notes;
     notes << QStringLiteral("1. 裁剪片几何按 1:1 绘制，单位 mm；图框与文字按 1:%1 放大，打印比例 1:%1。").arg(scale);
     notes << QStringLiteral("2. CUT 层（红）为裁剪线（下料线）；NET 层为净尺寸线，即焊缝线/成品边线。");
     notes << QStringLiteral("3. 缝边外放 %1 mm（每片每侧）；膜边界外放 %2 mm（索套/夹板边，按节点详图复核）。")
                  .arg(formatLength(options.seamAllowance * kMmPerM), formatLength(options.boundaryAllowance * kMmPerM));
-    if (area3d > 0.0) {
+    if (reviewCount > 0 || geometryOnly > 0) {
+        QString note = QStringLiteral("4. ");
+        if (geometryOnly > 0) {
+            note += QStringLiteral("%1 片无预张力目标，仅作几何展平，未做应力补偿。").arg(geometryOnly);
+        }
+        if (reviewCount > 0) {
+            note += QStringLiteral("%1 片待复核，禁止直接下料。").arg(reviewCount);
+        }
+        notes << note + QStringLiteral("详见明细表。");
+    } else if (area3d > 0.0) {
         notes << QStringLiteral("4. 裁剪片已按设计预张力做应力补偿展平（展平/空间面积比 %1），图示净尺寸即补偿后下料尺寸。")
                      .arg(QString::number(area2d / area3d, 'f', 4));
     } else {
@@ -1700,7 +1865,7 @@ void drawSummaryTables(DxfDocument& doc,
     const double width = summaryTableWidth() * s;
     const std::array<QString, 8> headers = {
         QStringLiteral("片号"), QStringLiteral("净面积(㎡)"), QStringLiteral("裁剪面积(㎡)"),
-        QStringLiteral("长L(mm)"), QStringLiteral("宽W(mm)"), QStringLiteral("相邻片"),
+        QStringLiteral("经向L(mm)"), QStringLiteral("纬向W(mm)"), QStringLiteral("相邻片"),
         QStringLiteral("幅宽"), QStringLiteral("质量")};
     double totalNet = 0.0;
     double totalCut = 0.0;
@@ -1719,11 +1884,11 @@ void drawSummaryTables(DxfDocument& doc,
         }
         QString widthCheck = QStringLiteral("-");
         if (options.fabricWidth > 0.0) {
-            widthCheck = geom.cutBox.height() > options.fabricWidth * kMmPerM + 1.0e-6 ? QStringLiteral("超幅")
+            widthCheck = geom.cutWarpBox.height() > options.fabricWidth * kMmPerM + 1.0e-6 ? QStringLiteral("超幅")
                                                                                       : QStringLiteral("OK");
         }
         return std::array<QString, 8>{geom.name, formatArea(geom.netArea), formatArea(geom.cutArea),
-                                      formatLength(geom.netBox.width()), formatLength(geom.netBox.height()),
+                                      formatLength(geom.netWarpBox.width()), formatLength(geom.netWarpBox.height()),
                                       neighbourText.isEmpty() ? QStringLiteral("-") : neighbourText,
                                       widthCheck, geom.quality};
     };
@@ -1856,16 +2021,6 @@ void drawInfoColumn(DxfDocument& doc,
     }
 }
 
-bool validateResult(const MembraneCuttingPatternResult& result, QString* errorMessage) {
-    if (result.panels.empty()) {
-        if (errorMessage != nullptr) {
-            *errorMessage = QStringLiteral("没有可导出的裁剪片。");
-        }
-        return false;
-    }
-    return true;
-}
-
 MembraneCuttingDrawingPanelSummary panelSummary(const PanelGeom& geom,
                                                 const std::vector<PanelGeom>& panels,
                                                 const MembraneCuttingDrawingOptions& options) {
@@ -1873,34 +2028,111 @@ MembraneCuttingDrawingPanelSummary panelSummary(const PanelGeom& geom,
     summary.name = geom.name;
     summary.netArea = geom.netArea * 1.0e-6;
     summary.cutArea = geom.cutArea * 1.0e-6;
-    summary.length = geom.netBox.width() / kMmPerM;
-    summary.width = geom.netBox.height() / kMmPerM;
-    summary.cutWidth = geom.cutBox.height() / kMmPerM;
+    summary.length = geom.netWarpBox.width() / kMmPerM;
+    summary.width = geom.netWarpBox.height() / kMmPerM;
+    summary.cutWidth = geom.cutWarpBox.height() / kMmPerM;
     for (int index : geom.neighbours) {
         summary.neighbours << panels[static_cast<std::size_t>(index)].name;
     }
     summary.matchMarks = static_cast<int>(geom.marks.size());
     summary.corners = static_cast<int>(geom.corners.size());
     summary.exceedsFabricWidth = options.fabricWidth > 0.0 && summary.cutWidth > options.fabricWidth + 1.0e-9;
-    for (const LoopGeom& loop : geom.loops) {
-        summary.cutLineSelfIntersections += loop.cutSelfIntersections;
-    }
     return summary;
 }
 
+struct PreparedDrawing {
+    std::vector<PanelGeom> panels;
+    std::vector<SeamInfo> seams;
+    MembraneCuttingDrawingSummary summary;
+};
+
+// 整套图、单片文件及界面预检共用此入口，先检查完所有片才允许写首个文件。
+bool prepareDrawing(const MembraneCuttingPatternResult& result,
+                    const MembraneCuttingDrawingOptions& options,
+                    bool perPanelFiles,
+                    bool preflightOnly,
+                    PreparedDrawing& drawing,
+                    QString* errorMessage) {
+    const auto fail = [errorMessage](const QString& reason) {
+        if (errorMessage != nullptr) {
+            *errorMessage = reason;
+        }
+        return false;
+    };
+    if (result.panels.empty()) {
+        return fail(QStringLiteral("没有可导出的裁剪片。"));
+    }
+    if (!std::isfinite(options.seamAllowance * kMmPerM) || options.seamAllowance < 0.0
+        || !std::isfinite(options.boundaryAllowance * kMmPerM) || options.boundaryAllowance < 0.0
+        || !std::isfinite(options.matchMarkSpacing * kMmPerM) || !std::isfinite(options.fabricWidth * kMmPerM)) {
+        return fail(QStringLiteral("请检查外放量、对位标记间距和卷材幅宽，外放量不能为负值。"));
+    }
+    drawing.panels = buildPanelGeometry(result, options, &drawing.seams, errorMessage, preflightOnly);
+    if (drawing.panels.empty()) {
+        return false;
+    }
+    auto& summary = drawing.summary;
+    summary.seamCount = static_cast<int>(drawing.seams.size());
+    std::set<QString> names;
+    QStringList errors;
+    for (std::size_t i = 0; i < drawing.panels.size(); ++i) {
+        const auto& source = result.panels[i];
+        auto panel = panelSummary(drawing.panels[i], drawing.panels, options);
+        if (perPanelFiles && (!names.insert(panel.name.toCaseFolded()).second
+                              || panel.name.contains(QLatin1Char('/')) || panel.name.contains(QLatin1Char('\\')))) {
+            return fail(QStringLiteral("片号 %1 重复或包含路径分隔符，请检查单片文件名。").arg(panel.name));
+        }
+        auto& risks = perPanelFiles ? errors : summary.warnings;
+        if (panel.exceedsFabricWidth) {
+            risks << QStringLiteral("%1 含外放宽度 %2 mm 超过卷材幅宽 %3 mm。")
+                         .arg(panel.name, formatLength(panel.cutWidth * kMmPerM), formatLength(options.fabricWidth * kMmPerM));
+        }
+        if (needsReview(source)) {
+            risks << QStringLiteral("%1 应力目标或展平质量未通过校核，请复核后再下料。").arg(panel.name);
+        } else if (noStressTarget(source)) {
+            summary.warnings << QStringLiteral("%1 无预张力目标，仅作几何展平，未做应力补偿。").arg(panel.name);
+        } else if (source.qualityStatus == QStringLiteral("STRESS_WARNING")) {
+            summary.warnings << QStringLiteral("%1 应力误差偏大，请复核裁剪结果。").arg(panel.name);
+        }
+        summary.matchMarkCount += panel.matchMarks;
+        summary.totalNetArea += panel.netArea;
+        summary.totalCutArea += panel.cutArea;
+        summary.panels.push_back(std::move(panel));
+    }
+    if (!errors.isEmpty()) {
+        return fail(QStringLiteral("无法生成单片下料文件。\n") + errors.join(QLatin1Char('\n')));
+    }
+    return true;
+}
+
 } // namespace
+
+bool preflightMembraneCuttingDxf(const MembraneCuttingPatternResult& result,
+                                 const MembraneCuttingDrawingOptions& options,
+                                 bool perPanelFiles,
+                                 MembraneCuttingDrawingSummary* summaryOut,
+                                 QString* errorMessage) {
+    PreparedDrawing drawing;
+    if (!prepareDrawing(result, options, perPanelFiles, true, drawing, errorMessage)) {
+        return false;
+    }
+    if (summaryOut != nullptr) {
+        *summaryOut = std::move(drawing.summary);
+    }
+    return true;
+}
 
 bool exportMembraneCuttingDxf(const MembraneCuttingPatternResult& result,
                               const MembraneCuttingDrawingOptions& options,
                               const QString& filePath,
                               MembraneCuttingDrawingSummary* summaryOut,
                               QString* errorMessage) {
-    if (!validateResult(result, errorMessage)) {
+    PreparedDrawing drawing;
+    if (!prepareDrawing(result, options, false, false, drawing, errorMessage)) {
         return false;
     }
-    QStringList warnings;
-    std::vector<SeamInfo> seams;
-    const std::vector<PanelGeom> panels = buildPanelGeometry(result, options, &seams, &warnings);
+    const auto& panels = drawing.panels;
+    const auto& seams = drawing.seams;
     const KeyPlanGeometry keyPlan = buildKeyPlan(result, panels);
 
     // 自小到大试打印比例与图幅，取第一个能放下的组合；都放不下则 A0 加长。
@@ -1922,7 +2154,7 @@ bool exportMembraneCuttingDxf(const MembraneCuttingPatternResult& result,
     if (!found) {
         const int scale = kScales.back();
         plan = planSheet(panels, keyPlan, drawingNotes(result, options, scale), options, scale, kSheets.back(), true);
-        warnings.push_back(QStringLiteral("内容超出 A0 图幅，已按 1:%1 加长图框。").arg(scale));
+        drawing.summary.warnings.push_back(QStringLiteral("内容超出 A0 图幅，已按 1:%1 加长图框。").arg(scale));
     }
 
     DxfDocument doc;
@@ -1944,32 +2176,9 @@ bool exportMembraneCuttingDxf(const MembraneCuttingPatternResult& result,
     }
 
     if (summaryOut != nullptr) {
-        MembraneCuttingDrawingSummary summary;
-        summary.seamCount = static_cast<int>(seams.size());
-        summary.scaleDenominator = plan.scale;
-        summary.sheetName = QString::fromLatin1(plan.sheet.name);
-        for (const PanelGeom& geom : panels) {
-            if (geom.loops.empty()) {
-                continue;
-            }
-            MembraneCuttingDrawingPanelSummary panel = panelSummary(geom, panels, options);
-            summary.matchMarkCount += panel.matchMarks;
-            summary.totalNetArea += panel.netArea;
-            summary.totalCutArea += panel.cutArea;
-            if (panel.exceedsFabricWidth) {
-                warnings.push_back(QStringLiteral("%1 含外放宽度 %2 mm 超过卷材幅宽 %3 mm。")
-                                       .arg(panel.name, formatLength(panel.cutWidth * kMmPerM),
-                                            formatLength(options.fabricWidth * kMmPerM)));
-            }
-            if (panel.cutLineSelfIntersections > 0) {
-                warnings.push_back(QStringLiteral("%1 裁剪线有 %2 处自交（外放大于局部尺寸），请复核该片。")
-                                       .arg(panel.name)
-                                       .arg(panel.cutLineSelfIntersections));
-            }
-            summary.panels.push_back(std::move(panel));
-        }
-        summary.warnings = warnings;
-        *summaryOut = std::move(summary);
+        drawing.summary.scaleDenominator = plan.scale;
+        drawing.summary.sheetName = QString::fromLatin1(plan.sheet.name);
+        *summaryOut = std::move(drawing.summary);
     }
     return true;
 }
@@ -1980,11 +2189,12 @@ bool exportMembraneCuttingPanelDxfs(const MembraneCuttingPatternResult& result,
                                     const QString& baseName,
                                     QStringList* filesOut,
                                     QString* errorMessage) {
-    if (!validateResult(result, errorMessage)) {
+    PreparedDrawing drawing;
+    if (!prepareDrawing(result, options, true, false, drawing, errorMessage)) {
         return false;
     }
-    std::vector<SeamInfo> seams;
-    const std::vector<PanelGeom> panels = buildPanelGeometry(result, options, &seams, nullptr);
+    const auto& panels = drawing.panels;
+    const auto& seams = drawing.seams;
     MembraneCuttingDrawingOptions panelOptions = options;
     panelOptions.includeReferenceMesh = false;
     QStringList files;
@@ -2005,10 +2215,10 @@ bool exportMembraneCuttingPanelDxfs(const MembraneCuttingPatternResult& result,
         DxfDocument doc;
         drawPanel(doc, geom, panels, seams, Pt{}, s, panelOptions);
         doc.text("TEXT", Pt{geom.cutBox.minX, geom.cutBox.maxY + 4.0 * s}, 3.5 * s,
-                 QStringLiteral("%1  %2  几何 1:1 单位 mm  缝边外放 %3  边界外放 %4  注记 1:%5")
+                 QStringLiteral("%1  %2  几何 1:1 单位 mm  缝边外放 %3  边界外放 %4  注记 1:%5  %6")
                      .arg(geom.name, options.projectName, formatLength(options.seamAllowance * kMmPerM),
                           formatLength(options.boundaryAllowance * kMmPerM))
-                     .arg(scale),
+                     .arg(scale).arg(geom.quality),
                  0.0, HAlign::Left, VAlign::Bottom);
         const QString path = QDir(directory).filePath(QStringLiteral("%1_%2.dxf").arg(baseName, geom.name));
         if (!doc.save(path, s, errorMessage)) {

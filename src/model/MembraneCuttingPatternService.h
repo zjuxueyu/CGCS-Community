@@ -29,6 +29,8 @@ struct MembraneCuttingPatternOptions {
     bool enableSeamCouplingRefinement = true;
     // 跨片缝长耦合 LM 中缝长相等残差的权重。
     double seamCouplingWeight = 10.0;
+    // 从索、启用梁与膜的共边生成初始裁剪线。交互划分只使用编辑后的列表（允许空列表）。
+    bool partitionByStructure = false;
 };
 
 struct MembraneCuttingManualLineSeed {
@@ -47,6 +49,8 @@ struct MembraneCuttingManualLineSeed {
     // 在边界。取点时若某端点落在已有裁剪线上则置 false，引擎据此判 T，不靠几何猜。
     bool startOnBoundary = true;
     bool endOnBoundary = true;
+    // 索梁线按原网格共边的有序子节点链精确切分。首尾 UV 仅供平移、旋转等操作使用。
+    std::vector<int> structuralSubnodes;
 };
 
 struct MembraneCuttingInteractiveOptions {
@@ -109,6 +113,7 @@ struct MembraneCuttingInteractiveLine {
     double length3d = 0.0;
     std::vector<MembraneCuttingControlPoint> controlPoints;
     std::vector<gt::math::Vector3> polyline;
+    bool structural = false;
 };
 
 struct MembraneCuttingInteractivePreview {
@@ -200,11 +205,19 @@ struct MembranePatternPanel {
     // 片内有无预张力目标；全为 0（如充气膜未做充气分析）时按无应力几何展平，
     // 应力误差不可评，质量状态为 NO_STRESS_TARGET。
     bool hasStressTarget = true;
+    // 主膜力受压或无法由材料与参考度量恢复的目标。仅供诊断，不能判为合格。
+    int invalidStressTargetCount = 0;
     // Mesh generator status, including Gmsh failure details when meshing fails.
     QString mesherNote;
+    int partitionIndex = 1; // 1 起始，按各区最小源单元 ID 排序。
 };
 
 struct MembraneCuttingPatternResult {
+    struct PanelSeam {
+        QString firstPanel, secondPanel;
+        int edges = 0;
+        double firstLength = 0., secondLength = 0., maxRelative = 0.;
+    };
     std::vector<int> sourceMembraneElementIds;
     gt::math::Vector3 origin = gt::math::Vector3::Zero();
     gt::math::Vector3 axisU = gt::math::Vector3::UnitX();
@@ -220,9 +233,13 @@ struct MembraneCuttingPatternResult {
     int sharedBoundaryDirectedEdges = 0;
     int sharedBoundaryUndirectedEdges = 0;
     int seamMatchedEdges = 0;
+    int partitionCount = 1;
+    int partitionBoundaryEdges = 0; // 两个分区共用的原网格边数，按子节点对统计。
+    int cutLineCount = 0; // 实际送入网格切分的线数，不含原边界。
     double seamLengthMismatchRms = 0.0;
     double seamLengthMismatchMax = 0.0;
     QString seamCouplingNote;
+    std::vector<PanelSeam> panelSeams; // 按相邻片对汇总，长度单位 m。
     QString surfaceDescription;
     QString parameterNote;
     QString stressEvaluationMode;
@@ -297,8 +314,7 @@ public:
                                         int lightweightLineStartIndex = 0,
                                         MembraneCuttingInteractivePreviewCache* previewCache = nullptr);
 
-    // 把自动分割（测地线/等距平面）的割线族物化成显式 uv 种子，供统一的
-    // 裁剪线列表编辑；Custom 模式返回空列表。
+    // 将索梁共边、测地线或等距平面生成的线放入同一可编辑列表。
     static bool materializeAutoCutLineSeeds(const GuiModel& guiModel,
                                             const std::vector<int>& membraneElementIds,
                                             const MembraneCuttingPatternOptions& options,

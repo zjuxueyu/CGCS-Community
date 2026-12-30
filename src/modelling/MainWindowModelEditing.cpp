@@ -2137,16 +2137,13 @@ void MainWindow::handleMembraneCuttingPattern() {
             &MembraneCuttingPatternDialog::cuttingSettingsStaged,
             this,
             persistCuttingSettings);
-    dialog.exec();
-    const QJsonObject nextCuttingSettings = dialog.savedCuttingSettings();
-    if (!cuttingSettingsEqual(previousCuttingSettings, nextCuttingSettings)) {
-        persistCuttingSettingsToModels(nextCuttingSettings);
-    }
-    if (dialog.hasCutBackDraftModel()) {
+    // Only the explicit staging action may persist settings on Cancel.
+    if (dialog.exec() == QDialog::Accepted && dialog.hasCutBackDraftModel()) {
         const gt::model::MembraneCuttingCutBackModelSummary& summary = dialog.cutBackDraftModelSummary();
         std::unique_ptr<gt::model::GuiModel> cutBackModel = dialog.takeCutBackDraftModel();
         if (cutBackModel != nullptr
-            && confirmAndPrepareModellingMutation(QStringLiteral("膜裁剪回代模型"), true)) {
+            && confirmAndPrepareModellingMutation(QStringLiteral("膜裁剪回代模型"), false)) {
+            cutBackModel->setMembraneCuttingSettings(dialog.savedCuttingSettings());
             guiModel_ = std::move(*cutBackModel);
             clearViewportSelection();
             markProjectDirty();
@@ -2154,7 +2151,7 @@ void MainWindow::handleMembraneCuttingPattern() {
             refreshTaskTreeView();
             updateDesignTreeUi();
             updateTopContextBar();
-            setStatusOverrideText(QCoreApplication::translate("CGCS", "膜裁剪回代模型已写入当前模型：%1 个节点，%2 个膜单元，%3 条边界线，可直接进行计算")
+            setStatusOverrideText(QCoreApplication::translate("CGCS", "已应用回代平衡模型，共 %1 个节点，更新 %2 个膜单元，保留 %3 个线单元")
                                       .arg(summary.nodes)
                                       .arg(summary.membraneElements)
                                       .arg(summary.lineElements));
@@ -6940,6 +6937,9 @@ void MainWindow::restoreModellingUndoEntry(ModellingUndoEntry&& entry) {
     }
 
     guiModel_ = std::move(entry.model);
+    // The snapshot owns the cutting settings, including an intentionally empty
+    // set. Otherwise resetting the design baseline resurrects the undone layout.
+    designedModel_.setMembraneCuttingSettings(guiModel_.membraneCuttingSettings());
     if (geometryWorkbench_ != nullptr) {
         // 几何与结构模型是一起记下的，恢复后本就对得上。
         QScopedValueRollback<bool> guard(geometryReconciling_, true);

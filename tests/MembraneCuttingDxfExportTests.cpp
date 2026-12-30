@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -368,6 +369,150 @@ void testPanelFiles(const QDir& dir) {
     requireNear(labelY["S01-2"][0], 0.5 * 2970.0, 1.0e-6, "middle mark at half the seam");
 }
 
+void testWarpDimensionsAndWidthGate(const QDir& dir) {
+    auto result = makeResult();
+    gt::exporting::MembraneCuttingDrawingOptions options;
+    options.alignWarpHorizontal = false;
+    options.fabricWidth = 3.3;
+    gt::exporting::MembraneCuttingDrawingSummary preflight;
+    QString error;
+    require(gt::exporting::preflightMembraneCuttingDxf(result, options, true, &preflight, &error),
+            "rotated panel fits a 3.3 m roll");
+    require(preflight.warnings.isEmpty() && preflight.panels.size() == 2, "no false width warning");
+    const auto& b = preflight.panels[1];
+    requireNear(b.length, 1.98, 1.0e-6, "warp length independent of drawing angle");
+    requireNear(b.width, 2.97, 1.0e-6, "weft width independent of drawing angle");
+    requireNear(b.cutWidth, 3.07, 1.0e-6, "weft cut width independent of drawing angle");
+    gt::exporting::MembraneCuttingDrawingSummary exported;
+    const QString path = dir.filePath(QStringLiteral("rotated.dxf"));
+    require(gt::exporting::exportMembraneCuttingDxf(result, options, path, &exported, &error), "rotated sheet exported");
+    require(exported.warnings == preflight.warnings && exported.matchMarkCount == preflight.matchMarkCount
+                && exported.panels[1].corners == preflight.panels[1].corners,
+            "sheet summary agrees with preflight");
+    const auto drawing = readDxf(path);
+    const auto loops = entities(drawing, "POLYLINE", "CUT");
+    require(loops.size() == 3 && !loops.back()->vertices.empty(), "rotated CUT geometry is present");
+    const auto& points = loops.back()->vertices;
+    auto range = std::minmax_element(points.begin(), points.end(), [](auto a, auto b) { return a.second < b.second; });
+    requireNear(range.second->second - range.first->second, 2050.0 * 0.5 + 3070.0 * std::cos(kPi / 6.0),
+                0.001, "sheet keeps the requested rotation");
+    options.fabricWidth = 3.0;
+    require(!gt::exporting::preflightMembraneCuttingDxf(result, options, true, nullptr, &error)
+                && error.contains(QStringLiteral("P002")), "CNC preflight catches overwidth before writing");
+    const QString target = dir.filePath(QStringLiteral("too-wide"));
+    require(!gt::exporting::exportMembraneCuttingPanelDxfs(result, options, target, QStringLiteral("job"), nullptr, &error)
+                && !QDir(target).exists(), "no CNC file created when too wide");
+}
+
+void testInvalidContours(const QDir& dir) {
+    gt::exporting::MembraneCuttingDrawingOptions options;
+    QString error;
+    auto result = makeResult();
+    const QString sheet = dir.filePath(QStringLiteral("preserved.dxf"));
+    const QString directory = dir.filePath(QStringLiteral("never-written"));
+    QFile existing(sheet);
+    require(existing.open(QIODevice::WriteOnly) && existing.write("original") == 8, "seed previous drawing");
+    existing.close();
+    const auto reject = [&](const QString& detail) {
+        require(!gt::exporting::preflightMembraneCuttingDxf(result, options, false, nullptr, &error)
+                    && error.contains(detail), "preflight identifies " + detail.toStdString());
+        require(!gt::exporting::exportMembraneCuttingDxf(result, options, sheet, nullptr, &error),
+                "reject invalid sheet before saving");
+        require(!gt::exporting::exportMembraneCuttingPanelDxfs(result, options, directory, QStringLiteral("job"),
+                                                               nullptr, &error), "reject entire CNC batch");
+        require(!QDir(directory).exists(), "does not write good panels before checking the last one");
+    };
+    options.boundaryAllowance = 0.30; // 495 mm 方孔两边各放 300 mm，不得出现 105 mm 假孔。
+    reject(QStringLiteral("孔 1"));
+    options.boundaryAllowance = 0.2475;
+    reject(QStringLiteral("孔 1"));
+    options.boundaryAllowance = 0.05;
+    result.panels[1].flippedTriangleCount = 1;
+    reject(QStringLiteral("翻转"));
+    result = makeResult();
+    std::swap(result.panels[1].triangles[0].vertexIndices[0], result.panels[1].triangles[0].vertexIndices[1]);
+    reject(QStringLiteral("翻转"));
+    result = makeResult();
+    result.panels[1].boundarySelfIntersectionCount = 1;
+    reject(QStringLiteral("自交"));
+    result = makeResult();
+    std::swap(result.panels[1].outlineIndices[0], result.panels[1].outlineIndices[8]);
+    reject(QStringLiteral("自交"));
+    result = makeResult();
+    result.panels[0].holeIndices.front()[0] = -1;
+    reject(QStringLiteral("孔洞"));
+    result = makeResult();
+    result.panels[0].holeIndices.push_back(result.panels[0].holeIndices.front());
+    reject(QStringLiteral("孔 2"));
+    result = makeResult();
+    result.panels[0].holeIndices[0] = {0, 1, 6, 5};
+    reject(QStringLiteral("外轮廓"));
+    result = makeResult();
+    result.panels.push_back(result.panels.front());
+    reject(QStringLiteral("共用"));
+    result = makeResult();
+    result.panels[1].vertices[0].x = std::numeric_limits<double>::quiet_NaN();
+    reject(QStringLiteral("坐标"));
+    result = makeResult();
+    options.seamAllowance = -0.01;
+    reject(QStringLiteral("外放量"));
+    require(existing.open(QIODevice::ReadOnly) && existing.readAll() == "original",
+            "invalid batch never truncates a previous drawing");
+}
+
+void testUncompensatedAndConflictingPanels(const QDir& dir) {
+    auto result = makeResult();
+    result.panels[0].hasStressTarget = false;
+    result.panels[0].qualityStatus = QStringLiteral("NO_STRESS_TARGET");
+    gt::exporting::MembraneCuttingDrawingOptions options;
+    gt::exporting::MembraneCuttingDrawingSummary summary;
+    QString error;
+    const QString path = dir.filePath(QStringLiteral("mixed.dxf"));
+    require(gt::exporting::exportMembraneCuttingDxf(result, options, path, &summary, &error), "mixed drawing exported");
+    require(summary.warnings.size() == 1 && summary.warnings.front().contains(QStringLiteral("P001")),
+            "geometry-only panel identified");
+    QFile file(path);
+    require(file.open(QIODevice::ReadOnly), "mixed drawing readable");
+    const auto data = file.readAll();
+    require(data.contains("\\U+4EC5\\U+51E0\\U+4F55\\U+5C55\\U+5E73"), "table identifies geometry-only panel");
+    require(!data.contains("\\U+5DF2\\U+6309\\U+8BBE\\U+8BA1\\U+9884\\U+5F20\\U+529B"),
+            "no blanket claim that all panels were compensated");
+    QStringList individual;
+    require(gt::exporting::exportMembraneCuttingPanelDxfs(result, options, dir.filePath(QStringLiteral("mixed")),
+                                                         QStringLiteral("job"), &individual, &error)
+                && individual.size() == 2, "uncompensated panels explicitly labeled in per-panel drawings");
+    QFile flatPanel(individual[0]);
+    require(flatPanel.open(QIODevice::ReadOnly)
+                && flatPanel.readAll().contains("\\U+4EC5\\U+51E0\\U+4F55\\U+5C55\\U+5E73"),
+            "individual drawing identifies geometry-only panel");
+    result.panels[1].qualityStatus = QStringLiteral("STRESS_CONFLICT");
+    require(gt::exporting::preflightMembraneCuttingDxf(result, options, false, &summary, &error)
+                && summary.warnings.size() == 2, "sheet can be reviewed with notices");
+    require(!gt::exporting::preflightMembraneCuttingDxf(result, options, true, nullptr, &error)
+                && error.contains(QStringLiteral("P002")), "CNC requires reviewed stress targets");
+    result.panels[1].qualityStatus = QStringLiteral("OK");
+    result.panels[1].invalidStressTargetCount = 1;
+    require(!gt::exporting::preflightMembraneCuttingDxf(result, options, true, nullptr, &error),
+            "invalid stress targets cannot pass as OK");
+}
+
+void testCoincidentIndependentEdges(const QDir&) {
+    auto result = makeResult();
+    std::uint64_t key = 0;
+    for (auto& panel : result.panels) {
+        for (auto& v : panel.vertices) {
+            v.anchorKey = ++key;
+        }
+    }
+    gt::exporting::MembraneCuttingDrawingSummary summary;
+    QString error;
+    require(gt::exporting::preflightMembraneCuttingDxf(result, {}, false, &summary, &error),
+            "independent panels preflight");
+    require(summary.seamCount == 0 && summary.matchMarkCount == 0,
+            "coincident 3D coordinates alone do not join distinct mesh anchors");
+    requireNear(summary.panels[1].cutArea, 2.08 * 3.07, 1.0e-6, "independent edge uses boundary allowance");
+}
+
 } // namespace
 
 int main() {
@@ -382,6 +527,10 @@ int main() {
         {"outline rebuild", [](const QDir&) { testOutlineRebuild(); }},
         {"sheet export", testSheetExport},
         {"per-panel files", testPanelFiles},
+        {"warp dimensions and width gate", testWarpDimensionsAndWidthGate},
+        {"invalid contours", testInvalidContours},
+        {"uncompensated and conflicting panels", testUncompensatedAndConflictingPanels},
+        {"coincident independent edges", testCoincidentIndependentEdges},
     };
     for (const auto& [name, test] : cases) {
         try {

@@ -496,6 +496,7 @@ MeshCurve MembraneMesh::curveFromPlane(const Vector3& planePoint,
         PointKey b;
     };
     std::vector<Segment> segments;
+    std::set<std::pair<PointKey, PointKey>> segmentKeys;
 
     const auto keyOf = [](const MeshSurfacePoint& point) -> PointKey {
         if (point.kind == MeshSurfacePoint::Kind::Vertex) {
@@ -556,6 +557,10 @@ MeshCurve MembraneMesh::curveFromPlane(const Vector3& planePoint,
         }
         const PointKey ka = keyOf(unique[0]);
         const PointKey kb = keyOf(unique[1]);
+        // 平面经过完整网格边时，两侧面会生成同一段。重复段会导致往返串链。
+        if (!segmentKeys.emplace(std::min(ka, kb), std::max(ka, kb)).second) {
+            continue;
+        }
         pointByKey[ka] = unique[0];
         pointByKey[kb] = unique[1];
         const int segId = static_cast<int>(segments.size());
@@ -714,6 +719,54 @@ MeshSurfacePoint MembraneMesh::pointAtArcLength(const MeshCurve& curve,
     return canonicalize(common, lerpBary(ba, bb, f));
 }
 
+MeshCurve MembraneMesh::trimCurveToEndpoints(const MeshCurve& curve,
+                                              const Vector3& start,
+                                              const Vector3& end) const {
+    MeshCurve result;
+    if (curve.nodes.size() < 2) {
+        return result;
+    }
+    const std::vector<double> arc = curveNodeArcLengths(curve);
+    const auto closestArc = [&](const Vector3& point) {
+        double best = std::numeric_limits<double>::max();
+        double s = 0.0;
+        for (std::size_t i = 1; i < arc.size(); ++i) {
+            const Vector3 a = positionPl(curve.nodes[i - 1]);
+            const Vector3 segment = positionPl(curve.nodes[i]) - a;
+            const double length2 = segment.squaredNorm();
+            if (length2 <= 0.0) {
+                continue;
+            }
+            const double t = std::clamp((point - a).dot(segment) / length2, 0.0, 1.0);
+            const double d2 = (point - (a + t * segment)).squaredNorm();
+            if (d2 < best) {
+                best = d2;
+                s = arc[i - 1] + t * (arc[i] - arc[i - 1]);
+            }
+        }
+        return s;
+    };
+    const double first = closestArc(start);
+    const double last = closestArc(end);
+    const double lo = std::min(first, last);
+    const double hi = std::max(first, last);
+    const double tolerance = 1.0e-10 * scale_;
+    if (hi - lo <= tolerance) {
+        return result;
+    }
+    result.nodes.push_back(pointAtArcLength(curve, arc, lo));
+    for (std::size_t i = 1; i + 1 < arc.size(); ++i) {
+        if (arc[i] > lo + tolerance && arc[i] < hi - tolerance) {
+            result.nodes.push_back(curve.nodes[i]);
+        }
+    }
+    result.nodes.push_back(pointAtArcLength(curve, arc, hi));
+    if (first > last) {
+        std::reverse(result.nodes.begin(), result.nodes.end());
+    }
+    return result;
+}
+
 std::vector<std::pair<double, MeshSurfacePoint>> MembraneMesh::resampleCurveByArcLength(
     const MeshCurve& curve, double spacing, double cornerAngleRad) const {
     std::vector<std::pair<double, MeshSurfacePoint>> out;
@@ -782,7 +835,8 @@ std::vector<std::pair<double, MeshSurfacePoint>> MembraneMesh::resampleCurveByAr
 }
 
 std::vector<CutPanelMesh> MembraneMesh::cutMeshAlongCurves(
-    const std::vector<MeshCurve>& cutCurves, double snapFraction, CutSnapDebug* debugOut) const {
+    const std::vector<MeshCurve>& cutCurves, double snapFraction, CutSnapDebug* debugOut,
+    const std::set<int>& lockedSubnodes) const {
     std::vector<CutPanelMesh> result;
     if (faces_.empty()) {
         return result;
@@ -803,11 +857,26 @@ std::vector<CutPanelMesh> MembraneMesh::cutMeshAlongCurves(
         }
     }
 
-    // 每条裁剪线的 3D 折线（PL 节点位置）。
+    // 索梁共边路径已确定。先全部登记，让手工线无论排在列表何处都看到同一组缝。
+    std::set<EdgeKey> exactEdges;
+    std::vector<char> exactVertex(static_cast<std::size_t>(vcount), 0);
     std::vector<std::vector<Vector3>> cutPoly(cutCurves.size());
     for (std::size_t c = 0; c < cutCurves.size(); ++c) {
+        if (cutCurves[c].exactEdgePath && cutCurves[c].nodes.size() < 2) return {};
         cutPoly[c].reserve(cutCurves[c].nodes.size());
+        int previous = -1;
         for (const MeshSurfacePoint& node : cutCurves[c].nodes) {
+            if (cutCurves[c].exactEdgePath) {
+                if (node.kind != MeshSurfacePoint::Kind::Vertex || node.vertex < 0 || node.vertex >= vcount)
+                    return {};
+                if (previous >= 0) {
+                    const EdgeKey edge = edgeKey(previous, node.vertex);
+                    if (!edgeFaces_.contains(edge)) return {};
+                    exactEdges.insert(edge);
+                }
+                exactVertex[node.vertex] = 1;
+                previous = node.vertex;
+            }
             cutPoly[c].push_back(positionPl(node));
         }
     }
@@ -912,12 +981,19 @@ std::vector<CutPanelMesh> MembraneMesh::cutMeshAlongCurves(
         }
         return vstar;
     };
+    // 与已有网格缝相交时只能选中该边的顶点，不能把邻近其他顶点吸到索梁上。
+    const auto exactCrossing = [&](const EdgeKey& edge, const Vector3& x) {
+        const int v = (vertices_[edge.first] - x).squaredNorm() <= (vertices_[edge.second] - x).squaredNorm()
+                        ? edge.first : edge.second;
+        crossingTarget[v] = vertices_[v];
+        return v;
+    };
     // 端点落点：意图由上游显式给定（MeshCurve::start/endOnBoundary），不靠几何猜
     // （避免球形/近闭合膜上「到对侧边界 3D 距离很近」误判）。
     //  · 边界端点 → 落到最近边界顶点；
     //  · T 形端点（终止在另一条裁剪线上）→ 落到「离它最近的另一条裁剪线」上最近顶点
     //    vstar，登记交叉点（吸到投影点 X），并把 vstar 作途经点插进 host 线（否则 T 形
-    //    缝断头、泛洪分区漏过去不分片）。host 线找不到时退回最近边界顶点（容错）。
+    //    缝断头、泛洪分区漏过去不分片）。删除宿主后，支线的内端点留在原处。
     const auto endpointWaypoint = [&](const Vector3& p, std::size_t selfCut, bool onBoundary) {
         if (onBoundary) {
             return nearestVertex(p, true);
@@ -934,15 +1010,12 @@ std::vector<CutPanelMesh> MembraneMesh::cutMeshAlongCurves(
                 host = o;
             }
         }
-        if (host == selfCut) {
-            return nearestVertex(p, true); // 没有别的裁剪线可终止：退回边界
+        if (host == selfCut || dOther > crossingMergeTolerance) {
+            // Do not extend a detached branch to an unrelated cut or the rim.
+            return nearestVertex(p, false);
         }
         Vector3 x = p;
         distToPoly(cutPoly[host], p, &x); // p 在 host 线上的投影
-        const int vstar = registerCrossingVertex(x, {selfCut, host});
-        if (vstar < 0) {
-            return nearestVertex(p, true);
-        }
         // host 线也必须经过 vstar，否则 T 形缝会终止在不在 host 缝上的顶点、泛洪分区
         // 从这个「断头」漏过去导致不分片。按投影点在 host 折线上的参数插入 vstar。
         double hostParam = 0.0;
@@ -959,15 +1032,36 @@ std::vector<CutPanelMesh> MembraneMesh::cutMeshAlongCurves(
                 hostParam = static_cast<double>(s) + t;
             }
         }
+        if (cutCurves[host].exactEdgePath) {
+            const auto& nodes = cutCurves[host].nodes;
+            const auto i = std::min(static_cast<std::size_t>(hostParam), nodes.size() - 2);
+            return exactCrossing(edgeKey(nodes[i].vertex, nodes[i + 1].vertex), x);
+        }
+        const int vstar = registerCrossingVertex(x, {selfCut, host});
+        if (vstar < 0) {
+            return nearestVertex(p, true);
+        }
         waypoints[host].push_back({hostParam, vstar});
         return vstar;
     };
     for (std::size_t c = 0; c < cutCurves.size(); ++c) {
-        if (cutPoly[c].size() < 2) {
+        if (cutCurves[c].exactEdgePath || cutPoly[c].size() < 2) {
             continue;
         }
         waypoints[c].push_back({0.0, endpointWaypoint(cutPoly[c].front(), c,
                                                        cutCurves[c].startOnBoundary)});
+        // 手工曲线保留了每次穿过网格边的点，直接用拓扑找真实交点，避免近邻膜面误交。
+        for (std::size_t k = 1; k + 1 < cutCurves[c].nodes.size(); ++k) {
+            const auto& node = cutCurves[c].nodes[k];
+            if (node.kind == MeshSurfacePoint::Kind::Vertex && exactVertex[node.vertex]) {
+                crossingTarget[node.vertex] = vertices_[node.vertex];
+                waypoints[c].push_back({static_cast<double>(k), node.vertex});
+            } else if (node.kind == MeshSurfacePoint::Kind::Edge) {
+                const EdgeKey edge = edgeKey(node.edgeV0, node.edgeV1);
+                if (exactEdges.contains(edge))
+                    waypoints[c].push_back({static_cast<double>(k), exactCrossing(edge, cutPoly[c][k])});
+            }
+        }
         waypoints[c].push_back({static_cast<double>(cutCurves[c].nodes.size() - 1),
                                 endpointWaypoint(cutPoly[c].back(), c,
                                                  cutCurves[c].endOnBoundary)});
@@ -976,7 +1070,9 @@ std::vector<CutPanelMesh> MembraneMesh::cutMeshAlongCurves(
     // 做 2D 相交 + 3D 间隙判定）。比按「同一个面」的 intersectCurves 更稳——交点落
     // 在网格边附近、两段分属相邻面时也能抓到，避免漏检导致两缝各自绕行成"沙漏"。
     for (std::size_t i = 0; i < cutCurves.size(); ++i) {
+        if (cutCurves[i].exactEdgePath) continue;
         for (std::size_t j = i + 1; j < cutCurves.size(); ++j) {
+            if (cutCurves[j].exactEdgePath) continue;
             const std::vector<Vector3>& A = cutPoly[i];
             const std::vector<Vector3>& B = cutPoly[j];
             std::vector<Vector3> found; // 本对裁剪线已记录的交点，避免相邻段重复
@@ -1046,7 +1142,7 @@ std::vector<CutPanelMesh> MembraneMesh::cutMeshAlongCurves(
     // 已被前序裁剪线占用的网格边（顺序切割：把已成形的缝当「墙」）。后续裁剪线的
     // Dijkstra 对这些边加重罚 → 两条线不会沿同一条网格边并行，交叉处强制从交叉顶点
     // 的「不同边」进出 → 该顶点保持 4 度（十字），不会塌成 3 度（T 字）。
-    std::set<std::pair<int, int>> claimedEdges;
+    std::set<EdgeKey> seamEdges = exactEdges;
     const double claimedPenalty = 5.0 * scale_;
     // 沿边 Dijkstra，边权=到该裁剪线的距离（贴线）+ 微小项 + 占用边重罚。
     const auto dijkstra = [&](int src, int dst, const std::vector<Vector3>& poly) {
@@ -1057,6 +1153,9 @@ std::vector<CutPanelMesh> MembraneMesh::cutMeshAlongCurves(
         if (src == dst) {
             path.push_back(src);
             return path;
+        }
+        if (exactEdges.contains(edgeKey(src, dst))) {
+            return std::vector<int>{src, dst}; // 重合段沿用原缝，不绕行切出碎片。
         }
         std::vector<double> dist(static_cast<std::size_t>(vcount), std::numeric_limits<double>::max());
         std::vector<int> prev(static_cast<std::size_t>(vcount), -1);
@@ -1079,7 +1178,7 @@ std::vector<CutPanelMesh> MembraneMesh::cutMeshAlongCurves(
                                         - vertices_[static_cast<std::size_t>(u)]).norm();
                 const std::pair<int, int> ekey = u < w ? std::make_pair(u, w)
                                                         : std::make_pair(w, u);
-                const double claimed = claimedEdges.count(ekey) > 0 ? claimedPenalty : 0.0;
+                const double claimed = seamEdges.contains(ekey) ? claimedPenalty : 0.0;
                 // 中途避开边界顶点（除终点）：保证一条裁剪线路径每端「有且仅有一个」边界
                 // 节点（= src/dst），路径一离开端点就走内部，不沿边界多挂一个节点——否则
                 // 那个多出来的边界节点吸附时要么塌到端点、要么留原位让裁剪线在端部打折。
@@ -1114,18 +1213,12 @@ std::vector<CutPanelMesh> MembraneMesh::cutMeshAlongCurves(
     // 缝边集合 + 缝节点集合 + 每个缝节点归属的裁剪线（吸附时拉到「自己那条」线，
     // 而不是全局最近的线——交叉附近两线很近，否则会把一条线的节点拉到另一条上、
     // 造成交点旁的弯折）。
-    std::set<std::pair<int, int>> seamEdges;
     std::set<int> seamNodes;
     std::map<int, int> seamNodeCut;
     // 每条裁剪线「每一端唯一」可吸附到端点的边界节点 → 端点目标位置。只有路径首/末
     // 节点进此表；其余边界缝节点一律不吸附，避免两个边界点被拉到同一端点塌成零长。
     std::map<int, Vector3> endpointSnapTarget;
     std::vector<std::vector<int>> cutPaths(cutCurves.size()); // 每条裁剪线的有序节点路径
-    const auto addSeamEdge = [&](int a, int b) {
-        if (a != b) {
-            seamEdges.insert(a < b ? std::make_pair(a, b) : std::make_pair(b, a));
-        }
-    };
     for (std::size_t c = 0; c < cutCurves.size(); ++c) {
         if (waypoints[c].size() < 2) {
             continue;
@@ -1158,10 +1251,7 @@ std::vector<CutPanelMesh> MembraneMesh::cutMeshAlongCurves(
             continue;
         }
         for (std::size_t k = 0; k + 1 < full.size(); ++k) {
-            addSeamEdge(full[k], full[k + 1]);
-            const int a = full[k];
-            const int b = full[k + 1];
-            claimedEdges.insert(a < b ? std::make_pair(a, b) : std::make_pair(b, a));
+            seamEdges.insert(edgeKey(full[k], full[k + 1]));
         }
         for (const int v : full) {
             seamNodes.insert(v);
@@ -1177,8 +1267,9 @@ std::vector<CutPanelMesh> MembraneMesh::cutMeshAlongCurves(
         cutPaths[c] = std::move(full);
     }
 
-    // 吸附：裁剪线（测地线）固定，把缝节点拉到它上面（线本身不动）。实验版：不设
-    // 防翻转闸、不设滑动上限。
+    // 支座和其他膜区共用节点保持原几何。锁定节点也参与缝线拓扑和后面的单调化分段。
+    const auto isLocked = [&](int v) { return exactVertex[v] || lockedSubnodes.contains(vertexSubnodeId(v)); };
+    // 吸附：裁剪线（测地线）固定，把缝节点拉到它上面（线本身不动）。
     //  · 内部缝节点 → 直接移到最近测地线的最近点；
     //  · 边界缝节点 → 目标取「该缝最近的裁剪线端点（测地线与边界的真实交点）」，
     //    再沿边界边滑到最接近它的点（留在膜外轮廓上）。用「端点」而非「整条线的最近
@@ -1186,6 +1277,9 @@ std::vector<CutPanelMesh> MembraneMesh::cutMeshAlongCurves(
     std::vector<Vector3> pos(vertices_);
     if (snapFraction > 0.0) {
         for (const int v : seamNodes) {
+            if (isLocked(v)) {
+                continue;
+            }
             const Vector3 p0 = vertices_[static_cast<std::size_t>(v)];
             const auto crossIt = crossingTarget.find(v);
             if (crossIt != crossingTarget.end()) {
@@ -1304,7 +1398,7 @@ std::vector<CutPanelMesh> MembraneMesh::cutMeshAlongCurves(
             for (std::size_t i = 0; i < path.size(); ++i) {
                 const int n = path[i];
                 arcByPath[i] = arcLenOf(cutPoly[c], cum, pos[static_cast<std::size_t>(n)]);
-                anchor[i] = (crossingTarget.count(n) > 0
+                anchor[i] = (isLocked(n) || crossingTarget.count(n) > 0
                              || isBoundaryVertex[static_cast<std::size_t>(n)] != 0)
                                 ? 1
                                 : 0;

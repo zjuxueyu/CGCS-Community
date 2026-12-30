@@ -51,6 +51,7 @@ private slots:
     void exportCsv();
     void exportDxf();
     void showDetailedResults();
+    void handleInteractivePointPicked(int pointId);
     void handleLineSelectionChanged();
     void deleteSelectedLine();
     void copySelectedLine();
@@ -67,10 +68,10 @@ private:
     void buildRegions();
     std::vector<int> activeMembraneElementIds() const;
     void applyEstimatedParameters();
-    void showUncutMembranePreview();
     void updateSummary();
     void clearGeneratedResult();
-    void handleInteractivePointPicked(int pointId);
+    void setStructuralCutLines(bool enabled);
+    void refreshControlPoints();
     gt::model::MembraneCuttingInteractiveOptions currentInteractiveOptions() const;
     gt::model::MembraneCuttingPatternOptions currentOptions() const;
     void runDebugStep(gt::model::MembraneCuttingDebugStep step);
@@ -82,6 +83,8 @@ private:
     int selectedSeedIndex() const;
     bool applyTransformToSelected(double offsetDistance, double rotateDegrees, bool copyAsNew);
     void applySavedCuttingSettings(const QJsonObject& settings);
+    QString geometryKey() const;
+    void updatePartitionMode();
     // 在工作线程里跑耗时的纯计算（不得访问界面对象），期间界面照常重绘、屏蔽用户
     // 输入；超过约 0.4 s 才弹出忙碌提示。
     void runBusy(const QString& text, const std::function<void()>& work);
@@ -98,8 +101,8 @@ private:
     std::unique_ptr<gt::model::GuiModel> cutBackDraftModel_;
     gt::model::MembraneCuttingCutBackModelSummary cutBackSummary_;
     bool hasGeneratedResult_ = false;
+    bool cutLinePreviewValid_ = false;
     int selectedInteractivePointId_ = 0;
-    bool lightweightCutLinePreview_ = false;
     int firstLightweightLineSeedIndex_ = 0;
     // 最近一次交互预览（含边界点与各线控制点的 uv），供取点解析 T 形分支端点用。
     gt::model::MembraneCuttingInteractivePreview lastInteractivePreview_;
@@ -107,9 +110,13 @@ private:
     gt::model::MembraneCuttingInteractivePreviewCache interactivePreviewCache_;
     // 施工图（DXF）导出选项，随裁剪设置一起存入项目。
     QJsonObject drawingExportSettings_;
+    QJsonObject settingsByRegion_;
+    int previousRegion_ = 0;
 
     QLabel* sourceLabel_ = nullptr;
     QComboBox* regionCombo_ = nullptr;
+    QCheckBox* partitionCheck_ = nullptr;
+    QLabel* previewHint_ = nullptr;
     QComboBox* cuttingLineModeCombo_ = nullptr;
     QDoubleSpinBox* stripWidthSpin_ = nullptr;
     QCheckBox* seamCouplingRefinementCheck_ = nullptr;

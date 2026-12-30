@@ -162,27 +162,55 @@ foreach(target ai_import_command_tests ai_import_execution_tests ai_import_workf
     endforeach()
 endforeach()
 
-add_executable(membrane_cutting_dxf_export_tests MembraneCuttingDxfExportTests.cpp
-    ../src/export/MembraneCuttingDxfExporter.cpp ../src/model/MembranePatternGeometry.cpp)
-target_include_directories(membrane_cutting_dxf_export_tests PRIVATE ../src ../external/include/eigen3)
-target_link_libraries(membrane_cutting_dxf_export_tests PRIVATE Qt6::Core)
+# Pattern geometry and its public types are shared by the DXF and service suites.
+add_library(membrane_cutting_test_geometry STATIC ../src/model/MembranePatternGeometry.cpp)
+target_include_directories(membrane_cutting_test_geometry PUBLIC ../src)
+target_link_libraries(membrane_cutting_test_geometry PUBLIC Qt6::Core Qt6::Gui)
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../external/include/eigen3/Eigen/Core")
+    target_include_directories(membrane_cutting_test_geometry PUBLIC ../external/include/eigen3)
+else()
+    find_package(Eigen3 CONFIG QUIET HINTS
+        "${CMAKE_CURRENT_SOURCE_DIR}/../build/Release/vcpkg_installed/x64-windows/share/eigen3")
+    if(TARGET Eigen3::Eigen)
+        target_link_libraries(membrane_cutting_test_geometry PUBLIC Eigen3::Eigen)
+    endif()
+endif()
 if(MSVC)
-    target_compile_options(membrane_cutting_dxf_export_tests PRIVATE /utf-8 /W4 /bigobj)
+    target_compile_options(membrane_cutting_test_geometry PUBLIC /utf-8 /bigobj)
+endif()
+
+add_executable(membrane_cutting_dxf_export_tests MembraneCuttingDxfExportTests.cpp
+    ../src/export/MembraneCuttingDxfExporter.cpp)
+target_link_libraries(membrane_cutting_dxf_export_tests PRIVATE membrane_cutting_test_geometry)
+if(MSVC)
+    target_compile_options(membrane_cutting_dxf_export_tests PRIVATE /W4)
 endif()
 add_test(NAME membrane_cutting_dxf_export COMMAND membrane_cutting_dxf_export_tests)
 
-add_executable(membrane_cutting_pattern_service_tests MembraneCuttingPatternServiceTests.cpp
+add_executable(membrane_pattern_preview_layout_tests MembranePatternPreviewLayoutTests.cpp
+    ../src/dialogs/MembranePatternPreviewLayout.cpp)
+target_link_libraries(membrane_pattern_preview_layout_tests PRIVATE membrane_cutting_test_geometry)
+add_test(NAME membrane_pattern_preview_layout COMMAND membrane_pattern_preview_layout_tests)
+
+# The three service suites use the same mesher, material model and template fixtures.
+add_library(membrane_cutting_test_support STATIC
     ../src/model/MembraneCuttingPatternService.cpp ../src/model/MembraneMeshArrangement.cpp
-    ../src/model/MembranePatternGeometry.cpp ../src/model/GuiModel.cpp
+    ../src/model/GuiModel.cpp
+    ../src/model/DesignBaselineService.cpp ../src/model/GroupingService.cpp ../src/model/JointMotor.cpp
     ../src/model/GeneralizedNodeMeshBuilder.cpp ../src/analysis/MembraneMaterial.cpp
-    ../src/math/LinearAlgebra.cpp ../src/templates/InflatableCapsuleTemplateService.cpp)
-target_include_directories(membrane_cutting_pattern_service_tests PRIVATE ../src ../external/include/eigen3 ../external/include)
-target_link_libraries(membrane_cutting_pattern_service_tests PRIVATE Qt6::Core Qt6::Gui)
-if(MSVC)
-    target_compile_options(membrane_cutting_pattern_service_tests PRIVATE /utf-8 /bigobj)
-endif()
-add_test(NAME membrane_cutting_pattern_service COMMAND membrane_cutting_pattern_service_tests)
-set_tests_properties(membrane_cutting_pattern_service PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    ../src/math/LinearAlgebra.cpp ../src/templates/InflatableCapsuleTemplateService.cpp
+    ../src/templates/TemplateMemberGroups.cpp)
+target_include_directories(membrane_cutting_test_support PRIVATE ../external/include)
+target_link_libraries(membrane_cutting_test_support PUBLIC membrane_cutting_test_geometry)
+function(add_membrane_cutting_test name source)
+    add_executable(${name}_tests ${source})
+    target_link_libraries(${name}_tests PRIVATE membrane_cutting_test_support)
+    add_test(NAME ${name} COMMAND ${name}_tests)
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+endfunction()
+add_membrane_cutting_test(membrane_cutting_pattern_service MembraneCuttingPatternServiceTests.cpp)
+add_membrane_cutting_test(membrane_cutting_partition MembraneCuttingPartitionTests.cpp)
+add_membrane_cutting_test(membrane_cut_back MembraneCutBackTests.cpp)
 
 add_executable(inflatable_capsule_template_tests InflatableCapsuleTemplateTests.cpp
     ../src/model/GuiModel.cpp ../src/model/GeneralizedNodeMeshBuilder.cpp

@@ -3,6 +3,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -47,6 +48,8 @@ struct MeshCurve {
     // 侧边界 3D 距离很近」导致的误判。
     bool startOnBoundary = true;
     bool endOnBoundary = true;
+    // 已沿网格共边的有序 Vertex 链，可首尾闭合。直接作为缝边并保持原节点位置。
+    bool exactEdgePath = false;
 };
 
 // 建网格的输入。faces 用 vertices 的下标；PN 数组可留空（空则 positionPn 退回
@@ -158,6 +161,10 @@ public:
     // 曲线各节点的累计 3D 弧长（按 PL 位置）。
     std::vector<double> curveNodeArcLengths(const MeshCurve& curve) const;
 
+    // 从一条平面交线截取两点间的子链。端点投影到交线上，保留原有网格交点。
+    MeshCurve trimCurveToEndpoints(const MeshCurve& curve,
+                                   const Vector3& start, const Vector3& end) const;
+
     // 沿曲线按 3D 弧长重采样：返回 (弧长, 网格点)，含端点、转角(>cornerAngleRad，
     // <=0 关闭)与约每 spacing 一个样点；所有样点都落在真实网格上（段内 Face 点 /
     // 边 / 顶点），uvOf/positionPl 精确不离面。用于把稠密网格折线降密又不引入 uv
@@ -176,7 +183,8 @@ public:
     // （占最小邻边长比例，0 关闭吸附）。失败/无缝返回空。
     std::vector<CutPanelMesh> cutMeshAlongCurves(const std::vector<MeshCurve>& cutCurves,
                                                  double snapFraction = 0.45,
-                                                 CutSnapDebug* debugOut = nullptr) const;
+                                                 CutSnapDebug* debugOut = nullptr,
+                                                 const std::set<int>& lockedSubnodes = {}) const;
 
     // 提取网格边界环（仅一个邻接面的边）。每个环是有序顶点序列（不重复首尾）。
     std::vector<std::vector<int>> boundaryLoops() const;

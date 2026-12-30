@@ -1,9 +1,14 @@
 #include <QCoreApplication>
 #include "dialogs/MembraneCuttingPatternDialog.h"
+#include "dialogs/MembranePatternPreviewLayout.h"
+#include "dialogs/MembraneCutBackDialog.h"
 
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QCryptographicHash>
+#include <QDataStream>
+#include <QScrollArea>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QEventLoop>
@@ -14,6 +19,7 @@
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -23,10 +29,12 @@
 #include <QPointer>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QShortcut>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStringList>
 #include <QTableWidget>
+#include <QTabWidget>
 #include <QTableWidgetItem>
 #include <QThread>
 #include <QTimer>
@@ -50,6 +58,25 @@
 #include "util/ExceptionText.h"
 
 namespace {
+
+QString cutBackBlocker(const gt::model::MembraneCuttingPatternResult& result) {
+    if (result.panels.empty()) return QStringLiteral("请先划分并展平。");
+    for (const auto& p : result.panels) {
+        if (p.flippedTriangleCount || p.boundarySelfIntersectionCount ||
+            p.qualityStatus == QStringLiteral("GEOMETRY_LIMITED"))
+            return QStringLiteral("%1 几何不合格，请检查翻转、自交或退化后重新划分。").arg(p.name);
+        if (p.invalidStressTargetCount)
+            return QStringLiteral("%1 有 %2 个受压或无效目标，请先核实膜力。").arg(p.name).arg(p.invalidStressTargetCount);
+    }
+    return {};
+}
+
+QString seamSummary(const gt::model::MembraneCuttingPatternResult& r) {
+    if (!r.seamMatchedEdges) return QStringLiteral("无配对缝边，缝长差未评估");
+    return QStringLiteral("%1 对共缝边段，缝长相对差 RMS %2%，最大 %3%")
+        .arg(r.seamMatchedEdges).arg(100.*r.seamLengthMismatchRms, 0, 'g', 5)
+        .arg(100.*r.seamLengthMismatchMax, 0, 'g', 5);
+}
 
 struct DrawingExportChoice {
     gt::exporting::MembraneCuttingDrawingOptions options;
@@ -368,18 +395,25 @@ public:
     void setResult(const gt::model::MembraneCuttingPatternResult& result) {
         result_ = result;
         hasResult_ = true;
+        flatLayout_ = isSurfaceMeshResult() ? gt::ui::MembranePatternPreviewLayout{}
+                                            : gt::ui::layoutMembranePatterns(result_);
         resetViewTransform();
         update();
     }
 
+    bool isShowingResult() const { return hasResult_; }
+
     void setCuttingPreview(const gt::model::GuiModel& guiModel,
                            std::vector<int> membraneElementIds,
                            const gt::model::MembraneCuttingPatternPreview& preview) {
+        if (guiModel_ != &guiModel || previewElementIds_ != membraneElementIds) {
+            resetViewTransform();
+        }
         guiModel_ = &guiModel;
         previewElementIds_ = std::move(membraneElementIds);
         cuttingPreview_ = preview;
         hasCuttingPreview_ = true;
-        resetViewTransform();
+        hasInteractivePreview_ = false;
         update();
     }
 
@@ -416,7 +450,9 @@ public:
     }
 
     void clearResult() {
+        if (!hasResult_) return;
         result_ = gt::model::MembraneCuttingPatternResult{};
+        flatLayout_ = {};
         hasResult_ = false;
         resetViewTransform();
         update();
@@ -431,6 +467,7 @@ public:
         hasInteractivePreview_ = false;
         hideLineInteriorControlPoints_ = false;
         selectedInteractivePointId_ = 0;
+        selectedSeedIndex_ = -1;
         resetViewTransform();
         update();
     }
@@ -441,7 +478,8 @@ protected:
         const bool shiftLeftPan = event->button() == Qt::LeftButton
                                   && (event->modifiers() & Qt::ShiftModifier);
         if (!shiftLeftPan && event->button() == Qt::LeftButton && hasCuttingPreview_ && !hasResult_) {
-            const int pickedPointId = pickInteractivePoint(event->pos());
+            const bool lineOnly = event->modifiers().testFlag(Qt::ControlModifier);
+            const int pickedPointId = lineOnly ? 0 : pickInteractivePoint(event->pos());
             if (pickedPointId > 0 && interactivePointPickedCallback_) {
                 interactivePointPickedCallback_(pickedPointId);
                 event->accept();
@@ -528,7 +566,8 @@ protected:
                 QWidget::wheelEvent(event);
                 return;
             }
-            zoomScale_ = std::clamp(zoomScale_ * std::pow(1.10, steps), 0.35, 4.0);
+            const double maxZoom = hasResult_ && !isSurfaceMeshResult() ? 12.0 : 4.0;
+            zoomScale_ = std::clamp(zoomScale_ * std::pow(1.10, steps), 0.35, maxZoom);
             update();
             event->accept();
             return;
@@ -563,110 +602,19 @@ protected:
             return;
         }
 
-        struct Bounds {
-            double minX = std::numeric_limits<double>::max();
-            double minY = std::numeric_limits<double>::max();
-            double maxX = -std::numeric_limits<double>::max();
-            double maxY = -std::numeric_limits<double>::max();
-        };
-
-        struct PanelLayout {
-            Bounds bounds;
-            QPointF shift;
-        };
-
-        std::vector<PanelLayout> layouts;
-        layouts.reserve(result_.panels.size());
-        double averageDiagonal = 0.0;
-        for (const auto& panel : result_.panels) {
-            Bounds b;
-            const auto& boundsVertices = panel.outline.empty() ? panel.vertices : panel.outline;
-            for (const auto& vertex : boundsVertices) {
-                b.minX = std::min(b.minX, vertex.x);
-                b.minY = std::min(b.minY, vertex.y);
-                b.maxX = std::max(b.maxX, vertex.x);
-                b.maxY = std::max(b.maxY, vertex.y);
-            }
-            if (!(b.maxX > b.minX) || !(b.maxY > b.minY)) {
-                b.maxX = b.minX + 1.0;
-                b.maxY = b.minY + 1.0;
-            }
-            const double width = b.maxX - b.minX;
-            const double height = b.maxY - b.minY;
-            averageDiagonal += std::sqrt(width * width + height * height);
-            layouts.push_back({b, QPointF(0.0, 0.0)});
-        }
-        averageDiagonal /= std::max<std::size_t>(std::size_t{1}, layouts.size());
-        const double layoutGap = std::max(0.02, averageDiagonal * 0.045);
-
-        auto layoutRect = [&layouts](std::size_t index) {
-            const PanelLayout& layout = layouts[index];
-            return QRectF(layout.bounds.minX + layout.shift.x(),
-                          layout.bounds.minY + layout.shift.y(),
-                          layout.bounds.maxX - layout.bounds.minX,
-                          layout.bounds.maxY - layout.bounds.minY);
-        };
-        for (int iteration = 0; iteration < 160; ++iteration) {
-            bool moved = false;
-            for (std::size_t i = 0; i < layouts.size(); ++i) {
-                for (std::size_t j = i + 1; j < layouts.size(); ++j) {
-                    const QRectF a = layoutRect(i).adjusted(-layoutGap * 0.5,
-                                                            -layoutGap * 0.5,
-                                                            layoutGap * 0.5,
-                                                            layoutGap * 0.5);
-                    const QRectF b = layoutRect(j).adjusted(-layoutGap * 0.5,
-                                                            -layoutGap * 0.5,
-                                                            layoutGap * 0.5,
-                                                            layoutGap * 0.5);
-                    if (!a.intersects(b)) {
-                        continue;
-                    }
-                    const QPointF centerA = a.center();
-                    const QPointF centerB = b.center();
-                    const double overlapX = std::min(a.right() - b.left(), b.right() - a.left());
-                    const double overlapY = std::min(a.bottom() - b.top(), b.bottom() - a.top());
-                    if (overlapX <= 0.0 || overlapY <= 0.0) {
-                        continue;
-                    }
-                    if (overlapX < overlapY) {
-                        const double direction = centerB.x() >= centerA.x() ? 1.0 : -1.0;
-                        const double push = 0.5 * overlapX + 1.0e-6;
-                        layouts[i].shift.setX(layouts[i].shift.x() - direction * push * 0.5);
-                        layouts[j].shift.setX(layouts[j].shift.x() + direction * push * 0.5);
-                    } else {
-                        const double direction = centerB.y() >= centerA.y() ? 1.0 : -1.0;
-                        const double push = 0.5 * overlapY + 1.0e-6;
-                        layouts[i].shift.setY(layouts[i].shift.y() - direction * push * 0.5);
-                        layouts[j].shift.setY(layouts[j].shift.y() + direction * push * 0.5);
-                    }
-                    moved = true;
-                }
-            }
-            if (!moved) {
-                break;
-            }
-        }
-
-        Bounds layoutBounds;
-        for (std::size_t index = 0; index < layouts.size(); ++index) {
-            const QRectF rect = layoutRect(index);
-            layoutBounds.minX = std::min(layoutBounds.minX, rect.left());
-            layoutBounds.minY = std::min(layoutBounds.minY, rect.top());
-            layoutBounds.maxX = std::max(layoutBounds.maxX, rect.right());
-            layoutBounds.maxY = std::max(layoutBounds.maxY, rect.bottom());
-        }
-
-        const QRectF drawArea = canvas.adjusted(16, 22, -16, -16);
-        const double rawWidth = std::max(layoutBounds.maxX - layoutBounds.minX, 1.0);
-        const double rawHeight = std::max(layoutBounds.maxY - layoutBounds.minY, 1.0);
-        const double fitScale = std::min(drawArea.width() / rawWidth, drawArea.height() / rawHeight);
+        const QRectF drawArea = canvas.adjusted(16, 48, -16, -16);
+        const auto& bounds = flatLayout_.bounds;
+        const double fitScale = std::min(drawArea.width() / std::max(bounds.width(), 1.e-9),
+                                         drawArea.height() / std::max(bounds.height(), 1.e-9));
         const double scale = fitScale * zoomScale_;
-        const double centerX = 0.5 * (layoutBounds.minX + layoutBounds.maxX);
-        const double centerY = 0.5 * (layoutBounds.minY + layoutBounds.maxY);
-        const double offsetX = drawArea.center().x() + panOffset_.x() - centerX * scale;
-        const double offsetY = drawArea.center().y() + panOffset_.y() - centerY * scale;
-        const QColor stroke(QStringLiteral("#9ac4d4"));
-        const QColor mesh(QStringLiteral("#64828e"));
+        const auto screen = [&](QPointF p) {
+            const QPointF d = p - bounds.center();
+            return drawArea.center() + panOffset_ + QPointF(d.x(), -d.y()) * scale;
+        };
+        painter.save();
+        painter.setClipRect(canvas.adjusted(1, 38, -1, -1));
+        const QColor stroke(QStringLiteral("#b6d5df"));
+        const QColor mesh(35, 61, 76, 135);
         double stressMin = std::numeric_limits<double>::max();
         double stressMax = -std::numeric_limits<double>::max();
         for (const auto& panel : result_.panels) {
@@ -682,10 +630,9 @@ protected:
 
         for (std::size_t panelIndex = 0; panelIndex < result_.panels.size(); ++panelIndex) {
             const auto& panel = result_.panels[panelIndex];
-            const PanelLayout& layout = layouts[panelIndex];
+            const auto& placement = flatLayout_.placements[panelIndex];
             auto toScreen2d = [&](double x, double y) {
-                return QPointF(offsetX + (x + layout.shift.x()) * scale,
-                               offsetY + (y + layout.shift.y()) * scale);
+                return screen(placement.transform.map(QPointF(x, y)));
             };
 
             std::map<std::pair<int, int>, int> edgeUseCount;
@@ -722,7 +669,7 @@ protected:
                 painter.drawLine(toScreen2d(a.x, a.y), toScreen2d(bVertex.x, bVertex.y));
             }
 
-            painter.setPen(QPen(stroke, 1.6));
+            painter.setPen(QPen(stroke, 1.2));
             painter.setBrush(Qt::NoBrush);
             if (!panel.outline.empty()) {
                 QPolygonF outline;
@@ -747,13 +694,37 @@ protected:
                     painter.drawLine(toScreen2d(a.x, a.y), toScreen2d(bVertex.x, bVertex.y));
                 }
             }
-
-            painter.setPen(QColor(QStringLiteral("#c9d3dc")));
-            const QPointF labelPoint = toScreen2d(layout.bounds.minX, layout.bounds.minY);
-            painter.drawText(QPointF(labelPoint.x(), labelPoint.y() - 4.0), panel.name);
         }
 
-        const QRectF legend(drawArea.right() - 174.0, drawArea.top() + 2.0, 150.0, 10.0);
+        // Put labels inside the pieces, after all edges have been drawn.
+        // Compact IDs keep a dense layout legible. Zoom reveals full names.
+        QFont labelFont = painter.font();
+        labelFont.setPixelSize(11);
+        labelFont.setWeight(QFont::DemiBold);
+        painter.setFont(labelFont);
+        const QFontMetricsF metrics(labelFont);
+        const bool compact = flatLayout_.typicalSize * scale < 66.;
+        std::vector<QRectF> labels;
+        for (std::size_t i = 0; i < result_.panels.size(); ++i) {
+            const auto& panel = result_.panels[i];
+            const auto anchor = screen(flatLayout_.placements[i].labelCenter);
+            if (!drawArea.contains(anchor)) continue;
+            const auto label = compact && panel.index > 0 ? QString::number(panel.index) : panel.name;
+            QRectF box(0., 0., metrics.horizontalAdvance(label) + 6., metrics.height() + 1.);
+            box.moveCenter(anchor);
+            if (std::any_of(labels.begin(), labels.end(), [&](const QRectF& other) {
+                    return other.intersects(box);
+                })) continue;
+            labels.push_back(box.adjusted(-1., -1., 1., 1.));
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(QColor(16, 31, 45, 212));
+            painter.drawRoundedRect(box, 3., 3.);
+            painter.setPen(Qt::white);
+            painter.drawText(box, Qt::AlignCenter, label);
+        }
+        painter.restore();
+
+        const QRectF legend(canvas.right() - 174.0, canvas.top() + 19.0, 150.0, 8.0);
         for (int idx = 0; idx < static_cast<int>(legend.width()); ++idx) {
             const double t = static_cast<double>(idx) / std::max(1.0, legend.width() - 1.0);
             painter.setPen(stressColor(stressMin + (stressMax - stressMin) * t, stressMin, stressMax));
@@ -761,6 +732,7 @@ protected:
                              QPointF(legend.left() + idx, legend.bottom()));
         }
         painter.setPen(QColor(QStringLiteral("#c9d3dc")));
+        painter.setBrush(Qt::NoBrush);
         painter.drawRect(legend);
         painter.drawText(QPointF(legend.left(), legend.bottom() + 14.0),
                          QStringLiteral("%1").arg(formatStressCloudMpa(stressMin, 3)));
@@ -768,7 +740,7 @@ protected:
                          Qt::AlignRight,
                          QStringLiteral("%1").arg(formatStressCloudMpa(stressMax, 3)));
         painter.drawText(QPointF(legend.left(), legend.top() - 4.0),
-                         QCoreApplication::translate("CGCS", "\u56de\u4ee3\u5e73\u8861\u5e94\u529b\u4e91\u56fe (MPa)"));
+                         QCoreApplication::translate("CGCS", "单片拉回应力云图 (MPa)"));
     }
 
 private:
@@ -1226,7 +1198,9 @@ private:
             painter.setPen(QPen(QColor(150, 110, 30, 190), 0.8));
             painter.setBrush(QColor(230, 176, 66, 130));
             for (const gt::model::MembraneCuttingInteractiveLine& line : interactivePreview_.manualLines) {
-                for (std::size_t pointIndex = 1; pointIndex + 1 < line.controlPoints.size(); ++pointIndex) {
+                // Structural lines often end on another line, away from the membrane perimeter.
+                const std::size_t trim = line.structural ? 0 : 1;
+                for (std::size_t pointIndex = trim; pointIndex + trim < line.controlPoints.size(); ++pointIndex) {
                     const gt::model::MembraneCuttingControlPoint& control = line.controlPoints[pointIndex];
                     if (control.id == selectedInteractivePointId_) {
                         continue;
@@ -1324,7 +1298,7 @@ private:
         };
 
         int bestPointId = 0;
-        double bestDistance2 = 10.0 * 10.0;
+        double bestDistance2 = 5.0 * 5.0;
         for (const gt::model::MembraneCuttingControlPoint& point : interactivePreview_.boundaryPoints) {
             const QPointF screen = toScreen(projectPreviewPoint(point.xyz));
             const double dx = screen.x() - static_cast<double>(pos.x());
@@ -1337,7 +1311,8 @@ private:
         }
         if (!hideLineInteriorControlPoints_) {
             for (const gt::model::MembraneCuttingInteractiveLine& line : interactivePreview_.manualLines) {
-                for (std::size_t pointIndex = 1; pointIndex + 1 < line.controlPoints.size(); ++pointIndex) {
+                const std::size_t trim = line.structural ? 0 : 1;
+                for (std::size_t pointIndex = trim; pointIndex + trim < line.controlPoints.size(); ++pointIndex) {
                     const gt::model::MembraneCuttingControlPoint& point = line.controlPoints[pointIndex];
                     const QPointF screen = toScreen(projectPreviewPoint(point.xyz));
                     const double dx = screen.x() - static_cast<double>(pos.x());
@@ -1438,6 +1413,7 @@ private:
     }
 
     gt::model::MembraneCuttingPatternResult result_;
+    gt::ui::MembranePatternPreviewLayout flatLayout_;
     gt::model::MembraneCuttingPatternPreview cuttingPreview_;
     gt::model::MembraneCuttingInteractivePreview interactivePreview_;
     const gt::model::GuiModel* guiModel_ = nullptr;
@@ -1471,12 +1447,8 @@ MembraneCuttingPatternDialog::MembraneCuttingPatternDialog(const gt::model::GuiM
     buildUiV2();
     applyEstimatedParameters();
     applySavedCuttingSettings(savedSettings);
-    clearGeneratedResult();
-    if (!savedSettings.isEmpty()) {
-        refreshCuttingPreview();
-    } else {
-        showUncutMembranePreview();
-    }
+    previousRegion_ = regionCombo_->currentIndex();
+    refreshCuttingPreview();
 }
 
 MembraneCuttingPatternDialog::~MembraneCuttingPatternDialog() = default;
@@ -1495,13 +1467,16 @@ const gt::model::MembraneCuttingCutBackModelSummary& MembraneCuttingPatternDialo
 
 QJsonObject MembraneCuttingPatternDialog::savedCuttingSettings() const {
     QJsonObject root;
-    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("version"), 3);
+    const auto key = geometryKey();
+    root.insert(QStringLiteral("geometryKey"), key);
     root.insert(QStringLiteral("targetMembraneElementIds"), intVectorToJsonArray(activeMembraneElementIds()));
 
     const gt::model::MembraneCuttingPatternOptions patternOptions = currentOptions();
     QJsonObject patternObject;
     patternObject.insert(QStringLiteral("lineMode"), lineModeValue(patternOptions.lineMode));
     patternObject.insert(QStringLiteral("stripWidth"), patternOptions.stripWidth);
+    patternObject.insert(QStringLiteral("partitionByStructure"), patternOptions.partitionByStructure);
     patternObject.insert(QStringLiteral("directionAngle"), patternOptions.directionAngle);
     patternObject.insert(QStringLiteral("seamAllowance"), patternOptions.seamAllowance);
     patternObject.insert(QStringLiteral("relaxationIterations"), patternOptions.relaxationIterations);
@@ -1530,17 +1505,43 @@ QJsonObject MembraneCuttingPatternDialog::savedCuttingSettings() const {
         line.insert(QStringLiteral("endV"), seed.endV);
         line.insert(QStringLiteral("startOnBoundary"), seed.startOnBoundary);
         line.insert(QStringLiteral("endOnBoundary"), seed.endOnBoundary);
+        if (!seed.structuralSubnodes.empty()) {
+            line.insert(QStringLiteral("structuralSubnodes"), intVectorToJsonArray(seed.structuralSubnodes));
+        }
         line.insert(QStringLiteral("autoGenerated"),
                     idx < lineSeedAutoFlags_.size() ? lineSeedAutoFlags_[idx] : false);
         lines.append(line);
     }
     interactiveObject.insert(QStringLiteral("manualLines"), lines);
+    // An explicitly empty list (all structural cuts deleted) must stay empty on reload.
+    interactiveObject.insert(QStringLiteral("structuralLinesMaterialized"), patternOptions.partitionByStructure);
     interactiveObject.insert(QStringLiteral("lineListEdited"), lineListEdited_);
     root.insert(QStringLiteral("interactiveOptions"), interactiveObject);
     if (!drawingExportSettings_.isEmpty()) {
         root.insert(QStringLiteral("drawingExport"), drawingExportSettings_);
     }
+    auto byRegion = settingsByRegion_;
+    byRegion.insert(key, root);
+    root.insert(QStringLiteral("byRegion"), byRegion);
     return root;
+}
+
+QString MembraneCuttingPatternDialog::geometryKey() const {
+    QByteArray data;
+    QDataStream stream(&data, QIODevice::WriteOnly);
+    for (int id : activeMembraneElementIds()) {
+        stream << qint32(id);
+        const auto* element = guiModel_.findElement(id);
+        if (!element) continue;
+        for (int sub : element->subnodeIds) {
+            stream << qint32(sub);
+            if (const auto* node = guiModel_.findSubnode(sub)) {
+                const auto& p = node->preciseLocalCoord;
+                stream << p.x() << p.y() << p.z();
+            }
+        }
+    }
+    return QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
 }
 
 void MembraneCuttingPatternDialog::stageCuttingSettings() {
@@ -1666,12 +1667,18 @@ void MembraneCuttingPatternDialog::buildUiV2() {
     cutLineForm->setVerticalSpacing(3);
 
     regionCombo_ = new QComboBox(cutLineFormHost);
+    regionCombo_->setObjectName("cuttingRegion");
     for (std::size_t idx = 0; idx < regions_.size(); ++idx) {
         regionCombo_->addItem(regions_[idx].name, static_cast<int>(idx));
     }
     cutLineForm->addRow(QCoreApplication::translate("CGCS", "\u88c1\u526a\u5bf9\u8c61"), regionCombo_);
+    partitionCheck_ = new QCheckBox(QStringLiteral("按索和梁边界分区裁剪"), cutLineFormHost);
+    partitionCheck_->setObjectName("partitionByStructure");
+    partitionCheck_->setToolTip(QStringLiteral("沿索和启用梁与膜网格的共边生成可编辑的裁剪线，替换自动布幅线。可选线删除或继续手绘。取消勾选移除索梁线，保留手工线。"));
+    cutLineForm->addRow(partitionCheck_);
 
     cuttingLineModeCombo_ = new QComboBox(cutLineFormHost);
+    cuttingLineModeCombo_->setObjectName("cuttingLineMode");
     cuttingLineModeCombo_->addItem(QCoreApplication::translate("CGCS", "\u6d4b\u5730\u7ebf"),
                                    static_cast<int>(gt::model::MembraneCuttingLineMode::Geodesic));
     cuttingLineModeCombo_->addItem(QCoreApplication::translate("CGCS", "\u5782\u76f4\u7ebf"),
@@ -1681,6 +1688,7 @@ void MembraneCuttingPatternDialog::buildUiV2() {
     cutLineForm->addRow(QCoreApplication::translate("CGCS", "\u88c1\u526a\u7ebf\u7c7b\u578b"), cuttingLineModeCombo_);
 
     stripWidthSpin_ = new QDoubleSpinBox(cutLineFormHost);
+    stripWidthSpin_->setObjectName("cuttingStripWidth");
     stripWidthSpin_->setRange(0.001, 1000000.0);
     stripWidthSpin_->setDecimals(4);
     stripWidthSpin_->setSingleStep(0.1);
@@ -1690,6 +1698,7 @@ void MembraneCuttingPatternDialog::buildUiV2() {
     cutLineForm->addRow(QCoreApplication::translate("CGCS", "\u5e03\u5e45\u5bbd\u5ea6"), stripWidthSpin_);
 
     directionAngleSpin_ = new QDoubleSpinBox(cutLineFormHost);
+    directionAngleSpin_->setObjectName("cuttingDirection");
     directionAngleSpin_->setRange(-360.0, 360.0);
     directionAngleSpin_->setDecimals(2);
     directionAngleSpin_->setSingleStep(5.0);
@@ -1704,11 +1713,15 @@ void MembraneCuttingPatternDialog::buildUiV2() {
     pickCountRow->setContentsMargins(0, 0, 0, 0);
     pickCountRow->setSpacing(6);
     boundaryPointCountSpin_ = new QSpinBox(pickCountHost);
+    boundaryPointCountSpin_->setObjectName("boundaryPointCount");
+    boundaryPointCountSpin_->setKeyboardTracking(false);
     boundaryPointCountSpin_->setRange(8, 256);
     boundaryPointCountSpin_->setSingleStep(4);
     boundaryPointCountSpin_->setValue(56);
     boundaryPointCountSpin_->setToolTip(QCoreApplication::translate("CGCS", "\u5916\u8f6e\u5ed3\u4e0a\u53ef\u70b9\u9009\u7684\u5019\u9009\u70b9\u6570\uff1b\u8d8a\u5927\u8d8a\u5bb9\u6613\u7cbe\u7ec6\u5b9a\u4f4d\u624b\u52a8\u5206\u5272\u7ebf"));
     linePointCountSpin_ = new QSpinBox(pickCountHost);
+    linePointCountSpin_->setObjectName("linePointCount");
+    linePointCountSpin_->setKeyboardTracking(false);
     linePointCountSpin_->setRange(4, 128);
     linePointCountSpin_->setSingleStep(2);
     linePointCountSpin_->setValue(24);
@@ -1726,6 +1739,8 @@ void MembraneCuttingPatternDialog::buildUiV2() {
     refreshCuttingPreviewButton_->setToolTip(QCoreApplication::translate("CGCS", "\u5df2\u6709\u624b\u52a8\u7ebf\u65f6\u8ba1\u7b97\u771f\u5b9e\u88c1\u526a\u7ebf\u9884\u89c8\uff1b\u65e0\u7ebf\u65f6\u6309\u7c7b\u578b\u3001\u89d2\u5ea6\u548c\u5e03\u5e45\u5bbd\u5ea6\u81ea\u52a8\u751f\u6210\u88c1\u526a\u7ebf"));
     stageCuttingLinesButton_ = new QPushButton(QCoreApplication::translate("CGCS", "\u6682\u5b58\u88c1\u526a\u7ebf"), cutLineGroup);
     stageCuttingLinesButton_->setToolTip(QCoreApplication::translate("CGCS", "\u5c06\u5f53\u524d\u88c1\u526a\u7ebf\u5217\u8868\u548c\u88c1\u526a\u53c2\u6570\u6682\u5b58\u5230\u9879\u76ee\u6570\u636e\uff1b\u4fdd\u5b58\u9879\u76ee\u540e\u53ef\u5728\u4e0b\u6b21\u6253\u5f00\u65f6\u6062\u590d"));
+    refreshCuttingPreviewButton_->setObjectName("regenerateCutLines");
+    stageCuttingLinesButton_->setObjectName("stageCuttingLines");
     cutLineButtonRow->addWidget(refreshCuttingPreviewButton_, 1);
     cutLineButtonRow->addWidget(stageCuttingLinesButton_);
     cutLineLayout->addLayout(cutLineButtonRow);
@@ -1769,6 +1784,7 @@ void MembraneCuttingPatternDialog::buildUiV2() {
     auto* generateButton = new QPushButton(QCoreApplication::translate("CGCS", "\u5212\u5206\u5e76\u5c55\u5e73"), settingsGroup);
     generateButton->setDefault(true);
     divideButton_ = generateButton;
+    divideButton_->setObjectName("generatePattern");
     debugResultsButton_ = new QPushButton(QCoreApplication::translate("CGCS", "\u67e5\u770b\u7f51\u683c"), settingsGroup);
     debugResultsButton_->setToolTip(QCoreApplication::translate("CGCS", "\u663e\u793a\u540e\u7eed\u88c1\u526a\u5c55\u5e73\u4f7f\u7528\u7684\u5b9e\u9645\u7f51\u683c\u5212\u5206"));
     debugResultsButton_->setFlat(true);
@@ -1786,7 +1802,8 @@ void MembraneCuttingPatternDialog::buildUiV2() {
     previewLayout->setContentsMargins(10, 12, 10, 10);
     previewLayout->setSpacing(6);
     previewWidget_ = new MembranePatternPreviewWidget(previewGroup);
-    previewWidget_->setMinimumSize(640, 640);
+    previewWidget_->setObjectName("cuttingPreview");
+    previewWidget_->setMinimumSize(420, 360);
     previewWidget_->setInteractivePointPickedCallback([this](int pointId) {
         handleInteractivePointPicked(pointId);
     });
@@ -1796,6 +1813,7 @@ void MembraneCuttingPatternDialog::buildUiV2() {
         previewGroup);
     previewHintLabel->setStyleSheet(QStringLiteral("QLabel { color: #8a9aa5; font-size: 11px; }"));
     previewLayout->addWidget(previewHintLabel);
+    previewHint_ = previewHintLabel;
 
     auto* linesGroup = new QWidget(cutLineGroup);
     linesGroup->setFixedHeight(116);
@@ -1804,6 +1822,7 @@ void MembraneCuttingPatternDialog::buildUiV2() {
     linesLayout->setSpacing(8);
 
     lineTable_ = new QTableWidget(linesGroup);
+    lineTable_->setObjectName("cuttingLineTable");
     lineTable_->setColumnCount(4);
     lineTable_->setHorizontalHeaderLabels({
         QStringLiteral("#"),
@@ -1834,10 +1853,14 @@ void MembraneCuttingPatternDialog::buildUiV2() {
     deleteLineButton_ = new QPushButton(QCoreApplication::translate("CGCS", "\u5220\u9664"), lineOpsHost);
     copyLineButton_ = new QPushButton(QCoreApplication::translate("CGCS", "\u590d\u5236"), lineOpsHost);
     copyLineButton_->setToolTip(QCoreApplication::translate("CGCS", "\u590d\u5236\u9009\u4e2d\u7ebf\u5e76\u6309\u201c\u5e73\u79fb\u201d\u8ddd\u79bb\u504f\u79fb\u653e\u7f6e"));
+    deleteLineButton_->setObjectName("deleteCuttingLine");
+    deleteLineButton_->setToolTip(QStringLiteral("选中表格行或按住 Ctrl 单击裁剪线，再点击删除或按 Delete"));
+    copyLineButton_->setObjectName("copyCuttingLine");
     lineOpsGrid->addWidget(deleteLineButton_, 0, 0);
     lineOpsGrid->addWidget(copyLineButton_, 0, 1);
 
     translateOffsetSpin_ = new QDoubleSpinBox(lineOpsHost);
+    translateOffsetSpin_->setObjectName("cuttingTranslateOffset");
     translateOffsetSpin_->setRange(-1000000.0, 1000000.0);
     translateOffsetSpin_->setDecimals(3);
     translateOffsetSpin_->setSingleStep(0.1);
@@ -1845,10 +1868,12 @@ void MembraneCuttingPatternDialog::buildUiV2() {
     translateOffsetSpin_->setSuffix(QStringLiteral(" m"));
     translateOffsetSpin_->setToolTip(QCoreApplication::translate("CGCS", "\u6cbf\u88c1\u526a\u7ebf\u6cd5\u5411\u7684\u5e73\u79fb\u8ddd\u79bb\uff0c\u6b63\u8d1f\u51b3\u5b9a\u65b9\u5411"));
     translateLineButton_ = new QPushButton(QCoreApplication::translate("CGCS", "\u5e73\u79fb"), lineOpsHost);
+    translateLineButton_->setObjectName("translateCuttingLine");
     lineOpsGrid->addWidget(translateOffsetSpin_, 1, 0);
     lineOpsGrid->addWidget(translateLineButton_, 1, 1);
 
     rotateAngleSpin_ = new QDoubleSpinBox(lineOpsHost);
+    rotateAngleSpin_->setObjectName("cuttingRotateAngle");
     rotateAngleSpin_->setRange(-180.0, 180.0);
     rotateAngleSpin_->setDecimals(1);
     rotateAngleSpin_->setSingleStep(5.0);
@@ -1856,6 +1881,7 @@ void MembraneCuttingPatternDialog::buildUiV2() {
     rotateAngleSpin_->setSuffix(QStringLiteral(" \u00b0"));
     rotateAngleSpin_->setToolTip(QCoreApplication::translate("CGCS", "\u7ed5\u88c1\u526a\u7ebf\u4e2d\u70b9\u7684\u65cb\u8f6c\u89d2\u5ea6\uff0c\u9006\u65f6\u9488\u4e3a\u6b63"));
     rotateLineButton_ = new QPushButton(QCoreApplication::translate("CGCS", "\u65cb\u8f6c"), lineOpsHost);
+    rotateLineButton_->setObjectName("rotateCuttingLine");
     lineOpsGrid->addWidget(rotateAngleSpin_, 2, 0);
     lineOpsGrid->addWidget(rotateLineButton_, 2, 1);
 
@@ -1863,6 +1889,8 @@ void MembraneCuttingPatternDialog::buildUiV2() {
     undoManualLineButton_->setToolTip(QCoreApplication::translate("CGCS", "\u79fb\u9664\u5217\u8868\u4e2d\u6700\u540e\u4e00\u6761\u88c1\u526a\u7ebf"));
     clearManualLinesButton_ = new QPushButton(QCoreApplication::translate("CGCS", "\u6e05\u7a7a"), lineOpsHost);
     clearManualLinesButton_->setToolTip(QCoreApplication::translate("CGCS", "\u79fb\u9664\u5217\u8868\u4e2d\u5168\u90e8\u88c1\u526a\u7ebf\uff08\u5305\u542b\u81ea\u52a8\u751f\u6210\u7684\u7ebf\uff09"));
+    undoManualLineButton_->setObjectName("undoCuttingLine");
+    clearManualLinesButton_->setObjectName("clearCuttingLines");
     lineOpsGrid->addWidget(undoManualLineButton_, 3, 0);
     lineOpsGrid->addWidget(clearManualLinesButton_, 3, 1);
     lineOpsGrid->setColumnStretch(0, 3);
@@ -1902,6 +1930,8 @@ void MembraneCuttingPatternDialog::buildUiV2() {
     detailResultsButton_->setEnabled(false);
     cutBackModelButton_ = new QPushButton(QCoreApplication::translate("CGCS", "\u751f\u6210\u56de\u4ee3\u6a21\u578b"), resultGroup);
     cutBackModelButton_->setEnabled(false);
+    cutBackModelButton_->setText(QStringLiteral("回代与平衡校核…"));
+    cutBackModelButton_->setObjectName("cutBackReviewButton");
     cutBackModelButton_->setToolTip(QCoreApplication::translate("CGCS", "\u628a\u88c1\u526a\u7247\u91cd\u65b0\u88c5\u914d\u4e3a\u53ef\u6c42\u89e3\u7684\u8bbe\u8ba1\u6a21\u578b\uff0c\u9a8c\u8bc1\u56de\u4ee3\u5e73\u8861"));
     exportDxfButton_ = new QPushButton(QCoreApplication::translate("CGCS", "\u5bfc\u51fa\u65bd\u5de5\u56fe DXF"), resultGroup);
     exportDxfButton_->setToolTip(QStringLiteral("\u5bfc\u51fa 1:1 \u88c1\u526a\u65bd\u5de5\u56fe\uff1a\u88c1\u526a\u7ebf/\u51c0\u7ebf\u5206\u5c42\u3001\u7f1d\u8fb9\u4e0e\u8fb9\u754c\u5916\u653e\u3001\u5bf9\u4f4d\u6807\u8bb0\u3001"
@@ -1929,15 +1959,27 @@ void MembraneCuttingPatternDialog::buildUiV2() {
     leftLayout->addWidget(resultGroup, 0);
     leftLayout->addStretch(1);
 
-    bodyLayout->addWidget(leftPanel, 0, 0);
+    auto* scroll = new QScrollArea(body);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setMinimumWidth(398);
+    scroll->setMaximumWidth(416);
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setWidget(leftPanel);
+    bodyLayout->addWidget(scroll, 0, 0);
+    bodyLayout->setColumnStretch(1, 1);
     bodyLayout->addWidget(previewGroup, 0, 1);
     rootLayout->addWidget(body, 1);
 
     statusLabel_ = new QLabel(this);
-    statusLabel_->hide();
+    statusLabel_->setObjectName("cuttingStatus");
+    statusLabel_->setTextFormat(Qt::PlainText);
+    statusLabel_->setWordWrap(true);
+    statusLabel_->setMinimumHeight(34);
+    statusLabel_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     auto* closeRow = new QHBoxLayout();
     closeRow->setContentsMargins(0, 0, 0, 0);
-    closeRow->addStretch(1);
+    closeRow->addWidget(statusLabel_, 1);
     auto* closeButton = new QPushButton(QCoreApplication::translate("CGCS", "关闭"), this);
     closeButton->setAutoDefault(false);
     closeRow->addWidget(closeButton, 0, Qt::AlignRight);
@@ -1945,17 +1987,13 @@ void MembraneCuttingPatternDialog::buildUiV2() {
 
     auto invalidateCuttingLines = [this]() {
         markCuttingSettingsModified();
+        if (partitionCheck_->isChecked()) return;
         manualLineSeeds_.clear();
         lineSeedAutoFlags_.clear();
         lineListEdited_ = false;
         selectedInteractivePointId_ = 0;
-        lightweightCutLinePreview_ = false;
         firstLightweightLineSeedIndex_ = 0;
-        clearGeneratedResult();
-        showUncutMembranePreview();
-        if (lineTable_ != nullptr) {
-            lineTable_->setRowCount(0);
-        }
+        refreshCuttingPreview();
         setStatusText(QCoreApplication::translate("CGCS", "\u88c1\u526a\u7ebf\u53c2\u6570\u5df2\u4fee\u6539\uff0c\u70b9\u51fb\u201c\u751f\u6210/\u66f4\u65b0\u88c1\u526a\u7ebf\u201d\u540e\u518d\u5212\u5206\u3002"));
     };
     auto invalidateGeneratedResult = [this]() {
@@ -1978,8 +2016,7 @@ void MembraneCuttingPatternDialog::buildUiV2() {
                 std::min(firstLightweightLineSeedIndex_, static_cast<int>(manualLineSeeds_.size()));
         }
         selectedInteractivePointId_ = 0;
-        lightweightCutLinePreview_ =
-            firstLightweightLineSeedIndex_ < static_cast<int>(manualLineSeeds_.size());
+        lineTable_->clearSelection();
         refreshCuttingPreview();
     });
     connect(clearManualLinesButton_, &QPushButton::clicked, this, [this]() {
@@ -1988,35 +2025,35 @@ void MembraneCuttingPatternDialog::buildUiV2() {
         lineSeedAutoFlags_.clear();
         lineListEdited_ = false;
         selectedInteractivePointId_ = 0;
-        lightweightCutLinePreview_ = false;
         firstLightweightLineSeedIndex_ = 0;
         refreshCuttingPreview();
     });
     connect(regionCombo_, qOverload<int>(&QComboBox::currentIndexChanged),
             this, &MembraneCuttingPatternDialog::handleRegionChanged);
+    connect(partitionCheck_, &QCheckBox::toggled, this, [this](bool enabled) {
+        markCuttingSettingsModified();
+        setStructuralCutLines(enabled);
+        refreshCuttingPreview();
+    });
     connect(cuttingLineModeCombo_, qOverload<int>(&QComboBox::currentIndexChanged),
             this, [this]() {
                 markCuttingSettingsModified();
+                if (partitionCheck_->isChecked()) return;
                 if (!lineListEdited_ && !manualLineSeeds_.empty()) {
                     manualLineSeeds_.clear();
                     lineSeedAutoFlags_.clear();
                     selectedInteractivePointId_ = 0;
-                    lightweightCutLinePreview_ = false;
                     firstLightweightLineSeedIndex_ = 0;
-                    clearGeneratedResult();
-                    showUncutMembranePreview();
-                    if (lineTable_ != nullptr) {
-                        lineTable_->setRowCount(0);
-                    }
+                    refreshCuttingPreview();
                     setStatusText(QCoreApplication::translate("CGCS", "\u88c1\u526a\u7ebf\u7c7b\u578b\u5df2\u4fee\u6539\uff0c\u70b9\u51fb\u201c\u751f\u6210/\u66f4\u65b0\u88c1\u526a\u7ebf\u201d\u91cd\u65b0\u81ea\u52a8\u751f\u6210\u3002"));
                     return;
                 }
                 updateWorkflowState();
             });
     connect(boundaryPointCountSpin_, qOverload<int>(&QSpinBox::valueChanged),
-            this, invalidateCuttingLines);
+            this, &MembraneCuttingPatternDialog::refreshControlPoints);
     connect(linePointCountSpin_, qOverload<int>(&QSpinBox::valueChanged),
-            this, invalidateCuttingLines);
+            this, &MembraneCuttingPatternDialog::refreshControlPoints);
     connect(stripWidthSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged),
             this, invalidateCuttingLines);
     connect(directionAngleSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged),
@@ -2024,14 +2061,21 @@ void MembraneCuttingPatternDialog::buildUiV2() {
     connect(lineTable_, &QTableWidget::itemSelectionChanged,
             this, &MembraneCuttingPatternDialog::handleLineSelectionChanged);
     connect(deleteLineButton_, &QPushButton::clicked, this, &MembraneCuttingPatternDialog::deleteSelectedLine);
+    for (QWidget* host : {static_cast<QWidget*>(lineTable_), static_cast<QWidget*>(previewWidget_)}) {
+        auto* shortcut = new QShortcut(QKeySequence(Qt::Key_Delete), host);
+        shortcut->setContext(Qt::WidgetWithChildrenShortcut);
+        connect(shortcut, &QShortcut::activated, this, &MembraneCuttingPatternDialog::deleteSelectedLine);
+    }
     connect(copyLineButton_, &QPushButton::clicked, this, &MembraneCuttingPatternDialog::copySelectedLine);
     connect(translateLineButton_, &QPushButton::clicked, this, &MembraneCuttingPatternDialog::translateSelectedLine);
     connect(rotateLineButton_, &QPushButton::clicked, this, &MembraneCuttingPatternDialog::rotateSelectedLine);
     previewWidget_->setLinePickedCallback([this](int seedIndex) {
         handleLinePicked(seedIndex);
     });
-    connect(seamAllowanceSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged),
-            this, invalidateGeneratedResult);
+    connect(seamAllowanceSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged), this, [this](double v) {
+        markCuttingSettingsModified();
+        if (hasGeneratedResult_) result_.seamAllowance = v;
+    });
     connect(relaxationSpin_, qOverload<double>(&QDoubleSpinBox::valueChanged),
             this, invalidateGeneratedResult);
     connect(seamCouplingRefinementCheck_, &QCheckBox::toggled,
@@ -2060,42 +2104,60 @@ std::vector<int> MembraneCuttingPatternDialog::activeMembraneElementIds() const 
     return regions_[static_cast<std::size_t>(regionIndex)].elementIds;
 }
 
-void MembraneCuttingPatternDialog::showUncutMembranePreview() {
-    if (previewWidget_ == nullptr) {
-        return;
-    }
-    const std::vector<int> targetIds = activeMembraneElementIds();
-    if (targetIds.empty()) {
-        previewWidget_->clearCuttingPreview();
-        lastInteractivePreview_ = gt::model::MembraneCuttingInteractivePreview{};
-        return;
-    }
-
-    gt::model::MembraneCuttingPatternPreview preview;
-    preview.sourceMembraneElementIds = targetIds;
-    preview.note = QStringLiteral("\u672a\u751f\u6210\u88c1\u526a\u7ebf\uff0c\u4ec5\u663e\u793a\u5f53\u524d\u819c\u7247\u3002");
-    gt::model::MembraneCuttingInteractivePreview interactivePreview;
-    const bool hasInteractivePreview =
-        gt::model::MembraneCuttingPatternService::buildInteractivePreview(guiModel_,
-                                                                          targetIds,
-                                                                          currentInteractiveOptions(),
-                                                                          &interactivePreview,
-                                                                          nullptr,
-                                                                          lightweightCutLinePreview_,
-                                                                          firstLightweightLineSeedIndex_,
-                                                                          &interactivePreviewCache_);
-    previewWidget_->setCuttingPreview(guiModel_, targetIds, preview);
-    previewWidget_->setHideLineInteriorControlPoints(false);
-    if (hasInteractivePreview) {
-        previewWidget_->setInteractivePreview(interactivePreview, selectedInteractivePointId_);
-        lastInteractivePreview_ = interactivePreview;
-        refreshLineTable(interactivePreview);
-    } else {
-        lastInteractivePreview_ = gt::model::MembraneCuttingInteractivePreview{};
-        if (lineTable_ != nullptr) {
-            lineTable_->setRowCount(0);
+void MembraneCuttingPatternDialog::setStructuralCutLines(bool enabled) {
+    // The switch controls which automatic source is used. After materialization
+    // the list owns the geometry, including deletions and manually added cuts.
+    std::vector<gt::model::MembraneCuttingManualLineSeed> lines;
+    const auto ids = activeMembraneElementIds();
+    if (enabled && !ids.empty()) {
+        const auto options = currentOptions();
+        QString error;
+        bool ok = false;
+        runBusy(QStringLiteral("正在生成索梁裁剪线…"), [&] {
+            ok = gt::model::MembraneCuttingPatternService::materializeAutoCutLineSeeds(
+                guiModel_, ids, options, &lines, &error);
+        });
+        if (!ok) {
+            const QSignalBlocker blocker(partitionCheck_);
+            partitionCheck_->setChecked(false);
+            QMessageBox::warning(this, QStringLiteral("膜结构裁剪"),
+                                 error.isEmpty() ? QStringLiteral("无法生成索梁裁剪线。") : error);
+            return;
         }
     }
+
+    std::vector<bool> flags(lines.size(), true);
+    for (std::size_t i = 0; i < manualLineSeeds_.size(); ++i) {
+        const auto& line = manualLineSeeds_[i];
+        if (!line.structuralSubnodes.empty() || (enabled && lineSeedAutoFlags_[i])) continue;
+        lines.push_back(line);
+        flags.push_back(lineSeedAutoFlags_[i]);
+    }
+    manualLineSeeds_ = std::move(lines);
+    lineSeedAutoFlags_ = std::move(flags);
+    lineListEdited_ = std::find(lineSeedAutoFlags_.begin(), lineSeedAutoFlags_.end(), false) != lineSeedAutoFlags_.end();
+    firstLightweightLineSeedIndex_ = static_cast<int>(manualLineSeeds_.size());
+    selectedInteractivePointId_ = 0;
+    lineTable_->clearSelection();
+}
+
+void MembraneCuttingPatternDialog::refreshControlPoints() {
+    // Older projects can still contain endpoints addressed by a control point
+    // number. Freeze those UVs before changing the sampling density.
+    for (const auto& line : lastInteractivePreview_.manualLines) {
+        if (line.seedIndex < 0 || static_cast<std::size_t>(line.seedIndex) >= manualLineSeeds_.size()
+            || line.controlPoints.size() < 2) continue;
+        auto& seed = manualLineSeeds_[line.seedIndex];
+        if (seed.hasUv) continue;
+        seed.startU = line.controlPoints.front().u;
+        seed.startV = line.controlPoints.front().v;
+        seed.endU = line.controlPoints.back().u;
+        seed.endV = line.controlPoints.back().v;
+        seed.hasUv = true;
+    }
+    markCuttingSettingsModified();
+    selectedInteractivePointId_ = 0;
+    refreshCuttingPreview();
 }
 
 void MembraneCuttingPatternDialog::applyEstimatedParameters() {
@@ -2140,7 +2202,17 @@ void MembraneCuttingPatternDialog::applySavedCuttingSettings(const QJsonObject& 
         }
     }
 
-    const QJsonObject patternObject = settings.value(QStringLiteral("patternOptions")).toObject();
+    if (settings.contains("byRegion")) settingsByRegion_ = settings.value("byRegion").toObject();
+    const auto key = geometryKey();
+    const bool sameIds = !savedIds.empty() && savedIds == sortedUniqueVector(activeMembraneElementIds());
+    const bool sameGeometry = !settings.contains("geometryKey") || key == settings.value("geometryKey").toString();
+    const auto active = (sameIds && sameGeometry) ? settings : settingsByRegion_.value(key).toObject();
+    if (active.isEmpty()) return;
+    const QJsonObject patternObject = active.value(QStringLiteral("patternOptions")).toObject();
+    {
+        const QSignalBlocker block(partitionCheck_);
+        partitionCheck_->setChecked(patternObject.value("partitionByStructure").toBool());
+    }
     if (!patternObject.isEmpty()) {
         if (cuttingLineModeCombo_ != nullptr) {
             const QSignalBlocker blocker(cuttingLineModeCombo_);
@@ -2182,10 +2254,7 @@ void MembraneCuttingPatternDialog::applySavedCuttingSettings(const QJsonObject& 
         }
     }
 
-    const QJsonObject interactiveObject = settings.value(QStringLiteral("interactiveOptions")).toObject();
-    if (interactiveObject.isEmpty()) {
-        return;
-    }
+    const QJsonObject interactiveObject = active.value(QStringLiteral("interactiveOptions")).toObject();
     if (boundaryPointCountSpin_ != nullptr) {
         const QSignalBlocker blocker(boundaryPointCountSpin_);
         boundaryPointCountSpin_->setValue(interactiveObject.value(QStringLiteral("boundaryPointCount"))
@@ -2216,18 +2285,22 @@ void MembraneCuttingPatternDialog::applySavedCuttingSettings(const QJsonObject& 
         seed.endV = line.value(QStringLiteral("endV")).toDouble(0.0);
         seed.startOnBoundary = line.value(QStringLiteral("startOnBoundary")).toBool(true);
         seed.endOnBoundary = line.value(QStringLiteral("endOnBoundary")).toBool(true);
-        if (!seed.hasUv && seed.startPointId <= 0 && seed.endPointId <= 0) {
+        seed.structuralSubnodes = intVectorFromJsonArray(line.value(QStringLiteral("structuralSubnodes")));
+        if (seed.structuralSubnodes.empty() && !seed.hasUv && seed.startPointId <= 0 && seed.endPointId <= 0) {
             continue;
         }
         manualLineSeeds_.push_back(seed);
-        lineSeedAutoFlags_.push_back(line.value(QStringLiteral("autoGenerated")).toBool(false));
+        lineSeedAutoFlags_.push_back(!seed.structuralSubnodes.empty() || line.value(QStringLiteral("autoGenerated")).toBool());
     }
     lineListEdited_ = interactiveObject.value(QStringLiteral("lineListEdited")).toBool(!manualLineSeeds_.empty());
     firstLightweightLineSeedIndex_ = static_cast<int>(manualLineSeeds_.size());
-    lightweightCutLinePreview_ = false;
     selectedInteractivePointId_ = 0;
     if (lineTable_ != nullptr) {
         lineTable_->clearSelection();
+    }
+    // Older projects stored a switch and the separate, inactive list of hand-drawn cuts.
+    if (partitionCheck_->isChecked() && !interactiveObject.value("structuralLinesMaterialized").toBool()) {
+        setStructuralCutLines(true);
     }
 }
 
@@ -2253,6 +2326,7 @@ gt::model::MembraneCuttingPatternOptions MembraneCuttingPatternDialog::currentOp
         const int modeValue = cuttingLineModeCombo_->currentData().toInt();
         options.lineMode = lineModeFromValue(modeValue);
     }
+    options.partitionByStructure = partitionCheck_->isChecked();
     options.stripWidth = stripWidthSpin_ != nullptr ? stripWidthSpin_->value() : options.stripWidth;
     const double angleDeg = directionAngleSpin_ != nullptr ? directionAngleSpin_->value() : 0.0;
     options.directionAngle = angleDeg * 3.14159265358979323846 / 180.0;
@@ -2311,189 +2385,158 @@ void MembraneCuttingPatternDialog::runBusy(const QString& text, const std::funct
 }
 
 void MembraneCuttingPatternDialog::refreshCuttingPreview() {
-    const std::vector<int> targetIds = activeMembraneElementIds();
+    const auto targetIds = activeMembraneElementIds();
+    cutLinePreviewValid_ = false;
     clearGeneratedResult();
-    if (previewWidget_ != nullptr) {
-        previewWidget_->clearCuttingPreview();
-    }
-    if (targetIds.empty()) {
-        return;
-    }
-
-    gt::model::MembraneCuttingPatternOptions previewOptions = currentOptions();
-    previewOptions.lineMode = gt::model::MembraneCuttingLineMode::Custom;
-    const gt::model::MembraneCuttingInteractiveOptions interactiveOptions = currentInteractiveOptions();
-    firstLightweightLineSeedIndex_ =
-        std::clamp(firstLightweightLineSeedIndex_,
-                   0,
-                   static_cast<int>(manualLineSeeds_.size()));
-    const bool hasLightweightPreviewLines =
-        firstLightweightLineSeedIndex_ < static_cast<int>(manualLineSeeds_.size());
-    lightweightCutLinePreview_ = hasLightweightPreviewLines;
+    firstLightweightLineSeedIndex_ = std::clamp(firstLightweightLineSeedIndex_, 0,
+                                                static_cast<int>(manualLineSeeds_.size()));
     const int lightweightStart = firstLightweightLineSeedIndex_;
-
-    // 测地裁剪线在密网格上要秒级：在工作线程里算，界面不卡死。
-    QString errorMessage;
-    gt::model::MembraneCuttingPatternPreview preview;
-    gt::model::MembraneCuttingInteractivePreview interactivePreview;
-    gt::model::MembraneCuttingInteractivePreviewCache previewCache = interactivePreviewCache_;
-    bool previewOk = false;
-    bool hasInteractivePreview = false;
-    runBusy(QStringLiteral("正在计算裁剪线..."), [&]() {
-        previewOk = gt::model::MembraneCuttingPatternService::buildPreview(guiModel_,
-                                                                           targetIds,
-                                                                           previewOptions,
-                                                                           &preview,
-                                                                           &errorMessage);
-        if (!previewOk) {
-            return;
-        }
-        hasInteractivePreview =
-            gt::model::MembraneCuttingPatternService::buildInteractivePreview(guiModel_,
-                                                                              targetIds,
-                                                                              interactiveOptions,
-                                                                              &interactivePreview,
-                                                                              nullptr,
-                                                                              hasLightweightPreviewLines,
-                                                                              lightweightStart,
-                                                                              &previewCache);
-    });
-    if (!previewOk) {
-        setStatusText(errorMessage.isEmpty() ? QCoreApplication::translate("CGCS", "裁剪线预览计算失败。") : errorMessage);
+    const bool lightweight = lightweightStart < static_cast<int>(manualLineSeeds_.size());
+    const auto options = currentInteractiveOptions();
+    auto cache = interactivePreviewCache_;
+    gt::model::MembraneCuttingInteractivePreview preview;
+    QString error;
+    bool ok = false;
+    if (!targetIds.empty()) {
+        const auto build = [&] {
+            ok = gt::model::MembraneCuttingPatternService::buildInteractivePreview(
+                guiModel_, targetIds, options, &preview, &error, lightweight, lightweightStart, &cache);
+        };
+        // Avoid a nested event loop during construction of the initial uncut view.
+        if (options.manualLines.empty()) build();
+        else runBusy(QStringLiteral("正在计算裁剪线…"), build);
+    }
+    if (!ok) {
+        interactivePreviewCache_ = {};
+        lastInteractivePreview_ = {};
+        selectedInteractivePointId_ = 0;
+        previewWidget_->clearCuttingPreview();
+        refreshLineTable(lastInteractivePreview_);
+        updateWorkflowState();
+        setStatusText(error.isEmpty() ? QStringLiteral("无法预览裁剪线，请检查裁剪对象及线列表。") : error);
         return;
     }
-    interactivePreviewCache_ = std::move(previewCache);
 
-    int autoLineCount = 0;
-    for (const bool autoFlag : lineSeedAutoFlags_) {
-        if (autoFlag) {
-            ++autoLineCount;
-        }
-    }
-    const int manualLineCount = static_cast<int>(manualLineSeeds_.size()) - autoLineCount;
-
-    // \u5217\u8868\u91cc\u7684\u7ebf\u7edf\u4e00\u7531\u4ea4\u4e92\u9884\u89c8\u7ed8\u5236\uff0c\u4e22\u5f03 buildPreview \u7684\u5e73\u9762\u4ea4\u7ebf\u907f\u514d\u91cd\u590d\u3002
-    preview.planes.clear();
-
-    QString statusText = QStringLiteral("\u88c1\u526a\u7ebf\uff1a\u5171 %1 \u6761\uff08\u81ea\u52a8 %2\uff0c\u624b\u52a8 %3\uff09\u3002")
-                             .arg(manualLineSeeds_.size())
-                             .arg(autoLineCount)
-                             .arg(manualLineCount);
-    if (selectedInteractivePointId_ > 0) {
-        statusText += QStringLiteral("\u5df2\u9009 1 \u4e2a\u8f6e\u5ed3\u70b9\uff0c\u518d\u70b9\u51fb\u53e6\u4e00\u4e2a\u70b9\u5b8c\u6210\u65b0\u88c1\u526a\u7ebf\u3002");
-    } else if (hasLightweightPreviewLines) {
-        statusText += QStringLiteral("\u5f53\u524d\u4e3a\u76f4\u7ebf\u8f7b\u91cf\u9884\u89c8\uff0c\u70b9\u51fb\u201c\u751f\u6210/\u66f4\u65b0\u88c1\u526a\u7ebf\u201d\u540e\u8ba1\u7b97\u771f\u5b9e\u88c1\u526a\u7ebf\u3002");
-    } else if (manualLineSeeds_.empty()) {
-        statusText += QStringLiteral("\u70b9\u51fb\u201c\u751f\u6210/\u66f4\u65b0\u88c1\u526a\u7ebf\u201d\u81ea\u52a8\u751f\u6210\uff0c\u6216\u5728\u9884\u89c8\u4e2d\u4f9d\u6b21\u70b9\u51fb\u4e24\u4e2a\u8f6e\u5ed3\u70b9\u624b\u52a8\u6dfb\u52a0\u3002");
-    } else {
-        statusText += QStringLiteral("\u53ef\u5728\u5217\u8868/\u9884\u89c8\u4e2d\u9009\u4e2d\u7ebf\u8fdb\u884c\u7f16\u8f91\uff0c\u786e\u8ba4\u540e\u70b9\u51fb\u201c\u5212\u5206\u5e76\u5c55\u5e73\u201d\u3002");
-    }
-    setStatusText(statusText,
-                  QCoreApplication::translate("CGCS", "\u88c1\u526a\u7ebf\u7c7b\u578b\uff1a%1\n\u819c\u5355\u5143\uff1a%2 \u4e2a\n\u9009\u4e2d\u7ebf\u53ef\u7528\uff1a\u5220\u9664/\u590d\u5236/\u5e73\u79fb/\u65cb\u8f6c")
-                      .arg(lineModeLabel(currentOptions().lineMode))
-                      .arg(preview.sourceMembraneElementIds.size()));
-
-    // 缓存交互预览：取点画 T 形分支线时按点 id 解析 uv（含线上的控制点）。
-    lastInteractivePreview_ = hasInteractivePreview
-                                  ? interactivePreview
-                                  : gt::model::MembraneCuttingInteractivePreview{};
-
-    if (previewWidget_ != nullptr) {
-        // 始终显示线上的控制点：支持在已有裁剪线上取点画 T 形分支线。
-        previewWidget_->setHideLineInteriorControlPoints(false);
-        previewWidget_->setCuttingPreview(guiModel_, targetIds, preview);
-        if (hasInteractivePreview) {
-            previewWidget_->setInteractivePreview(interactivePreview, selectedInteractivePointId_);
-        }
-    }
-    if (hasInteractivePreview) {
-        refreshLineTable(interactivePreview);
-    } else if (lineTable_ != nullptr) {
-        lineTable_->setRowCount(0);
-    }
+    // Use the same fitted frame and the same editable lines for drawing and
+    // picking. Regenerating a second set of partition edges would resurrect cuts.
+    interactivePreviewCache_ = std::move(cache);
+    lastInteractivePreview_ = std::move(preview);
+    gt::model::MembraneCuttingPatternPreview base;
+    base.sourceMembraneElementIds = targetIds;
+    base.origin = lastInteractivePreview_.origin;
+    base.axisU = lastInteractivePreview_.axisU;
+    base.axisV = lastInteractivePreview_.axisV;
+    base.axisN = lastInteractivePreview_.axisN;
+    previewWidget_->setCuttingPreview(guiModel_, targetIds, base);
+    previewWidget_->setHideLineInteriorControlPoints(false);
+    previewWidget_->setInteractivePreview(lastInteractivePreview_, selectedInteractivePointId_);
+    refreshLineTable(lastInteractivePreview_);
+    cutLinePreviewValid_ = lastInteractivePreview_.manualLines.size() == manualLineSeeds_.size();
     updateWorkflowState();
+    if (!cutLinePreviewValid_) {
+        setStatusText(QStringLiteral("部分裁剪线无效。请删除列表中标为无效的线，再重新添加。"));
+        return;
+    }
+
+    const int automatic = static_cast<int>(std::count(lineSeedAutoFlags_.begin(), lineSeedAutoFlags_.end(), true));
+    QString status = QStringLiteral("共 %1 条裁剪线（%2 %3，手动 %4）。")
+                         .arg(manualLineSeeds_.size())
+                         .arg(partitionCheck_->isChecked() ? QStringLiteral("索梁") : QStringLiteral("自动"))
+                         .arg(automatic).arg(manualLineSeeds_.size() - automatic);
+    if (manualLineSeeds_.empty()) {
+        status = QStringLiteral("当前无裁剪线，可直接整片展平，也可点击两点手动添加。");
+    } else if (lightweight) {
+        status += QStringLiteral("新线暂以直线显示，点击“更新裁剪线”计算实际路径。");
+    } else {
+        status += QStringLiteral("可选线删除或点击两点继续添加，确认后点击“划分并展平”。");
+    }
+    setStatusText(status, QStringLiteral("新线类型 %1，膜单元 %2 个。按住 Ctrl 单击只选线。")
+                              .arg(lineModeLabel(options.lineMode)).arg(targetIds.size()));
 }
 
-// \u201c\u751f\u6210/\u66f4\u65b0\u88c1\u526a\u7ebf\u201d\uff1a\u628a\u81ea\u52a8\u5206\u5272\u7269\u5316\u6210\u53ef\u7f16\u8f91\u7684\u7ebf\u5217\u8868\uff08\u66ff\u6362\u539f\u5217\u8868\uff09\uff0c\u81ea\u5b9a\u4e49
-// \u6a21\u5f0f\u5f97\u5230\u7a7a\u5217\u8868\u540e\u7531\u7528\u6237\u624b\u52a8\u52a0\u7ebf\u3002
-void MembraneCuttingPatternDialog::regenerateCutLines() {
-    const std::vector<int> targetIds = activeMembraneElementIds();
-    if (targetIds.empty()) {
+void MembraneCuttingPatternDialog::updatePartitionMode() {
+    const bool structural = partitionCheck_->isChecked();
+    stripWidthSpin_->setEnabled(!structural);
+    directionAngleSpin_->setEnabled(!structural);
+    if (previewWidget_->isShowingResult()) {
+        refreshCuttingPreviewButton_->setText(QStringLiteral("返回编辑裁剪线"));
+        refreshCuttingPreviewButton_->setToolTip(QStringLiteral("关闭当前预览结果，保留列表中的裁剪线继续编辑。"));
         return;
     }
-    if (lineListEdited_ && !manualLineSeeds_.empty()) {
+    previewHint_->setText(QStringLiteral("点两点添加裁剪线 · Ctrl + 单击选线 · Delete 删除 · 拖动旋转 · 滚轮缩放"));
+    if (manualLineSeeds_.empty()) {
+        refreshCuttingPreviewButton_->setText(structural ? QStringLiteral("生成索梁裁剪线") : QStringLiteral("生成裁剪线"));
+        refreshCuttingPreviewButton_->setToolTip(structural
+            ? QStringLiteral("沿索和启用梁与膜网格的共边生成可编辑的裁剪线。")
+            : QStringLiteral("按所选线型、方向角和布幅宽度生成裁剪线。"));
+    } else {
+        refreshCuttingPreviewButton_->setText(QStringLiteral("更新裁剪线"));
+        refreshCuttingPreviewButton_->setToolTip(QStringLiteral("计算列表中各条线的实际路径，保留手工线和删除操作。"));
+    }
+}
+
+void MembraneCuttingPatternDialog::regenerateCutLines() {
+    const auto targetIds = activeMembraneElementIds();
+    if (targetIds.empty()) return;
+
+    if (previewWidget_->isShowingResult() || !manualLineSeeds_.empty()) {
         selectedInteractivePointId_ = 0;
-        lightweightCutLinePreview_ = false;
         firstLightweightLineSeedIndex_ = static_cast<int>(manualLineSeeds_.size());
         refreshCuttingPreview();
         return;
     }
-
-    manualLineSeeds_.clear();
-    lineSeedAutoFlags_.clear();
-    lineListEdited_ = false;
-    selectedInteractivePointId_ = 0;
-    lightweightCutLinePreview_ = false;
-    firstLightweightLineSeedIndex_ = 0;
-
-    QString errorMessage;
-    std::vector<gt::model::MembraneCuttingManualLineSeed> seeds;
-    const gt::model::MembraneCuttingPatternOptions options = currentOptions();
-    bool seedsOk = false;
-    runBusy(QStringLiteral("正在生成裁剪线..."), [&]() {
-        seedsOk = gt::model::MembraneCuttingPatternService::materializeAutoCutLineSeeds(guiModel_,
-                                                                                       targetIds,
-                                                                                       options,
-                                                                                       &seeds,
-                                                                                       &errorMessage);
-    });
-    if (!seedsOk) {
-        setStatusText(errorMessage);
-        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "膜结构裁剪"), errorMessage);
-        return;
+    if (partitionCheck_->isChecked()) {
+        setStructuralCutLines(true);
+    } else {
+        QString error;
+        std::vector<gt::model::MembraneCuttingManualLineSeed> seeds;
+        const auto options = currentOptions();
+        bool ok = false;
+        runBusy(QStringLiteral("正在生成裁剪线…"), [&] {
+            ok = gt::model::MembraneCuttingPatternService::materializeAutoCutLineSeeds(
+                guiModel_, targetIds, options, &seeds, &error);
+        });
+        if (!ok) {
+            setStatusText(error);
+            QMessageBox::warning(this, QStringLiteral("膜结构裁剪"), error);
+            return;
+        }
+        manualLineSeeds_ = std::move(seeds);
+        lineListEdited_ = false;
+        selectedInteractivePointId_ = 0;
+        lineSeedAutoFlags_.assign(manualLineSeeds_.size(), true);
+        firstLightweightLineSeedIndex_ = static_cast<int>(manualLineSeeds_.size());
     }
-    manualLineSeeds_ = std::move(seeds);
-    lineSeedAutoFlags_.assign(manualLineSeeds_.size(), true);
-    firstLightweightLineSeedIndex_ = static_cast<int>(manualLineSeeds_.size());
     markCuttingSettingsModified();
     refreshCuttingPreview();
 }
 
 void MembraneCuttingPatternDialog::refreshLineTable(
     const gt::model::MembraneCuttingInteractivePreview& preview) {
-    if (lineTable_ == nullptr) {
-        return;
+    // Keep invalid entries selectable for deletion rather than silently hiding
+    // them or assigning their operation to the following visible cut.
+    std::vector<const gt::model::MembraneCuttingInteractiveLine*> lines(manualLineSeeds_.size());
+    for (const auto& line : preview.manualLines) {
+        if (line.seedIndex >= 0 && static_cast<std::size_t>(line.seedIndex) < lines.size())
+            lines[line.seedIndex] = &line;
     }
-    const int previousSeedIndex = selectedSeedIndex();
+    const int previous = selectedSeedIndex();
     const QSignalBlocker blocker(lineTable_);
-    lineTable_->setRowCount(static_cast<int>(preview.manualLines.size()));
-    int selectRow = -1;
-    for (int row = 0; row < static_cast<int>(preview.manualLines.size()); ++row) {
-        const gt::model::MembraneCuttingInteractiveLine& line =
-            preview.manualLines[static_cast<std::size_t>(row)];
-        const bool autoLine = line.seedIndex >= 0
-                              && static_cast<std::size_t>(line.seedIndex) < lineSeedAutoFlags_.size()
-                              && lineSeedAutoFlags_[static_cast<std::size_t>(line.seedIndex)];
-        const gt::model::MembraneCuttingLineMode lineMode =
-            line.seedIndex >= 0
-                    && static_cast<std::size_t>(line.seedIndex) < manualLineSeeds_.size()
-                ? manualLineSeeds_[static_cast<std::size_t>(line.seedIndex)].lineMode
-                : gt::model::MembraneCuttingLineMode::Geodesic;
-        QTableWidgetItem* numberItem = makeItem(QString::number(row + 1));
-        numberItem->setData(Qt::UserRole, line.seedIndex);
+    lineTable_->setRowCount(static_cast<int>(lines.size()));
+    for (int row = 0; row < lineTable_->rowCount(); ++row) {
+        const auto& seed = manualLineSeeds_[row];
+        const auto* line = lines[row];
+        auto* numberItem = makeItem(QString::number(row + 1));
+        numberItem->setData(Qt::UserRole, row);
         lineTable_->setItem(row, 0, numberItem);
-        lineTable_->setItem(row, 1, makeItem(autoLine ? QStringLiteral("\u81ea\u52a8") : QStringLiteral("\u624b\u52a8")));
-        lineTable_->setItem(row, 2, makeItem(manualLineModeLabel(lineMode)));
-        lineTable_->setItem(row, 3, makeItem(formatNumber(line.length3d, 3)));
-        if (line.seedIndex == previousSeedIndex) {
-            selectRow = row;
-        }
+        lineTable_->setItem(row, 1, makeItem(lineSeedAutoFlags_[row] ? QStringLiteral("自动") : QStringLiteral("手动")));
+        lineTable_->setItem(row, 2, makeItem(seed.structuralSubnodes.empty()
+                                           ? manualLineModeLabel(seed.lineMode) : QStringLiteral("索梁线")));
+        lineTable_->setItem(row, 3, makeItem(line ? formatNumber(line->length3d, 3) : QStringLiteral("无效")));
     }
-    if (selectRow >= 0) {
-        lineTable_->selectRow(selectRow);
-    } else {
-        lineTable_->clearSelection();
-    }
+    if (previous >= 0) lineTable_->selectRow(previous);
+    else lineTable_->clearSelection();
+    previewWidget_->setSelectedLineSeed(previous);
 }
 
 int MembraneCuttingPatternDialog::selectedSeedIndex() const {
@@ -2520,6 +2563,11 @@ int MembraneCuttingPatternDialog::selectedSeedIndex() const {
 void MembraneCuttingPatternDialog::handleLineSelectionChanged() {
     const int seedIndex = selectedSeedIndex();
     if (previewWidget_ != nullptr) {
+        if (seedIndex >= 0 && selectedInteractivePointId_ > 0) {
+            selectedInteractivePointId_ = 0;
+            previewWidget_->setInteractivePreview(lastInteractivePreview_, 0);
+            setStatusText(QStringLiteral("已选中第 %1 条裁剪线。").arg(seedIndex + 1));
+        }
         previewWidget_->setSelectedLineSeed(seedIndex);
     }
     updateWorkflowState();
@@ -2543,6 +2591,7 @@ void MembraneCuttingPatternDialog::deleteSelectedLine() {
     if (seedIndex < 0) {
         return;
     }
+    lineTable_->clearSelection();
     manualLineSeeds_.erase(manualLineSeeds_.begin() + seedIndex);
     lineSeedAutoFlags_.erase(lineSeedAutoFlags_.begin() + seedIndex);
     lineListEdited_ = true;
@@ -2554,8 +2603,6 @@ void MembraneCuttingPatternDialog::deleteSelectedLine() {
         std::clamp(firstLightweightLineSeedIndex_,
                    0,
                    static_cast<int>(manualLineSeeds_.size()));
-    lightweightCutLinePreview_ =
-        firstLightweightLineSeedIndex_ < static_cast<int>(manualLineSeeds_.size());
     markCuttingSettingsModified();
     refreshCuttingPreview();
 }
@@ -2593,12 +2640,11 @@ bool MembraneCuttingPatternDialog::applyTransformToSelected(double offsetDistanc
         firstLightweightLineSeedIndex_ = std::min(firstLightweightLineSeedIndex_, newSeedIndex);
     } else {
         manualLineSeeds_[static_cast<std::size_t>(seedIndex)] = transformed;
+        lineSeedAutoFlags_[static_cast<std::size_t>(seedIndex)] = false;
         firstLightweightLineSeedIndex_ = std::min(firstLightweightLineSeedIndex_, seedIndex);
     }
     lineListEdited_ = true;
     selectedInteractivePointId_ = 0;
-    lightweightCutLinePreview_ =
-        firstLightweightLineSeedIndex_ < static_cast<int>(manualLineSeeds_.size());
     markCuttingSettingsModified();
     refreshCuttingPreview();
     handleLinePicked(reselectSeedIndex);
@@ -2629,6 +2675,10 @@ void MembraneCuttingPatternDialog::rotateSelectedLine() {
 }
 
 void MembraneCuttingPatternDialog::generatePattern() {
+    if (!cutLinePreviewValid_) return;
+    selectedInteractivePointId_ = 0;
+    previewWidget_->setInteractivePreview(lastInteractivePreview_, 0);
+    clearGeneratedResult();
     const std::vector<int> targetIds = activeMembraneElementIds();
     if (targetIds.empty()) {
         QMessageBox::warning(this,
@@ -2706,7 +2756,7 @@ void MembraneCuttingPatternDialog::generatePattern() {
     updateSummary();
     if (!result_.warnings.isEmpty()) {
         const QString text = QStringLiteral("- ") + result_.warnings.join(QStringLiteral("\n- "));
-        setStatusText(QCoreApplication::translate("CGCS", "裁剪完成，有 %1 条需要注意的提示").arg(result_.warnings.size()), text);
+        statusLabel_->setToolTip(statusLabel_->toolTip() + "\n" + text);
         QMessageBox::warning(this, QCoreApplication::translate("CGCS", "膜结构裁剪"), QCoreApplication::translate("CGCS", "裁剪已完成，请注意：\n") + text);
     }
 }
@@ -2726,7 +2776,12 @@ void MembraneCuttingPatternDialog::generateCutBackDraftModel() {
         return;
     }
 
-    QProgressDialog monitor(QStringLiteral("\u6b63\u5728\u751f\u6210\u88c1\u526a\u56de\u4ee3\u6a21\u578b..."),
+    const QString blocker = cutBackBlocker(result_);
+    if (!blocker.isEmpty()) {
+        QMessageBox::warning(this, QStringLiteral("请重新划分"), blocker);
+        return;
+    }
+    QProgressDialog monitor(QStringLiteral("正在组装回代副本…"),
                             QString(),
                             0,
                             100,
@@ -2790,116 +2845,93 @@ void MembraneCuttingPatternDialog::generateCutBackDraftModel() {
         return;
     }
 
-    cutBackDraftModel_ = std::move(nextModel);
-    cutBackSummary_ = nextSummary;
-    QString detail =
-        QStringLiteral("\u88c1\u526a\u56de\u4ee3\u6a21\u578b\u5df2\u751f\u6210\u3002\n"
-                       "\u8282\u70b9\uff1a%1\n"
-                       "\u819c\u5355\u5143\uff1a%2\n"
-                       "\u8fb9\u754c\u7ebf\uff1a%3\n"
-                       "\u8fb9\u754c\u6881\uff1a%4\n"
-                       "\u652f\u5ea7\uff1a%5\n"
-                       "\u6574\u4f53\u5e73\u8861\uff1a\u5173\u95ed\uff1b\u8bbe\u4e3a\u8bbe\u8ba1\u6a21\u578b\u540e\u53ef\u8c03\u7528\u4e3b\u6c42\u89e3\u5668\u786e\u8ba4")
-            .arg(cutBackSummary_.nodes)
-            .arg(cutBackSummary_.membraneElements)
-            .arg(cutBackSummary_.lineElements)
-            .arg(cutBackSummary_.beamElements)
-            .arg(cutBackSummary_.supportConstraints);
-    if (cutBackSummary_.droppedTriangles > 0 || cutBackSummary_.staleSourceMembranes > 0) {
-        const QString warning =
-            QStringLiteral("\u8b66\u544a\uff1a\u7f1d\u5408/\u7ec4\u88c5\u4e22\u5f03\u4e86 %1 \u4e2a\u4e09\u89d2\u5f62\uff0c%2 \u4e2a\u539f\u819c\u5355\u5143\u7684\u53c2\u8003\u5ea6\u91cf\u672a\u66f4\u65b0"
-                           "\uff08\u8282\u70b9\u5df2\u79fb\u52a8\u800c\u5ea6\u91cf\u4ecd\u662f\u65e7\u503c\uff0c\u8fd9\u4e9b\u5355\u5143\u7684\u88c5\u914d\u5e94\u53d8\u4e0d\u6b63\u786e\uff09\u3002"
-                           "\u8bf7\u68c0\u67e5\u88c1\u526a\u7247\u8d28\u91cf\u540e\u91cd\u65b0\u5212\u5206\uff0c\u52ff\u76f4\u63a5\u91c7\u7528\u8be5\u56de\u4ee3\u6a21\u578b\u3002")
-                .arg(cutBackSummary_.droppedTriangles)
-                .arg(cutBackSummary_.staleSourceMembranes);
-        detail += QStringLiteral("\n") + warning;
-        QMessageBox::warning(this, QCoreApplication::translate("CGCS", "\u819c\u7ed3\u6784\u88c1\u526a"), warning);
+    if (nextSummary.droppedTriangles || nextSummary.staleSourceMembranes) {
+        QMessageBox::warning(this, QStringLiteral("回代组装未完成"),
+            QStringLiteral("丢弃 %1 个三角形，%2 个膜单元未更新。已阻止写入，请重新划分。")
+                .arg(nextSummary.droppedTriangles).arg(nextSummary.staleSourceMembranes));
+        return;
     }
-    setStatusText(QCoreApplication::translate("CGCS", "\u56de\u4ee3\u6a21\u578b\u5df2\u751f\u6210\uff1a%1 \u4e2a\u8282\u70b9\uff0c%2 \u4e2a\u819c\u5355\u5143\uff0c%3 \u6761\u8fb9\u754c\u7ebf\u3002")
-                      .arg(cutBackSummary_.nodes)
-                      .arg(cutBackSummary_.membraneElements)
-                      .arg(cutBackSummary_.lineElements),
-                  detail);
+    auto solved = std::make_unique<gt::model::GuiModel>();
+    setStatusText(QStringLiteral("回代副本已组装，尚未写入当前模型。"));
+    if (!reviewMembraneCutBack(this, guiModel_, *nextModel, result_, solved.get())) {
+        setStatusText(QStringLiteral("未应用回代结果，原模型未更改。"));
+        return;
+    }
+    cutBackDraftModel_ = std::move(solved);
+    cutBackSummary_ = nextSummary;
+    accept();
 }
 
-void MembraneCuttingPatternDialog::handleRegionChanged(int) {
+void MembraneCuttingPatternDialog::handleRegionChanged(int index) {
+    if (previousRegion_ >= 0 && previousRegion_ != index) {
+        const QSignalBlocker block(regionCombo_);
+        regionCombo_->setCurrentIndex(previousRegion_);
+        settingsByRegion_ = savedCuttingSettings().value("byRegion").toObject();
+        regionCombo_->setCurrentIndex(index);
+    }
+    previousRegion_ = index;
     markCuttingSettingsModified();
     manualLineSeeds_.clear();
     lineSeedAutoFlags_.clear();
     lineListEdited_ = false;
     selectedInteractivePointId_ = 0;
-    lightweightCutLinePreview_ = false;
     firstLightweightLineSeedIndex_ = 0;
     if (lineTable_ != nullptr) {
         lineTable_->setRowCount(0);
     }
     applyEstimatedParameters();
-    clearGeneratedResult();
-    showUncutMembranePreview();
+    const auto saved = settingsByRegion_.value(geometryKey()).toObject();
+    if (!saved.isEmpty()) applySavedCuttingSettings(saved);
+    else if (partitionCheck_->isChecked()) setStructuralCutLines(true);
+    refreshCuttingPreview();
+    if (!cutLinePreviewValid_ || !saved.isEmpty() || partitionCheck_->isChecked()) return;
     setStatusText(QCoreApplication::translate("CGCS", "\u5df2\u5207\u6362\u88c1\u526a\u5bf9\u8c61\uff0c\u70b9\u51fb\u201c\u751f\u6210/\u66f4\u65b0\u88c1\u526a\u7ebf\u201d\u9884\u89c8\u88c1\u526a\u7ebf\u3002"));
 }
 
 void MembraneCuttingPatternDialog::handleInteractivePointPicked(int pointId) {
-    if (pointId <= 0) {
-        return;
-    }
-    if (selectedInteractivePointId_ <= 0 || selectedInteractivePointId_ == pointId) {
-        selectedInteractivePointId_ = pointId;
-        lightweightCutLinePreview_ =
-            firstLightweightLineSeedIndex_ < static_cast<int>(manualLineSeeds_.size());
-        refreshCuttingPreview();
-        return;
-    }
-
-    gt::model::MembraneCuttingManualLineSeed seed;
-    seed.startPointId = selectedInteractivePointId_;
-    seed.endPointId = pointId;
-    seed.lineMode = currentOptions().lineMode;
-
-    // 若任一端点落在已有裁剪线上（不是边界点），按点 id 解析 uv，把整条线存成显式
-    // uv 种子。这样 T 形分支线的端点（在另一条线上）不依赖脆弱的线上控制点 id 匹配，
-    // 生成阶段直接用 uv，端点稳定落在宿主线上 → 引擎判定为 T 形交点而不被「拉通」。
-    const auto findControlPoint =
-        [this](int id, gt::model::MembraneCuttingControlPoint* out) -> bool {
-        for (const gt::model::MembraneCuttingControlPoint& p : lastInteractivePreview_.boundaryPoints) {
-            if (p.id == id) {
-                *out = p;
-                return true;
-            }
-        }
-        for (const gt::model::MembraneCuttingInteractiveLine& line : lastInteractivePreview_.manualLines) {
-            for (const gt::model::MembraneCuttingControlPoint& p : line.controlPoints) {
-                if (p.id == id) {
-                    *out = p;
-                    return true;
-                }
-            }
-        }
-        return false;
+    if (pointId <= 0 || previewWidget_->isShowingResult()) return;
+    const auto findPoint = [this](int id) -> const gt::model::MembraneCuttingControlPoint* {
+        for (const auto& point : lastInteractivePreview_.boundaryPoints)
+            if (point.id == id) return &point;
+        for (const auto& line : lastInteractivePreview_.manualLines)
+            for (const auto& point : line.controlPoints)
+                if (point.id == id) return &point;
+        return nullptr;
     };
-    gt::model::MembraneCuttingControlPoint startCp;
-    gt::model::MembraneCuttingControlPoint endCp;
-    if (findControlPoint(seed.startPointId, &startCp) && findControlPoint(seed.endPointId, &endCp)) {
-        // 端点意图显式传给引擎（不靠几何猜）：边界点=true，线上的点=T 形终止=false。
-        seed.startOnBoundary = startCp.onBoundary;
-        seed.endOnBoundary = endCp.onBoundary;
-        if (!startCp.onBoundary || !endCp.onBoundary) {
-            // 任一端在已有线上 → 存显式 uv，避开线上控制点 id 在预览/生成间的脆弱匹配。
-            seed.hasUv = true;
-            seed.startU = startCp.u;
-            seed.startV = startCp.v;
-            seed.endU = endCp.u;
-            seed.endV = endCp.v;
-        }
+    const auto* end = findPoint(pointId);
+    if (!end) return;
+    const auto* start = findPoint(selectedInteractivePointId_);
+    if (!start || start->id == pointId) {
+        lineTable_->clearSelection();
+        selectedInteractivePointId_ = start ? 0 : pointId;
+        previewWidget_->setInteractivePreview(lastInteractivePreview_, selectedInteractivePointId_);
+        setStatusText(start ? QStringLiteral("已取消起点。") : QStringLiteral("已选起点，点击另一点完成裁剪线。再次点击起点可取消。"));
+        return;
     }
+    if (std::hypot(start->u - end->u, start->v - end->v) <= 1.e-8) {
+        setStatusText(QStringLiteral("两点重合，请选择另一点。"));
+        return;
+    }
+
+    // Control IDs can be reassigned when a line is deleted or the point density
+    // changes. Explicit UV endpoints retain both position and T-junction intent.
+    gt::model::MembraneCuttingManualLineSeed seed;
+    seed.lineMode = currentOptions().lineMode;
+    seed.hasUv = true;
+    seed.startPointId = start->id;
+    seed.endPointId = end->id;
+    seed.startU = start->u;
+    seed.startV = start->v;
+    seed.endU = end->u;
+    seed.endV = end->v;
+    seed.startOnBoundary = start->onBoundary;
+    seed.endOnBoundary = end->onBoundary;
     const int newSeedIndex = static_cast<int>(manualLineSeeds_.size());
     manualLineSeeds_.push_back(seed);
     lineSeedAutoFlags_.push_back(false);
     lineListEdited_ = true;
     selectedInteractivePointId_ = 0;
     firstLightweightLineSeedIndex_ = std::min(firstLightweightLineSeedIndex_, newSeedIndex);
-    lightweightCutLinePreview_ =
-        firstLightweightLineSeedIndex_ < static_cast<int>(manualLineSeeds_.size());
     markCuttingSettingsModified();
     refreshCuttingPreview();
 }
@@ -2916,54 +2948,60 @@ void MembraneCuttingPatternDialog::runDebugStep(gt::model::MembraneCuttingDebugS
     QString errorMessage;
     gt::model::MembraneCuttingDebugStepResult debugResult;
     const gt::model::MembraneCuttingInteractiveOptions interactiveOptions = currentInteractiveOptions();
-    const bool ok = gt::model::MembraneCuttingPatternService::buildDebugStep(guiModel_,
-                                                                             targetIds,
-                                                                             currentOptions(),
-                                                                             &interactiveOptions,
-                                                                             step,
-                                                                             &debugResult,
-                                                                             &errorMessage);
+    const auto patternOptions = currentOptions();
+    bool ok = false;
+    runBusy(QStringLiteral("正在划分裁剪网格…"), [&] {
+        ok = gt::model::MembraneCuttingPatternService::buildDebugStep(
+            guiModel_, targetIds, patternOptions, &interactiveOptions, step, &debugResult, &errorMessage);
+    });
     if (!ok) {
+        if (errorMessage.isEmpty()) errorMessage = QStringLiteral("裁剪网格预览失败。");
         setStatusText(errorMessage);
         QMessageBox::warning(this, QCoreApplication::translate("CGCS", "\u819c\u7ed3\u6784\u88c1\u526a"), errorMessage);
         return;
     }
 
+    if (hasGeneratedResult_) {
+        // Inspect the intermediate mesh without discarding the flattened result.
+        QDialog dialog(this);
+        dialog.setWindowTitle(debugResult.title);
+        dialog.resize(900, 680);
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* view = new MembranePatternPreviewWidget(&dialog);
+        view->setResult(debugResult.previewResult);
+        layout->addWidget(view, 1);
+        auto* text = new QLabel(debugResult.summary, &dialog);
+        text->setWordWrap(true);
+        layout->addWidget(text);
+        auto* close = new QPushButton(QStringLiteral("返回展平结果"), &dialog);
+        connect(close, &QPushButton::clicked, &dialog, &QDialog::accept);
+        layout->addWidget(close, 0, Qt::AlignRight);
+        dialog.exec();
+        return;
+    }
     showResultPreview(debugResult.previewResult);
+    previewHint_->setText(QStringLiteral("左键拖动旋转 · 滚轮缩放 · 点击“返回编辑裁剪线”继续修改"));
     setStatusText(QCoreApplication::translate("CGCS", "\u4e2d\u95f4\u7ed3\u679c\uff1a%1").arg(debugResult.title),
                   debugResult.summary);
 }
 
 
 void MembraneCuttingPatternDialog::updateSummary() {
-    const QString detail =
-        QStringLiteral("\u8bc6\u522b\u65b9\u5f0f\uff1a\u819c\u4e09\u89d2\u5f62\u5171\u4eab\u5b8c\u6574\u8fb9\u5373\u5f52\u4e3a\u540c\u4e00\u819c\u7247\u533a\u57df\uff1b\u70b9\u9009\u53ea\u7528\u4e8e\u7f29\u5c0f\u5019\u9009\u8303\u56f4\u3002\n"
-                       "\u6bcd\u9762\uff1a%1\u3002\n"
-                       "\u53c2\u6570\uff1a\u65b9\u5411\u548c\u8865\u507f\u9ed8\u8ba4\u7531\u819c\u6750\u65b9\u5411\u3001\u5f53\u524d\u819c\u529b\u548c\u7b49\u6548 E*h \u4f30\u7b97\uff0c\u53ef\u624b\u52a8\u8986\u76d6\u3002\n"
-                       "\u5206\u5272\u7ebf\uff1a\u6309\u65b9\u5411\u89d2\u751f\u6210\u7b49\u5bbd\u6d4b\u5730\u7ebf\u8fd1\u4f3c\u7ebf\u65cf\uff0c\u6216\u4f7f\u7528\u624b\u52a8\u5206\u5272\u7ebf\u3002\n"
-                       "\u7ed3\u679c\uff1a%2 \u4e2a\u88c1\u526a\u7247\uff0c%3 \u6761\u5206\u5e45\u7ebf\uff0c3D \u9762\u79ef %4\uff0c2D \u9762\u79ef %5\u3002\n"
-                       "\u5171\u8fb9\u63a7\u5236\uff1a%6 \u6761\u5171\u7528\u8fb9\uff0c%7 \u4e2a\u65b9\u5411\u8fb9\uff0c%8 \u6761\u5019\u9009\u8fb9\u3002")
-            .arg(result_.surfaceDescription)
-            .arg(result_.panels.size())
-            .arg(result_.cutOffsets.size())
-            .arg(formatNumber(result_.totalArea3d))
-            .arg(formatNumber(result_.totalArea2d))
-            .arg(result_.sharedBoundaryUndirectedEdges)
-            .arg(result_.sharedBoundaryDirectedEdges)
-            .arg(result_.sharedBoundaryTotalEdges);
-    setStatusText(QCoreApplication::translate("CGCS", "\u88c1\u526a\u7ed3\u679c\uff1a%1 \u4e2a\u88c1\u526a\u7247\uff0c3D \u9762\u79ef %2\uff0c2D \u9762\u79ef %3\u3002")
-                      .arg(result_.panels.size())
-                      .arg(formatNumber(result_.totalArea3d))
-                      .arg(formatNumber(result_.totalArea2d)),
-                  detail);
-
+    const auto block = cutBackBlocker(result_);
+    const QString text = QStringLiteral("%1 条裁剪线 · %2 片    %3")
+                             .arg(manualLineSeeds_.size()).arg(result_.panels.size()).arg(seamSummary(result_));
+    const QString detail = QStringLiteral("空间面积 %1 m²，展平面积 %2 m²，分区交界 %3 对边段。\n%4")
+        .arg(formatNumber(result_.totalArea3d), formatNumber(result_.totalArea2d))
+        .arg(result_.partitionBoundaryEdges).arg(result_.seamCouplingNote);
+    setStatusText(block.isEmpty() ? text : text + "\n" + block, detail + "\n" + result_.warnings.join('\n'));
     showResultPreview(result_);
+    previewHint_->setText(QStringLiteral("裁片按原结构位置分开展示 · 左键拖动平移 · 滚轮放大查看完整片号"));
 }
 
 void MembraneCuttingPatternDialog::showResultPreview(const gt::model::MembraneCuttingPatternResult& result) {
     if (previewWidget_ != nullptr) {
-        previewWidget_->clearCuttingPreview();
         previewWidget_->setResult(result);
+        updatePartitionMode();
     }
 
     if (panelTable_ == nullptr) {
@@ -3000,8 +3038,15 @@ void MembraneCuttingPatternDialog::showDetailedResults() {
     layout->setContentsMargins(12, 12, 12, 12);
     layout->setSpacing(10);
 
-    auto* table = new QTableWidget(&dialog);
-    table->setColumnCount(9);
+    auto* heading = new QLabel(QStringLiteral("%1 个分区，%2 条裁剪线，%3 片。%4。跨区 %5 对边段。")
+        .arg(result_.partitionCount).arg(result_.cutLineCount).arg(result_.panels.size())
+        .arg(seamSummary(result_)).arg(result_.partitionBoundaryEdges));
+    heading->setWordWrap(true);
+    heading->setToolTip(result_.seamCouplingNote);
+    layout->addWidget(heading);
+    auto* tabs = new QTabWidget(&dialog);
+    auto* table = new QTableWidget(tabs);
+    table->setColumnCount(12);
     table->setHorizontalHeaderLabels({
         QStringLiteral("\u88c1\u526a\u7247"),
         QStringLiteral("\u5355\u5143\u6570"),
@@ -3011,7 +3056,7 @@ void MembraneCuttingPatternDialog::showDetailedResults() {
         QStringLiteral("应力RMS误差（张量）"),
         QStringLiteral("应力最大误差（张量）"),
         QStringLiteral("\u7ffb\u9762"),
-        QStringLiteral("评级")
+        QStringLiteral("评级"), QStringLiteral("分区"), QStringLiteral("自交"), QStringLiteral("无效目标")
     });
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
@@ -3032,14 +3077,35 @@ void MembraneCuttingPatternDialog::showDetailedResults() {
                        makeItem(QStringLiteral("%1 - %2")
                                     .arg(formatStressCloudMpa(panel.stressCloudMin, 3))
                                     .arg(formatStressCloudMpa(panel.stressCloudMax, 3))));
-        table->setItem(row, 5, makeItem(QStringLiteral("%1%").arg(formatNumber(panel.stressErrorRms * 100.0, 3))));
-        table->setItem(row, 6, makeItem(QStringLiteral("%1%").arg(formatNumber(panel.stressErrorMax * 100.0, 3))));
+        const bool rated = panel.hasStressTarget && !panel.invalidStressTargetCount;
+        table->setItem(row, 5, makeItem(rated ? QStringLiteral("%1%").arg(formatNumber(panel.stressErrorRms * 100.0, 3)) : QStringLiteral("未评估")));
+        table->setItem(row, 6, makeItem(rated ? QStringLiteral("%1%").arg(formatNumber(panel.stressErrorMax * 100.0, 3)) : QStringLiteral("未评估")));
         table->setItem(row, 7, makeItem(QString::number(panel.flippedTriangleCount)));
         QTableWidgetItem* qualityItem = makeItem(panel.qualityStatus);
         qualityItem->setToolTip(panel.qualityNote);
         table->setItem(row, 8, qualityItem);
+        table->setItem(row, 9, makeItem(QString::number(panel.partitionIndex)));
+        table->setItem(row, 10, makeItem(QString::number(panel.boundarySelfIntersectionCount)));
+        table->setItem(row, 11, makeItem(QString::number(panel.invalidStressTargetCount)));
     }
-    layout->addWidget(table, 1);
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    tabs->addTab(table, QStringLiteral("裁片质量"));
+    auto* seams = new QTableWidget(static_cast<int>(result_.panelSeams.size()), 7);
+    seams->setHorizontalHeaderLabels({"裁片 A","裁片 B","边段对","A 总长 (m)","B 总长 (m)","长度差 (mm)","最大段差 (%)"});
+    seams->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    seams->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    for (int row = 0; row < seams->rowCount(); ++row) {
+        const auto& s = result_.panelSeams[row];
+        seams->setItem(row, 0, makeItem(s.firstPanel));
+        seams->setItem(row, 1, makeItem(s.secondPanel));
+        seams->setItem(row, 2, makeItem(QString::number(s.edges)));
+        seams->setItem(row, 3, makeItem(formatNumber(s.firstLength)));
+        seams->setItem(row, 4, makeItem(formatNumber(s.secondLength)));
+        seams->setItem(row, 5, makeItem(formatNumber(1000.*std::abs(s.firstLength-s.secondLength), 4)));
+        seams->setItem(row, 6, makeItem(formatNumber(100.*s.maxRelative, 5)));
+    }
+    tabs->addTab(seams, QStringLiteral("相邻裁片共缝"));
+    layout->addWidget(tabs, 1);
 
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
@@ -3057,6 +3123,7 @@ void MembraneCuttingPatternDialog::setStatusText(const QString& text, const QStr
 
 // 按工作流状态集中刷新控件使能；线编辑操作只在选中线后可用。
 void MembraneCuttingPatternDialog::updateWorkflowState() {
+    updatePartitionMode();
     const bool hasLines = !manualLineSeeds_.empty();
     const bool hasSelection = selectedSeedIndex() >= 0;
     if (undoManualLineButton_ != nullptr) {
@@ -3069,28 +3136,33 @@ void MembraneCuttingPatternDialog::updateWorkflowState() {
         deleteLineButton_->setEnabled(hasSelection);
     }
     if (copyLineButton_ != nullptr) {
-        copyLineButton_->setEnabled(hasSelection);
+        copyLineButton_->setEnabled(hasSelection && cutLinePreviewValid_);
     }
     if (translateLineButton_ != nullptr) {
-        translateLineButton_->setEnabled(hasSelection);
+        translateLineButton_->setEnabled(hasSelection && cutLinePreviewValid_);
     }
     if (rotateLineButton_ != nullptr) {
-        rotateLineButton_->setEnabled(hasSelection);
+        rotateLineButton_->setEnabled(hasSelection && cutLinePreviewValid_);
     }
+    if (debugResultsButton_) debugResultsButton_->setEnabled(cutLinePreviewValid_);
     if (divideButton_ != nullptr) {
-        divideButton_->setEnabled(true);
+        divideButton_->setEnabled(cutLinePreviewValid_);
         divideButton_->setToolTip(hasLines
                                       ? QCoreApplication::translate("CGCS", "按当前裁剪线划分网格并做应力目标展平")
                                       : QCoreApplication::translate("CGCS", "无裁剪线时将整块膜作为一个裁剪片展平"));
     }
     if (cutBackModelButton_ != nullptr) {
-        cutBackModelButton_->setEnabled(hasGeneratedResult_);
+        const auto problem = cutBackBlocker(result_);
+        cutBackModelButton_->setEnabled(hasGeneratedResult_ && problem.isEmpty());
+        cutBackModelButton_->setToolTip(problem.isEmpty() ? QStringLiteral("组装副本，在相同荷载下求解两个模型并对比。确认后才写入。") : problem);
     }
     if (detailResultsButton_ != nullptr) {
         detailResultsButton_->setEnabled(hasGeneratedResult_);
     }
     if (exportDxfButton_ != nullptr) {
-        exportDxfButton_->setEnabled(hasGeneratedResult_);
+        const auto issue = cutBackBlocker(result_);
+        exportDxfButton_->setEnabled(hasGeneratedResult_ && issue.isEmpty());
+        exportDxfButton_->setToolTip(issue.isEmpty() ? QStringLiteral("导出前检查几何、孔轮廓及幅宽") : issue);
     }
     if (exportCsvButton_ != nullptr) {
         exportCsvButton_->setEnabled(hasGeneratedResult_);
@@ -3107,7 +3179,17 @@ void MembraneCuttingPatternDialog::exportDxf() {
     if (!promptDrawingExportChoice(this, &choice)) {
         return;
     }
+    gt::exporting::MembraneCuttingDrawingSummary preflight;
+    QString preflightError;
+    if (!gt::exporting::preflightMembraneCuttingDxf(result_, choice.options, choice.perPanelFiles, &preflight, &preflightError)) {
+        QMessageBox::warning(this, QStringLiteral("无法导出下料图"), preflightError);
+        return;
+    }
+    if (!preflight.warnings.isEmpty() && QMessageBox::question(this, QStringLiteral("导出前复核"),
+            preflight.warnings.join('\n') + QStringLiteral("\n\n是否继续导出？"), QMessageBox::Yes | QMessageBox::No,
+            QMessageBox::No) != QMessageBox::Yes) return;
     drawingExportSettings_ = drawingExportChoiceToJson(choice);
+    markCuttingSettingsModified();
 
     const QString filePath = QFileDialog::getSaveFileName(this,
                                                           QCoreApplication::translate("CGCS", "导出膜裁剪施工图 DXF"),
