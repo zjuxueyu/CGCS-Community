@@ -15,7 +15,11 @@
 #include "util/ExceptionText.h"
 #include <QDateTime>
 #include <QDoubleSpinBox>
+#include <QDialog>
+#include <QPushButton>
+#include <QSpinBox>
 #include <QTableWidget>
+#include <QTimer>
 #include <QDir>
 #include <QFileInfo>
 #include <QFile>
@@ -66,7 +70,8 @@
 #include "analysis/SectionOptimizationService.h"
 #include "analysis/SensitivityAnalysisService.h"
 #include "analysis/StaticFrictionAnalysisService.h"
-#include "dialogs/DrivenSimulationTaskDialog.h"
+#include "dialogs/JointDriveDialog.h"
+#include "dialogs/SteppedDriveAdapter.h"
 #include "dialogs/DynamicAnalysisTaskDialog.h"
 #include "export/CalculationReportGenerator.h"
 #include "io/CadGeometryImportService.h"
@@ -5106,9 +5111,7 @@ int diagnoseSupportDrive(const QStringList& args) {
 }
 
 // 用法：cgcs --diagnose-support-drive-ui
-// 位移加载的弹窗往返自检：setTask -> 表格 -> resultTask 必须原样保住
-// driverMode 与 drivenSupportRanges。这条链上散落着多处 driverMode 白名单三元式，
-// 漏一处就会静默退回 line（表现为"请至少点选一个支座"、重新打开还是线驱动）。
+// 用统一驱动编辑器检查旧支座任务往返和新增支座曲线。
 int diagnoseSupportDriveUi(const QStringList& args) {
     Q_UNUSED(args);
     QTextStream out(stdout);
@@ -5143,132 +5146,151 @@ int diagnoseSupportDriveUi(const QStringList& args) {
         model.addSupportConstraint(QStringLiteral("driven-right"), right,
                                    {true, false, true}, QVector3D(2.0f, 0.0f, 0.0f));
 
-    // 与 MainWindowTaskExecution::toDialogSupportOptions 同样的构造方式
-    QVector<DrivenSimulationTaskDialog::SupportOption> supportOptions;
-    int supportIndex = 1;
-    for (const gt::model::Constraint& constraint : model.constraints()) {
-        if (constraint.type.trimmed().compare(QStringLiteral("Support"), Qt::CaseInsensitive) != 0
-            || constraint.subnodeIds.empty()) {
-            continue;
+    // 通过真实模态窗口走一遍“选择支座 → 激活曲线 → 确定”。
+    // 用排队点击让选择窗口也能收到下一次轮询，遇到告警时直接报告错误。
+    const auto edit = [&](gt::analysis::AnalysisTask& task, bool pick) {
+        const int steps = pick ? 5 : 6;
+        bool openedPicker = false;
+        bool picked = !pick;
+        bool inspected = false;
+        bool failed = false;
+        QElapsedTimer elapsed;
+        elapsed.start();
+        QTimer poll;
+        QObject::connect(&poll, &QTimer::timeout, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            const auto fail = [&](const QString& why) {
+                check(false, why, dialog->objectName());
+                failed = true;
+                dialog->reject();
+            };
+            if (failed) { dialog->reject(); return; }
+            if (auto* warning = qobject_cast<QMessageBox*>(dialog)) {
+                fail(warning->text());
+                return;
+            }
+            if (elapsed.hasExpired(10000)) {
+                fail(QStringLiteral("support editor timed out"));
+                return;
+            }
+            if (dialog->objectName() == "driveSelectionDialog") {
+                auto* list = dialog->findChild<QTableWidget*>("selectSupports");
+                auto* apply = dialog->findChild<QPushButton*>("applyDriveSelection");
+                QTableWidgetItem* x = nullptr;
+                std::set<QString> directions;
+                for (int i = 0; list && i < list->rowCount(); ++i) {
+                    auto* item = list->item(i, 0);
+                    if (!item || item->data(Qt::UserRole).toInt() != drivenSupportId) continue;
+                    const QString axis = item->data(Qt::UserRole + 1).toString();
+                    directions.insert(axis);
+                    if (axis == "X") x = item;
+                }
+                if (!x || !apply || directions != std::set<QString>{"X", "Z"}) {
+                    fail(QStringLiteral("picker must offer only restrained axes X and Z"));
+                    return;
+                }
+                x->setCheckState(Qt::Checked);
+                picked = true;
+                apply->click();
+                return;
+            }
+            if (dialog->objectName() != "jointDriveDialog") {
+                fail(QStringLiteral("unexpected drive editor"));
+                return;
+            }
+            if (!picked) {
+                if (openedPicker) return;
+                auto* add = dialog->findChild<QPushButton*>("addSupportDrive");
+                if (!add || !add->isEnabled()) {
+                    fail(QStringLiteral("missing support picker"));
+                    return;
+                }
+                openedPicker = true;
+                QTimer::singleShot(0, add, &QPushButton::click);
+                return;
+            }
+            if (inspected) return;
+            auto* axes = dialog->findChild<QTableWidget*>("jointAxes");
+            auto* points = dialog->findChild<QTableWidget*>("jointPoints");
+            auto* count = dialog->findChild<QSpinBox*>("driveStepCount");
+            auto* accept = dialog->findChild<QPushButton*>("driveAccept");
+            if (!axes || !points || !count || !count->isVisible() || count->value() != steps
+                || !accept || !accept->isEnabled()) {
+                fail(QStringLiteral("active support and static step controls"));
+                return;
+            }
+            std::vector<double> targets;
+            for (int i = 0; i < axes->rowCount(); ++i) {
+                if (axes->isRowHidden(i)) continue;
+                const auto* item = axes->item(i, 0);
+                axes->setCurrentCell(i, 0);
+                if (!item || item->data(Qt::UserRole).toInt() != drivenSupportId
+                    || item->data(Qt::UserRole + 1).toString() != "support"
+                    || points->rowCount() != 2 || points->columnCount() != 2
+                    || !points->item(0, 0) || !points->item(1, 0) || !points->item(1, 1)
+                    || points->item(0, 0)->text().toDouble() != 1.
+                    || points->item(1, 0)->text().toDouble() != steps) {
+                    fail(QStringLiteral("support curve or step interval"));
+                    return;
+                }
+                targets.push_back(points->item(1, 1)->text().toDouble());
+            }
+            std::sort(targets.begin(), targets.end());
+            check(targets == (pick ? std::vector<double>{0.} : std::vector<double>{10., 50.}),
+                  QStringLiteral("only active support curves appear in mm"));
+            inspected = true;
+            QTimer::singleShot(0, accept, &QPushButton::click);
+        });
+        poll.start(25);
+        const bool accepted = gt::ui::editDynamicTask(nullptr, model, task,
+            [](gt::analysis::AnalysisTask&) { return false; }, pick);
+        check(accepted && inspected && !failed, QStringLiteral("unified drive editor accepted"), task.name);
+        return accepted && inspected && !failed;
+    };
+
+    auto task = gt::analysis::makeDrivenSimulationTask(1, QStringLiteral("support-drive-ui"));
+    auto& options = task.drivenOptions;
+    options.driverMode = "support";
+    options.stepCount = 6;
+    options.frictionMode = "enabled";
+    options.globalFrictionMu = 0.25;
+    // 旧档可能在未约束的 Y 方向留有位移。原始数据保留，求解时只激活 X、Z。
+    const gt::math::Vector3 displacement(0.01, 0.03, 0.05);
+    options.drivenSupportRanges = {{drivenSupportId, displacement, 1, 6}};
+    if (edit(task, false)) {
+        check(task.typeKey == "drivensimulation" && options.driverMode == "support"
+              && options.drivenSupportRanges.size() == 1, QStringLiteral("support mode and range preserved"));
+        if (options.drivenSupportRanges.size() == 1) {
+            const auto& back = options.drivenSupportRanges.front();
+            check(back.constraintId == drivenSupportId && back.startStep == 1 && back.endStep == 6
+                  && (back.displacement - displacement).norm() < 1.e-9,
+                  QStringLiteral("support ID, original displacement and interval preserved"));
         }
-        DrivenSimulationTaskDialog::SupportOption option;
-        option.id = constraint.id;
-        option.fixedTranslations = constraint.fixedTranslations;
-        option.shortLabel = QStringLiteral("S%1").arg(supportIndex++);
-        option.label = constraint.name;
-        supportOptions.push_back(option);
-    }
-    out << "support options built: " << supportOptions.size() << "\n";
-
-    gt::analysis::AnalysisTask task =
-        gt::analysis::makeDrivenSimulationTask(1, QStringLiteral("support-drive-ui"));
-    task.drivenOptions.driverMode = QStringLiteral("support");
-    gt::analysis::DrivenSupportDriveRange range;
-    range.constraintId = drivenSupportId;
-    range.displacement = gt::math::Vector3(0.01, 0.0, 0.05);
-    range.startStep = 1;
-    range.endStep = 6;
-    task.drivenOptions.drivenSupportRanges = {range};
-    task.drivenOptions.stepCount = 6;
-
-    DrivenSimulationTaskDialog dialog;
-    dialog.setSupportOptions(supportOptions);
-    dialog.setTask(task);
-
-    const gt::analysis::AnalysisTask roundTrip = dialog.resultTask();
-    check(roundTrip.drivenOptions.driverMode == QStringLiteral("support"),
-          QStringLiteral("driverMode survives setTask -> resultTask"),
-          QStringLiteral("got '%1'").arg(roundTrip.drivenOptions.driverMode));
-    check(roundTrip.drivenOptions.drivenSupportRanges.size() == 1,
-          QStringLiteral("support range survives the round trip"),
-          QStringLiteral("got %1 range(s)").arg(roundTrip.drivenOptions.drivenSupportRanges.size()));
-    if (roundTrip.drivenOptions.drivenSupportRanges.size() == 1) {
-        const gt::analysis::DrivenSupportDriveRange& back =
-            roundTrip.drivenOptions.drivenSupportRanges.front();
-        check(back.constraintId == drivenSupportId, QStringLiteral("constraintId preserved"),
-              QStringLiteral("got %1").arg(back.constraintId));
-        check(std::abs(back.displacement.x() - 0.01) < 1.0e-9
-                  && std::abs(back.displacement.y()) < 1.0e-9
-                  && std::abs(back.displacement.z() - 0.05) < 1.0e-9,
-              QStringLiteral("displacement preserved on restrained axes (X,Z)"),
-              QStringLiteral("got [%1, %2, %3]").arg(back.displacement.x())
-                  .arg(back.displacement.y()).arg(back.displacement.z()));
-
-        check(back.startStep == 1 && back.endStep == 6,
-              QStringLiteral("step range preserved"),
-              QStringLiteral("got %1..%2").arg(back.startStep).arg(back.endStep));
+        check(options.frictionMode == "enabled" && std::abs(options.globalFrictionMu - 0.25) < 1.e-9,
+              QStringLiteral("support drive keeps continuous cable friction"));
+        const auto error = gt::ui::importSteppedDrive(model, task);
+        const auto commands = task.dynamicOptions.robotDynamics.value("supportDrives").toArray();
+        std::set<QString> axes;
+        for (const auto& command : commands) axes.insert(command.toObject().value("axis").toString());
+        check(error.isEmpty() && commands.size() == 2 && axes == std::set<QString>{"X", "Z"},
+              QStringLiteral("free Y axis has no displacement command"), error);
     }
 
-    // 支座没约束的方向不能填位移：这里在 Y 方向（支座只约束 X/Z）填 0.03，
-    // 往返之后 Y 分量必须被清零，否则滑动方向会被悄悄锁死。
-    {
-        gt::analysis::AnalysisTask illegal =
-            gt::analysis::makeDrivenSimulationTask(3, QStringLiteral("support-drive-illegal-dof"));
-        illegal.drivenOptions.driverMode = QStringLiteral("support");
-        gt::analysis::DrivenSupportDriveRange wide;
-        wide.constraintId = drivenSupportId;
-        wide.displacement = gt::math::Vector3(0.01, 0.03, 0.02);
-        wide.startStep = 1;
-        wide.endStep = 4;
-        illegal.drivenOptions.drivenSupportRanges = {wide};
-        DrivenSimulationTaskDialog illegalDialog;
-        illegalDialog.setSupportOptions(supportOptions);
-        illegalDialog.setTask(illegal);
-        const gt::analysis::AnalysisTask illegalBack = illegalDialog.resultTask();
-        if (illegalBack.drivenOptions.drivenSupportRanges.size() == 1) {
-            const gt::analysis::DrivenSupportDriveRange& back =
-                illegalBack.drivenOptions.drivenSupportRanges.front();
-            check(std::abs(back.displacement.y()) < 1.0e-12,
-                  QStringLiteral("displacement on an unrestrained axis (Y) is zeroed"),
-                  QStringLiteral("got [%1, %2, %3]").arg(back.displacement.x())
-                      .arg(back.displacement.y()).arg(back.displacement.z()));
-        } else {
-            check(false, QStringLiteral("unrestrained dof case produced a range"));
-        }
-    }
-
-    // 位移加载可考虑连续索摩擦：勾选的摩擦与 μ 必须在往返里保住，不能被模式切换清掉。
-    {
-        gt::analysis::AnalysisTask frictionTask =
-            gt::analysis::makeDrivenSimulationTask(4, QStringLiteral("support-drive-friction"));
-        frictionTask.drivenOptions.driverMode = QStringLiteral("support");
-        frictionTask.drivenOptions.drivenSupportRanges = {range};
-        frictionTask.drivenOptions.stepCount = 6;
-        frictionTask.drivenOptions.frictionMode = QStringLiteral("enabled");
-        frictionTask.drivenOptions.globalFrictionMu = 0.25;
-        DrivenSimulationTaskDialog frictionDialog;
-        frictionDialog.setSupportOptions(supportOptions);
-        frictionDialog.setTask(frictionTask);
-        const gt::analysis::AnalysisTask frictionBack = frictionDialog.resultTask();
-        check(frictionBack.drivenOptions.frictionMode == QStringLiteral("enabled"),
-              QStringLiteral("support drive keeps friction enabled"),
-              QStringLiteral("got '%1'").arg(frictionBack.drivenOptions.frictionMode));
-        check(std::abs(frictionBack.drivenOptions.globalFrictionMu - 0.25) < 1.0e-9,
-              QStringLiteral("support drive keeps the friction coefficient"),
-              QStringLiteral("got %1").arg(frictionBack.drivenOptions.globalFrictionMu));
-    }
-
-    // 刚拾取、位移还没填（起止都是 0）的支座不能在往返里被悄悄丢掉，
-    // 否则用户"拾取支座 -> 填位移"的中间状态会消失。
-    {
-        gt::analysis::AnalysisTask fresh =
-            gt::analysis::makeDrivenSimulationTask(2, QStringLiteral("support-drive-fresh"));
-        fresh.drivenOptions.driverMode = QStringLiteral("support");
-        gt::analysis::DrivenSupportDriveRange picked;
-        picked.constraintId = drivenSupportId;
-        picked.startStep = 1;
-        picked.endStep = 5;
-        fresh.drivenOptions.drivenSupportRanges = {picked};
-        DrivenSimulationTaskDialog freshDialog;
-        freshDialog.setSupportOptions(supportOptions);
-        freshDialog.setTask(fresh);
-        const gt::analysis::AnalysisTask freshBack = freshDialog.resultTask();
-        check(freshBack.drivenOptions.driverMode == QStringLiteral("support"),
-              QStringLiteral("freshly picked support keeps support mode"),
-              QStringLiteral("got '%1'").arg(freshBack.drivenOptions.driverMode));
-        check(freshBack.drivenOptions.drivenSupportRanges.size() == 1,
-              QStringLiteral("zero-displacement row is not dropped"),
-              QStringLiteral("got %1 range(s)").arg(freshBack.drivenOptions.drivenSupportRanges.size()));
+    auto fresh = gt::analysis::makeDynamicTask(2, QStringLiteral("support-drive-fresh"));
+    auto& d = fresh.dynamicOptions;
+    d.analysisType = "driven";
+    d.startFromCurrentState = true;
+    d.timeStep = d.totalTime / 5.;
+    d.robotDynamics["quasiStatic"] = true;
+    d.robotDynamics["driveStepCount"] = 5;
+    if (edit(fresh, true)) {
+        const auto error = gt::ui::exportSteppedDrive(model, fresh);
+        const auto& ranges = fresh.drivenOptions.drivenSupportRanges;
+        check(error.isEmpty() && fresh.drivenOptions.driverMode == "support" && ranges.size() == 1
+              && ranges.front().constraintId == drivenSupportId && ranges.front().displacement.isZero()
+              && ranges.front().startStep == 1 && ranges.front().endStep == 5,
+              QStringLiteral("freshly selected support retains its zero-displacement curve"), error);
     }
 
     out << (pass ? "\nSupport drive UI round-trip PASS\n" : "\nSupport drive UI round-trip FAIL\n");

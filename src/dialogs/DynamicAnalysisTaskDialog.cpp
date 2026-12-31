@@ -4,7 +4,6 @@
 #include "dialogs/DynamicAnalysisTaskDialog.h"
 #include "dialogs/ContactSettingsDialog.h"
 #include "dialogs/JointDrivePanel.h"
-#include "dialogs/JointDriveDialog.h"
 #include "analysis/JointDriveTasks.h"
 
 #include <algorithm>
@@ -506,28 +505,11 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     motorList_ = new QLabel(drivenPage);
     motorList_->setWordWrap(true);
     motorList_->setTextFormat(Qt::PlainText);
-    motorList_->setText(en ? "Set joint targets in Joint drives." : "在关节驱动窗口设置各轴目标。");
     auto* motorControls = new QHBoxLayout;
     motorOverrideButton_ = new QPushButton(en ? "Task motor settings…" : "本任务电机设置…");
     motorOverrideButton_->setObjectName("editMotorOverrides");
     motorControls->addWidget(motorsEnabled_);
     motorControls->addStretch(1);
-    driveEditorButton_ = new QPushButton(en ? "Trajectories…" : "关节驱动…", drivenPage);
-    driveEditorButton_->setObjectName("editJointDrives");
-    motorControls->addWidget(driveEditorButton_);
-    connect(driveEditorButton_, &QPushButton::clicked, this, [this] {
-        if (!motorSearchModel_) return;
-        auto candidate = resultTask();
-        if (!candidate.dynamicOptions.robotDynamics.value("motors").toArray().isEmpty()) {
-            QMessageBox::information(this, "CGCS", gt::ui::isEnglish()
-                ? "Remove legacy motors in Advanced JSON before using joint drives."
-                : "该任务已有旧版 motors，请先在高级 JSON 中移除旧驱动，避免同轴重复驱动。");
-            return;
-        }
-        gt::analysis::importLegacyJointDrives(*motorSearchModel_, candidate.dynamicOptions);
-        if (gt::ui::editJointDrives(this, *motorSearchModel_, candidate))
-            setTask(candidate);
-    });
     motorControls->addWidget(motorOverrideButton_);
     motorSearchButton_ = new QPushButton(en ? "Optimize…" : "优化驱动…", drivenPage);
     motorSearchButton_->setObjectName("optimizeDrive");
@@ -993,7 +975,6 @@ void DynamicAnalysisTaskDialog::refreshMotorSummary() {
     const auto& config = task_.dynamicOptions.robotDynamics;
     const auto overrides = config.value("motorOverrides").toArray();
     const bool standalone = config.contains("jointDrives");
-    driveEditorButton_->setEnabled(bool(motorSearchModel_));
     motorOverrideButton_->setVisible(!standalone && (!motorJoints_.empty() || !overrides.isEmpty()));
     if (standalone) {
         int ideal = 0, motors = 0;
@@ -1031,9 +1012,7 @@ void DynamicAnalysisTaskDialog::refreshMotorSummary() {
     motorOverrideButton_->setEnabled(!names.isEmpty() || !overrides.isEmpty());
     motorList_->setToolTip(names.join("\n"));
     QStringList summary;
-    if (names.isEmpty())
-        summary << (en ? "Open Joint drives to set a trajectory." : "打开关节驱动设置各轴目标，默认使用理想位置。");
-    else {
+    if (!names.isEmpty()) {
         const int active = motorsEnabled_->isChecked() ? std::max(0, int(names.size()) - disabled) : 0;
         summary << (en ? QString("%1/%2 motors active · %3 task overrides")
                        : QString("启用 %1/%2 轴电机，任务单独设置 %3 轴"))
@@ -1756,9 +1735,14 @@ void DynamicAnalysisTaskDialog::setTask(const gt::analysis::AnalysisTask& task,
         task_.dynamicOptions.robotDynamics.insert("jointDrives", fresh.dynamicOptions.robotDynamics.value("jointDrives"));
         task_.dynamicOptions.useJointMotors = false;
     }
+    // Legacy rigid-body motors still need the standalone schedules page.
+    // Keep its role stable if the user edits or removes motors in Advanced JSON.
+    const auto& o=task_.dynamicOptions;
+    const bool curveEditor = property("unifiedDriveHost").toBool() && o.analysisType=="driven"
+                             && o.robotDynamics.value("motors").toArray().isEmpty();
+    driveTable_->setProperty("managedByCurveEditor", curveEditor);
     rebuildFromTask();
     if (!property("unifiedDriveHost").toBool()) return;
-    const auto& o=task_.dynamicOptions;
     const bool drive=o.analysisType=="driven";
     if (!drive) {
         // Keep the original combo and stack indices aligned for impact analysis.
@@ -1768,11 +1752,10 @@ void DynamicAnalysisTaskDialog::setTask(const gt::analysis::AnalysisTask& task,
         if (auto* list=qobject_cast<QListView*>(analysisTypeCombo_->view())) list->setRowHidden(index,true);
         return;
     }
-    if (!o.robotDynamics.value("motors").toArray().isEmpty()) return;
+    if (!curveEditor) return;
     setWindowTitle(gt::ui::isEnglish() ? "Drive settings" : "驱动参数");
     analysisTypeCombo_->setEnabled(false);
     const bool statics=o.robotDynamics.value("quasiStatic").toBool();
-    driveEditorButton_->hide();
     motorOverrideButton_->hide();
     motorsEnabled_->hide();
     if (statics) motorSearchButton_->hide();
@@ -1900,7 +1883,7 @@ void DynamicAnalysisTaskDialog::rebuildFromTask() {
 
     // Store the knots on the row, so editing, reordering or deleting other rows
     // cannot collapse a loading/unloading cycle to its (often zero) final value.
-    if (driveTable_) {
+    if (driveTable_ && !driveTable_->property("managedByCurveEditor").toBool()) {
         driveTable_->setRowCount(0);
         for (const auto& drive : options.cableDrives) {
             addDriveRow(drive.elementId, drive.startTime, drive.duration, drive.deltaLength);
@@ -2010,9 +1993,11 @@ gt::analysis::AnalysisTask DynamicAnalysisTaskDialog::resultTask() const {
     options.cableRuptures.clear();
     options.autoRuptureByStress = false;
     options.ruptureStressThreshold = 0.0;
-    options.cableDrives.clear();
-
-    if (options.analysisType == QStringLiteral("driven") && driveTable_ != nullptr) {
+    // The unified editor owns groups and span indices. Do not round-trip
+    // them through the legacy table, even for a temporary optimization trial.
+    const bool preserveCables = driveTable_ && driveTable_->property("managedByCurveEditor").toBool();
+    if (!preserveCables) options.cableDrives.clear();
+    if (!preserveCables && options.analysisType == QStringLiteral("driven") && driveTable_ != nullptr) {
         for (int row = 0; row < driveTable_->rowCount(); ++row) {
             auto* combo = qobject_cast<QComboBox*>(driveTable_->cellWidget(row, 0));
             auto* startSpin = qobject_cast<QDoubleSpinBox*>(driveTable_->cellWidget(row, 1));

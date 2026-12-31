@@ -1,12 +1,10 @@
-// 线驱动按“驱动组”编辑：先设一组起止 ΔL 与起止步，再拾取（点选或框选）多个单元进这一组。
-// 第一部分只测对话框：旧任务按参数归组、往返不丢、单元在组间移动、移除单元、新建/删除驱动组。
-// 第二部分在主窗口里走一遍：新建线驱动任务 → 拾取 → 视口框选三根索 → 新建第二组 → 点选两根
-// （其中一根从第一组移过来）→ 确定，检查任务里的驱动。构建运行：
 //   python tests/run_solid_modeling_integration_tests.py --source tests/DrivenLineGroupTests.cpp
 //          --work-dir build/driven-line-group-tests [--shots <dir>]
 #include "MainWindow.h"
 #include "SceneViewportWidget.h"
-#include "dialogs/DrivenSimulationTaskDialog.h"
+#include "dialogs/ActuatorSchedules.h"
+#include "dialogs/DriveSelectionDialog.h"
+#include <QCheckBox>
 #include "dialogs/CableFrictionHistoryDialog.h"
 #include "io/ProjectFileService.h"
 #include <QFile>
@@ -14,13 +12,15 @@
 #include "ui/UiScale.h"
 
 #include <QApplication>
-#include <QCheckBox>
+#include <QMessageBox>
+#include <QJsonArray>
+#include <QSet>
+#include <numbers>
 #include <QComboBox>
 #include <QDir>
 #include <QEventLoop>
 #include <QFileInfo>
 #include <QFont>
-#include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
 #include <QSettings>
@@ -46,13 +46,12 @@ template<class Tag, typename Tag::type Member> struct Access {
 #define ACCESS(Name, Type, Field) struct Name { using type = Type; friend type member(Name); }; \
     template struct Access<Name, &Field>;
 ACCESS(WindowViewport, SceneViewportWidget* MainWindow::*, MainWindow::viewport_)
-ACCESS(DriveOverlays, QVector<SceneViewportWidget::DrivePreview> SceneViewportWidget::*, SceneViewportWidget::drivePreviews_)
+ACCESS(Edges, QVector<SceneViewportWidget::PreviewSegment> SceneViewportWidget::*, SceneViewportWidget::previewSegments_)
 ACCESS(WindowTaskTree, QTreeWidget* MainWindow::*, MainWindow::taskTree_)
 ACCESS(WindowAnalysisState, gt::analysis::AnalysisTaskState MainWindow::*, MainWindow::analysisTaskState_)
 ACCESS(TabChanged, void (MainWindow::*)(int), MainWindow::handleWorkspaceTabChanged)
 ACCESS(RefreshTaskTree, void (MainWindow::*)(), MainWindow::refreshTaskTreeView)
 ACCESS(EditTask, void (MainWindow::*)(), MainWindow::handleEditAnalysisTask)
-ACCESS(DialogCurrentGroup, int DrivenSimulationTaskDialog::*, DrivenSimulationTaskDialog::currentLineGroup_)
 #undef ACCESS
 
 int checks = 0;
@@ -62,7 +61,7 @@ void check(bool value, const std::string& message) {
     ++checks;
     std::cout << "  [" << checks << "] " << message << (value ? "" : "  <-- FAILED") << '\n';
     if (!value) {
-        throw std::runtime_error(message);
+        std::_Exit(1);
     }
 }
 
@@ -75,81 +74,6 @@ void drainEvents(int ms = 60) {
 void shot(QWidget& widget, const QString& name) {
     if (!shotDir.isEmpty()) {
         widget.grab().save(QDir(shotDir).filePath(name + QStringLiteral(".png")));
-    }
-}
-
-QTableWidget* groupTable(DrivenSimulationTaskDialog& dialog) {
-    return dialog.findChild<QTableWidget*>(QStringLiteral("drivenElementTable"));
-}
-
-QListWidget* memberList(DrivenSimulationTaskDialog& dialog) {
-    return dialog.findChild<QListWidget*>(QStringLiteral("drivenMemberList"));
-}
-
-QString memberLabels(DrivenSimulationTaskDialog& dialog) {
-    QStringList labels;
-    QListWidget* list = memberList(dialog);
-    for (int row = 0; list != nullptr && row < list->count(); ++row) {
-        labels.push_back(list->item(row)->text());
-    }
-    return labels.join(QLatin1Char(' '));
-}
-
-QPushButton* button(DrivenSimulationTaskDialog& dialog, const char* name) {
-    return dialog.findChild<QPushButton*>(QString::fromLatin1(name));
-}
-
-QString countText(DrivenSimulationTaskDialog& dialog, int row) {
-    QTableWidget* table = groupTable(dialog);
-    QTableWidgetItem* item = table != nullptr ? table->item(row, 1) : nullptr;
-    return item != nullptr ? item->text() : QString();
-}
-
-QLineEdit* deltaEdit(DrivenSimulationTaskDialog& dialog, int row, int column) {
-    return qobject_cast<QLineEdit*>(groupTable(dialog)->cellWidget(row, column));
-}
-
-QSpinBox* stepSpin(DrivenSimulationTaskDialog& dialog, int row, int column) {
-    return qobject_cast<QSpinBox*>(groupTable(dialog)->cellWidget(row, column));
-}
-
-const gt::analysis::DrivenElementDriveRange* rangeFor(const gt::analysis::AnalysisTask& task, int elementId) {
-    for (const auto& range : task.drivenOptions.drivenElementRanges) {
-        if (range.elementId == elementId) {
-            return &range;
-        }
-    }
-    return nullptr;
-}
-
-bool rangeIs(const gt::analysis::AnalysisTask& task,
-             int elementId,
-             double startDelta,
-             double endDelta,
-             int startStep,
-             int endStep) {
-    const gt::analysis::DrivenElementDriveRange* range = rangeFor(task, elementId);
-    return range != nullptr && std::abs(range->startDelta - startDelta) < 1.0e-12
-           && std::abs(range->endDelta - endDelta) < 1.0e-12 && range->startStep == startStep
-           && range->endStep == endStep;
-}
-
-DrivenSimulationTaskDialog::ElementOption elementOption(int id, double length) {
-    DrivenSimulationTaskDialog::ElementOption option;
-    option.id = id;
-    option.label = QStringLiteral("Element %1").arg(id);
-    option.shortLabel = QStringLiteral("E%1").arg(id);
-    option.defaultLength = length;
-    return option;
-}
-
-void selectMember(DrivenSimulationTaskDialog& dialog, int elementId) {
-    QListWidget* list = memberList(dialog);
-    list->clearSelection();
-    for (int row = 0; row < list->count(); ++row) {
-        if (list->item(row)->data(Qt::UserRole).toInt() == elementId) {
-            list->item(row)->setSelected(true);
-        }
     }
 }
 
@@ -235,216 +159,66 @@ void runSlipHistory() {
     }
 }
 
-void runDialogOnly() {
-    std::cout << "dialog only\n";
-    QVector<DrivenSimulationTaskDialog::ElementOption> options;
-    for (int id = 1; id <= 5; ++id) {
-        options.push_back(elementOption(id, 1.0 + id));
+void checkSpanSelection() {
+    using Picker = gt::ui::DriveSelectionDialog;
+    gt::model::GuiModel model;
+    for (QVector3D point : {QVector3D(0,0,0), QVector3D(1,0,0), QVector3D(1,1,0)})
+        model.addSingleNode("Guide",point,1.f);
+    const int id = model.addElement("Cable", {1,2,3}, 1, "Cable", 500., 2.);
+    gt::analysis::DynamicAnalysisOptions o;
+    o.analysisType = "driven";
+    o.considerCableFriction = true;
+    QWidget host;
+    host.resize(980,720);
+    SceneViewportWidget view(&host);
+    view.setGeometry(host.rect());
+    view.setGuiModel(&model);
+    host.show();
+    drainEvents();
+    for (int pass = 0; pass < 3; ++pass) {
+        gt::ui::ActuatorSchedules lines(model,o,false), air(model,o,true);
+        check(lines.curves.size()==3, "whole cable and two span targets");
+        Picker picker(&host,model,{},0.,{},lines,air,Picker::Cable,pass==1 ? 1 : -1);
+        check(picker.exec()==Picker::MainViewport,"pick spans in main viewport");
+        QTimer::singleShot(60,&view,[&] {
+            auto* bar=host.findChild<QWidget*>("driveViewportBar");
+            check(bar && bar->isVisible(),"cable picker active");
+            auto* whole=bar->findChild<QCheckBox*>("pickWholeCable");
+            auto* remove=bar->findChild<QPushButton*>("removeCableGroup");
+            auto* done=bar->findChild<QPushButton*>("finishDrivePick");
+            check(whole && whole->isVisible() && remove && done,"span controls");
+            const auto pick=[&](int slot) {
+                emit view.elementSegmentPicked(id,slot);
+                emit view.elementPicked(id);
+            };
+            if (pass==0) {
+                whole->setChecked(false);
+                pick(1);
+                pick(2);
+                check(picker.cableGroups()==std::vector<std::vector<int>>{{1,2}},"pick both spans");
+                whole->setChecked(true);
+                pick(1);
+                check(picker.cableGroups()==std::vector<std::vector<int>>{{0}},"whole replaces both spans");
+                whole->setChecked(false);
+                pick(1);
+                pick(2);
+            } else if (pass==1) {
+                check(!whole->isChecked() && picker.cableGroups()==std::vector<std::vector<int>>{{1,2}},
+                      "reopen synchronized spans");
+                remove->click();
+            } else check(picker.cableGroups().empty(),"last group stays removed");
+            done->click();
+        });
+        picker.pickInViewport();
+        check(picker.exec()==QDialog::Accepted,"apply span selection");
+        const auto groups=picker.cableGroups();
+        lines.setGroups(groups);
+        for (auto& c:lines.curves) c.enabled=false;
+        for (const auto& group:groups)
+            for (int index:group) lines.curves.at(index).enabled=true;
+        lines.save(o);
+        check(o.cableDrives.size()==(pass==0 ? 2u : 0u),"saved selection has no overlapping schedules");
     }
-
-    // 旧任务：E1、E2 同一组参数，E3 另一组。
-    gt::analysis::AnalysisTask task = gt::analysis::makeDrivenSimulationTask(1, QStringLiteral("line-groups"));
-    task.drivenOptions.driverMode = QStringLiteral("line");
-    task.drivenOptions.stepCount = 10;
-    gt::analysis::DrivenElementDriveRange shorten;
-    shorten.startDelta = 0.0;
-    shorten.endDelta = -0.1;
-    shorten.startStep = 1;
-    shorten.endStep = 10;
-    gt::analysis::DrivenElementDriveRange lengthen;
-    lengthen.startDelta = 0.0;
-    lengthen.endDelta = 0.05;
-    lengthen.startStep = 5;
-    lengthen.endStep = 10;
-    shorten.elementId = 1;
-    task.drivenOptions.drivenElementRanges.push_back(shorten);
-    shorten.elementId = 2;
-    task.drivenOptions.drivenElementRanges.push_back(shorten);
-    lengthen.elementId = 3;
-    task.drivenOptions.drivenElementRanges.push_back(lengthen);
-
-    QVector<DrivenSimulationTaskDialog::PreviewTarget> preview;
-    DrivenSimulationTaskDialog dialog;
-    dialog.setElementOptions(options);
-    dialog.setTask(task);
-    QTableWidget* groups = groupTable(dialog);
-    QListWidget* members = memberList(dialog);
-    check(groups != nullptr && members != nullptr, "dialog has the group and member tables");
-    check(groups->rowCount() == 2, "ranges with equal ΔL/steps open as one group: 2 groups");
-    check(countText(dialog, 0) == QStringLiteral("2") && countText(dialog, 1) == QStringLiteral("1"),
-          "group D1 holds 2 elements, D2 holds 1");
-    check(memberLabels(dialog) == QStringLiteral("E1 E2"), "D1's element numbers are listed: E1 E2");
-
-    gt::analysis::AnalysisTask back = dialog.resultTask();
-    check(back.drivenOptions.drivenElementRanges.size() == 3
-              && rangeIs(back, 1, 0.0, -0.1, 1, 10) && rangeIs(back, 2, 0.0, -0.1, 1, 10)
-              && rangeIs(back, 3, 0.0, 0.05, 5, 10),
-          "round trip keeps every element's ΔL and step range");
-    check(back.drivenOptions.stepCount == 10, "step count is the largest end step");
-
-    QObject::connect(&dialog, &DrivenSimulationTaskDialog::drivenElementSelectionPreviewRequested,
-                     &dialog, [&](const auto& targets) { preview = targets; });
-    groups->selectRow(1);
-    check(preview.size() == 1 && preview.front().label == QStringLiteral("D2 · E3")
-          && std::abs(preview.front().driveDelta - 0.05) < 1.e-12,
-          "the preview identifies the current group and its driven member");
-    check(dialog.*member(DialogCurrentGroup{}) == 1 && memberLabels(dialog) == QStringLiteral("E3"),
-          "selecting D2 makes it current and lists its element");
-
-    QVector<DrivenSimulationTaskDialog::ElementOption> picked{options[3], options[0]};
-    check(dialog.addElementsToCurrentGroup(picked) == 2, "picking E4 and E1 adds two members to D2");
-    check(countText(dialog, 0) == QStringLiteral("1") && countText(dialog, 1) == QStringLiteral("3"),
-          "E1 moved out of D1: counts 1 and 3");
-    check(dialog.addElementsToCurrentGroup({options[0]}) == 0, "picking E1 again adds nothing");
-    back = dialog.resultTask();
-    check(back.drivenOptions.drivenElementRanges.size() == 4 && rangeIs(back, 1, 0.0, 0.05, 5, 10)
-              && rangeIs(back, 4, 0.0, 0.05, 5, 10) && rangeIs(back, 2, 0.0, -0.1, 1, 10),
-          "moved and new members take D2's drive, E2 keeps D1's");
-
-    // 改 D2 的参数：表格里正在编辑的值就是组内所有单元的驱动。
-    deltaEdit(dialog, 1, 3)->setText(QStringLiteral("0.08"));
-    stepSpin(dialog, 1, 4)->setValue(3);
-    back = dialog.resultTask();
-    check(rangeIs(back, 1, 0.0, 0.08, 3, 10) && rangeIs(back, 3, 0.0, 0.08, 3, 10)
-              && rangeIs(back, 4, 0.0, 0.08, 3, 10),
-          "editing D2's end ΔL and start step changes all three members");
-
-    check(preview.size() == 3 && std::all_of(preview.begin(), preview.end(), [](const auto& target) {
-              return target.label.startsWith('E') && std::abs(target.driveDelta - 0.08) < 1.e-12;
-          }), "group preview updates when the end value changes");
-    selectMember(dialog, 4);
-    deltaEdit(dialog, 1, 2)->setText(QStringLiteral("0.1"));
-    check(preview.size() == 1 && preview.front().elementId == 4
-          && std::abs(preview.front().driveDelta + 0.02) < 1.e-12,
-          "individual arrow follows end minus start, including negative motion");
-    deltaEdit(dialog, 1, 2)->setText(QStringLiteral("0.08"));
-    check(preview.size() == 1 && preview.front().driveDelta == 0.0, "equal targets have no direction");
-    deltaEdit(dialog, 1, 2)->setText(QStringLiteral("0"));
-    button(dialog, "drivenMemberRemoveButton")->click();
-    check(countText(dialog, 1) == QStringLiteral("2") && rangeFor(dialog.resultTask(), 4) == nullptr,
-          "removing E4 from D2 drops its drive");
-
-    button(dialog, "drivenAddGroupButton")->click();
-    check(groups->rowCount() == 3 && dialog.*member(DialogCurrentGroup{}) == 2 && members->count() == 0,
-          "新建 adds an empty D3 and makes it current");
-    check(stepSpin(dialog, 2, 4)->value() == 3 && stepSpin(dialog, 2, 5)->value() == 10
-              && deltaEdit(dialog, 2, 3)->text() == QStringLiteral("0"),
-          "D3 copies D2's step range with zero ΔL");
-    check(deltaEdit(dialog, 1, 3)->text() == QStringLiteral("0.08"), "D2's edited ΔL survives the rebuild");
-    deltaEdit(dialog, 2, 3)->setText(QStringLiteral("-0.3"));
-    dialog.addElementsToCurrentGroup({options[4]});
-    check(rangeIs(dialog.resultTask(), 5, 0.0, -0.3, 3, 10), "E5 picked into D3 gets D3's drive");
-
-    groups->clearSelection();
-    groups->selectRow(0);
-    button(dialog, "drivenRemoveButton")->click();
-    back = dialog.resultTask();
-    check(groups->rowCount() == 2 && rangeFor(back, 2) == nullptr && rangeIs(back, 1, 0.0, 0.08, 3, 10)
-              && rangeIs(back, 5, 0.0, -0.3, 3, 10),
-          "删除 D1 drops E2; the other groups keep their drives");
-
-    // 驱动类型来回切换，驱动组不丢。
-    QComboBox* modeCombo = nullptr;
-    for (QComboBox* combo : dialog.findChildren<QComboBox*>()) {
-        if (combo->findData(QStringLiteral("support")) >= 0) {
-            modeCombo = combo;
-        }
-    }
-    check(modeCombo != nullptr, "driver mode combo exists");
-    modeCombo->setCurrentIndex(modeCombo->findData(QStringLiteral("support")));
-    modeCombo->setCurrentIndex(modeCombo->findData(QStringLiteral("line")));
-    back = dialog.resultTask();
-    check(groups->rowCount() == 2 && rangeIs(back, 1, 0.0, 0.08, 3, 10) && rangeIs(back, 5, 0.0, -0.3, 3, 10),
-          "switching to support and back keeps the groups and their edited values");
-
-    groups->selectAll();
-    button(dialog, "drivenRemoveButton")->click();
-    check(groups->rowCount() == 1 && countText(dialog, 0) == QStringLiteral("0")
-              && dialog.resultTask().drivenOptions.drivenElementRanges.empty(),
-          "deleting every group leaves one empty group and no drives");
-
-    // 编辑哪一组的输入框，哪一组就是当前组（输入框吃掉点击，表格选择不会自己变）。
-    button(dialog, "drivenAddGroupButton")->click();
-    groups->selectRow(0);
-    dialog.show();
-    dialog.activateWindow();
-    drainEvents(150);
-    if (dialog.isActiveWindow()) {
-        deltaEdit(dialog, 1, 2)->setFocus(Qt::MouseFocusReason);
-        drainEvents(60);
-        check(dialog.*member(DialogCurrentGroup{}) == 1, "focusing D2's ΔL field makes D2 current");
-    } else {
-        std::cout << "    (dialog window not active; focus check skipped)\n";
-    }
-    dialog.hide();
-
-    gt::analysis::AnalysisTask fresh = gt::analysis::makeDrivenSimulationTask(2, QStringLiteral("fresh"));
-    DrivenSimulationTaskDialog freshDialog;
-    freshDialog.setElementOptions(options);
-    freshDialog.setTask(fresh);
-    check(groupTable(freshDialog)->rowCount() == 1 && countText(freshDialog, 0) == QStringLiteral("0"),
-          "a new line task starts with one empty group");
-    check(stepSpin(freshDialog, 0, 4)->value() == 1 && stepSpin(freshDialog, 0, 5)->value() == 5,
-          "the empty group spans steps 1..stepCount");
-
-    // Whole-cable selection feeds the inlet span. An explicit span 1 would double-drive it.
-    gt::analysis::AnalysisTask frictionTask = gt::analysis::makeDrivenSimulationTask(3, QStringLiteral("friction"));
-    frictionTask.drivenOptions.driverMode = QStringLiteral("line");
-    frictionTask.drivenOptions.frictionMode = QStringLiteral("enabled");
-    frictionTask.drivenOptions.globalFrictionMu = 0.2;
-    frictionTask.drivenOptions.stepCount = 5;
-    gt::analysis::DrivenElementDriveRange whole;
-    whole.elementId = 1;
-    whole.endDelta = -0.1;
-    whole.endStep = 5;
-    frictionTask.drivenOptions.drivenElementRanges = {whole};
-    whole.elementId = 2;
-    frictionTask.drivenOptions.drivenElementRanges.push_back(whole);
-    DrivenSimulationTaskDialog::ElementOption segmentOption = elementOption(1, 0.5);
-    segmentOption.segmentIndex = 2;
-    segmentOption.shortLabel = QStringLiteral("E1-S2");
-    QVector<DrivenSimulationTaskDialog::ElementOption> frictionOptions = options;
-    frictionOptions.push_back(segmentOption);
-    DrivenSimulationTaskDialog frictionDialog;
-    frictionDialog.setElementOptions(frictionOptions);
-    frictionDialog.setFrictionSegmentCableIds({1});
-    frictionDialog.setTask(frictionTask);
-    check(frictionDialog.frictionEnabled(), "a friction task opens with friction on");
-    check(frictionDialog.lineDriveSelectionError().isEmpty(), "whole continuous cable feeds span 1");
-    auto* frictionCheck = frictionDialog.findChild<QCheckBox*>("drivenCableSlip");
-    check(frictionCheck != nullptr, "friction check box exists");
-    frictionCheck->setChecked(false);
-    check(frictionDialog.lineDriveSelectionError().isEmpty(), "without friction the whole cable is accepted");
-    frictionCheck->setChecked(true);
-    selectMember(frictionDialog, 1);
-    button(frictionDialog, "drivenMemberRemoveButton")->click();
-    QObject::connect(&frictionDialog, &DrivenSimulationTaskDialog::drivenElementSelectionPreviewRequested,
-                     &frictionDialog, [&](const auto& targets) { preview = targets; });
-    frictionDialog.addElementsToCurrentGroup({segmentOption});
-    selectMember(frictionDialog, 1);
-    check(preview.size() == 1 && preview.front().segmentIndex == 2
-          && preview.front().label.endsWith(QStringLiteral("E1-S2")), "segment preview keeps its segment number");
-    check(frictionDialog.lineDriveSelectionError().isEmpty(), "re-picked as segment E1-S2 it is accepted");
-    const auto selectedSegment = frictionDialog.resultTask();
-    const gt::analysis::DrivenElementDriveRange* segmentRange = rangeFor(selectedSegment, 1);
-    check(segmentRange != nullptr && segmentRange->segmentIndex == 2
-              && frictionDialog.resultTask().drivenOptions.frictionMode == QStringLiteral("enabled"),
-          "the saved drive targets E1 segment 2 with friction on");
-    frictionTask.drivenOptions.dynamicDrive = {{"enabled",true},{"duration",1.0},{"timeStep",.001}};
-    frictionTask.drivenOptions.globalFrictionMu = 0.;
-    frictionDialog.setTask(frictionTask);
-    const auto timed = frictionDialog.resultTask();
-    check(timed.drivenOptions.dynamicDrive.value("enabled").toBool()
-              && timed.drivenOptions.frictionMode == "enabled"
-              && timed.drivenOptions.globalFrictionMu == 0.,
-          "inertia and zero coefficient are preserved with the inlet drive");
-    auto inlet = frictionTask.drivenOptions.drivenElementRanges.front();
-    inlet.segmentIndex = 1;
-    frictionTask.drivenOptions.drivenElementRanges.push_back(inlet);
-    frictionDialog.setTask(frictionTask);
-    check(frictionDialog.lineDriveSelectionError().contains("E1"),
-          "simultaneous inlet and span 1 schedules are rejected");
-
 }
 
 QTreeWidgetItem* taskItem(QTreeWidget& tree, int taskId) {
@@ -452,16 +226,6 @@ QTreeWidgetItem* taskItem(QTreeWidget& tree, int taskId) {
         if ((*it)->data(0, gt::mainwindow_tasks::kTaskItemKindRole).toString() == QStringLiteral("analysis_task")
             && (*it)->data(0, gt::mainwindow_tasks::kTaskIdRole).toInt() == taskId) {
             return *it;
-        }
-    }
-    return nullptr;
-}
-
-DrivenSimulationTaskDialog* openDrivenDialog() {
-    for (QWidget* widget : QApplication::topLevelWidgets()) {
-        auto* dialog = qobject_cast<DrivenSimulationTaskDialog*>(widget);
-        if (dialog != nullptr && dialog->isVisible()) {
-            return dialog;
         }
     }
     return nullptr;
@@ -478,8 +242,13 @@ void runMainWindow(MainWindow& window, const QString& projectPath) {
     QTreeWidget& tree = *(window.*member(WindowTaskTree{}));
     auto& state = window.*member(WindowAnalysisState{});
 
-    gt::analysis::AnalysisTask driven =
-        gt::analysis::makeDrivenSimulationTask(gt::analysis::nextTaskId(state), QStringLiteral("线驱动"));
+    auto driven = gt::analysis::makeDynamicTask(gt::analysis::nextTaskId(state), "Grouped line drives");
+    driven.dynamicOptions.analysisType = "driven";
+    driven.dynamicOptions.startFromCurrentState = true;
+    driven.dynamicOptions.useJointMotors = false;
+    driven.dynamicOptions.totalTime = 1.;
+    driven.dynamicOptions.timeStep = .01;
+    driven.dynamicOptions.robotDynamics["jointDrives"] = QJsonArray{};
     state.tasks.push_back(driven);
     const int taskId = driven.id;
     (window.*member(RefreshTaskTree{}))();
@@ -488,101 +257,83 @@ void runMainWindow(MainWindow& window, const QString& projectPath) {
     tree.setCurrentItem(item);
     drainEvents(100);
 
-    bool dialogSeen = false;
-    bool openedEmpty = false;
-    bool pickStarted = false;
-    bool boxAdded = false;
-    bool boxPreview = false;
-    bool clearedPreview = false;
-    bool secondGroup = false;
-    bool clickAdded = false;
     int stage = 0;
     QTimer poll;
-    poll.setInterval(50);
-    QObject::connect(&poll, &QTimer::timeout, [&]() {
-        DrivenSimulationTaskDialog* dialog = openDrivenDialog();
-        if (dialog == nullptr) {
+    const auto press = [](QWidget* parent, const char* name) {
+        auto* b = parent->findChild<QPushButton*>(name);
+        if (!b || !b->isEnabled()) {
+            std::cerr << "Unavailable action " << name << std::endl;
+            std::_Exit(1);
+        }
+        b->click();
+    };
+    const auto& edges = view.*member(Edges{});
+    QObject::connect(&poll, &QTimer::timeout, [&] {
+        auto* dialog = QApplication::activeModalWidget();
+        if (auto* alert = qobject_cast<QMessageBox*>(dialog)) {
+            std::cerr << alert->text().toStdString() << std::endl;
+            std::_Exit(1);
+        }
+        if (dialog && dialog->objectName() == "jointDriveDialog") {
+            if (stage == 0) {
+                ++stage;
+                press(dialog, "addCableDrive");
+            } else if (stage == 2) {
+                ++stage;
+                auto* rows = dialog->findChild<QTableWidget*>("jointAxes");
+                auto* points = dialog->findChild<QTableWidget*>("jointPoints");
+                check(rows && points && edges.isEmpty(), "return to editor clears selection highlights");
+                int n = 0;
+                for (int i = 0; i < rows->rowCount(); ++i) {
+                    if (rows->isRowHidden(i)) continue;
+                    const auto* label = rows->item(i,0);
+                    check(label->data(Qt::UserRole+1).toString() == "cable", "only cable rows are active");
+                    const int id = label->data(Qt::UserRole).toInt();
+                    rows->setCurrentCell(i,0);
+                    check(points->rowCount() == 2, "new group starts with two knots");
+                    points->item(1,1)->setText(id == 2 || id == 3 ? "-20" : "10");
+                    ++n;
+                }
+                check(n == 2, "each group has one editable curve");
+                shot(*dialog, "driven_groups");
+                press(dialog, "driveAccept");
+            }
             return;
         }
-        dialogSeen = true;
+        auto* bar = window.findChild<QWidget*>("driveViewportBar");
+        if (stage != 1 || !bar || !bar->isVisible()) return;
         ++stage;
-        if (stage == 3) {
-            openedEmpty = groupTable(*dialog)->rowCount() == 1 && memberList(*dialog)->count() == 0;
-            // 先设驱动：D1 缩短 0.2，第 1..8 步。
-            deltaEdit(*dialog, 0, 3)->setText(QStringLiteral("-0.2"));
-            stepSpin(*dialog, 0, 5)->setValue(8);
-            button(*dialog, "drivenMemberPickButton")->click();
-            pickStarted = view.pickMode() == SceneViewportWidget::PickMode::Element;
-            emit view.boxSelectionRequested({}, {1, 2, 3}, {}, {}, {}, {}, Qt::NoModifier, false);
-        } else if (stage == 5) {
-            boxAdded = memberLabels(*dialog) == QStringLiteral("E1 E2 E3") && countText(*dialog, 0) == QStringLiteral("3");
-            const auto& drives = view.*member(DriveOverlays{});
-            boxPreview = drives.size() == 3 && std::all_of(drives.begin(), drives.end(), [](const auto& drive) {
-                return drive.kind == SceneViewportWidget::DrivePreview::Kind::Length && drive.subnodeIds.size() >= 2
-                       && std::abs(drive.delta + 0.2) < 1.e-10;
-            });
-            shot(*dialog, QStringLiteral("driven_groups_box"));
-            button(*dialog, "drivenAddGroupButton")->click();
-            clearedPreview = (view.*member(DriveOverlays{})).isEmpty();
-            secondGroup = groupTable(*dialog)->rowCount() == 2 && memberList(*dialog)->count() == 0;
-            deltaEdit(*dialog, 1, 3)->setText(QStringLiteral("0.1"));
-            stepSpin(*dialog, 1, 4)->setValue(3);
-            emit view.elementSegmentPicked(4, 0);
-            emit view.elementSegmentPicked(1, 0);
-        } else if (stage == 7) {
-            clickAdded = memberLabels(*dialog) == QStringLiteral("E4 E1") && countText(*dialog, 0) == QStringLiteral("2")
-                         && countText(*dialog, 1) == QStringLiteral("2");
-            shot(*dialog, QStringLiteral("driven_groups_d2"));
-            shot(window, QStringLiteral("driven_groups_window"));
-            dialog->accept();
-        }
+        auto* groups = bar->findChild<QListWidget*>("cableGroups");
+        auto* members = bar->findChild<QListWidget*>("cableMembers");
+        check(groups && members && groups->count()==1 && !members->count(), "empty cable group");
+        check(view.pickMode() == SceneViewportWidget::PickMode::Element, "element picking");
+        emit view.boxSelectionRequested({}, {1,2,3}, {}, {}, {}, {}, Qt::NoModifier, false);
+        // Each highlighted edge is a span. Cables 1–4 have 3, 3, 2, 2 spans respectively.
+        check(members->count()==3 && edges.size()==8, "box highlights all spans of three members");
+        press(bar,"newCableGroup");
+        check(groups->count()==2 && !members->count() && edges.isEmpty(), "new group clears highlights");
+        for (int id : {4,1}) emit view.elementPicked(id);
+        check(members->count()==2 && edges.size()==5, "click adds a member and moves another to D2");
+        groups->setCurrentRow(0);
+        check(members->count()==2 && edges.size()==5, "D1 no longer includes E1");
+        shot(window,"driven_groups_window");
+        press(bar,"finishDrivePick");
     });
-    poll.start();
+    poll.start(60);
     (window.*member(EditTask{}))();
     poll.stop();
-    drainEvents(150);
-
-    check(dialogSeen, "editing opens the driven-simulation dialog");
-    check(openedEmpty, "the new task opens with one empty group (no element added by default)");
-    check(pickStarted, "拾取 under the member table starts element picking");
-    check(boxAdded, "a box over three cables adds all three to D1");
-    check(boxPreview, "the viewport marks all three cables with the group's negative drive");
-    check(clearedPreview, "the empty group clears the previous group's drive markers");
-    check((view.*member(DriveOverlays{})).isEmpty(), "accepting the edit clears drive markers");
-    check(secondGroup, "新建 makes an empty current D2");
-    check(clickAdded, "clicks add E4 and move E1 into D2");
-
-    const gt::analysis::AnalysisTask* saved = nullptr;
-    for (const auto& task : state.tasks) {
-        if (task.id == taskId) {
-            saved = &task;
-        }
+    check(stage == 3 && edges.isEmpty(), "completed group editor and cleared highlights");
+    const auto& o = state.tasks.back().dynamicOptions;
+    check(state.tasks.back().id == taskId && o.cableDrives.size()==4, "four saved targets");
+    check(o.robotDynamics.value("cableDriveGroups").toArray().size()==2, "two synchronous groups");
+    QSet<int> assigned;
+    for (const auto& c : o.cableDrives) {
+        const double delta = c.elementId == 2 || c.elementId == 3 ? -.02 : .01;
+        check(std::abs(gt::analysis::drivenCableDeltaAt(c,1.)-delta)<1.e-10, "correct group motion");
+        assigned.insert(c.elementId);
     }
-    check(saved != nullptr && saved->drivenOptions.driverMode == QStringLiteral("line"),
-          "the accepted task stays a line drive");
-    check(saved->drivenOptions.drivenElementRanges.size() == 4, "four elements are driven");
-    check(rangeIs(*saved, 2, 0.0, -0.2, 1, 8) && rangeIs(*saved, 3, 0.0, -0.2, 1, 8),
-          "E2 and E3 carry D1's drive (ΔL 0 → -0.2, steps 1..8)");
-    check(rangeIs(*saved, 4, 0.0, 0.1, 3, 8) && rangeIs(*saved, 1, 0.0, 0.1, 3, 8),
-          "E4 and the moved E1 carry D2's drive (ΔL 0 → 0.1, steps 3..8)");
-    check(saved->drivenOptions.stepCount == 8, "task step count is 8");
-
-    bool initialPreview = false;
-    QTimer reopen;
-    reopen.setInterval(50);
-    QObject::connect(&reopen, &QTimer::timeout, [&]() {
-        if (auto* dialog = openDrivenDialog()) {
-            const auto& drives = view.*member(DriveOverlays{});
-            initialPreview = drives.size() == 2 && drives.front().label.startsWith('E');
-            dialog->reject();
-        }
-    });
-    reopen.start();
-    (window.*member(EditTask{}))();
-    reopen.stop();
-    check(initialPreview, "reopening shows the initial group without requiring another click");
+    check(assigned == QSet<int>{1,2,3,4}, "each element assigned exactly once");
 }
-
 } // namespace
 
 int main(int argc, char** argv) {
@@ -609,8 +360,9 @@ int main(int argc, char** argv) {
         QFileInfo(QStringLiteral(__FILE__)).absoluteDir().filePath(QStringLiteral("data/hinged_tetrahedron.cgcs"));
     int code = 0;
     try {
-        runDialogOnly();
+        QTimer::singleShot(45000, []{ std::cerr << "Group editor timed out" << std::endl; std::_Exit(1); });
         runSlipHistory();
+        checkSpanSelection();
         MainWindow window;
         window.resize(1600, 960);
         window.show();

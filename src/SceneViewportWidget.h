@@ -191,14 +191,6 @@ public:
         QColor arrowColor = QColor();
     };
 
-    struct DrivePreview {
-        enum class Kind { Length, Rotation, Translation };
-        Kind kind = Kind::Length;
-        std::vector<int> subnodeIds;
-        QString label;
-        double delta = 0.0;
-    };
-
     struct InflationChamberPreview {
         int id = 0;
         std::vector<int> targetMembraneElementIds;
@@ -470,7 +462,6 @@ public:
     // 放大单格时 Esc 回到多格；返回 true 表示已处理。
     bool handleGalleryEscape();
     void setInflationChamberPreview(const QVector<InflationChamberPreview>& chambers);
-    void setDrivePreview(const QVector<DrivePreview>& drives);
     void setPreviewTexts(const QVector<PreviewText>& texts);
     void setAiAnnotations(const QVector<AiAnnotation>& annotations);
     void addAiAnnotations(const QVector<AiAnnotation>& annotations);
@@ -710,8 +701,6 @@ private:
 
     void renderBackgroundGL(const QRectF& canvasRect, const QRectF& safeRect);
     void renderBackgroundPainter(QPainter& painter, const QRectF& safeRect);
-    void renderDrivePreview(QPainter& painter, const QRectF& viewRect, const ProjectionFrame& frame,
-                            const std::unordered_map<int, QPointF>& pointMap, double ui, double fontScale) const;
     void renderForegroundOverlay(QPainter& painter,
                                  const QRectF& safeRect,
                                  const ProjectionFrame& frame,
@@ -1175,7 +1164,6 @@ private:
     double galleryScroll_ = 0.0;
     QVector<InflationChamberPreview> previewInflationChambers_;
     QVector<PreviewText> previewTexts_;
-    QVector<DrivePreview> drivePreviews_;
     QVector<AiAnnotation> aiAnnotations_;
     QVector<AiAnnotation> measurementAnnotations_;
     QVector<PreviewMarker> measurementMarkers_;

@@ -4,7 +4,6 @@
 #include "analysis/RigidContactGeometry.h"
 #include "analysis/ModelContactOptions.h"
 #include "dialogs/ContactSettingsDialog.h"
-#include "dialogs/DrivenSimulationTaskDialog.h"
 #include "dialogs/ModelContactDialog.h"
 #include "dialogs/ContactFaceView.h"
 #include "io/ProjectFileService.h"

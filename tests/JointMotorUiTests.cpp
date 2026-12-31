@@ -1,5 +1,6 @@
 #include "dialogs/DynamicAnalysisTaskDialog.h"
 #include "dialogs/DynamicResponseCurveDialog.h"
+#include "dialogs/JointDriveDialog.h"
 #include "io/ProjectFileService.h"
 #include "ui/UiLanguage.h"
 #include "templates/MotorQuadruped.h"
@@ -33,7 +34,7 @@
 #include <stdexcept>
 
 // Link as a standalone main with the CGCS application objects apart from main.cpp.
-// Use QT_QPA_PLATFORM=offscreen. An optional directory receives UI screenshots.
+// Defaults to offscreen to isolate clipboard tests. An optional directory receives UI screenshots.
 namespace {
 using namespace gt::model;
 using namespace gt::analysis;
@@ -50,8 +51,8 @@ template <typename T> T* widget(QWidget& page, const char* name) {
 
 // Run interaction code inside the modal event loop. Propagate failures outside
 // Qt callbacks. Cancel a modal validation warning instead of hanging a test.
-template <typename Fn>
-void interact(QPushButton* trigger, Fn action) {
+template <typename Open, typename Fn>
+void interactModal(Open open, Fn action) {
     std::exception_ptr error;
     bool visited = false;
     QTimer driver;
@@ -81,10 +82,15 @@ void interact(QPushButton* trigger, Fn action) {
         }
     });
     driver.start(0);
-    trigger->click();
+    open();
     if (error)
         std::rethrow_exception(error);
     check(visited, "modal editor did not open");
+}
+
+template <typename Fn>
+void interact(QPushButton* trigger, Fn action) {
+    interactModal([&] { trigger->click(); }, action);
 }
 
 GuiModel modelWithHinge(int& id) {
@@ -132,14 +138,15 @@ void checkJointWorkspace(QDialog& page) {
     auto* play = widget<QPushButton>(page, "jointPlay");
     auto bounds = [&](QWidget* w) { return QRect(w->mapTo(&page, QPoint()), w->size()); };
     const auto list = bounds(axes), table = bounds(points), view = bounds(preview);
-    check(axes->rowCount() == 8 && list.bottom() < table.top() && list.contains(table.center().x(), list.center().y()),
+    check(axes->rowCount() >= 8 && list.bottom() < table.top() && list.contains(table.center().x(), list.center().y()),
           "joint axes and schedule should stack in the left column");
     check(preview->isVisible() && view.left() > list.right() && view.left() > table.right()
           && bounds(plot).left() > view.right() && view.width() * 100 >= page.width() * 32
           && view.height() * 2 >= page.height(), "joint preview must occupy a large central pane");
     for (auto* control : {static_cast<QWidget*>(time), static_cast<QWidget*>(play)})
-        check(control->isVisible() && control->isEnabled() && bounds(control).center().x() >= view.left()
-              && bounds(control).center().x() <= view.right(), "play and time should stay with the preview");
+        check(control->isVisible() && control->isEnabled() && bounds(control).top() > view.bottom(),
+              "the shared timeline must sit below the preview");
+    check(bounds(time).width() > view.width(), "the shared timeline must span the workspace");
     for (auto* label : page.findChildren<QLabel*>()) {
         if (!label->isVisible()) continue;
         const QString text = label->text();
@@ -163,7 +170,7 @@ void checkJointWorkspace(QDialog& page) {
             byAxis.insert(i, row);
         }
         for (int i = 0; i < axes->rowCount(); ++i)
-            check(byAxis.contains(i) == (axes->item(i, 0)->checkState() == Qt::Checked),
+            check(byAxis.contains(i) == !axes->isRowHidden(i),
                   "plotted axes do not match the enabled rows");
         return byAxis;
     };
@@ -184,12 +191,19 @@ void checkJointWorkspace(QDialog& page) {
     const int first = time->value();
     check(axes->currentRow() == 1 && first > 0 && first < time->maximum(),
           "clicking a curve must select its joint and seek");
-    axes->item(0, 0)->setCheckState(Qt::Unchecked);
     axes->setCurrentCell(0, 0);
+    widget<QPushButton>(page, "driveRemove")->click();
+    check(axes->isRowHidden(0), "removed joint stayed in the active list");
+    axes->setCurrentCell(2, 0);
     seek(curves(7).value(1), .75);
     check(axes->currentRow() == 1 && time->value() > first && time->value() < time->maximum(),
           "curve lost its original joint index or timeline after disabling a preceding axis");
-    axes->item(0, 0)->setCheckState(Qt::Checked);
+    interact(widget<QPushButton>(page, "addJointDrive"), [&](QDialog& picker) {
+        auto* list = widget<QTableWidget>(picker, "selectJoints");
+        check(list->rowCount() == 8 && list->item(0,0)->checkState() == Qt::Unchecked,
+              "removed joint still selected in picker");
+        list->item(0,0)->setCheckState(Qt::Checked);
+    });
     curves(8);
 
     check(play->isCheckable() && !play->isChecked(), "expected paused joint preview");
@@ -225,13 +239,16 @@ void runUiChecks(const QString& images) {
         const auto workspace = gt::templates::makeIdealQuadruped();
         const auto& source = workspace.analysisTaskState.tasks.front();
         check(!workspace.modellingModel.hasActiveJointMotors(), "template carries model-level motors");
-        DynamicAnalysisTaskDialog taskEditor;
-        taskEditor.setJointMotorModel(workspace.modellingModel);
-        taskEditor.setTask(source);
-        auto *launch = widget<QPushButton>(taskEditor, "editJointDrives");
-        check(launch->isEnabled() && widget<QPushButton>(taskEditor,"editMotorOverrides")->isHidden(),
-              "task should have a single joint editor");
-        interact(launch, [&](QDialog& page) {
+        auto edit = [&](AnalysisTask& task, auto action) {
+            bool accepted = false;
+            interactModal([&] {
+                accepted = gt::ui::editDynamicTask(nullptr, workspace.modellingModel, task,
+                                                    [](auto&) { return false; });
+            }, action);
+            check(accepted, "unified drive editor rejected valid curves");
+        };
+        auto edited = source;
+        edit(edited, [&](QDialog& page) {
             page.resize(1190,690);
             auto* axes = widget<QTableWidget>(page, "jointAxes");
             axes->setCurrentCell(1,0);
@@ -245,15 +262,45 @@ void runUiChecks(const QString& images) {
             QApplication::clipboard()->setText("0 0\n0.1 12\n0.2 -25\n0.3 0");
             widget<QPushButton>(page, "jointPaste")->click();
         });
-        auto edited = taskEditor.resultTask();
         const auto& cfg = edited.dynamicOptions.robotDynamics;
         const auto cmds = cfg["jointDrives"].toArray();
         check(cmds.size()==8 && cmds.at(1).toObject()["mode"]=="ideal" &&
               cfg["bodies"]==source.dynamicOptions.robotDynamics["bodies"] &&
               cfg["tensionOnly"]==source.dynamicOptions.robotDynamics["tensionOnly"] &&
               cfg!=source.dynamicOptions.robotDynamics, "task-level drive edit did not persist");
-        taskEditor.setTask(edited);
-        interact(launch, [&](QDialog& page) {
+        // The advanced window returns optimized joint commands in the same
+        // array as ordinary edits. Reopening must retain the revised array.
+        auto optimized = source;
+        bool advanced = false;
+        QTimer navigate;
+        QObject::connect(&navigate, &QTimer::timeout, [&] {
+            auto* page = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!page) return;
+            auto* action = page->findChild<QPushButton*>(advanced ? "driveAccept" : "jointDynamics");
+            if (!action || !action->isEnabled()) page->reject();
+            else action->click();
+        });
+        navigate.start(20);
+        const auto settings = [&](AnalysisTask& draft) {
+            advanced = true;
+            DynamicAnalysisTaskDialog dialog;
+            dialog.setProperty("unifiedDriveHost", true);
+            dialog.setJointMotorModel(workspace.modellingModel);
+            dialog.setTask(draft);
+            check(!dialog.findChild<QWidget*>("editJointDrives")
+                  && widget<QPushButton>(dialog, "editMotorOverrides")->isHidden()
+                  && widget<QPushButton>(dialog, "optimizeDrive")->isEnabled(),
+                  "advanced settings exposed a duplicate editor or lost optimization");
+            draft = dialog.resultTask();
+            draft.dynamicOptions.robotDynamics["jointDrives"] = cmds;
+            return true;
+        };
+        const bool confirmed = gt::ui::editDynamicTask(nullptr, workspace.modellingModel, optimized, settings);
+        navigate.stop();
+        check(confirmed && advanced && optimized.dynamicOptions.robotDynamics["jointDrives"].toArray() == cmds,
+              "the advanced window's joint commands were overwritten");
+        auto speedTask = edited;
+        edit(speedTask, [&](QDialog& page) {
             widget<QTableWidget>(page, "jointAxes")->setCurrentCell(1,0);
             auto* pts = widget<QTableWidget>(page, "jointPoints");
             check(std::abs(pts->item(2,1)->text().toDouble()+25.) < 1.e-9, "paste/reopen changed units");
@@ -261,22 +308,26 @@ void runUiChecks(const QString& images) {
             mode->setCurrentIndex(mode->findData("velocity"));
             QApplication::clipboard()->setText("0 0\n0.1 30\n0.2 -10\n0.3 0");
             widget<QPushButton>(page, "jointPaste")->click();
-            check(pts->rowCount()==4 && std::abs(pts->item(2,2)->text().toDouble()-2.5)<1.e-9,
-                  "incorrect angle after speed reversal");
+            check(pts->rowCount()==4 && pts->columnCount()==3 && pts->item(2,2),
+                  "expected a 4 by 3 ideal speed table");
+            const auto angle = pts->item(2,2)->text();
+            if (!(std::abs(angle.toDouble()-2.5)<1.e-9))
+                throw std::runtime_error("angle at 0.2 s after speed reversal: expected 2.5 deg, got " + angle.toStdString());
         });
-        auto speedTask = taskEditor.resultTask();
         const auto rate = speedTask.dynamicOptions.robotDynamics["jointDrives"].toArray().at(1).toObject();
         check(rate["mode"]=="ideal" && rate["idealVelocity"].toBool() && !rate["limitsEnabled"].toBool()
                   && rate["limit"].toDouble()==0. && std::abs(rate["points"].toArray().at(1).toArray().at(2).toDouble()
                       - std::acos(-1.)/6.)<1.e-10, "ideal speed lost in task editor");
-        taskEditor.setTask(speedTask);
-        interact(launch, [&](QDialog& page) {
+        edit(speedTask, [&](QDialog& page) {
             widget<QTableWidget>(page, "jointAxes")->setCurrentCell(1,0);
             auto* pts = widget<QTableWidget>(page, "jointPoints");
             auto* limits = widget<QCheckBox>(page, "jointMotorEnabled");
-            check(widget<QComboBox>(page, "jointControlMode")->currentData()=="velocity"
-                      && !limits->isChecked() && std::abs(pts->item(3,2)->text().toDouble()-2.)<1.e-9,
-                  "saved speed curve did not reopen with the same angle");
+            check(widget<QComboBox>(page, "jointControlMode")->currentData()=="velocity" && !limits->isChecked()
+                      && pts->rowCount()==4 && pts->columnCount()==3 && pts->item(3,2),
+                  "saved speed curve did not reopen in ideal velocity mode");
+            const auto angle = pts->item(3,2)->text();
+            if (!(std::abs(angle.toDouble()-2.)<1.e-9))
+                throw std::runtime_error("reopened angle at 0.3 s: expected 2 deg, got " + angle.toStdString());
             limits->click();
             check(pts->columnCount()==4 && pts->item(1,1)->text().toDouble()==30.
                       && !(pts->item(1,2)->flags() & Qt::ItemIsEditable), "limited velocity changed targets");
@@ -341,6 +392,38 @@ void runUiChecks(const QString& images) {
     // the second row to exercise the widget-to-schedule mapping.
     options.cableDrives = {{4, 0., .2, -.01, {}}, cycle};
     options.robotDynamics["tensionOnly"] = QJsonArray{5};
+    {
+        auto legacy = task;
+        QJsonArray motors;
+        motors.append(QJsonObject{{"parent",1},{"child",2},{"axis",QJsonArray{0,0,1}},{"kp",40.},{"kd",3.},
+                                  {"maxTorque",12.},{"points",QJsonArray{QJsonArray{0,0,0,0},QJsonArray{1,.2,0,0}}}});
+        legacy.dynamicOptions.robotDynamics["motors"] = motors;
+        // A legacy task goes straight to settings; close any unexpected
+        // modal editor so a routing regression fails instead of hanging.
+        QTimer guard;
+        QObject::connect(&guard, &QTimer::timeout, [] {
+            if (auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget())) d->reject();
+        });
+        guard.start(250);
+        const auto compatibility = [&](AnalysisTask& draft) {
+            DynamicAnalysisTaskDialog editor;
+            editor.setProperty("unifiedDriveHost", true);
+            editor.setJointMotorModel(model);
+            editor.setAvailableCableElements({{4,"Cable 4"},{5,"Cable 5"}});
+            editor.setTask(draft);
+            check(!editor.findChild<QWidget*>("editJointDrives")
+                  && widget<QTableWidget>(editor, "cableScheduleList")->rowCount()==2
+                  && widget<QPushButton>(editor, "editLegacyDynamics")->isEnabled(),
+                  "legacy motor compatibility page lost its cable or JSON editor");
+            draft = editor.resultTask();
+            return true;
+        };
+        check(gt::ui::editDynamicTask(nullptr, model, legacy, compatibility)
+              && legacy.dynamicOptions.robotDynamics["motors"].toArray()==motors
+              && legacy.dynamicOptions.cableDrives.size()==2
+              && legacy.dynamicOptions.cableDrives.back().timeDeltaTable==cycle.timeDeltaTable,
+              "legacy motors or cable cycles were lost in the settings editor");
+    }
     DynamicAnalysisTaskDialog dialog;
     dialog.setJointMotorModel(model);
     dialog.setAvailableCableElements({{4,"Cable 4"},{5,"Cable 5"}});
@@ -587,6 +670,8 @@ void runUiChecks(const QString& images) {
 } // namespace
 
 int main(int argc, char** argv) {
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM"))
+        qputenv("QT_QPA_PLATFORM", "offscreen");
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication app(argc, argv);
     try {

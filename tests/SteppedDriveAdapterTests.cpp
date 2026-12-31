@@ -215,7 +215,11 @@ void joints() {
     auto motor = model::jointMotorsFromJson({start}, "revolute").at(0);
     check(motor.points.size() == 3 && motor.points[0][0] == 0. && motor.points[0][1] == 0.
           && motor.points[1][0] > 0. && motor.points[1][1] == .1, "initial joint position");
+    // The unified editor enumerates the model, which can disagree with the saved task order.
+    robot["jointDrives"] = QJsonArray{specs.at(1), specs.at(0)};
     success(ui::exportSteppedDrive(m,t));
+    check(s.drivenJointRanges.at(0).constraintId == 1 && s.startLength == .1 && s.endLength == .5,
+          "editor order changed the leading joint and task range");
     check(s.drivenJointRanges.at(0).startValue == .1 && s.drivenJointRanges.at(0).startStep == 1
           && s.drivenJointRanges.at(1).startValue == .02 && s.drivenJointRanges.at(1).startStep == 3,
           "timed joint start changed");

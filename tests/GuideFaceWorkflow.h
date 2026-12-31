@@ -3,8 +3,8 @@
 #pragma once
 #include "dialogs/RollerGuideDialog.h"
 #include "dialogs/ContactFaceView.h"
-#include "dialogs/DrivenSimulationTaskDialog.h"
 #include "dialogs/ModelContactDialog.h"
+#include "dialogs/SteppedDriveAdapter.h"
 #include "analysis/ModelContactOptions.h"
 #include "model/FaceSelection.h"
 #include "model/ContactPairPick.h"
@@ -132,12 +132,12 @@ inline void exercise(gt::io::ProjectWorkspace& ws,const QString& drawings,const 
         w->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
     });
     verify(gt::ui::editModelContacts(nullptr,ws.modellingModel,ws.analysisTaskState),"edit structure contacts");
-    DrivenSimulationTaskDialog edit;
-    edit.setContactModel(&ws.modellingModel);
-    edit.setSupportOptions({{1,"S1","S1",{true,true,true}},{2,"S2","S2",{true,false,true}}});
-    edit.setTask(task);
-    verify(!get<QPushButton>(&edit,"drivenContactOptions")->isEnabled(),"managed by structure");
-    const auto result=edit.resultTask();
+    auto result=task;
+    verify(gt::ui::importSteppedDrive(ws.modellingModel,result).isEmpty(),"load guide stroke");
+    const auto resolved=gt::analysis::resolvedModelContactOptions(ws.modellingModel,result.dynamicOptions.robotDynamics);
+    verify(resolved.value("surfaceContacts")==ws.modellingModel.modelContactOptions().value("surfaceContacts"),
+           "structure controls contact geometry");
+    verify(gt::ui::exportSteppedDrive(ws.modellingModel,result).isEmpty(),"save guide stroke");
     verify(result.drivenOptions.drivenSupportRanges.size()==1 &&
         std::abs(result.drivenOptions.drivenSupportRanges.front().displacement.z()+.14)<1.e-9,"preserve downward stroke");
     const auto c=gt::analysis::resolvedModelContactOptions(ws.modellingModel);

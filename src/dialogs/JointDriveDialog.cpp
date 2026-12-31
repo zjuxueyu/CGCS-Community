@@ -83,7 +83,6 @@ struct Axis {
     std::optional<Motor> passiveDamper;
     bool newStandby = false;
     bool startUnlimited = false;
-    bool explicitZero = false;
 
     // Non-joint commands use the same table and plot. Their authoritative
     // two-column SI data, groups and legacy ramp representation live in the catalog.
@@ -143,14 +142,6 @@ struct Axis {
             startUnlimited = false;
         }
         drive.enabled = checked;
-        explicitZero = checked && speedControl() && zeroSpeed(drive);
-    }
-    void edited() {
-        // Returning a formerly passive speed command to zero restores the
-        // passive axis. An explicitly checked zero-speed curve still works.
-        newStandby = false;
-        if (!speedControl() || !zeroSpeed(drive)) explicitZero = false;
-        drive.enabled = explicitZero || !(passiveDamper && speedControl() && zeroSpeed(drive));
     }
     QJsonObject definition() const {
         const auto spec = [](const Motor& motor) {
@@ -628,11 +619,10 @@ class DriveEditor final : public QDialog {
     QPushButton* removeDrive = nullptr;
     QWidget* targetPanel = nullptr;
     QLabel* noTargets = nullptr;
-    bool unified() const { return bool(cables); }
     QCheckBox* dynamics = nullptr;
     QSpinBox* stepCount = nullptr;
     QLabel *stepLabel = nullptr, *countLabel = nullptr, *durationLabel = nullptr;
-    bool statics() const { return dynamics && !dynamics->isChecked(); }
+    bool statics() const { return !dynamics->isChecked(); }
     QString timeHeading() const { return statics() ? label("步号","Step") : label("时间 (s)","Time (s)"); }
     double cellScale(const Axis& a, int k) const {
         return !k && statics() ? stepCount->value()/duration->value() : a.displayScale(k);
@@ -649,7 +639,6 @@ class DriveEditor final : public QDialog {
 
 
     void updateMode() {
-        if (!dynamics) return;
         const bool dynamic = dynamics->isChecked();
         autoSteps->setVisible(dynamic);
         step->setVisible(dynamic);
@@ -674,12 +663,10 @@ class DriveEditor final : public QDialog {
 
     void updateChannels() {
         const int n = int(std::count_if(axes.begin(), axes.end(), [](const Axis& a){return a.activeCurve();}));
-        if (unified()) {
-            removeDrive->setEnabled(current>=0);
-            noTargets->setVisible(!n);
-            joints->setVisible(n>0);
-            targetPanel->setVisible(current>=0);
-        }
+        removeDrive->setEnabled(current>=0);
+        noTargets->setVisible(!n);
+        joints->setVisible(n>0);
+        targetPanel->setVisible(current>=0);
         apply->setEnabled(n > 0);
         if (!n) play->setChecked(false);
         play->setEnabled(n > 0);
@@ -793,36 +780,23 @@ class DriveEditor final : public QDialog {
             const bool enabled = a.activeCurve();
             active += enabled;
             truncated |= enabled && a.drive.points.back()[0] > duration->value() + 1.e-10;
-            if (unified()) {
-                joints->setRowHidden(i,!enabled);
-                if (!enabled) continue;
-                auto* item = joints->item(i,0);
-                item->setText(a.title);
-                QString detail=a.title;
-                if (a.auxiliary()) {
-                    detail+="\n"+a.curve().description();
-                    if (a.cable() && a.catalog->members(a.slot).size()>1)
-                        for (int slot:a.catalog->members(a.slot)) detail+="\n"+a.catalog->curves[slot].title;
-                }
-                item->setToolTip(detail);
-                joints->item(i,1)->setText(a.auxiliary() ? a.mode() : label("关节 · ","Joint · ")+a.mode());
-                continue;
+            joints->setRowHidden(i,!enabled);
+            if (!enabled) continue;
+            auto* item = joints->item(i,0);
+            item->setText(a.title);
+            QString detail=a.title;
+            if (a.auxiliary()) {
+                detail+="\n"+a.curve().description();
+                if (a.cable() && a.catalog->members(a.slot).size()>1)
+                    for (int slot:a.catalog->members(a.slot)) detail+="\n"+a.catalog->curves[slot].title;
             }
-            joints->item(i, 0)->setCheckState(enabled ? Qt::Checked : Qt::Unchecked);
-            const bool damper = !enabled && a.passiveDamper.has_value();
-            auto* mode = joints->item(i, 1);
-            mode->setText(damper ? label("阻尼", "Damper") : enabled ? a.mode() : label("被动", "Passive"));
-            mode->setToolTip(damper
-                ? label("未激活时保留原有被动阻尼和限位。激活后按下方设置控制。",
-                        "The saved passive damper and stops remain until a command is activated.")
-                : QString());
-            mode->setForeground(enabled ? QBrush() : QBrush(QColor("#8997a7")));
+            item->setToolTip(detail);
+            joints->item(i,1)->setText(a.auxiliary() ? a.mode() : label("关节 · ","Joint · ")+a.mode());
         }
-        count->setText(unified() ? QString::number(active) : QString("%1 / %2").arg(active).arg(axes.size()));
+        count->setText(QString::number(active));
         updateChannels();
         showDuration();
-        notice->setText(!unified() && axes.empty() ? label("无可驱动关节", "No compatible joints")
-            : truncated ? label("时程超出时长", "Targets exceed duration")
+        notice->setText(truncated ? label("时程超出时长", "Targets exceed duration")
             : adjusted ? label("已补正零点", "Origin adjusted") : QString());
         notice->setToolTip(axes.empty() ? QString()
             : truncated ? label("分析结束后还有目标点。", "Some targets extend past the analysis duration.")
@@ -867,7 +841,7 @@ class DriveEditor final : public QDialog {
         controlMode->clear();
         gains->hide();
         reading->hide();
-        if (unified()) targetPanel->setVisible(current>=0);
+        targetPanel->setVisible(current>=0);
         preview->setCableSelection({},{});
         preview->setHighlightedMembranes({});
         if (current < 0) return;
@@ -978,7 +952,6 @@ class DriveEditor final : public QDialog {
             return false;
         }
         a.drive = std::move(test);
-        if (!unified()) a.edited();
         table(focus);
         refresh();
         return true;
@@ -1008,7 +981,6 @@ class DriveEditor final : public QDialog {
             const QSignalBlocker blocked(points);
             points->item(row, col)->setToolTip(points->item(row, col)->text());
         }
-        if (!a.auxiliary() && !unified()) a.edited();
         updateDerived();
         refresh();
     }
@@ -1053,7 +1025,7 @@ class DriveEditor final : public QDialog {
         if (index == 0) index = int(rows.size());
         // The default two points already span the full duration. Insert in
         // the final interval instead of silently appending outside the task.
-        if (unified() && index==int(rows.size()) && index>1 && rows.back()[0]>=duration->value())
+        if (index==int(rows.size()) && index>1 && rows.back()[0]>=duration->value())
             --index;
         auto added = rows[index - 1];
         if (index < int(rows.size())) {
@@ -1141,7 +1113,7 @@ class DriveEditor final : public QDialog {
         }
         const int previous=points->currentRow();
         applyControl(std::move(updated));
-        if (unified()) focusTarget(previous);
+        focusTarget(previous);
     }
     void setLimited(bool enabled) {
         if (current < 0) return;
@@ -1218,7 +1190,7 @@ class DriveEditor final : public QDialog {
     // or a chamber. Hidden catalog rows keep stable model IDs across selection.
     void focusDrive(int requested) {
         const auto available=[this](int i) {
-            return i>=0 && i<int(axes.size()) && (!unified() || axes[i].activeCurve());
+            return i>=0 && i<int(axes.size()) && axes[i].activeCurve();
         };
         if (!available(requested)) {
             requested=-1;
@@ -1332,46 +1304,33 @@ class DriveEditor final : public QDialog {
         auto* layout = new QVBoxLayout(section);
         layout->setContentsMargins(0,0,0,0);
         auto* row = new QHBoxLayout;
-        row->addWidget(heading(unified() ? label("已激活","Active drives") : label("激活曲线", "Active curves")));
+        row->addWidget(heading(label("已激活","Active drives")));
         count = new QLabel;
         row->addWidget(count);
         row->addStretch();
-        if (unified()) {
-            removeDrive=button("driveRemove",label("移除驱动","Remove drive"));
-            row->addWidget(removeDrive);
-            connect(removeDrive,&QPushButton::clicked,this,&DriveEditor::removeSelected);
-        } else {
-            for (bool enable:{true,false}) {
-                auto* b=button(enable ? "jointAll" : "jointNone",enable ? label("全选","All") : label("全不选","None"));
-                b->setFlat(true);
-                row->addWidget(b);
-                connect(b,&QPushButton::clicked,this,[this,enable]{
-                    for (auto& a:axes) a.setCurveActive(enable);
-                    refresh();
-                });
-            }
-        }
-        if (unified()) {
-            using Picker=DriveSelectionDialog;
-            auto* add=new QGridLayout;
-            add->setSpacing(dp(5));
-            auto action=[&](int cell, Picker::Page kind, const char* name, bool available, QString reason) {
-                auto* b=button(name,Picker::pageTitle(kind));
-                b->setEnabled(available);
-                if (!available) b->setToolTip(reason);
-                else if (kind==Picker::Support)
-                    b->setToolTip(label("给支座已约束的 X、Y、Z 平移方向指定相对位移（mm）。",
-                                        "Prescribe relative displacement (mm) along restrained X, Y or Z axes."));
-                add->addWidget(b,cell/2,cell%2);
-                connect(b,&QPushButton::clicked,this,[this,kind]{chooseDrives(-1,kind);});
-            };
-            action(0,Picker::Cable,"addCableDrive",std::any_of(cables->curves.begin(),cables->curves.end(),
-                   [](const auto& c){return c.issue.isEmpty();}),label("模型中没有可驱动的索","No eligible cables"));
-            action(1,Picker::Joint,"addJointDrive",jointCount>0,label("模型中没有可驱动的关节","No eligible joints"));
-            action(2,Picker::Chamber,"addAirDrive",!chambers->curves.empty(),label("模型中没有气室","No chambers"));
-            action(3,Picker::Support,"addSupportDrive",!supports->curves.empty(),label("需要至少约束一个平移方向的支座","A support needs at least one restrained translation"));
-            layout->addLayout(add);
-        }
+        removeDrive=button("driveRemove",label("移除驱动","Remove drive"));
+        row->addWidget(removeDrive);
+        connect(removeDrive,&QPushButton::clicked,this,&DriveEditor::removeSelected);
+
+        using Picker=DriveSelectionDialog;
+        auto* add=new QGridLayout;
+        add->setSpacing(dp(5));
+        auto action=[&](int cell, Picker::Page kind, const char* name, bool available, QString reason) {
+            auto* b=button(name,Picker::pageTitle(kind));
+            b->setEnabled(available);
+            if (!available) b->setToolTip(reason);
+            else if (kind==Picker::Support)
+                b->setToolTip(label("给支座已约束的 X、Y、Z 平移方向指定相对位移（mm）。",
+                                    "Prescribe relative displacement (mm) along restrained X, Y or Z axes."));
+            add->addWidget(b,cell/2,cell%2);
+            connect(b,&QPushButton::clicked,this,[this,kind]{chooseDrives(-1,kind);});
+        };
+        action(0,Picker::Cable,"addCableDrive",std::any_of(cables->curves.begin(),cables->curves.end(),
+               [](const auto& c){return c.issue.isEmpty();}),label("模型中没有可驱动的索","No eligible cables"));
+        action(1,Picker::Joint,"addJointDrive",jointCount>0,label("模型中没有可驱动的关节","No eligible joints"));
+        action(2,Picker::Chamber,"addAirDrive",!chambers->curves.empty(),label("模型中没有气室","No chambers"));
+        action(3,Picker::Support,"addSupportDrive",!supports->curves.empty(),label("需要至少约束一个平移方向的支座","A support needs at least one restrained translation"));
+        layout->addLayout(add);
         layout->addLayout(row);
         joints = new QTableWidget(int(axes.size()), 2);
         joints->setObjectName("jointAxes");
@@ -1403,32 +1362,23 @@ class DriveEditor final : public QDialog {
             title->setToolTip(a.title + "\n" + axisName(a.type, a.drive.axis));
             title->setData(Qt::UserRole, a.id);
             title->setData(Qt::UserRole + 1, a.auxiliary() ? a.type : a.drive.axis);
-            if (!unified()) title->setCheckState(a.activeCurve() ? Qt::Checked : Qt::Unchecked);
             joints->setItem(i, 0, title);
             auto* mode = new QTableWidgetItem;
             mode->setTextAlignment(Qt::AlignCenter);
             joints->setItem(i, 1, mode);
         }
         layout->addWidget(joints, 1);
-        if (unified()) {
-            noTargets=new QLabel(label("点击上方按钮添加驱动","Choose a drive above to get started"));
-            noTargets->setAlignment(Qt::AlignCenter);
-            layout->addWidget(noTargets,1);
-            connect(joints,&QTableWidget::cellDoubleClicked,this,[this](int row){
-                if (axes[row].cable()) chooseDrives(row);
-            });
-        }
+        noTargets=new QLabel(label("点击上方按钮添加驱动","Choose a drive above to get started"));
+        noTargets->setAlignment(Qt::AlignCenter);
+        layout->addWidget(noTargets,1);
+        connect(joints,&QTableWidget::cellDoubleClicked,this,[this](int row){
+            if (axes[row].cable()) chooseDrives(row);
+        });
         connect(joints, &QTableWidget::currentCellChanged, this, [this](int row) {
-            if (current == row || row < 0 || (unified() && !axes[row].activeCurve())) return;
+            if (current == row || row < 0 || !axes[row].activeCurve()) return;
             current = row;
             table();
             frame();
-        });
-        if (!unified()) connect(joints, &QTableWidget::cellChanged, this, [this](int i, int j) {
-            if (j != 0) return;
-            axes[i].setCurveActive(joints->item(i, 0)->checkState() == Qt::Checked);
-            select(i);
-            refresh();
         });
     }
     void setupTargets(QSplitter* split) {
@@ -1462,9 +1412,7 @@ class DriveEditor final : public QDialog {
         points->setShowGrid(false);
         points->verticalHeader()->setDefaultSectionSize(dp(30));
         points->setSelectionBehavior(QAbstractItemView::SelectRows);
-        auto triggers=QAbstractItemView::EditKeyPressed | QAbstractItemView::AnyKeyPressed;
-        if (!unified()) triggers |= QAbstractItemView::DoubleClicked | QAbstractItemView::SelectedClicked;
-        points->setEditTriggers(triggers);
+        points->setEditTriggers(QAbstractItemView::EditKeyPressed | QAbstractItemView::AnyKeyPressed);
         points->horizontalHeader()->setMinimumSectionSize(dp(60));
         points->setMinimumHeight(dp(92));
         layout->addWidget(points, 1);
@@ -1528,7 +1476,7 @@ class DriveEditor final : public QDialog {
             }
         });
         connect(motor, &QPushButton::clicked, this, &DriveEditor::editMotor);
-        if (unified()) connect(points, &QTableWidget::cellClicked, this, [this](int row,int col) {
+        connect(points, &QTableWidget::cellClicked, this, [this](int row,int col) {
             if (QApplication::keyboardModifiers()!=Qt::NoModifier) return;
             auto* item=points->item(row,col);
             if (item && (item->flags() & Qt::ItemIsEditable)) points->editItem(item);
@@ -1594,8 +1542,7 @@ class DriveEditor final : public QDialog {
         clock->setMinimumWidth(dp(68));
         clock->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
         controls->addWidget(clock);
-        if (unified()) transport = controls;
-        else layout->addLayout(controls);
+        transport = controls;
 
         playback.setInterval(16);
         connect(play, &QPushButton::toggled, this, [this, updatePlay](bool running) {
@@ -1669,26 +1616,22 @@ public:
             chooseDrives();
         }
     }
-    DriveEditor(QWidget* parent, const model::GuiModel& model, const analysis::AnalysisTask& task, bool creating,
-                bool withSettings = false)
+    DriveEditor(QWidget* parent, const model::GuiModel& model, const analysis::AnalysisTask& task, bool creating)
         : QDialog(parent),source(model) {
         read(model, task);
         jointCount=int(axes.size());
         setObjectName("jointDriveDialog");
-        setWindowTitle(withSettings ? label("驱动时程", "Drive curves") : label("关节驱动", "Joint drives"));
+        setWindowTitle(label("驱动时程", "Drive curves"));
         setWindowFlag(Qt::WindowMaximizeButtonHint);
         const auto& o = task.dynamicOptions;
-        if (withSettings) {
-
-            // Turning off joint drives in dynamics makes each axis passive.
-            // Keep its command table so it can be turned back on here.
-            if (!o.useJointMotors)
-                for (auto& axis : axes) {
-                    axis.setCurveActive(false);
-                    axis.passiveDamper.reset();
-                    axis.newStandby = false;
-                }
-        }
+        // Turning off joint drives in dynamics makes each axis passive.
+        // Keep its command table so it can be turned back on here.
+        if (!o.useJointMotors)
+            for (auto& axis : axes) {
+                axis.setCurveActive(false);
+                axis.passiveDamper.reset();
+                axis.newStandby = false;
+            }
         // Only initialize unused position/speed channels on first activation.
         // Keep saved controllers, passive damping and explicit curves intact.
         for (auto& axis:axes) {
@@ -1699,22 +1642,20 @@ public:
                     return p[1]==0. && p[2]==0. && p[3]==0.;
                 });
         }
-        if (withSettings) {
-            cables=std::make_unique<ActuatorSchedules>(model,o,false);
-            chambers=std::make_unique<ActuatorSchedules>(model,o,true);
-            supports=std::make_unique<ActuatorSchedules>(model,o,false,true);
-            for (auto* list:{cables.get(),chambers.get(),supports.get()}) {
-                if (list==supports.get()) supportStart=int(axes.size());
-                if (list==chambers.get()) chamberStart=int(axes.size());
-                for (int i=0;i<int(list->curves.size());++i) {
-                    const auto& c=list->curves[i];
-                    Axis a{c.id,list==cables.get() ? "cable" : list==supports.get() ? "support" : "inflation",c.title,traceColor(int(axes.size()))};
-                    a.catalog=list;
-                    a.slot=i;
-                    a.drive.mode="effort";
-                    a.sync();
-                    axes.push_back(std::move(a));
-                }
+        cables=std::make_unique<ActuatorSchedules>(model,o,false);
+        chambers=std::make_unique<ActuatorSchedules>(model,o,true);
+        supports=std::make_unique<ActuatorSchedules>(model,o,false,true);
+        for (auto* list:{cables.get(),chambers.get(),supports.get()}) {
+            if (list==supports.get()) supportStart=int(axes.size());
+            if (list==chambers.get()) chamberStart=int(axes.size());
+            for (int i=0;i<int(list->curves.size());++i) {
+                const auto& c=list->curves[i];
+                Axis a{c.id,list==cables.get() ? "cable" : list==supports.get() ? "support" : "inflation",c.title,traceColor(int(axes.size()))};
+                a.catalog=list;
+                a.slot=i;
+                a.drive.mode="effort";
+                a.sync();
+                axes.push_back(std::move(a));
             }
         }
         auto* root = new QVBoxLayout(this);
@@ -1733,24 +1674,22 @@ public:
         top->addWidget(duration);
         top->addWidget(stepLabel=new QLabel(label("步长 (ms)", "Time step (ms)")));
         top->addWidget(step);
-        if (withSettings) {
-            stepCount = new QSpinBox;
-            stepCount->setRange(1,10000000);
-            stepCount->setObjectName("driveStepCount");
-            stepCount->setFixedWidth(dp(98));
-            const bool fromTimeSteps = o.robotDynamics.value("quasiStatic").toBool() && o.timeStep>0.;
-            const int inherited = fromTimeSteps ? int(std::clamp(std::round(o.totalTime/o.timeStep),1.,1.e7)) : 100;
-            stepCount->setValue(o.robotDynamics.value("driveStepCount").toInt(inherited));
-            if (fromTimeSteps && o.robotDynamics.contains("driveDynamicDt"))
-                step->setValue(o.robotDynamics.value("driveDynamicDt").toDouble()*1000.);
-            top->addWidget(countLabel=new QLabel(label("驱动步数","Drive steps")));
-            top->addWidget(stepCount);
-            dynamics = new QCheckBox(label("考虑动力效应", "Include dynamics"));
-            dynamics->setObjectName("driveDynamics");
-            dynamics->setChecked(!o.robotDynamics.value("quasiStatic").toBool());
-            top->addSpacing(dp(10));
-            top->addWidget(dynamics);
-        }
+        stepCount = new QSpinBox;
+        stepCount->setRange(1,10000000);
+        stepCount->setObjectName("driveStepCount");
+        stepCount->setFixedWidth(dp(98));
+        const bool fromTimeSteps = o.robotDynamics.value("quasiStatic").toBool() && o.timeStep>0.;
+        const int inherited = fromTimeSteps ? int(std::clamp(std::round(o.totalTime/o.timeStep),1.,1.e7)) : 100;
+        stepCount->setValue(o.robotDynamics.value("driveStepCount").toInt(inherited));
+        if (fromTimeSteps && o.robotDynamics.contains("driveDynamicDt"))
+            step->setValue(o.robotDynamics.value("driveDynamicDt").toDouble()*1000.);
+        top->addWidget(countLabel=new QLabel(label("驱动步数","Drive steps")));
+        top->addWidget(stepCount);
+        dynamics = new QCheckBox(label("考虑动力效应", "Include dynamics"));
+        dynamics->setObjectName("driveDynamics");
+        dynamics->setChecked(!o.robotDynamics.value("quasiStatic").toBool());
+        top->addSpacing(dp(10));
+        top->addWidget(dynamics);
         root->addLayout(top);
         auto* split = new QSplitter(Qt::Horizontal);
         split->setChildrenCollapsible(false);
@@ -1762,18 +1701,16 @@ public:
         edit->setChildrenCollapsible(false);
         setupList(edit);
         setupTargets(edit);
-        edit->setSizes(unified() ? QList<int>{dp(282), dp(270)} : QList<int>{dp(241), dp(299)});
+        edit->setSizes({dp(282), dp(270)});
         setupPreview(split, model);
         setupPlots(split);
         split->setSizes({dp(309), dp(565), dp(268)});
         root->addWidget(split,1);
-        if (unified()) {
-            solveInfo = new QLabel;
-            solveInfo->setObjectName("driveMethod");
-            transport->addSpacing(dp(14));
-            transport->addWidget(solveInfo);
-            root->addLayout(transport);
-        }
+        solveInfo = new QLabel;
+        solveInfo->setObjectName("driveMethod");
+        transport->addSpacing(dp(14));
+        transport->addWidget(solveInfo);
+        root->addLayout(transport);
         auto* env = new QHBoxLayout;
         gravity = new QCheckBox(label("自重", "Gravity"));
         gravity->setObjectName("driveWeight");
@@ -1799,12 +1736,9 @@ public:
         env->addWidget(autoSteps);
         env->addWidget(contacts);
         env->addStretch();
-        QPushButton* settings = nullptr;
-        if (withSettings) {
-            settings = button("jointDynamics", label("高级参数…", "Advanced…"));
-            settings->setToolTip(label("求解参数、惯量、连续索摩擦和优化", "Solver, inertia, sliding cable friction and optimization"));
-            env->addWidget(settings);
-        }
+        auto* settings = button("jointDynamics", label("高级参数…", "Advanced…"));
+        settings->setToolTip(label("求解参数、惯量、连续索摩擦和优化", "Solver, inertia, sliding cable friction and optimization"));
+        env->addWidget(settings);
         auto* actions = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
         apply = actions->button(QDialogButtonBox::Ok);
         apply->setObjectName("driveAccept");
@@ -1816,23 +1750,21 @@ public:
         connect(actions, &QDialogButtonBox::rejected, this, &QDialog::reject);
         auto finish = [this](int result) {
             play->setChecked(false);
-            if (unified()) {
-                for (auto* channel : {cables.get(), chambers.get(), supports.get()}) {
-                    const auto error = channel->error();
-                    if (!error.isEmpty()) {
-                        for (int i=jointCount;i<int(axes.size());++i) {
-                            const auto& a=axes[i];
-                            if (a.catalog==channel && a.activeCurve() && !channel->problem(a.slot).isEmpty()) {
-                                select(i);
-                                break;
-                            }
+            for (auto* channel : {cables.get(), chambers.get(), supports.get()}) {
+                const auto error = channel->error();
+                if (!error.isEmpty()) {
+                    for (int i=jointCount;i<int(axes.size());++i) {
+                        const auto& a=axes[i];
+                        if (a.catalog==channel && a.activeCurve() && !channel->problem(a.slot).isEmpty()) {
+                            select(i);
+                            break;
                         }
-                        QMessageBox::warning(this, windowTitle(), error);
-                        return;
                     }
+                    QMessageBox::warning(this, windowTitle(), error);
+                    return;
                 }
             }
-            if (unified() && !dynamics->isChecked() && result == QDialog::Accepted) {
+            if (!dynamics->isChecked() && result == QDialog::Accepted) {
                 for (int i = 0; i < jointCount; ++i) {
                     const auto& d = axes[i].drive;
                     if (!d.enabled || (d.mode != "power" && (d.mode != "velocity" ||
@@ -1845,7 +1777,7 @@ public:
                     return;
                 }
             }
-            if (unified() && dynamics->isChecked() && result == QDialog::Accepted) {
+            if (dynamics->isChecked() && result == QDialog::Accepted) {
                 for (const auto& support:supports->curves) {
                     if (support.enabled && support.points.front()[1]!=0.) {
                         QMessageBox::warning(this, windowTitle(), label("动力分析的支座位移须从零开始。",
@@ -1870,14 +1802,11 @@ public:
             if (result == OpenDynamics || apply->isEnabled()) done(result);
         };
         connect(actions, &QDialogButtonBox::accepted, this, [finish] { finish(QDialog::Accepted); });
-        if (settings)
-            connect(settings, &QPushButton::clicked, this, [finish] { finish(OpenDynamics); });
-        if (unified()) {
-            connect(stepCount, &QSpinBox::valueChanged, this, &DriveEditor::updateMode);
-            connect(step, &QDoubleSpinBox::valueChanged, this, &DriveEditor::updateMode);
-            connect(dynamics, &QCheckBox::toggled, this, &DriveEditor::updateMode);
-            updateMode();
-        }
+        connect(settings, &QPushButton::clicked, this, [finish] { finish(OpenDynamics); });
+        connect(stepCount, &QSpinBox::valueChanged, this, &DriveEditor::updateMode);
+        connect(step, &QDoubleSpinBox::valueChanged, this, &DriveEditor::updateMode);
+        connect(dynamics, &QCheckBox::toggled, this, &DriveEditor::updateMode);
+        updateMode();
         connect(duration, &QDoubleSpinBox::valueChanged, this, [this] {
             play->setChecked(false);
             setTimeRange();
@@ -1885,14 +1814,12 @@ public:
                 if (axis.newStandby) axis.drive.points.back()[0] = duration->value();
             }
             if (current >= 0 && axes[current].newStandby) table();
-            if (unified()) {
-                cables->setDuration(duration->value());
-                chambers->setDuration(duration->value());
-                supports->setDuration(duration->value());
-                for (int i=jointCount;i<int(axes.size());++i) axes[i].sync();
-                if (current>=jointCount) table();
-                updateMode();
-            }
+            cables->setDuration(duration->value());
+            chambers->setDuration(duration->value());
+            supports->setDuration(duration->value());
+            for (int i=jointCount;i<int(axes.size());++i) axes[i].sync();
+            if (current>=jointCount) table();
+            updateMode();
             refresh();
         });
         const auto available = screen()->availableGeometry().size() - QSize(32, 70);
@@ -1909,9 +1836,8 @@ public:
         timeline->setValue(qRound(std::min(1., t / duration->value()) * timeline->maximum()));
     }
 
-    void saveCommands(analysis::AnalysisTask& task) const {
+    void saveAuxiliaryCommands(analysis::AnalysisTask& task) const {
         auto& options=task.dynamicOptions;
-        options.robotDynamics["jointDrives"]=definitions;
         cables->save(options);
         chambers->save(options);
         supports->save(options);
@@ -1932,39 +1858,25 @@ public:
         o.timeStep = step->value() * .001;
         o.robotDynamics.remove("motorOverrides");
         o.robotDynamics["jointDrives"] = definitions;
-        if (unified()) {
-            saveCommands(task);
-            o.robotDynamics["driveStepCount"] = stepCount->value();
-            if (dynamics->isChecked()) {
-                if (o.robotDynamics.value("quasiStatic").toBool())
-                    o.outputEveryNSteps=std::max(1,o.robotDynamics.value("driveDynamicStride").toInt(1));
-                o.robotDynamics.remove("quasiStatic");
-                o.robotDynamics.remove("driveDynamicDt");
-                o.robotDynamics.remove("driveDynamicStride");
-            } else {
-                if (!o.robotDynamics.value("quasiStatic").toBool())
-                    o.robotDynamics["driveDynamicStride"]=o.outputEveryNSteps;
-                o.robotDynamics["quasiStatic"] = true;
-                o.robotDynamics["driveDynamicDt"] = o.timeStep;
-                o.timeStep = o.totalTime / stepCount->value();
-                o.outputEveryNSteps=1;
-            }
+        saveAuxiliaryCommands(task);
+        o.robotDynamics["driveStepCount"] = stepCount->value();
+        if (dynamics->isChecked()) {
+            if (o.robotDynamics.value("quasiStatic").toBool())
+                o.outputEveryNSteps=std::max(1,o.robotDynamics.value("driveDynamicStride").toInt(1));
+            o.robotDynamics.remove("quasiStatic");
+            o.robotDynamics.remove("driveDynamicDt");
+            o.robotDynamics.remove("driveDynamicStride");
+        } else {
+            if (!o.robotDynamics.value("quasiStatic").toBool())
+                o.robotDynamics["driveDynamicStride"]=o.outputEveryNSteps;
+            o.robotDynamics["quasiStatic"] = true;
+            o.robotDynamics["driveDynamicDt"] = o.timeStep;
+            o.timeStep = o.totalTime / stepCount->value();
+            o.outputEveryNSteps=1;
         }
     }
 };
 } // namespace
-
-bool editJointDrives(QWidget* parent, const model::GuiModel& model, analysis::AnalysisTask& task, bool creating) {
-    try {
-        DriveEditor editor(parent, model, task, creating);
-        if (editor.exec() != QDialog::Accepted) return false;
-        editor.save(task, model.selfWeightGroupId());
-        return true;
-    } catch (const std::exception& e) {
-        QMessageBox::warning(parent, label("关节驱动", "Joint drives"), QString::fromUtf8(e.what()));
-        return false;
-    }
-}
 
 bool editDynamicTask(QWidget* parent, const model::GuiModel& model, analysis::AnalysisTask& task,
                      const std::function<bool(analysis::AnalysisTask&)>& editSettings, bool creating) {
@@ -1987,7 +1899,7 @@ bool editDynamicTask(QWidget* parent, const model::GuiModel& model, analysis::An
         int axis = -1;
         double time = 0.;
         for (;;) {
-            DriveEditor editor(parent, model, draft, creating, true);
+            DriveEditor editor(parent, model, draft, creating);
             editor.restoreView(axis, time);
             for (;;) {
                 const int result = editor.execute();
@@ -1997,9 +1909,9 @@ bool editDynamicTask(QWidget* parent, const model::GuiModel& model, analysis::An
                 if (result == DriveEditor::OpenDynamics) {
                     if (!editSettings(candidate)) continue;
                     if (compatible(candidate.dynamicOptions)) {
-                        // Solver settings cannot replace the curves of grouped members,
-                        // remap a sliding span, or reintroduce a hidden dynamic time step.
-                        editor.saveCommands(candidate);
+                        // Keep optimized joint commands from the settings window.
+                        // Cable groups and spans belong to the curve editor.
+                        editor.saveAuxiliaryCommands(candidate);
                         if (candidate.dynamicOptions.robotDynamics.value("quasiStatic").toBool()) {
                             const auto count=candidate.dynamicOptions.robotDynamics.value("driveStepCount").toInt(1);
                             candidate.dynamicOptions.timeStep=candidate.dynamicOptions.totalTime/std::max(1,count);

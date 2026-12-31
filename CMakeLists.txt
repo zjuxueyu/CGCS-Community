@@ -378,7 +378,6 @@ add_executable(general_tensegrity_native
     src/ai/MainWindowAiChatPanel.cpp
     src/MainWindow.h
     src/SceneViewportWidget.cpp
-    src/rendering/DrivePreview.cpp
     src/rendering/StudioRenderer.cpp
     src/rendering/StudioRenderer.h
     src/rendering/RenderSettings.h
@@ -752,8 +751,8 @@ add_executable(general_tensegrity_native
     src/model/ContactPairPick.cpp
     src/dialogs/ContactPairPanel.cpp
     src/dialogs/ViewportContactPicker.cpp
-    src/dialogs/DrivenSimulationTaskDialog.cpp
-    src/dialogs/DrivenSimulationTaskDialog.h
+    src/dialogs/ModelContactDialog.cpp
+    src/dialogs/ModelContactDialog.h
     src/dialogs/DrivenResponseCurveDialog.cpp
     src/dialogs/DrivenResponseCurveDialog.h
     src/dialogs/NativeDriveExamples.cpp

@@ -134,7 +134,7 @@ void verifyEditors(gt::io::ProjectWorkspace& project, const QString& shots) {
         find<QPushButton>(page, "contactSettings")->click();
         find<QPushButton>(page, "driveAccept")->click();
     });
-    check(gt::ui::editJointDrives(nullptr, model, task), "accept joint editor");
+    check(gt::ui::editDynamicTask(nullptr, model, task, [](auto&) { return false; }), "accept drive editor");
     checkContact(task);
     checkContact(gt::analysis::makeJointDriveTask(5, "inherit", model, project.analysisTaskState));
 }

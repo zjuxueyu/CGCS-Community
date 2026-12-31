@@ -35,7 +35,6 @@
 #include "dialogs/ForceOptimizationDialog.h"
 #include "dialogs/ParameterDesignTaskDialog.h"
 #include "dialogs/TopologyFindingTaskDialog.h"
-#include "dialogs/DrivenSimulationTaskDialog.h"
 #include "dialogs/JointDriveDialog.h"
 #include "analysis/JointDriveTasks.h"
 #include "dialogs/DynamicAnalysisTaskDialog.h"

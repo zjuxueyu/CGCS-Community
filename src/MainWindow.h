@@ -119,22 +119,6 @@ public:
     void openModelFileInBackground(const QString& filePath, bool forceApdl = false);
     bool modelFileOpenRunning() const { return backgroundModelOpen_ != nullptr; }
 
-    struct DrivenBaseTaskRef {
-        QString sourceKey = QStringLiteral("parameter");
-        int taskId = 0;
-        QString label;
-        QString name;
-        bool valid() const noexcept { return taskId > 0 && !label.isEmpty(); }
-    };
-
-    struct DrivenElementOption {
-        int id = 0;
-        int segmentIndex = 0;
-        QString label;
-        QString shortLabel;
-        double defaultLength = 0.0;
-    };
-
 protected:
     bool eventFilter(QObject* watched, QEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
@@ -842,7 +826,6 @@ private:
     bool executeDrivenSimulationTask(gt::analysis::AnalysisTask& task);
     bool executeModalAnalysisTask(gt::analysis::AnalysisTask& task);
     bool executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task);
-    bool editDrivenSimulationTask(gt::analysis::AnalysisTask& task);
     bool editModalAnalysisTask(gt::analysis::AnalysisTask& task);
     bool editDynamicAnalysisTask(gt::analysis::AnalysisTask& task,
                                  bool useAutomaticOutputStrideDefault = false);
@@ -851,10 +834,6 @@ private:
     bool openStaticFrictionTableDialog(gt::analysis::AnalysisTask& task);
     void ensureDefaultAnalysisTasks();
     void resetAnalysisTaskState(bool clearTasks = false);
-    QVector<DrivenBaseTaskRef> availableDrivenBaseTasks() const;
-    QVector<DrivenElementOption> availableDrivenElements() const;
-    DrivenElementOption drivenElementOptionForId(int elementId) const;
-    DrivenElementOption drivenElementOptionForSegment(int elementId, int segmentIndex) const;
     bool resolveDrivenBaseTaskSource(const gt::analysis::DrivenSimulationOptions& options,
                                      gt::analysis::FormFindingResult* resultOut,
                                      gt::model::GuiModel* modelOut,

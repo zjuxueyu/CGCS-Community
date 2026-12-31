@@ -1,19 +1,24 @@
 // 编辑已有结果的驱动任务时，主视口必须照常显示节点和单元。编辑期间任务结果被暂存移出，
 // 视口若仍绑在 task->resultModel 上，只会剩下缓存里的子节点。以铰接四面体（5 个转动副）
-// 的关节驱动任务走一遍：打开编辑框、选中关节行触发预览、取消后结果显示复原。构建运行：
+// 的旧任务走统一编辑入口，在主视口选关节，验证取消和提交对已有结果的影响。构建运行：
 //   python tests/run_solid_modeling_integration_tests.py --source tests/DrivenTaskEditViewportTests.cpp
 //          --work-dir build/driven-task-edit-tests [--shots <dir>]
 #include "MainWindow.h"
 #include "SceneViewportWidget.h"
-#include "dialogs/DrivenSimulationTaskDialog.h"
 #include "tasks/MainWindowTaskExecutionHelpers.h"
 #include "ui/UiScale.h"
 
 #include <QApplication>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QDialog>
 #include <QDir>
 #include <QEventLoop>
 #include <QFileInfo>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QSettings>
+#include <QSlider>
 #include <QSurfaceFormat>
 #include <QTableWidget>
 #include <QTemporaryDir>
@@ -21,6 +26,7 @@
 #include <QTreeWidget>
 #include <QTreeWidgetItemIterator>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -41,8 +47,8 @@ ACCESS(RefreshTaskTree, void (MainWindow::*)(), MainWindow::refreshTaskTreeView)
 ACCESS(RefreshScene, void (MainWindow::*)(bool), MainWindow::refreshSceneModelBindings)
 ACCESS(EditTask, void (MainWindow::*)(), MainWindow::handleEditAnalysisTask)
 ACCESS(ViewportModel, const gt::model::GuiModel* SceneViewportWidget::*, SceneViewportWidget::guiModel_)
-ACCESS(DriveOverlays, QVector<SceneViewportWidget::DrivePreview> SceneViewportWidget::*, SceneViewportWidget::drivePreviews_)
-ACCESS(DialogTable, QTableWidget* DrivenSimulationTaskDialog::*, DrivenSimulationTaskDialog::elementTable_)
+ACCESS(Markers, QVector<SceneViewportWidget::PreviewMarker> SceneViewportWidget::*, SceneViewportWidget::previewMarkers_)
+ACCESS(Segments, QVector<SceneViewportWidget::PreviewSegment> SceneViewportWidget::*, SceneViewportWidget::previewSegments_)
 #undef ACCESS
 
 int checks = 0;
@@ -52,7 +58,8 @@ void check(bool value, const std::string& message) {
     ++checks;
     std::cout << "  [" << checks << "] " << message << (value ? "" : "  <-- FAILED") << '\n';
     if (!value) {
-        throw std::runtime_error(message);
+        // Do not unwind through Qt's nested event loops.
+        std::_Exit(1);
     }
 }
 
@@ -64,7 +71,7 @@ void drainEvents(int ms = 60) {
 
 void shot(SceneViewportWidget& view, const QString& name) {
     if (!shotDir.isEmpty()) {
-        view.grabFramebuffer().save(QDir(shotDir).filePath(name + QStringLiteral(".png")));
+        check(view.grabFramebuffer().save(QDir(shotDir).filePath(name + ".png")), "save viewport screenshot");
     }
 }
 
@@ -78,14 +85,26 @@ QTreeWidgetItem* taskItem(QTreeWidget& tree, int taskId) {
     return nullptr;
 }
 
-DrivenSimulationTaskDialog* openDrivenDialog() {
-    for (QWidget* widget : QApplication::topLevelWidgets()) {
-        auto* dialog = qobject_cast<DrivenSimulationTaskDialog*>(widget);
-        if (dialog != nullptr && dialog->isVisible()) {
-            return dialog;
-        }
+int axisRow(const QTableWidget& list, int id) {
+    for (int row = 0; row < list.rowCount(); ++row) {
+        auto* item = list.item(row,0);
+        if (item && !list.isRowHidden(row) && item->data(Qt::UserRole).toInt() == id
+            && item->data(Qt::UserRole + 1).toString() == "rotation") return row;
     }
-    return nullptr;
+    return -1;
+}
+
+int visibleRows(const QTableWidget& list) {
+    int count = 0;
+    for (int i = 0; i < list.rowCount(); ++i)
+        if (!list.isRowHidden(i)) ++count;
+    return count;
+}
+
+template<class T> T* field(QWidget* widget, const char* id) {
+    auto* control = widget->findChild<T*>(id);
+    check(control && control->isVisible(), std::string("visible ") + id);
+    return control;
 }
 
 struct ViewportCounts {
@@ -139,6 +158,7 @@ void run(MainWindow& window, const QString& projectPath) {
     driven.resultModel = resultModel;
     driven.drivenResult.baseModel = resultModel;
     driven.drivenResult.driverMode = QStringLiteral("joint");
+    driven.drivenResult.responseCurveConfig.targetId = resultModel.elements().front().id;
     driven.hasResult = true;
     driven.runtimeStatus = QStringLiteral("completed");
     state.tasks.push_back(driven);
@@ -163,33 +183,86 @@ void run(MainWindow& window, const QString& projectPath) {
           "with the task selected the viewport shows its result model");
     shot(view, QStringLiteral("before_edit"));
 
-    // Inspect the viewport while the edit dialog is open, then cancel it.
-    ViewportCounts whileOpen;
-    ViewportCounts afterPreview;
-    bool dialogSeen = false;
-    QVector<SceneViewportWidget::DrivePreview> jointOverlays;
+    // The unified editor temporarily returns to the main viewport for picking.
+    // Its top-level cancel must undo even a selection confirmed in that viewport.
+    const auto& markers = view.*member(Markers{});
+    const auto& segments = view.*member(Segments{});
+    const auto verifyModel = [&] {
+        const auto counts = viewportCounts(view);
+        check(counts.bound && counts.nodes == 6 && counts.elements == 4 && counts.constraints == 8,
+              "the full baseline model stays bound during editing");
+    };
     QTimer poll;
-    poll.setInterval(50);
+    poll.setInterval(100);
     int stage = 0;
     QObject::connect(&poll, &QTimer::timeout, [&]() {
-        DrivenSimulationTaskDialog* dialog = openDrivenDialog();
-        if (dialog == nullptr) {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (auto* warning = qobject_cast<QMessageBox*>(dialog))
+            check(false, warning->text().toStdString());
+        auto* bar = window.findChild<QWidget*>("driveViewportBar");
+        if (bar && bar->isVisible()) {
+            check(stage == 1 && !dialog && view.pickMode() == SceneViewportWidget::PickMode::Constraint,
+                  "adding a joint enters the main viewport directly");
+            verifyModel();
+            auto* list = field<QTableWidget>(bar, "selectJoints");
+            int oldRow = axisRow(*list, 4);
+            int newRow = axisRow(*list, 5);
+            check(visibleRows(*list) == 5 && oldRow >= 0 && newRow >= 0
+                  && list->item(oldRow,0)->checkState() == Qt::Checked
+                  && list->item(newRow,0)->checkState() == Qt::Unchecked,
+                  "picker shows all five hinges and the original active axis");
+            list->setCurrentCell(oldRow, 0);
+            const auto* joint = resultModel.findConstraint(4);
+            check(joint && joint->subnodeIds.size() == 4 && markers.size() == 1
+                  && markers.front().subnodeId == joint->subnodeIds[0] && markers.front().emphasis
+                  && segments.size() == 2 && segments[0].startSubnodeId == joint->subnodeIds[0]
+                  && segments[0].endSubnodeId == joint->subnodeIds[1]
+                  && segments[1].startSubnodeId == joint->subnodeIds[2]
+                  && segments[1].endSubnodeId == joint->subnodeIds[3],
+                  "selected hinge highlights both physical axes on the baseline model");
+            shot(view, "edit_joint_preview");
+            list->item(newRow,0)->setCheckState(Qt::Checked);
+            check(markers.size() == 2 && segments.size() == 4, "new hinge joins the preview");
+            stage = 2;
+            field<QPushButton>(bar, "finishDrivePick")->click();
             return;
         }
-        dialogSeen = true;
-        ++stage;
-        if (stage == 4) {
-            whileOpen = viewportCounts(view);
-            shot(view, QStringLiteral("edit_open"));
-            QTableWidget* table = dialog->*member(DialogTable{});
-            if (table != nullptr && table->rowCount() > 0) {
-                table->selectRow(0);  // joint row → arc-arrow preview
-            }
-        } else if (stage == 8) {
-            afterPreview = viewportCounts(view);
-            jointOverlays = view.*member(DriveOverlays{});
-            shot(view, QStringLiteral("edit_joint_preview"));
+        if (!dialog) return;
+        check(dialog->objectName() == "jointDriveDialog", "task tree opens the unified drive editor");
+        verifyModel();
+        auto* axes = field<QTableWidget>(dialog, "jointAxes");
+        auto* points = field<QTableWidget>(dialog, "jointPoints");
+        auto* mode = field<QComboBox>(dialog, "jointControlMode");
+        auto* motor = field<QCheckBox>(dialog, "jointMotorEnabled");
+        const int row = axisRow(*axes, 4);
+        check(row >= 0 && !field<QCheckBox>(dialog, "driveDynamics")->isChecked(),
+              "original hinge remains active in step mode");
+        axes->setCurrentCell(row, 0);
+        const int end = points->rowCount() - 1;
+        check(mode->currentData().toString() == "position" && !motor->isChecked()
+              && end >= 1 && points->item(end,0)->text().toDouble() == 10.
+              && std::abs(points->item(end,1)->text().toDouble() * std::acos(-1.) / 180. - .3) < 1.e-10,
+              "old radians appear as an ideal angle trajectory ending at step 10");
+        if (stage == 0) {
+            check(visibleRows(*axes) == 1, "unused axes are absent from the active list");
+            auto* time = field<QSlider>(dialog, "jointTime");
+            check(time->maximum() == 10, "preview has ten steps");
+            time->setValue(10);
+            shot(view, "edit_open");
+            stage = 1;
+            field<QPushButton>(dialog, "addJointDrive")->click();
+        } else if (stage == 2) {
+            check(visibleRows(*axes) == 2 && axisRow(*axes, 5) >= 0
+                  && markers.isEmpty() && segments.isEmpty() && view.pickMode() == SceneViewportWidget::PickMode::None,
+                  "finishing the picker updates the draft and clears viewport previews");
+            points->item(end, 1)->setText("45");
+            stage = 3;
             dialog->reject();
+        } else {
+            check(stage == 3 && visibleRows(*axes) == 1, "reopening shows only the original curve");
+            points->item(end, 1)->setText("24");
+            stage = 4;
+            field<QPushButton>(dialog, "driveAccept")->click();
         }
     });
     poll.start();
@@ -197,27 +270,34 @@ void run(MainWindow& window, const QString& projectPath) {
     poll.stop();
     drainEvents(200);
 
-    check(dialogSeen, "editing opens the driven-simulation dialog");
-    std::cout << "    while open: nodes " << whileOpen.nodes << ", elements " << whileOpen.elements
-              << ", constraints " << whileOpen.constraints << '\n';
-    check(whileOpen.bound && whileOpen.nodes == 6 && whileOpen.elements == 4,
-          "while editing the viewport model still has its nodes and elements");
-    check(afterPreview.bound && afterPreview.nodes == 6 && afterPreview.elements == 4
-              && afterPreview.constraints == 8,
-          "joint preview keeps nodes, elements and constraints in the viewport");
-
-    check(jointOverlays.size() == 1 && jointOverlays.front().kind == SceneViewportWidget::DrivePreview::Kind::Rotation
-              && jointOverlays.front().subnodeIds.size() == 4 && std::abs(jointOverlays.front().delta - 0.3) < 1.e-10,
-          "the selected joint has one axis marker with the signed drive");
-    check((view.*member(DriveOverlays{})).empty(), "closing the dialog clears drive markers");
+    check(stage == 3 && markers.isEmpty() && segments.isEmpty(), "edit cancelled without leaving drive markers");
     gt::analysis::AnalysisTask* restored = findTask();
-    check(restored != nullptr && restored->hasResult && !restored->resultModel.generalizedNodes().empty(),
-          "cancelling the edit puts the result back");
+    check(restored && restored->hasResult && restored->runtimeStatus == "completed"
+          && restored->drivenOptions.drivenJointRanges.size() == 1
+          && restored->drivenOptions.drivenJointRanges.front().endValue == .3
+          && !restored->resultModel.generalizedNodes().empty(),
+          "cancel restores the original curve and result");
     check(view.*member(ViewportModel{}) == &restored->resultModel,
           "after cancelling the viewport shows the result model again");
     const ViewportCounts after = viewportCounts(view);
     check(after.nodes == 6 && after.elements == 4, "result view has its nodes and elements");
     shot(view, QStringLiteral("after_cancel"));
+
+    poll.start();
+    (window.*member(EditTask{}))();
+    poll.stop();
+    drainEvents();
+    const auto* updated = findTask();
+    check(stage == 4 && updated && !updated->hasResult && updated->runtimeStatus == "pending"
+          && updated->resultModel.generalizedNodes().empty(), "commit invalidates the old result");
+    check(updated->typeKey == "drivensimulation" && updated->drivenOptions.drivenJointRanges.size() == 1
+          && updated->drivenResult.responseCurveConfig.targetId == driven.drivenResult.responseCurveConfig.targetId,
+          "representable edits keep the engineering solver and response target");
+    const auto& revised = updated->drivenOptions.drivenJointRanges.front();
+    check(revised.constraintId == 4 && revised.startStep == 1 && revised.endStep == 10
+          && std::abs(revised.endValue - 24. * std::acos(-1.) / 180.) < 1.e-12,
+          "the edited angle was committed in radians");
+    verifyModel();
 }
 
 } // namespace
@@ -231,6 +311,7 @@ int main(int argc, char** argv) {
     QSurfaceFormat::setDefaultFormat(format);
     std::cout << std::unitbuf;
     QApplication app(argc, argv);
+    QTimer::singleShot(45000, [] { check(false, "task edit timed out"); });
     QTemporaryDir settingsDirectory;
     QCoreApplication::setOrganizationName(QStringLiteral("CGCS-DrivenTaskEdit"));
     QCoreApplication::setApplicationName(QStringLiteral("DrivenTaskEdit"));

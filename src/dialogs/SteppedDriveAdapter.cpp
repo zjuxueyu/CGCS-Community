@@ -467,6 +467,11 @@ void exportCables(const Model& model, const AnalysisTask& task, const Grid& grid
 
 void exportJoints(const Model& model, const AnalysisTask& task, const Grid& grid,
                   const QJsonArray& specs, DrivenSimulationOptions& s) {
+    // The editor emits model order. Keep the old leading joint (and the
+    // remaining order) because its stroke also defines the task's range.
+    const auto& prior = task.drivenOptions.drivenJointRanges;
+    std::map<int, std::size_t> order;
+    for (std::size_t i = 0; i < prior.size(); ++i) order.emplace(prior[i].constraintId, i);
     QSet<int> seen;
     for (const auto& entry : specs) {
         const auto spec = entry.toObject();
@@ -476,8 +481,8 @@ void exportJoints(const Model& model, const AnalysisTask& task, const Grid& grid
                 && spec["mode"].toString() == "ideal" && !spec["idealVelocity"].toBool() && !spec["limitsEnabled"].toBool(),
                 "原分步关节求解只支持转动副和移动副的理想位置驱动。");
         seen.insert(id);
-        const auto* old = findRange(task.drivenOptions.drivenJointRanges,
-                                    [id](const auto& r) { return r.constraintId == id; });
+        const auto [it, added] = order.emplace(id, prior.size());
+        const auto* old = added ? nullptr : &prior[it->second];
         auto span = grid.ramp(readCurve(spec), true);
         if (old && !grid.timed && old->startStep == 1 && old->endStep == 1 && span.last == 1)
             span.from = old->startValue;
@@ -490,6 +495,9 @@ void exportJoints(const Model& model, const AnalysisTask& task, const Grid& grid
         grid.setSpan(r, span, old);
         s.drivenJointRanges.push_back(r);
     }
+    std::stable_sort(s.drivenJointRanges.begin(), s.drivenJointRanges.end(), [&](const auto& a, const auto& b) {
+        return order.at(a.constraintId) < order.at(b.constraintId);
+    });
     s.startLength = s.drivenJointRanges.front().startValue;
     s.endLength = s.drivenJointRanges.front().endValue;
 }

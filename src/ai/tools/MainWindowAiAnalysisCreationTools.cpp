@@ -7,7 +7,8 @@
 #include "analysis/DrivenSimulationService.h"
 #include "analysis/SectionOptimizationService.h"
 #include "dialogs/SectionOptimizationMonitorDialog.h"
-#include "dialogs/DrivenSimulationTaskDialog.h"
+#include "analysis/DrivenContact.h"
+#include "ui/UiLanguage.h"
 #include "model/FormFindingResultApplier.h"
 #include "model/MembraneDirectionFieldService.h"
 #include "model/RealJointBuilder.h"
@@ -189,6 +190,32 @@ QJsonValue drivenNumbers(const QJsonValue &value, const QJsonObject &schema) {
         if (ok && std::isfinite(number)) return number;
     }
     return value;
+}
+
+QString legacyDriveContactError(const QJsonObject& options, const gt::model::GuiModel& model) {
+    if (options.isEmpty()) return {};
+    try {
+        gt::analysis::validateDrivenContactOptions(options);
+    } catch (const std::exception& e) {
+        return QString::fromUtf8(e.what());
+    }
+    const auto problem=gt::model::checkFaceReferences(model,options);
+    if (!problem.isEmpty()) return problem;
+    for (const auto& raw : options["surfaceContacts"].toArray()) {
+        const auto row = raw.toObject();
+        if (!model.findGeneralizedNode(row["masterBody"].toInt()) ||
+            !model.findGeneralizedNode(row["slaveBody"].toInt()))
+            return gt::ui::isEnglish() ? "Unknown contact body." : "找不到接触面所在刚体。";
+    }
+    for (const auto& raw : options["pulleys"].toArray()) {
+        const int id = raw.toObject()["elementId"].toInt();
+        const auto* e = model.findElement(id);
+        if (!e || !gt::model::isLineElement(*e) || !gt::model::isCableRole(e->role) ||
+            (e->subnodeIds.size() != 3 && e->subnodeIds.size() != 5))
+            return (gt::ui::isEnglish() ? QString("Select an A-C-B or D-A-C-B-E cable for pulley #%1.") :
+                                         QString("滑轮索 #%1 须为 A–C–B 或 D–A–C–B–E 连续索。")).arg(id);
+    }
+    return {};
 }
 
 } // namespace
@@ -558,7 +585,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
             }
         }
         if (cableMode) {
-            const auto error = DrivenSimulationTaskDialog::contactError(contact, model);
+            const auto error = legacyDriveContactError(contact, *model);
             if (!error.isEmpty()) return invalid(error);
         }
         const QString airDriveMode = parameters.value("airDriveMode").toString("volume_delta").trimmed().toLower();

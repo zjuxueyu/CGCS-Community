@@ -11075,9 +11075,6 @@ void SceneViewportWidget::renderForegroundOverlay(QPainter& painter,
             if (found != previewPointMap.end()) { *point = found->second; return true; }
             return tryScreenPointForSubnode(id, viewRect, frame, previewPointMap, point);
         };
-        if (!drivePreviews_.isEmpty() && !galleryCell) {
-            renderDrivePreview(painter, viewRect, frame, previewPointMap, overlayUi, overlayFontScale);
-        }
         const bool drivePick=property("driveSelectionActive").toBool();
         const auto visiblePreviewSegments = activePreviewSegments() + measurementSegments_;
         for (const PreviewSegment& segment : visiblePreviewSegments) {
