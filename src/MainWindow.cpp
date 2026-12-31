@@ -1965,14 +1965,14 @@ QString rootStyleSheet() {
             background: #232a32;
         }
         QToolButton#modellingMainButton, QToolButton#modellingSmallButton, QToolButton#toolbarModeButton,
-        QToolButton#analysisDrive, QToolButton#analysisJointDrive {
+        QToolButton#analysisDrive {
             background: transparent;
             border: none;
             border-radius: %11px;
             padding: 0px;
         }
         QToolButton#modellingMainButton:hover, QToolButton#modellingSmallButton:hover, QToolButton#toolbarModeButton:hover,
-        QToolButton#analysisDrive:hover, QToolButton#analysisJointDrive:hover {
+        QToolButton#analysisDrive:hover, QToolButton#analysisDrive:pressed {
             background: #232a32;
         }
         QToolButton#toolbarModeButton:checked {
@@ -2899,8 +2899,9 @@ QString compactDesignTaskLabel(const gt::design::ParameterDesignTask& task) {
 
 QString compactAnalysisTaskLabel(const gt::analysis::AnalysisTask& task) {
     const QString typeKey = task.typeKey.trimmed().toLower();
-    if (typeKey == QStringLiteral("drivensimulation")) {
-        return task.name.trimmed().isEmpty() ? QStringLiteral("模态分析") : task.name.trimmed();
+    if (typeKey == "drivensimulation" || (typeKey=="dynamic" && task.dynamicOptions.analysisType=="driven")) {
+        return task.name.trimmed().isEmpty() ? (gt::ui::isEnglish() ? QStringLiteral("Drive") : QStringLiteral("驱动"))
+                                             : task.name.trimmed();
     }
     if (typeKey == QStringLiteral("static")) {
         return task.name.trimmed().isEmpty() ? QStringLiteral("模态分析") : task.name.trimmed();
@@ -4062,9 +4063,10 @@ QWidget* MainWindow::buildToolboxDockContent(QWidget* parent) {
             QStringLiteral("robot cable optimization jump 张拉整体 机器人 跳跃 梯度"));
     addTool(QStringLiteral("analysis.driven_dynamic"),
             QStringLiteral("分析"),
-            QStringLiteral("驱动动力分析"),
-            QStringLiteral("按时间计划改变索单元原长（张拉/放松），求解主动驱动的非线性动力时程响应。"),
-            QStringLiteral("driven actuation dynamic time history 驱动 主动 张拉 放松 索 原长 动力 时程"));
+            gt::ui::isEnglish() ? QStringLiteral("Drive curves") : QStringLiteral("驱动时程"),
+            gt::ui::isEnglish() ? QStringLiteral("Set cable, joint and pneumatic curves for dynamic or static steps.")
+                                : QStringLiteral("设置绳驱、关节与充气曲线，选择动力积分或逐步静力平衡。"),
+            QStringLiteral("driven actuation cable pneumatic joint 驱动 充气 收索 关节 原长 动力 静力 时程"));
     if (!gt::ui::isEnglish()) {
         addTool(QStringLiteral("analysis.calculation_report"),
                 QStringLiteral("分析"),
@@ -4934,6 +4936,41 @@ QWidget* MainWindow::buildAnalysisToolbarPage() {
     taskSectionLayout->setContentsMargins(0, 0, 0, 0);
     taskSectionLayout->setSpacing(gt::ui::dp(1));
 
+    const bool en = gt::ui::isEnglish();
+    auto* drive = createToolbarButton(taskSection, "analysisDrive", "drivensimulation",
+                                     en ? "Drive" : "驱动", QSize(25, 25), Qt::ToolButtonTextUnderIcon);
+    drive->setFixedSize(gt::ui::dps(en ? 66 : 56, 50));
+    drive->setAccessibleName(drive->text());
+    drive->setToolTip(en ? "Edit cable, joint and pneumatic curves on a shared timeline"
+                         : "在同一时间轴上设置绳驱、关节驱动与充气驱动");
+    taskSectionLayout->addWidget(drive, 0, Qt::AlignVCenter);
+    connect(drive, &QToolButton::clicked, this, [this, en] {
+        if (currentWorkspaceTab_ != AnalysisTab ||
+            !ensureAnalysisPrerequisite(en ? "Drive" : "驱动")) return;
+        const auto* model = analysisBaselineModel();
+        if (!model) return;
+        const int id = gt::analysis::nextTaskId(analysisTaskState_);
+        const auto name = (en ? QString("Drive %1") : QString("驱动 %1")).arg(id);
+        auto task = gt::analysis::makeJointDriveTask(id, name, *model, analysisTaskState_);
+        const auto settings = [this](gt::analysis::AnalysisTask& draft) {
+            return editDynamicAnalysisTask(draft);
+        };
+        if (!gt::ui::editDynamicTask(this, *model, task, settings, true)) return;
+        const bool engineering = task.typeKey == "drivensimulation";
+        const bool solve = task.typeKey == "dynamic" && task.dynamicOptions.analysisType == "driven";
+        analysisTaskState_.tasks.push_back(std::move(task));
+        refreshTaskTreeView();
+        if (auto* item = findAnalysisTaskTreeItem(taskTree_, id))
+            taskTree_->setCurrentItem(item);
+        else
+            refreshSceneModelBindings();
+        markProjectDirty();
+        if (auto* saved = findAnalysisTask(id)) {
+            if (engineering) startBackgroundDrivenSimulationTask(*saved);
+            else if (solve) startBackgroundDynamicAnalysisTask(*saved);
+        }
+    });
+
     const struct LargeSpec {
         QString icon;
         QString key;
@@ -4943,12 +4980,6 @@ QWidget* MainWindow::buildAnalysisToolbarPage() {
         QSize buttonSize;
         QSize iconSize;
     } largeButtons[] = {
-        {QStringLiteral("drivensimulation"), QStringLiteral("drive"), QStringLiteral("驱动"), QStringLiteral("创建驱动模拟任务"), QSize(52, 50), QSize(50, 36), QSize(25, 25)},
-        {QStringLiteral("realjoint"), QStringLiteral("jointDrive"),
-         gt::ui::isEnglish() ? QStringLiteral("Joint drives") : QStringLiteral("关节驱动"),
-         gt::ui::isEnglish() ? QStringLiteral("Edit joint trajectories and preview the mechanism")
-                             : QStringLiteral("设置理想位置或电机驱动，预览机构与目标曲线"),
-         QSize(gt::ui::isEnglish() ? 94 : 72, 50), QSize(56, 36), QSize(25, 25)},
         {QStringLiteral("static"), QStringLiteral("static"), QStringLiteral("静力"), QStringLiteral("创建静力分析任务"), QSize(52, 50), QSize(50, 36), QSize(25, 25)},
         {QStringLiteral("modal"), QStringLiteral("modal"), QStringLiteral("模态"), QStringLiteral("创建模态分析任务"), QSize(52, 50), QSize(50, 36), QSize(25, 25)},
         {QStringLiteral("dynamic"), QStringLiteral("dynamic"), QStringLiteral("动力"), QStringLiteral("动力分析入口"), QSize(58, 50), QSize(56, 36), QSize(25, 25)}
@@ -4965,50 +4996,7 @@ QWidget* MainWindow::buildAnalysisToolbarPage() {
                                                              &button),
                                      0,
                                      Qt::AlignVCenter);
-        if (spec.key == "drive" || spec.key == "jointDrive") {
-            const bool jointDrive = spec.key == "jointDrive";
-            button->setObjectName(jointDrive ? "analysisJointDrive" : "analysisDrive");
-            connect(button,
-                    &QToolButton::clicked,
-                    this,
-                    [this, jointDrive]() {
-                        if (currentWorkspaceTab_ != AnalysisTab ||
-                            !ensureAnalysisPrerequisite(QStringLiteral("Driven Simulation"))) return;
-                        const auto* model = analysisBaselineModel();
-                        if (!model) return;
-                        const int id = gt::analysis::nextTaskId(analysisTaskState_);
-                        gt::analysis::AnalysisTask newTask;
-                        if (jointDrive) {
-                            if (!gt::analysis::hasDriveAxes(*model)) {
-                                QMessageBox::information(this, "CGCS", gt::ui::isEnglish()
-                                    ? "Create a revolute, prismatic, cylindrical or spherical joint first."
-                                    : "请先创建转动副、移动副、圆柱副或球副。");
-                                return;
-                            }
-                            const auto name = (gt::ui::isEnglish() ? QString("Joint drives %1")
-                                                                   : QString("关节驱动 %1")).arg(id);
-                            newTask = gt::analysis::makeJointDriveTask(id, name, *model, analysisTaskState_);
-                            if (!gt::ui::editJointDrives(this, *model, newTask, true)) return;
-                        } else {
-                            newTask = gt::analysis::makeDrivenSimulationTask(id, QString("Driving %1").arg(id));
-                            newTask.drivenOptions.considerGroundContact = model->groundContactOptions().enabled;
-                            if (!editDrivenSimulationTask(newTask)) return;
-                        }
-                        const int newAnalysisTaskId = newTask.id;
-                        analysisTaskState_.tasks.push_back(newTask);
-                        refreshTaskTreeView();
-                        if (QTreeWidgetItem* taskItem = findAnalysisTaskTreeItem(taskTree_, newAnalysisTaskId)) {
-                            taskTree_->setCurrentItem(taskItem);
-                        } else {
-                            refreshSceneModelBindings();
-                        }
-                        markProjectDirty();
-                        if (newTask.typeKey == QStringLiteral("dynamic")) {
-                            if (auto* saved = findAnalysisTask(newAnalysisTaskId))
-                                startBackgroundDynamicAnalysisTask(*saved);
-                        }
-                    });
-        } else if (spec.key == QStringLiteral("static")) {
+        if (spec.key == QStringLiteral("static")) {
             connect(button, &QToolButton::clicked, this, &MainWindow::handleAddAnalysisTask);
         } else if (spec.key == QStringLiteral("modal")) {
             connect(button,
@@ -5878,7 +5866,15 @@ void MainWindow::refreshContextInspector() {
         context = QCoreApplication::translate("CGCS", "分析任务 · %1").arg(task->name);
         properties.push_back({QStringLiteral("任务名称"), task->name});
         if (task->typeKey == QStringLiteral("drivensimulation")) {
-            properties.push_back({QStringLiteral("求解步数"), QString::number(task->drivenOptions.stepCount)});
+            const auto& drive=task->drivenOptions.dynamicDrive;
+            const bool dynamic=drive.value("enabled").toBool();
+            properties.push_back({QStringLiteral("求解方式"), dynamic ? QStringLiteral("动力积分") : QStringLiteral("逐步静力平衡")});
+            if (dynamic) {
+                properties.push_back({QStringLiteral("总时长"), numberText(drive.value("duration").toDouble(1.), "s")});
+                properties.push_back({QStringLiteral("时间步长"), numberText(drive.value("timeStep").toDouble(.001), "s")});
+            } else {
+                properties.push_back({QStringLiteral("驱动步数"), QString::number(task->drivenOptions.stepCount)});
+            }
             properties.push_back({QStringLiteral("求解算法"), task->drivenOptions.solverAlgorithm});
             properties.push_back({QStringLiteral("收敛容差"), numberText(task->drivenOptions.residualTolerance)});
             properties.push_back({QStringLiteral("地面接触"), yesNo(task->drivenOptions.considerGroundContact)});
@@ -5908,18 +5904,32 @@ void MainWindow::refreshContextInspector() {
             properties.push_back({QStringLiteral("规范要求 K"), numberText(gs.requiredFactor)});
             properties.push_back({QStringLiteral("求解算法"), task->options.solverAlgorithm});
         } else if (task->typeKey == QStringLiteral("dynamic")) {
-            properties.push_back({QStringLiteral("总时长"), numberText(task->dynamicOptions.totalTime, QStringLiteral("s"))});
-            properties.push_back({QStringLiteral("时间步长"), numberText(task->dynamicOptions.timeStep, QStringLiteral("s"))});
-            properties.push_back({QStringLiteral("自动接触子步"), yesNo(task->dynamicOptions.autoContactTimeStep)});
-            properties.push_back({QStringLiteral("每接触周期步数"), QString::number(task->dynamicOptions.contactStepsPerPeriod)});
-            if (task->dynamicResult.timeStepUsed > 0.0) {
-                properties.push_back({QStringLiteral("实际内部步长"),
-                                      numberText(task->dynamicResult.timeStepUsed, QStringLiteral("s"))});
-                properties.push_back({QStringLiteral("接触子步数"),
-                                      QString::number(task->dynamicResult.contactSubsteps)});
+            if (task->dynamicOptions.analysisType == "driven") {
+                const bool statics = task->dynamicOptions.robotDynamics.value("quasiStatic").toBool();
+                properties.push_back({gt::ui::isEnglish() ? "Solution" : "求解方式", gt::ui::isEnglish()
+                    ? (statics ? "Static equilibrium per step" : "Dynamics")
+                    : (statics ? "逐步静力平衡" : "动力积分")});
             }
-            properties.push_back({QStringLiteral("质量模型"), task->dynamicOptions.massModel});
-            properties.push_back({QStringLiteral("阻尼比"), numberText(task->dynamicOptions.dampingRatio)});
+            if (task->dynamicOptions.analysisType == "driven" &&
+                task->dynamicOptions.robotDynamics.value("quasiStatic").toBool()) {
+                const auto& o=task->dynamicOptions;
+                const auto n=o.robotDynamics.value("driveStepCount").toInt();
+                properties.push_back({QStringLiteral("驱动步数"), QString::number(n>0 ? n :
+                    std::max(1, qRound(o.totalTime/std::max(o.timeStep,1.e-12))))});
+            } else {
+                properties.push_back({QStringLiteral("总时长"), numberText(task->dynamicOptions.totalTime, QStringLiteral("s"))});
+                properties.push_back({QStringLiteral("时间步长"), numberText(task->dynamicOptions.timeStep, QStringLiteral("s"))});
+                properties.push_back({QStringLiteral("自动接触子步"), yesNo(task->dynamicOptions.autoContactTimeStep)});
+                properties.push_back({QStringLiteral("每接触周期步数"), QString::number(task->dynamicOptions.contactStepsPerPeriod)});
+                if (task->dynamicResult.timeStepUsed > 0.0) {
+                    properties.push_back({QStringLiteral("实际内部步长"),
+                                          numberText(task->dynamicResult.timeStepUsed, QStringLiteral("s"))});
+                    properties.push_back({QStringLiteral("接触子步数"),
+                                          QString::number(task->dynamicResult.contactSubsteps)});
+                }
+                properties.push_back({QStringLiteral("质量模型"), task->dynamicOptions.massModel});
+                properties.push_back({QStringLiteral("阻尼比"), numberText(task->dynamicOptions.dampingRatio)});
+            }
             properties.push_back({QStringLiteral("最大牛顿迭代"), QString::number(task->dynamicOptions.maxNewtonIterations)});
         } else {
             properties.push_back({QStringLiteral("求解算法"), task->options.solverAlgorithm});
@@ -6863,15 +6873,18 @@ void MainWindow::populateTaskTree() {
                         : (task.dynamicOptions.integrator == gt::analysis::DynamicIntegrator::HHTAlpha
                                ? QStringLiteral("hht_alpha")
                                : QStringLiteral("newmark"));
-                auto* summaryItem = new QTreeWidgetItem(
-                    taskItem,
-                    {QCoreApplication::translate("CGCS", "帧数 %1 | 步长 %2 s | %3")
-                         .arg(frameCount)
-                         .arg(task.dynamicResult.timeStepUsed > 0.0
-                                  ? task.dynamicResult.timeStepUsed
-                                  : task.dynamicOptions.timeStep,
-                              0, 'g', 4)
-                         .arg(integratorLabel)});
+                const bool statics=task.dynamicOptions.analysisType=="driven"
+                    && task.dynamicOptions.robotDynamics.value("quasiStatic").toBool();
+                const auto summary=statics
+                    ? (gt::ui::isEnglish() ? QString("Static · %1 steps · %2 frames") : QString("逐步静力平衡 · %1 步 · %2 帧"))
+                        .arg(task.dynamicOptions.robotDynamics.value("driveStepCount").toInt(task.dynamicResult.totalSteps))
+                        .arg(frameCount)
+                    : QCoreApplication::translate("CGCS", "帧数 %1 | 步长 %2 s | %3")
+                        .arg(frameCount)
+                        .arg(task.dynamicResult.timeStepUsed > 0.0
+                            ? task.dynamicResult.timeStepUsed : task.dynamicOptions.timeStep, 0, 'g', 4)
+                        .arg(integratorLabel);
+                auto* summaryItem = new QTreeWidgetItem(taskItem,{summary});
                 summaryItem->setFlags(summaryItem->flags() & ~Qt::ItemIsSelectable);
                 applyTaskNoteAppearance(summaryItem);
 
@@ -10149,6 +10162,7 @@ void MainWindow::handleViewportBoxSelectionRequested(const QVector<int>& subnode
                                                      const QVector<int>& beamElementIds,
                                                      Qt::KeyboardModifiers modifiers,
                                                      bool pointPick) {
+    if (viewport_ && viewport_->property("driveSelectionActive").toBool()) return;
     if (formatBrushActive_ && superElementDialog_ == nullptr) {
         Q_UNUSED(subnodeIds);
         Q_UNUSED(loadIds);

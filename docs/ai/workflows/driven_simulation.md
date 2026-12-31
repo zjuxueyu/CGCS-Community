@@ -1,4 +1,6 @@
-# 驱动模拟与动力效应
+# 旧版分步任务兼容接口
+
+关节、同步索组、充气和支座统一按 `joint_drives` 工作流操作。用 `analysis.read_drives` 查可选对象及现有任务，`analysis.create_dynamic_task` 的 `analysisType="driven"` 创建，`analysis.update_drives` 修改。动力用 `totalTime`、`timeStep`，逐步静力用 `includeDynamics=false` 和 `driveStepCount`。可同时设置四类曲线。以下旧接口仅用于分步专有设置和已有脚本。
 
 普通驱动默认逐步求静力平衡。需要考虑惯性和阻尼时，可在同一个驱动任务启用 `dynamicDrive.enabled`。对现有运动副使用电机反馈、力矩或功率时程控制，请参考 `joint_drives` 指南。
 

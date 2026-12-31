@@ -1,13 +1,14 @@
 // Native joint drive editing, analysis, and saved project regression.
-#include "dialogs/DrivenSimulationTaskDialog.h"
 #include "io/ProjectFileService.h"
 #include "templates/MotorQuadruped.h"
 #include "ui/UiScale.h"
 #include "MainWindow.h"
 #include <QAction>
+#include <QAbstractButton>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -18,6 +19,7 @@
 #include <QKeySequence>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSet>
 #include <QSlider>
 #include <QStandardPaths>
 #include <QTableWidget>
@@ -124,6 +126,70 @@ void checkDriveExamples(const QTemporaryDir &tmp) {
     }
 }
 
+// The main window is hidden in this test, so use the standalone selection lists.
+void selectDrives(QDialog* page, const QSet<int>& cables, bool confirm) {
+    check(!page->findChild<QWidget*>("driveSelect"), "obsolete choose-type action in drive editor");
+    for (const char* name : {"addJointDrive","addCableDrive","addAirDrive","addSupportDrive"})
+        check(find<QAbstractButton>(page,name)->isVisible(), "drive type action is not visible in the editor");
+    check(!find<QAbstractButton>(page,"addAirDrive")->isEnabled(), "no chamber is available in this fixture");
+    auto* action=find<QAbstractButton>(page,cables.isEmpty() ? "addJointDrive" : "addCableDrive");
+    check(action->isEnabled(),"direct drive action is disabled");
+    bool visited = false;
+    std::exception_ptr failure;
+    QTimer open;
+    open.setSingleShot(true);
+    QObject::connect(&open, &QTimer::timeout, [&] {
+        auto* selector = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!selector || selector == page) return;
+        visited = true;
+        try {
+            check(selector->objectName()=="driveSelectionDialog", "wrong selection dialog");
+            check(!selector->findChild<QWidget*>("driveSelectionPreview")
+                  && !selector->findChild<QWidget*>(action->objectName()),
+                  "unexpected secondary preview or drive type selector");
+            if (cables.isEmpty()) {
+                auto* list = find<QTableWidget>(selector, "selectJoints");
+                check(list->isVisible() && list->rowCount()==8, "joint picker has the wrong targets");
+                for (int i : {0,1}) {
+                    list->setCurrentCell(i,0);
+                    auto* item = list->item(i,0);
+                    check(item && item->checkState()==Qt::Unchecked, "inactive joint selected by default");
+                    item->setCheckState(Qt::Checked);
+                }
+                snap(selector, "select-joints");
+            } else {
+                auto* list = find<QTableWidget>(selector, "selectCables");
+                check(list->isVisible(), "cable action did not open the cable list");
+                QSet<int> picked;
+                for (int i=0;i<list->rowCount();++i) {
+                    auto* item=list->item(i,0);
+                    const int id=item->data(Qt::UserRole).toInt();
+                    if (!cables.contains(id) || item->data(Qt::UserRole+1).toInt()!=0) continue;
+                    item->setCheckState(Qt::Checked);
+                    if (item->checkState()==Qt::Checked) picked.insert(id);
+                }
+                check(picked==cables, "missing whole cable in group picker");
+                snap(selector, "select-cables");
+            }
+            if (!confirm) {
+                selector->reject();
+                return;
+            }
+            auto* apply = find<QPushButton>(selector, "applyDriveSelection");
+            check(apply->isEnabled(), "cannot confirm selection");
+            apply->click();
+            check(selector->result()==QDialog::Accepted, "drive selection was not accepted");
+        } catch (...) {
+            failure = std::current_exception();
+            selector->reject();
+        }
+    });
+    open.start(0);
+    action->click();
+    if (failure) std::rethrow_exception(failure);
+    check(visited, "drive selection dialog did not open");
+}
+
 void driveFromToolbar(MainWindow &window, bool powered) {
     QPushButton *analysis = nullptr;
     for (auto *button : window.findChildren<QPushButton *>("workspaceTabButton"))
@@ -133,20 +199,14 @@ void driveFromToolbar(MainWindow &window, bool powered) {
     analysis->click();
     QApplication::processEvents();
     check(analysis->isChecked(), "analysis tab did not activate");
-    auto *drive = find<QToolButton>(&window, powered ? "analysisJointDrive" : "analysisDrive");
-    check(drive->isEnabled(), "analysis drive command disabled");
+    auto *drive = find<QToolButton>(&window, "analysisDrive");
+    check(drive->isEnabled() && !drive->menu() && !window.findChild<QToolButton*>("analysisJointDrive"),
+          "expected a single drive button without a submenu");
 
     bool visited = false;
     std::exception_ptr failure;
     QTimer poll;
     QObject::connect(&poll, &QTimer::timeout, [&] {
-        for (auto *w : QApplication::topLevelWidgets()) {
-            if (!w->isVisible()) continue;
-            if (auto *legacy = qobject_cast<DrivenSimulationTaskDialog *>(w)) {
-                auto *launch = legacy->findChild<QPushButton*>("openJointDrives");
-                if (launch) { launch->click(); return; }
-            }
-        }
         auto* page = qobject_cast<QDialog*>(QApplication::activeModalWidget());
         if (!page || page->objectName() != "jointDriveDialog") return;
         poll.stop();
@@ -157,23 +217,105 @@ void driveFromToolbar(MainWindow &window, bool powered) {
             auto *targets = find<QTableWidget>(page, "jointPoints");
             auto *time = find<QDoubleSpinBox>(page, "driveDuration");
             auto *timeline = find<QSlider>(page, "jointTime");
+            auto *mode = find<QComboBox>(page, "jointControlMode");
+            auto *limits = find<QCheckBox>(page, "jointMotorEnabled");
             auto *motor = find<QPushButton>(page, "jointMotor");
-            auto *ideal = find<QPushButton>(page, "jointIdeal");
-            check(axes->rowCount()==8 && targets->columnCount()==2, "wrong axis or target columns");
-            check(!page->findChild<QDoubleSpinBox*>("motorKp") && !ideal->isEnabled(), "motor enabled by default");
+            auto *dynamics = find<QCheckBox>(page, "driveDynamics");
+            check(!page->findChild<QWidget*>("driveChannels") && dynamics->isChecked(),
+                  "expected one drive workspace with shared dynamics");
+            auto visibleRows = [&] {
+                int count = 0;
+                for (int row = 0; row < axes->rowCount(); ++row)
+                    if (!axes->isRowHidden(row)) ++count;
+                return count;
+            };
+            check(visibleRows()==(powered ? 8 : 0), "the main list must show only active drives");
+            dynamics->setChecked(false);
+            if (powered) {
+                int cableRow = -1;
+                for (int i = 0; i < axes->rowCount(); ++i) {
+                    auto* target = axes->item(i,0);
+                    if (target && target->data(Qt::UserRole+1).toString()=="cable") {
+                        cableRow = i;
+                        break;
+                    }
+                }
+                check(cableRow>=0 && axes->isRowHidden(cableRow), "missing inactive cable target");
+                const int id = axes->item(cableRow,0)->data(Qt::UserRole).toInt();
+                check(id>0, "cable ID missing from drive model");
+                selectDrives(page, {id}, true);
+                check(visibleRows()==9 && !axes->isRowHidden(cableRow),
+                      "picking a cable should add one group without losing the joint drives");
+                axes->setCurrentCell(cableRow,0);
+                check(targets->rowCount()>=2 && targets->columnCount()==2 && !mode->isVisible(),
+                      "missing cable curve in shared schedule editor");
+                targets->item(targets->rowCount()-1,0)->setText("0.01");
+                targets->item(targets->rowCount()-1,1)->setText("-0.01");
+                snap(page, "drive-curves");
+            } else {
+                check(!ok->isEnabled(), "unconfigured model should retain passive axes");
+                selectDrives(page, {}, false);
+                check(!ok->isEnabled() && visibleRows()==0, "cancel committed draft selection");
+                selectDrives(page, {}, true);
+                check(ok->isEnabled() && visibleRows()==2 && !axes->isRowHidden(0) && !axes->isRowHidden(1),
+                      "joint selection did not add the requested axes");
+            }
+            check(!dynamics->isChecked(), "selection changed global analysis mode");
+            dynamics->setChecked(true);
+            axes->setCurrentCell(0,0);
+            const int position = mode->findData("position"), velocity = mode->findData("velocity");
+            check(targets->rowCount()>=2 && targets->columnCount()==3
+                      && targets->item(1,1) && targets->item(1,2), "wrong axis or target columns");
+            check(mode->isVisible() && position >= 0 && velocity >= 0 && mode->currentIndex()==position
+                      && !(targets->item(0,0)->flags() & Qt::ItemIsEditable)
+                      && !(targets->item(0,1)->flags() & Qt::ItemIsEditable)
+                      && !(targets->item(0,2)->flags() & Qt::ItemIsEditable)
+                      && !(targets->item(1,2)->flags() & Qt::ItemIsEditable),
+                  "ideal position should fix the origin and derive the speed from positions");
+            check(!limits->isChecked() && !motor->isEnabled() && !page->findChild<QPushButton*>("jointIdeal"),
+                  "new joint drives should default to unlimited motion");
             check(find<QWidget>(page,"jointPreview")->isVisible() && find<QWidget>(page,"jointPlot")->isVisible(),
                   "missing linked preview or plot");
             if (!powered) {
-                check(!ok->isEnabled() && axes->item(0,0)->checkState() == Qt::Unchecked,
-                      "unconfigured model should retain passive axes");
                 targets->item(1,1)->setText("8");
-                check(ok->isEnabled() && axes->item(0,0)->checkState()==Qt::Checked,
-                      "entering a position should enable ideal drive");
+                check(ok->isEnabled() && visibleRows()==2, "position edit changed active axes");
+                const auto duration = targets->item(1,0)->text().toDouble();
+                check(duration>0. && std::abs(targets->item(0,2)->text().toDouble()-8./duration)<1.e-8
+                          && targets->item(1,2)->text().toDouble()==0.,
+                      "position schedule did not update outgoing speed and terminal hold");
                 snap(page,"joint-passive");
+
+                axes->setCurrentCell(1,0);
+                mode->setCurrentIndex(velocity);
+                check(visibleRows()==2 && !limits->isChecked()
+                          && targets->rowCount()>=2 && targets->columnCount()==3
+                          && targets->horizontalHeaderItem(1) && targets->horizontalHeaderItem(1)->text().contains("°/s")
+                          && targets->item(1,1) && targets->item(1,2)
+                          && (targets->item(1,1)->flags() & Qt::ItemIsEditable)
+                          && !(targets->item(1,2)->flags() & Qt::ItemIsEditable),
+                      "velocity mode must expose editable speed and read-only angle");
+                targets->item(1,1)->setText("16");
+                const double t = targets->item(1,0)->text().toDouble();
+                check(!axes->isRowHidden(1) && t > 0.
+                          && std::abs(targets->item(1,2)->text().toDouble() - 8. * t)<1.e-8,
+                      "integrated angle of the linear 0 to 16 deg/s speed ramp is incorrect");
+                timeline->setValue(timeline->maximum()/2);
+                snap(page, "joint-velocity");
+                axes->setCurrentCell(0,0);
+                check(mode->currentIndex()==position && targets->item(1,1)->text().toDouble()==8.,
+                      "editing velocity changed another joint");
+                mode->setCurrentIndex(velocity);
+                mode->setCurrentIndex(position);
+                check(targets->item(1,1)->text().toDouble()==8.
+                          && std::abs(targets->item(0,2)->text().toDouble()-8./duration)<1.e-8,
+                      "lost position or derived speed after switching control modes");
+                axes->setCurrentCell(1,0);
+                check(mode->currentIndex()==velocity && targets->item(1,1)->text().toDouble()==16.,
+                      "lost the velocity schedule on axis selection");
                 page->reject();
                 return;
             }
-            check(ok->isEnabled() && targets->rowCount()==4 && axes->item(0,0)->checkState()==Qt::Checked,
+            check(ok->isEnabled() && targets->rowCount()==4 && !axes->isRowHidden(0),
                   "model trajectory not transferred to ideal input");
             check(find<QCheckBox>(page, "driveGround")->isChecked()
                       && find<QCheckBox>(page, "driveWeight")->isChecked()
@@ -184,28 +326,52 @@ void driveFromToolbar(MainWindow &window, bool powered) {
             axes->setCurrentCell(1,0);
             timeline->setValue(qRound(timeline->maximum() * .356));
             snap(page, "joint-drive");
-            const auto settings = [&](bool confirm) {
+            const QString original = targets->item(1,1)->text();
+            limits->click();
+            check(limits->isChecked() && motor->isEnabled() && mode->currentIndex()==position,
+                  "enabling limits changed the control mode");
+            const auto settings = [&](double replacement, bool confirm) {
                 bool second = false;
-                QTimer::singleShot(0, page, [&] {
+                double before = 0.;
+                QTimer open;
+                open.setSingleShot(true);
+                QObject::connect(&open, &QTimer::timeout, [&] {
                     auto* editor = qobject_cast<QDialog*>(QApplication::activeModalWidget());
                     if (!editor || editor==page) return;
-                    auto* gain = editor->findChild<QDoubleSpinBox*>("motorKp");
+                    auto* limit = editor->findChild<QDoubleSpinBox*>("motorLimit");
                     auto* buttons = editor->findChild<QDialogButtonBox*>();
-                    second = gain && buttons;
-                    if (!second || !confirm) editor->reject();
-                    else {
-                        gain->setValue(72.);
+                    second = editor->objectName()=="motorLimitsDialog" && limit && buttons
+                             && buttons->button(QDialogButtonBox::Ok)
+                             && !editor->findChild<QTableWidget*>() && !editor->findChild<QComboBox*>()
+                             && !editor->findChild<QDoubleSpinBox*>("motorKp");
+                    if (!second) {
+                        editor->reject();
+                        return;
+                    }
+                    before = limit->value();
+                    limit->setValue(replacement);
+                    if (confirm) {
                         snap(editor, "joint-drive-motor");
                         buttons->button(QDialogButtonBox::Ok)->click();
-                    }
+                    } else editor->reject();
                 });
+                open.start(0);
                 motor->click();
-                check(second && ideal->isEnabled()==confirm, "motor change did not respect accept/cancel");
+                check(second && limits->isChecked() && mode->currentIndex()==position,
+                      "motor dialog must only edit limits");
+                return before;
             };
-            settings(false);
-            settings(true);
-            ideal->click();
-            check(!ideal->isEnabled() && targets->rowCount()==4, "failed to restore ideal trajectory");
+            const double initialLimit = settings(53., false);
+            check(initialLimit > 0. && settings(72., true)==initialLimit, "cancel changed the output limit");
+            axes->setCurrentCell(0,0);
+            check(!limits->isChecked() && !motor->isEnabled(), "limit switch leaked to another joint");
+            axes->setCurrentCell(1,0);
+            check(limits->isChecked() && motor->isEnabled() && settings(53., false)==72.,
+                  "confirmed output limit lost on axis change");
+            limits->click();
+            check(!limits->isChecked() && !motor->isEnabled() && targets->rowCount()==4
+                      && targets->item(1,1)->text()==original,
+                  "disabling limits changed the original ideal trajectory");
             time->setValue(.02);
             ok->click();
             check(page->result()==QDialog::Accepted, "joint settings rejected");
@@ -281,6 +447,8 @@ void nativeDrive(const QTemporaryDir &tmp) {
     }
     const auto &task = state.tasks.back();
     const auto &o = task.dynamicOptions;
+    check(o.cableDrives.size()==1 && std::abs(o.cableDrives.front().deltaLength+1.e-5)<1.e-10
+          && !o.robotDynamics["quasiStatic"].toBool(), "missing cable curve or wrong global method");
     const auto &result = task.dynamicResult;
     std::cerr << "Native drive: " << task.runtimeStatus.toStdString() << " "
               << task.runtimeMessage.toStdString() << std::endl;
@@ -289,6 +457,15 @@ void nativeDrive(const QTemporaryDir &tmp) {
               && task.options.activeLoadGroupIds.empty() && o.totalTime == .02 && o.timeStep == .0005
               && o.robotDynamics["bodies"] == properties["bodies"] && o.robotDynamics["tensionOnly"] == properties["tensionOnly"]
               && o.robotDynamics["jointDrives"].toArray().size() == 8 && !o.robotDynamics.contains("motorOverrides"), "wrong options after creating a motor task");
+    for (const auto &entry : o.robotDynamics["jointDrives"].toArray()) {
+        const auto spec = entry.toObject();
+        check(spec["mode"]=="ideal" && !spec["idealVelocity"].toBool() && spec["enabled"].toBool()
+                  && !spec["limitsEnabled"].toBool(), "expected ideal position commands on every joint");
+        const auto points = spec["points"].toArray();
+        check(points.size()==4 && points.at(1).toArray().size()==4, "lost position schedule");
+        for (const auto& point : points)
+            check(point.toArray().at(2).toDouble()==0., "derived speed stored as a command");
+    }
     check(task.runtimeStatus == "completed" && task.hasResult && result.completed
               && result.completedSteps == result.totalSteps && result.completedSteps == 40
               && task.staticResult.steps.size() >= 2 && result.motorHistory.size() == 8,
@@ -306,6 +483,9 @@ void nativeDrive(const QTemporaryDir &tmp) {
     check(reopened.legacyRobotWorkspace == project.legacyRobotWorkspace,
           "legacy attachment changed during native project edits");
     const auto &saved = reopened.analysisTaskState.tasks.back();
+    check(saved.dynamicOptions.cableDrives.size()==1
+          && saved.dynamicOptions.cableDrives[0].timeDeltaTable==o.cableDrives[0].timeDeltaTable,
+          "lost cable profile on reload");
     check(saved.hasResult && saved.dynamicResult.completed && saved.dynamicResult.motorHistory.size() == 8
               && saved.dynamicResult.motorHistory.front().samples == result.motorHistory.front().samples
               && saved.staticResult.steps.size() == task.staticResult.steps.size()

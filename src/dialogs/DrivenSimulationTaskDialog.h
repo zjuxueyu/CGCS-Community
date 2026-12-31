@@ -93,8 +93,6 @@ public:
     explicit DrivenSimulationTaskDialog(QWidget* parent = nullptr);
 
     void setTask(const gt::analysis::AnalysisTask& task);
-    void offerJointDriveWindow();
-    static constexpr int OpenJointDrives = 10;
     void setBaseTaskOptions(const QVector<BaseTaskOption>& options);
     void setElementOptions(const QVector<ElementOption>& options);
     void setInflationLoadOptions(const QVector<InflationLoadOption>& options);

@@ -26,6 +26,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QListView>
 #include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -583,6 +584,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
              "Positive ΔL lengthens it. Only elastic cables can be driven."
            : "可设置单段线性变化，或点击“时程”列输入多个点。ΔL 为负时收缩，为正时放松。仅弹性索可驱动。",
         drivenPage);
+    driveHint->setObjectName("driveScheduleHint");
     driveHint->setWordWrap(true);
     driveHint->setStyleSheet(QStringLiteral("color:#8a97a4;"));
     drivenLayout->addWidget(driveHint);
@@ -907,7 +909,7 @@ void DynamicAnalysisTaskDialog::openAdvancedSettings() {
             &dialog,
             [&outputStrideEdited](int) { outputStrideEdited = true; });
     auto* maxNewtonSpin = new gt::ui::SmartSpinBox(&dialog);
-    maxNewtonSpin->setRange(1, 1000);
+    maxNewtonSpin->setRange(1, std::max(1000,advMaxNewtonIterations_));
     maxNewtonSpin->setValue(std::max(1, advMaxNewtonIterations_));
     auto* contactStepsSpin = new gt::ui::SmartSpinBox(&dialog);
     contactStepsSpin->setRange(10, 1000);
@@ -1007,8 +1009,8 @@ void DynamicAnalysisTaskDialog::refreshMotorSummary() {
         motorsEnabled_->setEnabled(!labels.isEmpty());
         motorSearchButton_->setEnabled(motorSearchModel_ && motorsEnabled_->isChecked() && !labels.isEmpty());
         motorList_->setToolTip(labels.join("\n"));
-        motorList_->setText((en ? QString("Ideal position · %1 axes     Motor · %2 axes")
-                                : QString("理想位置 %1 轴    电机 %2 轴")).arg(ideal).arg(motors));
+        motorList_->setText((en ? QString("Ideal motion · %1 axes     Motor · %2 axes")
+                                : QString("理想驱动 %1 轴    电机 %2 轴")).arg(ideal).arg(motors));
         return;
     }
     QStringList names;
@@ -1755,6 +1757,44 @@ void DynamicAnalysisTaskDialog::setTask(const gt::analysis::AnalysisTask& task,
         task_.dynamicOptions.useJointMotors = false;
     }
     rebuildFromTask();
+    if (!property("unifiedDriveHost").toBool()) return;
+    const auto& o=task_.dynamicOptions;
+    const bool drive=o.analysisType=="driven";
+    if (!drive) {
+        // Keep the original combo and stack indices aligned for impact analysis.
+        const int index=analysisTypeCombo_->findData("driven");
+        if (auto* items=qobject_cast<QStandardItemModel*>(analysisTypeCombo_->model()))
+            if (auto* item=items->item(index)) item->setEnabled(false);
+        if (auto* list=qobject_cast<QListView*>(analysisTypeCombo_->view())) list->setRowHidden(index,true);
+        return;
+    }
+    if (!o.robotDynamics.value("motors").toArray().isEmpty()) return;
+    setWindowTitle(gt::ui::isEnglish() ? "Drive settings" : "驱动参数");
+    analysisTypeCombo_->setEnabled(false);
+    const bool statics=o.robotDynamics.value("quasiStatic").toBool();
+    driveEditorButton_->hide();
+    motorOverrideButton_->hide();
+    motorsEnabled_->hide();
+    if (statics) motorSearchButton_->hide();
+    if (auto* hint=findChild<QLabel*>("driveScheduleHint")) hint->hide();
+    auto* group=qobject_cast<QGroupBox*>(driveTable_->parentWidget());
+    if (!group) return;
+    driveTable_->hide();
+    for (auto* b:group->findChildren<QPushButton*>()) b->hide();
+    group->setTitle(gt::ui::isEnglish() ? "Drive targets" : "驱动对象");
+    const auto summary=(gt::ui::isEnglish()
+        ? QString("Cables or spans  %1\nChambers  %2\nSupport axes  %3")
+        : QString("索及索段    %1\n气室    %2\n支座方向    %3"))
+        .arg(o.cableDrives.size()).arg(o.robotDynamics.value("inflationDrives").toArray().size())
+        .arg(o.robotDynamics.value("supportDrives").toArray().size());
+    group->layout()->addWidget(new QLabel(summary,group));
+    if (statics) {
+        if (auto* form=qobject_cast<QFormLayout*>(timeStepSpin_->parentWidget()->layout())) {
+            for (auto* field:{static_cast<QWidget*>(timeStepSpin_),static_cast<QWidget*>(totalTimeSpin_),
+                              static_cast<QWidget*>(massModelCombo_),static_cast<QWidget*>(integratorCombo_)})
+                if (form->indexOf(field)>=0) form->setRowVisible(field,false);
+        }
+    }
 }
 
 void DynamicAnalysisTaskDialog::rebuildFromTask() {
@@ -1950,8 +1990,10 @@ gt::analysis::AnalysisTask DynamicAnalysisTaskDialog::resultTask() const {
     // 阻尼改为直接填阻尼比：αM/βK 在运行期由 ζ + 模态频率自动反算，这里清零原始系数。
     options.dampingRatio = advDampingRatio_;
     options.dampingModel = advDampingModel_; // "rayleigh"/"stiffness"
-    options.rayleighAlphaM = 0.0;
-    options.rayleighBetaK = 0.0;
+    const bool preserveRayleigh = property("unifiedDriveHost").toBool() && options.analysisType=="driven"
+                                  && advDampingRatio_==0.;
+    options.rayleighAlphaM = preserveRayleigh ? advRayleighAlphaM_ : 0.;
+    options.rayleighBetaK = preserveRayleigh ? advRayleighBetaK_ : 0.;
     options.outputEveryNSteps = advOutputEveryNSteps_;
     options.maxNewtonIterations = advMaxNewtonIterations_;
     options.linearSolver = advLinearSolver_;

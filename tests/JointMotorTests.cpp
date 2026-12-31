@@ -147,16 +147,17 @@ void idealAxisTest(const QString& directory) {
         const auto& h = r.motorHistory.front();
         check(h.mode == "ideal" && h.samples.size() == 551 && h.effortLimit == 0., "ideal history");
         double forceError = 0., maxError = 0., work = 0.;
+        double previousForce = 0., previousPosition = 0.;
         for (const auto& a : h.samples) {
-            const double u = std::clamp(a[0] <= .25 ? a[0]*4. : (a[0]-.25)*4., 0., 1.);
-            double delta = a[0] <= .25 ? .08 : -.08;
-            const double pos = (delta < 0 ? .08 : 0.) + delta * std::pow(u,3) * (10. - 15.*u + 6.*u*u);
-            const double vel = delta * 120.*u*u*(1.-u)*(1.-u);
-            const double acc = delta * 960.*u*(1.-u)*(1.-2.*u);
+            const double pos = a[0] < .25 ? .32*a[0] : std::max(0., .32*(.5-a[0]));
+            const double vel = a[0] < .25 ? .32 : a[0] < .5 ? -.32 : 0.;
             maxError = std::max(maxError, std::abs(a[2]-pos));
-            forceError = std::max(forceError, std::abs(a[5]-(2.*acc + 200.*pos)));
+            forceError = std::max(forceError, std::abs(a[5]-200.*pos));
             check(std::abs(vel-a[4]) < 1.e-7 && std::abs(a[5]*vel-a[6]) < 1.e-6, "ideal speed or power");
-            work += .001 * a[6];
+            // At a velocity jump, integrate work in displacement space.
+            work += .5 * (previousForce+a[5]) * (a[2]-previousPosition);
+            previousForce = a[5];
+            previousPosition = a[2];
         }
         std::cerr << "Ideal slider max position error " << maxError << " force error " << forceError
                   << " net work " << work << std::endl;

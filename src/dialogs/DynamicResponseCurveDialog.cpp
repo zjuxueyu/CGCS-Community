@@ -313,7 +313,7 @@ void DynamicResponseCurveDialog::setResult(const gt::analysis::DynamicAnalysisRe
         for (const auto& h : result->motorHistory) {
             motorCombo_->addItem(
                 QString("#%1  %2 · %3").arg(h.jointId).arg(h.name, gt::ui::motorAxisLabel(h.axis))
-                + (h.mode == "ideal" ? motorText(" · 理想位置", " · Ideal position") : QString()));
+                + (h.mode == "ideal" ? motorText(" · 理想驱动", " · Ideal motion") : QString()));
         }
         quantityCombo_->setCurrentIndex(result->motorHistory.front().mode == "power"
                                             ? quantityCombo_->findData("motor_6") : firstMotor);
@@ -414,7 +414,7 @@ void DynamicResponseCurveDialog::refreshCurve() {
                           quantityCombo_->currentText() + " (" + unit + ")", reference);
         QString legend;
         if (mode == "ideal" && (column == 5 || column == 6))
-            legend = motorText("理想位置驱动所需的输出，未施加电机限幅。\n",
+            legend = motorText("理想驱动所需的输出，未施加电机限幅。\n",
                                "Required drive output for prescribed motion, without motor limits.\n");
         else if (comparePower)
             legend = motorText("蓝色实线为实际机械功率，负值表示制动。橙色虚线为指令功率，正负表示驱动方向。\n",

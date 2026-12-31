@@ -620,7 +620,7 @@ QStringList MainWindow::aiGuidePacksForRequest(const QString& userMessage,
         appendUnique(&packs, QStringLiteral("driven_simulation"));
         appendUnique(&packs, QStringLiteral("result_reading"));
     }
-    if (jointDriveRequest || containsAnyText(normalized, {"碰撞","接触","摩擦","contact_settings","collision","面面接触","surfaceContacts","接触方法","摩擦锥","恢复系数","unifiedcontact","contactrestitution","restitution","friction cone","增广拉格朗日","罚函数","contactMethod","augmented_lagrangian","滑轮","落锤","多稳态","双稳态","支座位移"})) {
+    if (jointDriveRequest || drivenRequest || containsAnyText(normalized, {"碰撞","接触","摩擦","contact_settings","collision","面面接触","surfaceContacts","接触方法","摩擦锥","恢复系数","unifiedcontact","contactrestitution","restitution","friction cone","增广拉格朗日","罚函数","contactMethod","augmented_lagrangian","滑轮","落锤","多稳态","双稳态","支座位移"})) {
         appendUnique(&packs, QStringLiteral("joint_drives"));
     }
     if (drivenRequest) {
@@ -644,7 +644,7 @@ QStringList MainWindow::aiGuidePacksForRequest(const QString& userMessage,
     if (loadOrSupportRequest || membraneRequest || capsuleRequest) {
         appendUnique(&packs, QStringLiteral("loads_constraints"));
     }
-    if (staticAnalysisRequest || sectionSizingRequest) {
+    if (staticAnalysisRequest || sectionSizingRequest || containsAnyText(normalized, {"刚体碰撞", "静动摩擦", "接触参数", "contact_settings"})) {
         appendUnique(&packs, QStringLiteral("static_analysis"));
         appendUnique(&packs, QStringLiteral("result_reading"));
     }
@@ -937,7 +937,7 @@ QString MainWindow::currentWorkspaceContextText() const {
         workspaceKey = QStringLiteral("analysis");
         workspaceLabel = QStringLiteral("分析/后处理");
         preferredTools = QStringLiteral("analysis.*, post.query_results, post.read_result_steps, post.read_drive_results, post.read_cable_friction, post.show_result/export");
-        workflowHint = QStringLiteral("优先处理分析任务和结果。查看已有结果时直接读取。关节电机时程查 analysis.read_drives，驱动模拟及其动力效应设置查 analysis.get_driven_task。连续索分段张力、滑移与摩擦耗能查 post.read_cable_friction。");
+        workflowHint = QStringLiteral("优先处理分析任务和结果。查看已有结果时直接读取。所有驱动（含旧分步）先查 analysis.read_drives，统一用 analysis.create_dynamic_task 的 driven 类型新建，用 analysis.update_drives 修改。连续索分段张力、滑移与摩擦耗能查 post.read_cable_friction。");
     }
 
     QStringList lines;
@@ -1130,8 +1130,8 @@ QJsonObject MainWindow::buildAiRequestPayload(const QString& userMessage,
             "始终把当前激活的工作区作为主要上下文，优先使用匹配当前工作区的工具；除非用户明确要求，或任务无法用当前概念流程完成，否则不要切换概念工作流。"
             "建模请求需要先规划几何，按需创建节点/单元/荷载/约束，适配视图，然后给出简洁完成报告。"
             "通过模板建立结构时，必须根据结构类型、跨度、曲率、层高/矢高、荷载复杂度和常用工程经验确定合理网格尺寸与划分数，并说明假设；不要机械套用固定默认网格。\n"
-            "按秒的关节、索长驱动用 analysis__read_drives 核对设置，已有轴结果用 post__read_drive_results。驱动模拟及其动力效应 dynamicDrive 用 analysis__get_driven_task 查设置。"
-            "驱动模拟的“自动细分”对应 dynamicDrive.autoContactTimeStep，默认开启。关闭后仍计算接触力，输出间隔按外层时间步计。"
+            "关节、同步索组、充气、支座可混合。统一用 analysis__read_drives 查设置，用 analysis__create_dynamic_task 的 driven 类型新建，用 analysis__update_drives 修改。动力给 totalTime 和 timeStep，静力给 includeDynamics=false 和 driveStepCount。已有轴结果用 post__read_drive_results。"
+            "统一驱动的“自动子步”对应 autoContactTimeStep。关节用 controlMode=position 或 velocity，motorLimitsEnabled 默认关闭。关闭后仍计算接触力，输出间隔按外层时间步计。"
             "动力统一接触（摩擦锥）使用 model.set_contacts 的顶层 unifiedContact，仅在动力和考虑惯性的驱动中生效。可传 contactRestitution（0 到 1），clearContactRestitution=true 恢复按阻尼比换算。切换面接触方法先用 model.read_contacts，逐对修改 surfaceContacts 的 contactMethod，罚函数法为 penalty，增广拉格朗日法为 augmented_lagrangian，再用 model.set_contacts 回写整组。"
             "工具调用方式：只能通过函数调用（tools）操作 CGCS，不要在正文里输出 JSON 工具指令。函数名把指南中工具名的点号写成双下划线，例如指南里的 model.create_line_elements 对应函数 model__create_line_elements。"
             "每次回复可以同时发起多个参数互不依赖的函数调用（例如互不相关的查询、基于已知 id 的多组荷载/支座创建、收尾的视图适配）；需要用到前序调用返回的 id 或数值的调用，必须等结果返回后在下一轮发起。"
@@ -1169,8 +1169,8 @@ QJsonObject MainWindow::buildAiRequestPayload(const QString& userMessage,
                       "只有必需参数无法推断、操作具有破坏性/高风险，或正确的 CGCS 任务/模块/工具路径确实不确定时，才询问用户。"
                       "始终把当前激活的工作区作为主要上下文，优先使用匹配当前工作区的工具。"
                       "除非用户明确要求，或任务无法用当前概念流程完成，否则不要切换概念工作流。"
-                      "按秒的关节、索长驱动用 analysis.read_drives 核对设置，已有轴结果用 post.read_drive_results。连续索张力、滑移和累计耗能用 post.read_cable_friction。驱动模拟及其动力效应 dynamicDrive 用 analysis.get_driven_task 查设置。"
-                      "驱动模拟的“自动细分”对应 dynamicDrive.autoContactTimeStep，默认开启。关闭后仍计算接触力，输出间隔按外层时间步计。"
+                      "关节、同步索组、充气、支座及其组合均用 analysis.read_drives 查目标与时程，用 analysis.create_dynamic_task(analysisType=driven) 创建，analysis.update_drives 修改。动力提供 totalTime 和 timeStep，逐步静力设 includeDynamics=false 和 driveStepCount。已有轴结果用 post.read_drive_results。连续索张力、滑移和累计耗能用 post.read_cable_friction。旧版分步的专有参数才查 analysis.get_driven_task。"
+                      "统一驱动的“自动子步”对应 autoContactTimeStep。关节用 controlMode=position 或 velocity，motorLimitsEnabled 默认关闭。关闭后仍计算接触力，输出间隔按外层时间步计。"
                       "动力统一接触（摩擦锥）使用 model.set_contacts 的顶层 unifiedContact，仅在动力和考虑惯性的驱动中生效。可传 contactRestitution（0 到 1），clearContactRestitution=true 恢复按阻尼比换算。切换面接触方法先用 model.read_contacts，逐对修改 surfaceContacts 的 contactMethod，罚函数法为 penalty，增广拉格朗日法为 augmented_lagrangian，再用 model.set_contacts 回写整组。"
                       "建模请求需要先规划几何，按需创建节点/单元/荷载/约束，适配视图，然后给出简洁完成报告。"
                       "通过模板建立结构时，必须根据结构类型、跨度、曲率、层高/矢高、荷载复杂度和常用工程经验确定合理网格尺寸与划分数，并在 thinking 中说明假设；不要机械套用固定默认网格。"

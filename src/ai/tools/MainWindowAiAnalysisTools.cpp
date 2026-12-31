@@ -1,6 +1,7 @@
 #include "MainWindow.h"
 #include "analysis/ModelContactOptions.h"
 #include "AiDynamicAnalysis.h"
+#include "dialogs/SteppedDriveAdapter.h"
 #include "AiCableFrictionResults.h"
 #include "analysis/CableJumpProject.h"
 #include "analysis/JointDriveTasks.h"
@@ -188,17 +189,18 @@ void MainWindow::registerAiAnalysisTools() {
 
     aiToolRegistry_.registerTool(
         {QStringLiteral("analysis.create_dynamic_task"),
-         QStringLiteral("创建动力时程任务。驱动用 driven + jointDrives 或 cableDrives，可混用。连续索滑动摩擦用 considerCableFriction + cableFrictionMu。关节驱动默认理想位置、当前构形起步，时间 s，转角 rad，平移 m。地震 groundMotions，冲击 velocityImpacts/impactLoad，断索 cableRuptures。"),
+         QStringLiteral("统一创建驱动时程用 analysisType=driven，可同时设置 jointDrives、cableDrives（groupId 同步）、inflationDrives、supportDrives。先用 analysis.read_drives 查目标。includeDynamics=false 用 driveStepCount 做逐步静力，动力用 totalTime、timeStep。关节默认理想位置，电机限制关闭，单位 SI。地震 groundMotions，冲击 velocityImpacts/impactLoad，断索 cableRuptures。"),
          gt::ai::dynamic::creationSchema()},
         [this](const QJsonObject& p) {
             const auto* model = analysisBaselineModel();
             if (!model) return gt::ai::toolError(QStringLiteral("当前没有分析模型。"), "no_model", false);
             const int id = gt::analysis::nextTaskId(analysisTaskState_);
             auto name = p.value("name").toString().trimmed();
-            if (name.isEmpty()) name = QStringLiteral("AI 动力时程 %1").arg(id);
+            const bool drive = p.value("analysisType") == "driven";
+            if (name.isEmpty()) name = (drive ? QStringLiteral("AI 驱动时程 %1") : QStringLiteral("AI 动力时程 %1")).arg(id);
             auto task = gt::analysis::makeDynamicTask(id, name);
             const auto* base = findAnalysisTask(p.value("baseStaticTaskId").toInt());
-            const auto error = p.value("analysisType")=="driven"
+            const auto error = drive
                 ? gt::ai::drives::configure(p,*model,analysisTaskState_,task,false)
                 : gt::ai::dynamic::configure(p, *model, base, task);
             if (!error.isEmpty()) return gt::ai::toolError(error, "invalid_parameters", true);
@@ -209,7 +211,8 @@ void MainWindow::registerAiAnalysisTools() {
             analysisTaskState_.tasks.push_back(std::move(task));
             refreshTaskTreeView();
             markProjectDirty();
-            return gt::ai::ToolResult{true, QStringLiteral("已创建动力时程任务，尚未求解。"), data};
+            return gt::ai::ToolResult{true, drive ? QStringLiteral("已创建驱动时程任务，尚未求解。")
+                                                  : QStringLiteral("已创建动力时程任务，尚未求解。"), data};
         });
 
 #include "AiDriveResults.inl"
@@ -298,23 +301,35 @@ void MainWindow::registerAiAnalysisTools() {
 
     aiToolRegistry_.registerTool(
         {"analysis.read_drives",
-         QStringLiteral("列出模型可驱动运动副及轴。传 taskId 读取动力任务，驱动曲线可分页，面接触按整组返回，SI 单位。atTime 可预览各轴指令。"),
+         QStringLiteral("查询模型可驱动关节、气室、支座，索编号查 query.model_items。传 taskId 读取统一驱动时程、旧分步任务和动力设置。曲线可分页，atTime 预览指令，SI 单位。"),
          gt::ai::drives::readSchema()},
         [this](const QJsonObject& p) {
             const auto* model = analysisBaselineModel();
             if(!model) return gt::ai::toolError("请先打开模型。","no_model",false);
-            return gt::ai::drives::read(p,*model,findAnalysisTask(p.value("taskId").toInt()));
+            const auto* task = findAnalysisTask(p.value("taskId").toInt());
+            if (!task || task->typeKey != "drivensimulation")
+                return gt::ai::drives::read(p, *model, task);
+            auto draft = gt::analysis::makeDynamicTask(task->id, task->name);
+            draft.drivenOptions = task->drivenOptions;
+            draft.hasResult = task->hasResult;
+            draft.runtimeStatus = task->runtimeStatus;
+            if (auto message = gt::ui::importSteppedDrive(*model, draft); !message.isEmpty())
+                return gt::ai::toolError(message, "invalid_drive_task", true);
+            auto result = gt::ai::drives::read(p, *model, &draft);
+            if (result.ok) result.data["storageType"] = task->typeKey;
+            return result;
         });
 
     aiToolRegistry_.registerTool(
         {"analysis.update_drives",
-         QStringLiteral("编辑驱动动力任务，按运动副 ID 和轴合并关节字段，points 替换整条时程。索计划及物性数组均为全量替换。其他动力任务可整组更新 surfaceContacts 和 pulleys，也可单独设置 considerCableFriction 和 cableFrictionMu。设置成功后清除旧结果，重新运行 analysis.run_task。"),
+         QStringLiteral("统一编辑驱动时程和旧分步任务。关节按 jointId 和 axis 合并字段，points 替换整条曲线。索、充气、支座、物性分别按提供的数组整类替换，[] 清空，未提供的保留。其他动力任务可整组更新 surfaceContacts 和 pulleys，也可单独设置 considerCableFriction 和 cableFrictionMu。设置成功后清除旧结果，重新运行 analysis.run_task。"),
          gt::ai::drives::editSchema()},
         [this,commitDriveTask](const QJsonObject& p) {
             auto* current=findAnalysisTask(p.value("taskId").toInt());
             const auto* model=analysisBaselineModel();
-            if(!model || !current || current->typeKey!="dynamic")
-                return gt::ai::toolError("请指定动力任务。","invalid_drive_task",true);
+            const bool stepped = current && current->typeKey == "drivensimulation";
+            if (!model || !current || (!stepped && current->typeKey != "dynamic"))
+                return gt::ai::toolError("请指定驱动或动力任务。","invalid_drive_task",true);
             for (const auto key : {"surfaceContacts","pulleys"})
                 if (model->modelContactOptions().contains(key) && p.contains(key))
                     return gt::ai::toolError("请用 model.set_contacts 修改模型接触和滑轮。","model_contact_override",true);
@@ -324,24 +339,45 @@ void MainWindow::registerAiAnalysisTools() {
             revised.options=current->options;
             revised.drivenOptions=current->drivenOptions;
             revised.dynamicOptions=current->dynamicOptions;
+            // Work on parameters only. Never copy a full time history just to validate an edit.
+            gt::analysis::AnalysisTask original;
+            if (stepped) {
+                if (auto message = gt::ui::importSteppedDrive(*model, revised); !message.isEmpty())
+                    return gt::ai::toolError(message, "invalid_drive_task", true);
+                original = revised;
+            }
             const auto error=gt::ai::drives::configure(p,*model,analysisTaskState_,revised,true);
             if(!error.isEmpty()) return gt::ai::toolError(error,"invalid_parameters",true);
             if(revised.dynamicOptions.considerGroundContact && !guiModel_.groundContactOptions().enabled)
                 return gt::ai::toolError("请先在模型中启用地面接触。","ground_disabled",false);
-            if (gt::ai::drives::sameSettings(*current, revised)) {
+            if (gt::ai::drives::sameSettings(stepped ? original : *current, revised)) {
                 if (current->name != revised.name) {
                     current->name = revised.name;
                     refreshTaskTreeView();
                     markProjectDirty();
                 }
-                auto data = gt::ai::dynamic::summary(*current);
+                auto data = gt::ai::dynamic::summary(stepped ? revised : *current);
                 data["name"] = current->name;
-                data["needsSolve"] = !current->hasResult || !current->dynamicResult.completed;
+                data["needsSolve"] = !current->hasResult || (!stepped && !current->dynamicResult.completed);
+                if (stepped) {
+                    data["storageType"] = current->typeKey;
+                    data["status"] = current->runtimeStatus;
+                    data["completed"] = current->hasResult && current->runtimeStatus == "completed";
+                    data["frameCount"] = int(current->drivenResult.steps.size());
+                }
                 return gt::ai::ToolResult{true, "驱动参数没有变化，保留已有结果。", data};
             }
             auto data=gt::ai::dynamic::summary(revised);
             data["name"]=revised.name;
             data["needsSolve"]=true;
+            if (stepped) {
+                const auto& legacy = current->drivenOptions;
+                const auto reason = gt::ui::exportSteppedDrive(*model, revised);
+                if (!reason.isEmpty() && (legacy.returnToStart || legacy.baseTaskId > 0 ||
+                    !legacy.contactOptions.isEmpty() || revised.dynamicOptions.robotDynamics.contains("extraChambers")))
+                    return gt::ai::toolError(reason, "incompatible_drive", true);
+                data["storageType"] = revised.typeKey;
+            }
             commitDriveTask(*current,std::move(revised));
             return gt::ai::ToolResult{true,"已更新驱动。原时程结果已清除，请重新求解。",data};
         });
@@ -391,11 +427,10 @@ void MainWindow::registerAiAnalysisTools() {
                 ok = executeModalAnalysisTask(*task);
             } else if (task->typeKey == "dynamic") {
                 const auto& options = task->dynamicOptions;
-                if (options.analysisType == "driven" && options.cableDrives.empty() &&
-                    options.robotDynamics.value("motors").toArray().isEmpty()) {
+                if (options.analysisType == "driven") {
                     const auto* model = analysisBaselineModel();
-                    if (!model || !gt::analysis::hasActiveDrives(*model, options))
-                        return gt::ai::toolError(QStringLiteral("请先启用关节驱动或添加索驱动计划。"), "missing_drive", true);
+                    if (!model || !gt::ai::drives::hasCommands(*model, options))
+                        return gt::ai::toolError(QStringLiteral("请先启用至少一条关节、索、充气或支座驱动。"), "missing_drive", true);
                 }
                 if (options.analysisType == "seismic" && options.groundMotions.empty())
                     return gt::ai::toolError(QStringLiteral("该地震任务没有地震记录，请先在动力分析中选择地震波。"), "missing_record", false);

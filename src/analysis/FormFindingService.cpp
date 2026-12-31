@@ -3,6 +3,7 @@
 #include "analysis/StaticEquilibriumSolve.h"
 #include "analysis/FormFindingService.h"
 #include "analysis/DrivenContact.h"
+#include "analysis/DriveEquilibrium.h"
 #include <utility>
 #include "analysis/PulleyCableTables.h"
 
@@ -959,6 +960,63 @@ bool supportMultiplierKeys(const SolverTables& tables,
     return true;
 }
 
+gt::analysis::LevenbergMarquardtResult solvePreparedEquilibrium(
+    const gt::analysis::CasadiEquilibriumSystem& system, SolverTables& tables,
+    const gt::analysis::FormFindingOptions& solveOptions, const Vector& initialGuess,
+    bool preserveReactions, const gt::analysis::ContactAugmentation& augment) {
+    const EquationRowScaling equationRowScaling =
+        autoEquationRowScaling(tables, system, solveOptions, initialGuess);
+    // The row scaling defines the residual whose RMS is compared with the tolerance (force units;
+    // moments and support offsets converted to force). The solver iterates on this same residual;
+    // it only chooses the units of the unknowns.
+    auto solve = [&](const Vector& guess) {
+        return gt::analysis::solveStaticEquilibrium(system, system.constraintNumber,
+                                                    equationRowScaling.rowScale, guess, solveOptions,
+                                                    preserveReactions);
+    };
+    auto solveResult=solve(initialGuess);
+    // At the first take-up many guides can switch simultaneously. Continue
+    // the trial cone from zero to its specified width using one AD graph.
+    // No trial changes the accepted stock, surface multipliers or slip.
+    if(solveOptions.slidingLaw && solveResult.exitFlag<=0 && solveResult.exitFlag!=-2) {
+        auto& law=*solveOptions.slidingLaw;
+        struct Reset { gt::analysis::SlidingCableLaw& law; ~Reset(){law.trialFrictionFraction(1.);} } reset{law};
+        law.trialFrictionFraction(0.);
+        auto trial=solve(initialGuess);
+        if(trial.exitFlag==-2)solveResult=std::move(trial);
+        else if(trial.exitFlag>0){
+            double a=0.,h=.25;
+            for(int iteration=0;iteration<32 && h>=1./256.;++iteration) {
+                const double b=std::min(1.,a+h);
+                law.trialFrictionFraction(b);
+                auto next=solve(trial.x);
+                if(next.exitFlag==-2 || (b==1. && next.exitFlag>0)){
+                    solveResult=std::move(next);break;
+                }
+                if(next.exitFlag<=0){h*=.5;continue;}
+                trial=std::move(next);
+                a=b;h*=1.5;
+            }
+        }
+    }
+    if(augment) {
+        gt::analysis::LevenbergMarquardtOutput combined;
+        constexpr int maxAugmentations=24;
+        for(int pass=0;;++pass) {
+            appendSolveHistory(&combined,solveResult.output,pass,0.);
+            if(solveResult.exitFlag<=0 || !augment(solveResult.x,tables)) break;
+            if(pass>=maxAugmentations)
+                throw std::runtime_error("增广拉格朗日接触未达到间隙容差，请检查支座是否强制两面穿透，或增大接触刚度。");
+            solveResult=solve(solveResult.x);
+        }
+        combined.algorithm=solveResult.output.algorithm;
+        combined.convergedAtPrecisionLimit=solveResult.output.convergedAtPrecisionLimit;
+        combined.precisionLimitResidualRatio=solveResult.output.precisionLimitResidualRatio;
+        solveResult.output=std::move(combined);
+    }
+    return solveResult;
+}
+
 struct SingleSolveResult {
     FormFindingResult result;
     gt::analysis::CasadiEquilibriumSystem system;
@@ -1075,57 +1133,9 @@ SingleSolveResult runSingleFormFindingSolve(const gt::model::GuiModel& guiModel,
         cachedFormFindingReactions = false;
     }
 
-    const EquationRowScaling equationRowScaling =
-        autoEquationRowScaling(single.result.tables, single.system, solveOptions, initialGuess);
-    // The row scaling defines the residual whose RMS is compared with the tolerance (force units;
-    // moments and support offsets converted to force). The solver iterates on this same residual;
-    // it only chooses the units of the unknowns.
     stageStart = std::chrono::steady_clock::now();
-    auto solve = [&](const Vector& guess) {
-        return gt::analysis::solveStaticEquilibrium(single.system, single.system.constraintNumber,
-                                                    equationRowScaling.rowScale, guess, solveOptions,
-                                                    !cachedFormFindingReactions);
-    };
-    auto solveResult=solve(initialGuess);
-    // At the first take-up many guides can switch simultaneously. Continue
-    // the trial cone from zero to its specified width using one AD graph.
-    // No trial changes the accepted stock, surface multipliers or slip.
-    if(options.slidingLaw && solveResult.exitFlag<=0 && solveResult.exitFlag!=-2) {
-        auto& law=*options.slidingLaw;
-        struct Reset { gt::analysis::SlidingCableLaw& law; ~Reset(){law.trialFrictionFraction(1.);} } reset{law};
-        law.trialFrictionFraction(0.);
-        auto trial=solve(initialGuess);
-        if(trial.exitFlag==-2)solveResult=std::move(trial);
-        else if(trial.exitFlag>0){
-            double a=0.,h=.25;
-            for(int iteration=0;iteration<32 && h>=1./256.;++iteration) {
-                const double b=std::min(1.,a+h);
-                law.trialFrictionFraction(b);
-                auto next=solve(trial.x);
-                if(next.exitFlag==-2 || (b==1. && next.exitFlag>0)){
-                    solveResult=std::move(next);break;
-                }
-                if(next.exitFlag<=0){h*=.5;continue;}
-                trial=std::move(next);
-                a=b;h*=1.5;
-            }
-        }
-    }
-    if(augment) {
-        gt::analysis::LevenbergMarquardtOutput combined;
-        constexpr int maxAugmentations=24;
-        for(int pass=0;;++pass) {
-            appendSolveHistory(&combined,solveResult.output,pass,0.);
-            if(solveResult.exitFlag<=0 || !augment(solveResult.x,single.result.tables)) break;
-            if(pass>=maxAugmentations)
-                throw std::runtime_error("增广拉格朗日接触未达到间隙容差，请检查支座是否强制两面穿透，或增大接触刚度。");
-            solveResult=solve(solveResult.x);
-        }
-        combined.algorithm=solveResult.output.algorithm;
-        combined.convergedAtPrecisionLimit=solveResult.output.convergedAtPrecisionLimit;
-        combined.precisionLimitResidualRatio=solveResult.output.precisionLimitResidualRatio;
-        solveResult.output=std::move(combined);
-    }
+    auto solveResult = solvePreparedEquilibrium(single.system, single.result.tables, solveOptions,
+                                                initialGuess, !cachedFormFindingReactions, augment);
     emitStage(options, QStringLiteral("solve"), stageStart);
 
     single.result.solution = solveResult.x;
@@ -1529,6 +1539,30 @@ FormFindingOptions FormFindingService::withAdaptiveResidualTolerance(const FormF
         adjusted.residualTolerance = adaptiveResidualToleranceForTables(tables);
     }
     return adjusted;
+}
+
+LevenbergMarquardtResult detail::solveDriveStep(CasadiEquilibriumSystem& system, SolverTables& tables,
+                                                const FormFindingOptions& options, const math::Vector& guess) {
+    const auto augment = addDrivenContact(system, tables);
+    auto configured = FormFindingService::withAdaptiveResidualTolerance(options, tables);
+    configured.dofCountHint = system.dofNumber;
+    auto result = solvePreparedEquilibrium(system, tables, configured, guess, true, augment);
+    // Redundant joint constraints can still fail the geometry check when the
+    // scaled force RMS has just reached tolerance. Continue at the same load
+    // with a tighter tolerance. Never accept on residual alone or commit slip
+    // before the original compatibility checks have also passed.
+    if (result.exitFlag == 0 && system.constraintNumber > 0 && result.x.allFinite()
+        && result.residual.size() == system.unknownNumber
+        && residualRmsNorm(result.residual) <= configured.residualTolerance
+        && result.output.iterations < configured.maxIterations) {
+        const int used = result.output.iterations;
+        configured.maxIterations -= used;
+        configured.residualTolerance *= .01;
+        configured.autoResidualTolerance = false;
+        result = solvePreparedEquilibrium(system, tables, configured, result.x, true, augment);
+        result.output.iterations += used;
+    }
+    return result;
 }
 
 FormFindingResult FormFindingService::run(const gt::model::GuiModel& guiModel,

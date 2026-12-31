@@ -984,7 +984,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
 
     aiToolRegistry_.registerTool(
         {QStringLiteral("analysis.create_driven_task"),
-         QStringLiteral("Create a driven simulation. Choose line/drivenElementRanges, air/drivenInflationRanges, "
+         QStringLiteral("Legacy single-mode steps only. For drive curves or mixed drives use analysis.create_dynamic_task with analysisType=driven. Choose line/drivenElementRanges, air/drivenInflationRanges, "
                         "joint/drivenJointRanges (revolute or prismatic), or support/drivenSupportRanges. "
                         "Set dynamicDrive.enabled=true for inertia and time integration. Default is quasi-static. "
                         "Line/support modes accept contactOptions and frictionMode=enabled with globalFrictionMu. "
@@ -995,7 +995,7 @@ void MainWindow::registerAiAnalysisCreationTools() {
 
     aiToolRegistry_.registerTool(
         {QStringLiteral("analysis.get_driven_task"),
-         QStringLiteral("Read a driven task in SI units including dynamicDrive timing, contact substepping and damping. Surface contacts use pick or existingPair."),
+         QStringLiteral("Legacy steps only. Prefer analysis.read_drives for all drive tasks. Read SI settings including dynamicDrive timing, contact substepping and damping. Surface contacts use pick or existingPair."),
          gt::ai::toolSchema(R"JSON({"type":"object","required":["taskId"],"additionalProperties":false,"properties":{"taskId":{"type":"integer"}}})JSON")},
         [this](const QJsonObject &input) {
             const auto *task = findAnalysisTask(input["taskId"].toVariant().toInt());

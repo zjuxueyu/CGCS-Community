@@ -257,6 +257,33 @@ void runUiChecks(const QString& images) {
             widget<QTableWidget>(page, "jointAxes")->setCurrentCell(1,0);
             auto* pts = widget<QTableWidget>(page, "jointPoints");
             check(std::abs(pts->item(2,1)->text().toDouble()+25.) < 1.e-9, "paste/reopen changed units");
+            auto* mode = widget<QComboBox>(page, "jointControlMode");
+            mode->setCurrentIndex(mode->findData("velocity"));
+            QApplication::clipboard()->setText("0 0\n0.1 30\n0.2 -10\n0.3 0");
+            widget<QPushButton>(page, "jointPaste")->click();
+            check(pts->rowCount()==4 && std::abs(pts->item(2,2)->text().toDouble()-2.5)<1.e-9,
+                  "incorrect angle after speed reversal");
+        });
+        auto speedTask = taskEditor.resultTask();
+        const auto rate = speedTask.dynamicOptions.robotDynamics["jointDrives"].toArray().at(1).toObject();
+        check(rate["mode"]=="ideal" && rate["idealVelocity"].toBool() && !rate["limitsEnabled"].toBool()
+                  && rate["limit"].toDouble()==0. && std::abs(rate["points"].toArray().at(1).toArray().at(2).toDouble()
+                      - std::acos(-1.)/6.)<1.e-10, "ideal speed lost in task editor");
+        taskEditor.setTask(speedTask);
+        interact(launch, [&](QDialog& page) {
+            widget<QTableWidget>(page, "jointAxes")->setCurrentCell(1,0);
+            auto* pts = widget<QTableWidget>(page, "jointPoints");
+            auto* limits = widget<QCheckBox>(page, "jointMotorEnabled");
+            check(widget<QComboBox>(page, "jointControlMode")->currentData()=="velocity"
+                      && !limits->isChecked() && std::abs(pts->item(3,2)->text().toDouble()-2.)<1.e-9,
+                  "saved speed curve did not reopen with the same angle");
+            limits->click();
+            check(pts->columnCount()==4 && pts->item(1,1)->text().toDouble()==30.
+                      && !(pts->item(1,2)->flags() & Qt::ItemIsEditable), "limited velocity changed targets");
+            pts->item(1,3)->setText("0.15");
+            limits->click();
+            limits->click();
+            check(pts->item(1,3)->text().toDouble()==.15, "feed-forward lost when toggling limits");
         });
     }
     if (!gt::ui::isEnglish()) {

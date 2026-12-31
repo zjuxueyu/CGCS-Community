@@ -7,7 +7,12 @@
 #include "analysis/PulleyCableTables.h"
 #include <QJsonArray>
 #include "analysis/DynamicAnalysisService.h"
+#include "analysis/DriveEquilibrium.h"
+#include "analysis/DynamicInflationDrives.h"
+#include "analysis/PressureFrameForces.h"
 #include "analysis/DriveTimePath.h"
+#include "analysis/CableDriveSegments.h"
+#include "analysis/SupportDrivePath.h"
 #include "analysis/DrivenContact.h"
 #include "analysis/ModelContactOptions.h"
 
@@ -394,6 +399,15 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         if (automatic || unifiedGround || hasDynamicPairs)
             surfaces=std::make_unique<DynamicSurfaceContact>(*preparedTables,options,result.warnings);
     }
+    const DynamicInflationDrives inflation(inputTables, options.analysisType == "driven"
+        ? options.robotDynamics.value("inflationDrives") : QJsonValue(QJsonValue::Undefined));
+    if (!inflation.empty()) {
+        if (requested)
+            throw std::invalid_argument("Cable trajectory derivatives with inflation drives are unavailable.");
+        if (!preparedTables) preparedTables.emplace(inputTables);
+        // Include the first target in the initial acceleration and damping.
+        inflation.apply(*preparedTables, 0.);
+    }
     const SolverTables& tables=preparedTables ? *preparedTables : inputTables;
     const auto pulleys = pulleyCableRows(tables);
 
@@ -474,6 +488,14 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     massOptions.robotDynamics = options.robotDynamics;
     massOptions.robotDynamics.remove("pulleys");
     massOptions.robotDynamics.remove("surfaceContacts");
+    massOptions.robotDynamics.remove("_slidingBase"); // restored by SlidingCableLaw above
+    massOptions.robotDynamics.remove("inflationDrives");
+    massOptions.robotDynamics.remove("quasiStatic");
+    // Drive definitions and editor metadata are not inertia overrides.
+    for (const auto key : {"supportDrives", "driveStepCount", "driveDynamicDt", "driveDynamicStride",
+                           "cableDriveGroups", "cableDriveGroupIds", "segmentDriveGroups", "cableDriveSegments",
+                           "preserveDriveOrder", "extraChambers"})
+        massOptions.robotDynamics.remove(key);
     const auto jointSettings = massOptions.robotDynamics.take("jointDrives");
     const auto overrides = massOptions.robotDynamics.take("motorOverrides");
     std::optional<SolverTables> taskTables;
@@ -508,7 +530,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 ideal.push_back(channel.motor);
     const int idealCount = static_cast<int>(ideal.size());
     if (idealCount && requested)
-        throw std::invalid_argument("Cable trajectory derivatives are unavailable with ideal position drives.");
+        throw std::invalid_argument("Cable trajectory derivatives are unavailable with prescribed joint motion.");
     const auto buildEquilibriumSystem = [&](const SolverTables& sourceTables) {
         std::optional<SolverTables> elastic;
         if(sliding){
@@ -522,6 +544,21 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         return base;
     };
     CasadiEquilibriumSystem system = buildEquilibriumSystem(tables);
+    const SupportDrivePath supports(tables, options.analysisType == "driven"
+        ? options.robotDynamics.value("supportDrives") : QJsonValue(QJsonValue::Undefined), true);
+    DriveTimePath withSupports;
+    if (!supports.empty()) {
+        if (requested)
+            throw std::invalid_argument("Cable trajectory derivatives are unavailable with moving supports.");
+        if (path) withSupports = *path;
+        withSupports.constraintOffset = [&supports, count = system.constraintNumber, idealCount,
+                                         previous = withSupports.constraintOffset](double t, int derivative) {
+            Vector delta = supports.offset(t, derivative, count, idealCount);
+            if (previous) delta += previous(t, derivative);
+            return delta;
+        };
+        path = &withSupports;
+    }
     const bool timedConstraints=path && bool(path->constraintOffset);
     const bool timedPairs=!tables.surfaceContacts.isEmpty();
     std::optional<SolverTables> scheduled;
@@ -582,7 +619,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     // when loading a model with inactive motor definitions. Native motors,
     // explicit robot settings and driven cable histories opt into M(q), h(q,v).
     // The nominal trajectory and sensitivity runs must make the same choice.
-    massOptions.buildDynamics = path || surfaces || timedPairs || !springs.empty() ||
+    massOptions.buildDynamics = path || !inflation.empty() || surfaces || timedPairs || !springs.empty() ||
         (massOptions.enableJointMotors && !activeTables.jointMotors.empty()) ||
         !massOptions.robotDynamics.value("motors").toArray().isEmpty() ||
         !massOptions.robotDynamics.value("bodies").toArray().isEmpty() || !tensionOnly.empty() || !pulleys.empty() ||
@@ -1584,9 +1621,11 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         if (rank(kinematicRows) != rank(kinematicRows - idealCount) + idealCount)
             throw std::invalid_argument("Ideal joint drive is overconstrained. Check locked joints, "
                                         "duplicate axes, supports and closed loops.");
+    }
+    if (idealCount || !supports.empty()) {
         const Vector initial = system.residualFunction(x).segment(dofNumber, kinematicRows);
         if (!initial.allFinite() || initial.lpNorm<Eigen::Infinity>() > 1.e-8)
-            throw std::invalid_argument("Ideal drive requires compatible initial geometry and zero initial position.");
+            throw std::invalid_argument("Joint and support drives require compatible initial geometry and zero initial position.");
     }
     // Constrain velocity on the tangent space of *all* supports and joints.
     // The mass metric leaves the free momentum components unchanged.
@@ -1724,8 +1763,14 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         }
         const double imbalance = imbalanceVector.norm();
         const double scale = std::max(1.0, f0.norm());
-        const bool solveInitial = movingMass ? imbalance > 1.e-12 * scale : imbalance > 1.e-3 * scale;
-        if ((solveInitial || (massOptions.buildDynamics && hasNonzeroInitialVelocity)) &&
+        // A small chamber can apply less than 1 mN even at a nonzero first
+        // command. Its initial acceleration must agree with the frame force.
+        const bool solveInitial = imbalance > (movingMass || !inflation.empty() ? 1.e-12 : 1.e-3) * scale;
+        // A velocity ramp may prescribe acceleration at rest with zero external load.
+        const bool startRamp = std::any_of(ideal.begin(), ideal.end(), [](const auto& motor) {
+            return motor.idealVelocity && idealJointStateAt(motor, 0.).acceleration != 0.;
+        });
+        if ((solveInitial || startRamp || (massOptions.buildDynamics && hasNonzeroInitialVelocity)) &&
             projectAcceleration(-imbalanceVector, 0.)) {
             result.warnings.push_back(
                 QStringLiteral("起步不平衡力范数 %1，已计入运动学约束求解初始加速度与反力。").arg(imbalance));
@@ -1871,6 +1916,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     // 基准原长 L0, ΔL(t)}。仅 type1 弹性索（EA>0、L0>0）可驱动。
     struct DriveState {
         DrivenCableSchedule schedule;
+        int segment = 0;
         int row = -1;               // elementTable 行；-1 = 已禁用（解析失败或该索已断）
         double baseRestLength = 0.0;
         double lastApplied = std::numeric_limits<double>::quiet_NaN();
@@ -1878,7 +1924,17 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     };
     std::vector<DriveState> drives;
     {
+        const auto segments=cableDriveSegments(options,sliding.get());
+        int index=0;
         for (const DrivenCableSchedule& schedule : options.cableDrives) {
+            const auto segment=segments[index++];
+            if (segment>0) {
+                DriveState state;
+                state.schedule=schedule;
+                state.segment=segment;
+                drives.push_back(std::move(state));
+                continue;
+            }
             int row = -1;
             for (std::size_t i = 0; i < tables.lineElementIds.size(); ++i) {
                 if (tables.lineElementIds[i] == schedule.elementId) {
@@ -1910,7 +1966,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         }
     }
     const bool hasRuptures = !ruptureStages.empty();
-    const bool hasDrives = !drives.empty();
+    const bool hasDrives = !drives.empty() || !inflation.empty();
     const int pCount=requested ? static_cast<int>(requested->directions.size()) : 0;
     Matrix dq=Matrix::Zero(dofNumber,pCount), dv=dq, da=dq;
     Matrix dLength=Matrix::Zero(partials.columnByRow.size(),pCount);
@@ -2162,9 +2218,22 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     // 驱动值同时写入 workTables，保证后续任何重建（断索/慢路径驱动）不丢驱动进度。
     bool driveSlowPathWarned = false;
     const auto applyDrivesAtTime = [&](double t) -> bool {
-        bool anyChanged = false;
+        // Pressure and sealed-gas volume enter the potential itself. As in
+        // DrivenTimeHistory, refresh that graph only when a target changes.
+        // The shared work table also contains all cable rest lengths at t.
+        const bool chamberChanged = inflation.apply(workTables, t);
+        bool anyChanged = chamberChanged;
         bool needRebuild = false;
         for (DriveState& drive : drives) {
+            if (drive.segment) {
+                const double delta=drivenCableDeltaAt(drive.schedule,t);
+                if (drive.lastApplied!=delta) {
+                    sliding->prescribe(drive.schedule.elementId,drive.segment,delta);
+                    drive.lastApplied=delta;
+                    anyChanged=true;
+                }
+                continue;
+            }
             if (drive.row < 0) {
                 continue;
             }
@@ -2193,8 +2262,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             drive.lastApplied = target;
             anyChanged = true;
         }
-        if (needRebuild) {
-            if (!driveSlowPathWarned) {
+        if (needRebuild || chamberChanged) {
+            if (needRebuild && !driveSlowPathWarned) {
                 result.warnings.push_back(
                     QStringLiteral("驱动：存在未被元素级导数覆盖的驱动索（如端点连接刚体），"
                                    "每个时间步需整体重建求解系统，速度会明显变慢。"));
@@ -2305,6 +2374,15 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             state.acceleration+=rate.head(dofNumber);
         }
         state.frameForces = frameReactions(tables, frameState, dofNumber);
+        if (!inflation.empty()) {
+            FormFindingResult frame;
+            frame.tables.solverNodeToSubnodeId = tables.solverNodeToSubnodeId;
+            frame.tables.inflationLoadRecords = workTables.inflationLoadRecords;
+            const Matrix xyz = system.coordinateFunction(state.displacement);
+            for (int i = 0; i < xyz.rows(); ++i)
+                frame.solvedSubnodeCoords.emplace(tables.solverNodeToSubnodeId.at(i), xyz.row(i).transpose());
+            appendPressureFrameForces(frame, state.frameForces);
+        }
         if (massSystem.springResponse) {
             const Matrix response = massSystem.springResponse(state.displacement, velocity);
             for (int i = 0; i < response.cols(); ++i) {
@@ -2458,19 +2536,12 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     // variation across intervening knots as well, including reversals.
     const auto needsAngularSubstep = [&](double t0, double t1) {
         for (const auto &motor : ideal) {
-            if (motor.axis == "translation" || motor.points.size() < 2)
+            if (motor.axis == "translation")
                 continue;
             const auto start = idealJointStateAt(motor, t0);
             const double h = t1 - t0;
             const double prediction = h * (start.velocity + h * (0.5 - beta) * start.acceleration);
-            double previous = start.position, travel = 0.;
-            auto knot = std::upper_bound(motor.points.begin(), motor.points.end(), t0,
-                                         [](double t, const auto &p) { return t < p[0]; });
-            for (; knot != motor.points.end() && (*knot)[0] < t1; ++knot) {
-                travel += std::abs((*knot)[1] - previous);
-                previous = (*knot)[1];
-            }
-            travel += std::abs(idealPositionAt(motor, t1) - previous);
+            const double travel = idealJointTravel(motor, t0, t1);
             if (std::max(travel, std::abs(prediction)) > std::acos(-1.) / 3.)
                 return true;
         }
@@ -3315,6 +3386,19 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
                                                       const std::unordered_set<int>* stressRuptureCableIds) {
     if (options.robotDynamics["slidingInterface"].toObject()["mode"] == "cycle")
         throw std::invalid_argument("旧版专用循环已停用。请用驱动模拟中的支座位移重新定义工况。");
+    if (options.analysisType == "driven" && options.robotDynamics.value("quasiStatic").toBool()) {
+        const auto overrides = options.robotDynamics.value("motorOverrides");
+        if (options.useJointMotors && !overrides.isUndefined()) {
+            if (!overrides.isArray())
+                throw std::invalid_argument("motorOverrides must be an array of joint motor settings.");
+            if (!overrides.toArray().isEmpty()) {
+                auto adjusted = tables;
+                applyMotorOverrides(adjusted, overrides.toArray());
+                return analyzeDriveEquilibrium(adjusted, equilibriumState, options);
+            }
+        }
+        return analyzeDriveEquilibrium(tables, equilibriumState, options);
+    }
     return integrateTimeHistory(tables, equilibriumState, options, stressRuptureCableIds, nullptr);
 }
 

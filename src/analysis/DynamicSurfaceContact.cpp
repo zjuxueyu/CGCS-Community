@@ -399,6 +399,22 @@ DynamicSurfaceContact::DynamicSurfaceContact(SolverTables& t,const DynamicAnalys
         .arg(o.excludeJointContacts ? QStringLiteral("开启") : QStringLiteral("关闭")));
 }
 
+void DynamicSurfaceContact::initializeStatic(int dofNumber) {
+    if (dofNumber <= 0 || p->unified || p->augmentedPairs || !p->o.contactStickSlip ||
+        p->o.contactDampingRatio != 0. || p->o.staticFrictionMu != p->o.frictionMu)
+        throw std::logic_error("Static contact requires rate-independent penalty settings.");
+    p->size=dofNumber;
+    p->groundRatio=0.;
+    for (auto& patch:p->pairs) patch.dampingRatio=0.;
+}
+
+Vector DynamicSurfaceContact::staticForce(const Vector& x,const Vector& previous,
+                                         SparseMatrix* tangent,bool commit) {
+    // Unit load increment: J(q)*(q-q_n) replaces h*J(q)*velocity.
+    // Only a converged solve can change the stored tangential springs.
+    return force(x,x.head(p->size)-previous.head(p->size),1.,1.,tangent,commit);
+}
+
 double DynamicSurfaceContact::initialize(const SparseMatrix& mass,const SparseMatrix& projection,
         std::vector<QString>& warnings) {
     p->size=int(mass.rows());

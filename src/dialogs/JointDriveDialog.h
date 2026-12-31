@@ -11,8 +11,9 @@ namespace gt::ui {
 bool editJointDrives(QWidget* parent, const model::GuiModel& model,
                      analysis::AnalysisTask& task, bool creating = false);
 
-// Open existing drive tasks in their trajectory editor. The full dynamics
-// dialog remains available for other tasks and for additional settings.
+// Existing engineering tasks and new drive histories share a single editor.
+// Models without joint axes can still use cable or chamber actuation.
 bool editDynamicTask(QWidget* parent, const model::GuiModel& model, analysis::AnalysisTask& task,
-                     const std::function<bool(analysis::AnalysisTask&)>& editSettings);
+                     const std::function<bool(analysis::AnalysisTask&)>& editSettings,
+                     bool creating = false);
 }

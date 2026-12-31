@@ -1,6 +1,7 @@
 #include "analysis/JointDriveTasks.h"
 #include "analysis/FormFindingModelBuilder.h"
 #include "analysis/ModelContactOptions.h"
+#include "analysis/SupportDrivePath.h"
 
 #include <QJsonArray>
 #include <QMap>
@@ -119,15 +120,18 @@ AnalysisTask makeJointDriveTask(int id, const QString& name, const model::GuiMod
         ideal.axis = item["axis"].toString();
         if (!joint || !model::jointMotorAxes(joint->type).contains(ideal.axis)) continue;
         const auto mode = item["mode"].toString();
+        ideal.idealVelocity = mode == "ideal" && item.value("idealVelocity").toBool();
+        ideal.limit = 0.;
         ideal.enabled = (mode == "position" || mode == "ideal") && item.value("enabled").toBool(true);
         if (ideal.enabled) {
             ideal.points.clear();
             for (const auto& row : item.value("points").toArray()) {
                 const auto p = row.toArray();
                 if (p.size() != 4) continue;
-                ideal.points.push_back({p[0].toDouble(), p[1].toDouble(), 0., 0.});
+                ideal.points.push_back({p[0].toDouble(), ideal.idealVelocity ? 0. : p[1].toDouble(),
+                                        ideal.idealVelocity ? p[2].toDouble() : 0., 0.});
             }
-            if (ideal.points.empty() || ideal.points.front()[0] > 0.)
+            if (ideal.points.empty() || (!ideal.idealVelocity && ideal.points.front()[0] > 0.))
                 ideal.points.insert(ideal.points.begin(), {0., 0., 0., 0.});
             // A position servo can demand an instantaneous jump. A displacement
             // constraint cannot. Let the user enter a compatible trajectory.
@@ -182,6 +186,35 @@ SolverTables buildDynamicTables(const model::GuiModel& model, FormFindingOptions
         form.contactOptions.insert("surfaceContacts", options.robotDynamics.value("surfaceContacts"));
     if (options.robotDynamics.contains("pulleys"))
         form.contactOptions.insert("pulleys", options.robotDynamics.value("pulleys"));
+    if (options.analysisType == "driven") {
+        // Solver support rows are keyed by the original subnode, not by
+        // constraint ID. A stale task must never move a different support.
+        for (const auto& value : options.robotDynamics.value("supportDrives").toArray()) {
+            const auto spec = value.toObject();
+            if (!spec.value("enabled").toBool(true)) continue;
+            const int id = spec.value("constraintId").toInt();
+            const auto* support = model.findConstraint(id);
+            if (!support || support->type.trimmed().compare("support", Qt::CaseInsensitive)
+                || support->subnodeIds.empty() || support->subnodeIds.front() != spec.value("subnodeId").toInt()
+                || !support->fixedTranslations[SupportDrivePath::axis(spec)])
+                throw std::invalid_argument(QString("支座 #%1 的驱动节点或约束方向已改变，请重新选择。")
+                                                .arg(id).toStdString());
+        }
+        // Enable only the driven chambers. Already active groups retain
+        // their original load factors.
+        for (const auto& value : options.robotDynamics.value("inflationDrives").toArray()) {
+            const auto spec = value.toObject();
+            if (!spec.value("enabled").toBool(true)) continue;
+            const auto* load = model.findInflationLoad(spec.value("loadId").toInt());
+            if (!load) throw std::invalid_argument("指定的充气荷载已不存在，请检查充气驱动。");
+            const auto& groups = form.activeLoadGroupIds;
+            if (form.considerLoads && std::find(groups.begin(), groups.end(), load->groupId) != groups.end())
+                continue;
+            if (std::none_of(form.transientInflationLoads.begin(), form.transientInflationLoads.end(),
+                             [load](const auto& existing) { return existing.id == load->id; }))
+                form.transientInflationLoads.push_back(*load);
+        }
+    }
     auto tables = form.includeJointMotors && options.robotDynamics.contains("jointDrives")
         ? FormFindingModelBuilder::build(jointDriveModel(model, options), form)
         : FormFindingModelBuilder::build(model, form);

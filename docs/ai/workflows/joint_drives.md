@@ -1,8 +1,26 @@
-# 原生关节与索的动力时程
+# 统一驱动时程
 
 机器人和其他结构共用当前工程的运动副、索单元和动力时程任务。对已打开的四足和后空翻算例，先用 `analysis.query_tasks` 查预置任务，再用 `analysis.read_drives` 读取驱动。用户只要求运行时，直接将任务编号传给 `analysis.run_task`。
 
-按秒给出运动副目标、电机指令或索原长增量时，使用 `analysis.create_dynamic_task` 的 `analysisType="driven"`。普通驱动路径可用 `driven_simulation` 指南的 `analysis.create_driven_task`，按需启用 `dynamicDrive` 考虑动力效应。已有任务先用 `analysis.query_tasks` 确认编号和类型。以下示例中的编号和数值仅用于说明参数，须换成当前模型和用户要求的值。
+四类驱动共用 `analysis.create_dynamic_task` 的 `analysisType="driven"`，按需组合。现有任务（含旧分步任务）用 `analysis.read_drives` 查询，用 `analysis.update_drives` 修改。示例编号应按模型查询结果替换。
+
+## 混合驱动
+
+先用 `analysis.read_drives` 查询关节、气室 `availableChambers` 及已约束的支座平移方向 `availableSupports`，索编号查 `query.model_items` 的 elements。气室、支座和对应的驱动用 `channelOffset`、`channelLimit` 分页，继续用 `nextChannelOffset`。索、充气和支座分别整类替换，省略保留，空数组清除。关节按轴合并。各类曲线共享同一时间轴。
+
+```json
+{"tool":"analysis.create_dynamic_task","parameters":{
+  "analysisType":"driven","includeDynamics":true,"totalTime":1,"timeStep":0.001,
+  "jointDrives":[{"jointId":7,"axis":"translation","controlMode":"velocity","points":[[0,0],[0.2,0.1],[0.8,0.1],[1,0]]}],
+  "cableDrives":[{"elementId":11,"groupId":1,"timeDeltaTable":[[0,0],[1,-0.018]]},{"elementId":12,"groupId":1}],
+  "inflationDrives":[{"loadId":2,"points":[[0,0],[0.5,240],[1,120]]}],
+  "supportDrives":[{"constraintId":1,"axis":"X","points":[[0,0],[1,0.06]]}]
+}}
+```
+
+- 动力用 `totalTime` 和 `timeStep`，单位 s。逐步静力用 `includeDynamics=false` 和 `driveStepCount`，按步平衡，默认 100 步。静力曲线可设 `curveAbscissa="step"`，横坐标从 0 到驱动步数。默认横坐标和读回值均为秒，静力默认时长 1 s。切回动力时恢复动力步长和输出间隔。自由物体抓取、碰撞、有限电机非零速度和功率指令应考虑动力效应。
+- 相同正整数 `groupId` 共用一条索曲线。开启连续索摩擦后，`segmentIndex` 可指定从 1 起的操作段，0 代表整索。压力曲线给表压增量 Pa，封闭气体给参考体积增量 m³。支座给相对原位置的位移 m，动力首点为零。
+- 用 `analysis.run_task` 求解。新时程用 `post.read_dynamic_results`、`post.read_drive_results` 和 `post.read_cable_friction` 读取响应。旧版分步任务保留旧格式时用 `post.read_result_steps`。仅旧版的往返、旧基准和分步专有参数参见 `driven_simulation`。
 
 ## 查清轴与任务
 
@@ -42,7 +60,7 @@
 - 新建关节驱动默认从当前构形起步并考虑自重。时间用 s，`totalTime` 是 `timeStep` 的整数倍。核对刚体质量、支座、轴向、初始平衡和零位。当前构形起步可传 `considerSelfWeight`、`activeLoadGroupIds`，初始不平衡会产生加速度。需继承静力平衡时给已收敛的 `baseStaticTaskId`，省略直接起步开关和荷载设置。
 - 新建关节驱动默认沿用首个驱动动力任务的惯量和摩擦设置。新建对照任务可用 `inheritDriveTaskId` 从指定驱动任务复制惯量、仅受拉列表、摩擦和接地设置。新动作只启用显式指定的轴，需单独提供指令和索计划。`useJointMotors` 控制所有关节驱动，`enabled` 控制单轴。未驱动的坐标保留运动副本身的被动刚度。
 - `bodies` 每项形如 `{"id":1,"com":[0,0,0],"inertia":[0.1,0.1,0.08,0,0,0]}`。刚体质量来自模型。质心偏移由初始有效点的形心量起，单位 m。惯量绕质心，分量为 xx、yy、zz、xy、xz、yz，单位 kg·m²，均按初始全局轴表示。`tensionOnly` 填仅受拉的弹性线单元编号数组。
-- `cableDrives` 每个 type1 弹性线单元只给一条。单段可填 `{"elementId":8,"startTime":0,"duration":0.2,"deltaLength":-0.01}`。多点改用 `timeDeltaTable`，至少两行 `[时间,原长增量]`，分段线性插值，区间外保持端值。两种格式互斥。增量单位 m，负值收索，正值放长，目标原长须大于原始原长的 10⁻⁶ 倍。
+- `cableDrives` 同一索目标只能给一条，整索与分段互斥。单段可填 `{"elementId":8,"startTime":0,"duration":0.2,"deltaLength":-0.01}`。多点改用 `timeDeltaTable`，至少两行 `[时间,原长增量]`，分段线性插值，区间外保持端值。两种格式互斥。增量单位 m，负值收索，正值放长，目标原长须大于原始原长的 10⁻⁶ 倍。
 - 创建仅保存任务。求解时使用返回的任务号，下一轮传给 `analysis.run_task`。检查 `resultSummary`、完成状态、末帧时刻与警告。仅查询已有结果时不要重算。
 
 ## 接触与摩擦
@@ -63,16 +81,18 @@
 - `excludeJointContacts` 默认排除运动副直接连接的刚体对，需要检测相连构件间干涉时可显式关闭。若同一对对象之间已有显式接触单元，优先采用该单元，避免重复计算。
 - `rigidNodeContact` 默认关闭，依赖 `rigidBodyContact`。开启后检测实体与独立结构单节点。索、杆、梁只检测符合条件的端点，构件中段不会自动参与检测。
 - `contactStiffness` 为正，单位 N/m。`contactDampingRatio` 在 0 至 5 之间。两项仅适用于自动刚体间、刚体与节点的接触。需要接地时核对建模地面已启用，再传 `considerGroundContact:true`。刚体碰撞开启时，带碰撞网格的刚体以表面替代子节点接地，地面位置、刚度与阻尼仍由建模地面设置决定。
-- `frictionMu` 是非负动摩擦系数，适用于地面、排斥接触单元和刚体碰撞。`contactStickSlip:false` 默认用正则化库仑摩擦。`contactStickSlip:true` 采用切向锚点记录粘着位移，超过摩擦限值后滑移。`staticFrictionMu` 填 0 沿用 `frictionMu`，非零时不小于它。`frictionRegularizationVelocity` 以 m/s 计且须为正，控制低速正则化或静动摩擦过渡。连续索过节点或滑轮的摩擦由 `considerCableFriction` 和 `cableFrictionMu` 单独控制。启用后 `cableDrives` 从第 1 段收放，不能并用 `tensionOnly`。可用 `analysis.update_contact_settings` 单独改系数，`post.read_cable_friction` 读取保存帧中的分段张力与耗能。
+- `frictionMu` 是非负动摩擦系数，适用于地面、排斥接触单元和刚体碰撞。`contactStickSlip:false` 默认用正则化库仑摩擦。`contactStickSlip:true` 采用切向锚点记录粘着位移，超过摩擦限值后滑移。`staticFrictionMu` 填 0 沿用 `frictionMu`，非零时不小于它。`frictionRegularizationVelocity` 以 m/s 计且须为正，控制低速正则化或静动摩擦过渡。连续索过节点或滑轮的摩擦由 `considerCableFriction` 和 `cableFrictionMu` 单独控制。启用后整索默认从第 1 段收放，不能并用 `tensionOnly`。可用 `analysis.update_contact_settings` 单独改系数，`post.read_cable_friction` 读取保存帧中的分段张力与耗能。
 - 无地面时也可为刚体接触或显式点对接触开启 `autoContactTimeStep`。每周期最少步数 `contactStepsPerPeriod` 取 10 至 1000，内部子步上限 `maxAutomaticContactSubsteps` 取 1 至 100000。求解后检查 `post.read_dynamic_results` 的实际步长、子步和警告。碰撞峰值要缩小步长并加密输出复核。
 
 ## 轴指令与单位
+
+新任务优先使用 `controlMode`。位置 `position` 线性插值位置，速度 `velocity` 线性插值速度，理想速度积分为位移。新驱动默认 `motorLimitsEnabled=false`，有限电机设为 true。切换指令物理量时重新给点。力或力矩 `effort` 和功率 `power` 需要有限电机。`limitsEnabled` 单独控制弹性行程限位。`curveActive` 表示激活的曲线，`passiveDamping` 标识被动阻尼。下表为兼容字段 `mode` 的含义。
 
 每个 `jointId`、`axis` 组合只出现一次。`points` 时间非负且严格递增。两列为 `[时间,主指令]`。四列为 `[时间,位置,速度,前馈力矩或推力]`，功率控制的第四列改为有符号指令功率。
 
 | `mode` | 两列时的主指令 | 控制含义 |
 | --- | --- | --- |
-| `ideal` 默认 | 位置 | 首点必须 `[0,0]`，分段五次平滑插值，约束求解驱动力矩或推力。只填位置，省略增益与限幅。只驱动独立坐标，避免与支座、闭环重复约束 |
+| `ideal` 默认 | 位置 | 首点必须 `[0,0]`，分段线性插值，约束求解驱动力矩或推力。只填位置，省略增益与限幅。只驱动独立坐标，避免与支座、闭环重复约束 |
 | `position` | 位置 | `kp` 位置反馈、`kd` 速度反馈加前馈。速度列独立给出，省略即零 |
 | `velocity` | 速度 | `kd` 速度反馈加前馈 |
 | `effort` | 力矩或推力 | 直接给 N·m 或 N |

@@ -26,8 +26,8 @@ inline QJsonObject baseSchema() {
             "startFromCurrentState":{"type":"boolean","description":"从当前构形直接起步，不能同时指定静力基准。关节驱动默认 true。"},
             "activeLoadGroupIds":{"type":"array","items":{"type":"integer"}},
             "considerSelfWeight":{"type":"boolean","description":"计入自重。模拟自由落体时选 impact，startFromCurrentState 和 considerSelfWeight 均设 true，可省略 impactLoad 和 velocityImpacts。"},
-            "totalTime":{"type":"number","description":"秒，取步长的整数倍"},
-            "timeStep":{"type":"number","description":"秒"},
+            "totalTime":{"type":"number","description":"动力必填，秒，取步长的整数倍。逐步静力可省略，默认 1 s"},
+            "timeStep":{"type":"number","description":"动力必填，秒。静力用 driveStepCount 代替"},
             "outputEveryNSteps":{"type":"integer"},
             "massModel":{"type":"string","enum":["lumped","consistent"]},
             "integrator":{"type":"string","enum":["newmark","hht_alpha"]},
@@ -118,6 +118,12 @@ inline bool usableBase(const analysis::AnalysisTask* task) {
 
 inline QString checkTimeGrid(const analysis::DynamicAnalysisOptions& o) {
     const double count = o.totalTime / o.timeStep;
+    if (o.analysisType == "driven" && o.robotDynamics.value("quasiStatic").toBool()) {
+        if (!(o.timeStep > 0 && std::isfinite(count) && count >= 1 && count <= 10000000. + 1.e-8)
+            || std::abs(count - std::round(count)) > 1.e-8 || o.outputEveryNSteps != 1)
+            return QStringLiteral("逐步静力分析须设置 1 至 1000 万个驱动步，每步输出。");
+        return {};
+    }
     if (!(o.timeStep >= 1.e-9 && o.timeStep <= 1000.0 && count >= 1 && count <= 1000000)
         || std::abs(count - std::round(count)) > 1.e-8) {
         return QStringLiteral("时间单位为秒。AI 单次运行要求总时长为步长的整数倍，1 至 100 万步，步长 1e-9 至 1000 s。");
@@ -195,12 +201,14 @@ inline QString configureContact(const QJsonObject& p, const model::GuiModel& mod
         std::any_of(model.elements().begin(), model.elements().end(), [](const auto& e) {
             return gt::model::isContactElement(e) && !gt::model::isAdhesiveContactElement(e);
         });
-    o.frictionMu = p["frictionMu"].toDouble(hasFrictionContact ? o.frictionMu : 0.);
+    const bool changingContacts = p.contains("considerGroundContact") || p.contains("rigidBodyContact")
+                               || p.contains("surfaceContacts");
+    o.frictionMu = p["frictionMu"].toDouble(!hasFrictionContact && changingContacts ? 0. : o.frictionMu);
     if (!(o.frictionMu >= 0. && o.frictionMu <= 10. && o.staticFrictionMu >= 0. && o.staticFrictionMu <= 10.))
         return QStringLiteral("静、动摩擦系数均应在 0 至 10 之间。");
     if (!(o.frictionRegularizationVelocity >= 1.e-12 && o.frictionRegularizationVelocity <= 1.e6))
         return QStringLiteral("摩擦正则化速度范围是 1e-12 至 1e6 m/s。");
-    if (o.frictionMu > 0. && !hasFrictionContact)
+    if (p.contains("frictionMu") && o.frictionMu > 0. && !hasFrictionContact)
         return QStringLiteral("非零摩擦需要地面、排斥接触单元、面接触或刚体碰撞。");
     if (o.staticFrictionMu != 0. && o.staticFrictionMu < o.frictionMu)
         return QStringLiteral("静摩擦系数应为 0（沿用动摩擦系数）或不小于动摩擦系数。");

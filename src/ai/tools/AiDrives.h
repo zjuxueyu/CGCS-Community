@@ -12,5 +12,6 @@ ToolResult read(const QJsonObject& request, const model::GuiModel& model, const 
 QString configure(const QJsonObject& parameters, const model::GuiModel& model,
                   const analysis::AnalysisTaskState& state, analysis::AnalysisTask& task, bool editing);
 QJsonObject counts(const analysis::AnalysisTask& task);
+bool hasCommands(const model::GuiModel& model, const analysis::DynamicAnalysisOptions& options);
 bool sameSettings(const analysis::AnalysisTask& current, const analysis::AnalysisTask& revised);
 } // namespace gt::ai::drives

@@ -202,7 +202,10 @@ double optimizeMotor(const DriveRequest &request, const SolverTables &tables,
             for (const auto &entry : base["points"].toArray()) {
                 auto row = entry.toArray();
                 check(row.size() == 4, "Invalid motor point.");
-                if (mode == "position" || mode == "ideal") row[1] = row.at(1).toDouble() * scale;
+                if (mode == "ideal" && base.value("idealVelocity").toBool())
+                    row[2] = row.at(2).toDouble() * scale;
+                else if (mode == "position" || mode == "ideal")
+                    row[1] = row.at(1).toDouble() * scale;
                 const int col = (mode == "position" || mode == "velocity") ? 2 : 3;
                 if (mode != "ideal") row[col] = row.at(col).toDouble() * scale;
                 points.append(row);

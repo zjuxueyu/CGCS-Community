@@ -15,6 +15,11 @@ public:
     ~DynamicSurfaceContact();
     double initialize(const gt::math::SparseMatrix& mass, const gt::math::SparseMatrix& projection,
                       std::vector<QString>& warnings);
+    // Penalty contact in a static load step. Tangential slip is measured from
+    // the last accepted configuration. There is no impact or velocity damping.
+    void initializeStatic(int dofNumber);
+    math::Vector staticForce(const math::Vector& x, const math::Vector& previous,
+                             math::SparseMatrix* tangent = nullptr, bool commit = false);
     gt::math::Vector force(const gt::math::Vector& x, const gt::math::Vector& v,
                            double h, double velocitySlope, gt::math::SparseMatrix* tangent = nullptr,
                            bool commit = false);

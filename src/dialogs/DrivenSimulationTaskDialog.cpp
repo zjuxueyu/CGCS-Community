@@ -221,10 +221,10 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     modeForm->addRow(QCoreApplication::translate("CGCS", "\u4efb\u52a1\u540d\u79f0"), nameEdit_);
 
     driverModeCombo_ = new QComboBox(this);
-    driverModeCombo_->addItem(QCoreApplication::translate("CGCS", "线驱动"), QStringLiteral("line"));
-    driverModeCombo_->addItem(QCoreApplication::translate("CGCS", "空气驱动"), QStringLiteral("air"));
+    driverModeCombo_->addItem(gt::ui::isEnglish() ? "Cable groups" : "分组绳驱", "line");
+    driverModeCombo_->addItem(gt::ui::isEnglish() ? "Pneumatic" : "充气驱动", "air");
     driverModeCombo_->addItem(gt::ui::isEnglish() ? "Joint displacement" : "关节位移", "joint");
-    driverModeCombo_->addItem(QCoreApplication::translate("CGCS", "位移加载"), QStringLiteral("support"));
+    driverModeCombo_->addItem(gt::ui::isEnglish() ? "Support displacement" : "支座位移", "support");
     driverModeCombo_->setMinimumWidth(gt::ui::dp(120));
 
     auto* driverModeRow = new QWidget(this);
@@ -577,14 +577,6 @@ DrivenSimulationTaskDialog::DrivenSimulationTaskDialog(QWidget* parent)
     resize(sizeHint().expandedTo(initialSize));
     setMinimumSize(minimumSize);
     gt::ui::placeDialogTopRight(this, parentWidget());
-}
-
-void DrivenSimulationTaskDialog::offerJointDriveWindow() {
-    auto* buttons = findChild<QDialogButtonBox*>();
-    auto* launch = buttons->addButton(gt::ui::isEnglish() ? "Joint drives…" : "关节驱动…",
-                                      QDialogButtonBox::ActionRole);
-    launch->setObjectName("openJointDrives");
-    connect(launch, &QPushButton::clicked, this, [this] { done(OpenJointDrives); });
 }
 
 void DrivenSimulationTaskDialog::setTask(const gt::analysis::AnalysisTask& task) {

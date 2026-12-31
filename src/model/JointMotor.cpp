@@ -35,7 +35,9 @@ bool validateJointMotors(const QString &type, const JointMotors &list, QString *
         for (double v : {m.kp, m.kd, m.power, m.speed, m.limit})
             if (!std::isfinite(v) || v < 0)
                 return fail("Motor limits and feedback gains must be finite and nonnegative.");
-        if (ideal && (m.points.empty() || m.points.front()[0] != 0. || m.points.front()[1] != 0.))
+        if (m.idealVelocity && (!ideal || m.limitsEnabled))
+            return fail("A prescribed speed requires an ideal drive without joint stops.");
+        if (ideal && !m.idealVelocity && (m.points.empty() || m.points.front()[0] != 0. || m.points.front()[1] != 0.))
             return fail("Ideal drive must start at zero time and zero relative position.");
         if ((!ideal && m.limit <= 0) || m.points.empty())
             return fail("Set a positive effort limit and a trajectory.");
@@ -71,7 +73,7 @@ QJsonArray jointMotorsToJson(const JointMotors &list) {
         QJsonArray pts;
         for (auto &p : m.points)
             pts.append(QJsonArray{p[0], p[1], p[2], p[3]});
-        a.append(QJsonObject{{"axis", m.axis},
+        QJsonObject spec = {{"axis", m.axis},
                              {"mode", m.mode},
                              {"enabled", m.enabled},
                              {"kp", m.kp},
@@ -84,7 +86,10 @@ QJsonArray jointMotorsToJson(const JointMotors &list) {
                              {"upperLimit", m.upperLimit},
                              {"limitStiffness", m.limitStiffness},
                              {"limitDamping", m.limitDamping},
-                             {"points", pts}});
+                             {"points", pts}};
+        if (m.idealVelocity)
+            spec.insert("idealVelocity", true);
+        a.append(spec);
     }
     return a;
 }
@@ -102,13 +107,14 @@ JointMotors jointMotorsFromJson(const QJsonArray &a, const QString &type) {
         m.limit = o["limit"].toDouble(fallback);
         m.power = o["power"].toDouble(0);
         m.speed = o["speed"].toDouble(0);
-        for (const auto key : {"enabled", "limitsEnabled"})
+        for (const auto key : {"enabled", "limitsEnabled", "idealVelocity"})
             if (o.contains(key) && !o[key].isBool())
                 throw std::invalid_argument("Invalid joint motor switch.");
         for (const auto key : {"power", "speed", "lowerLimit", "upperLimit", "limitStiffness", "limitDamping"})
             if (o.contains(key) && !o[key].isDouble())
                 throw std::invalid_argument("Invalid joint motor setting.");
         m.limitsEnabled = o["limitsEnabled"].toBool(false);
+        m.idealVelocity = o["idealVelocity"].toBool(false);
         m.lowerLimit = o["lowerLimit"].toDouble(m.lowerLimit);
         m.upperLimit = o["upperLimit"].toDouble(m.upperLimit);
         m.limitStiffness = o["limitStiffness"].toDouble(m.limitStiffness);

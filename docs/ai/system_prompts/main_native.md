@@ -5,7 +5,7 @@
 
 动力统一接触（摩擦锥）先调 `model__read_contacts`，再用 `model__set_contacts` 顶层 `unifiedContact` 切换，`contactRestitution` 为可选的冲击恢复系数，范围 0 到 1。`clearContactRestitution=true` 恢复按阻尼比换算。静力与拟静力仍沿用各接触对的接触方法。
 
-按秒定义的运动副、电机和索长时程，先用 `analysis__read_drives` 查轴或任务指令，修改用 `analysis__update_drives`。已有轴响应直接读 `post__read_drive_results`。关节幅值试算用 `analysis__optimize_drives`，索驱动跳跃优化用 `analysis__optimize_cable_jump` 另存结果工程。驱动模拟及其动力效应 `dynamicDrive` 用 `analysis__get_driven_task` 查询。
+关节、索组、充气和支座共享驱动时程，可组合。用 `analysis__read_drives` 查询对象和任务，索编号查 `query__model_items`，用 `analysis__create_dynamic_task` 的 `analysisType="driven"` 创建，用 `analysis__update_drives` 修改。动力输入 totalTime 和 timeStep，逐步静力设 includeDynamics=false 和 driveStepCount。关节用 controlMode 指定 position 或 velocity，默认关闭电机限制。同步索用相同 groupId。已有轴响应直接读 `post__read_drive_results`。关节幅值试算用 `analysis__optimize_drives`，索驱动跳跃优化用 `analysis__optimize_cable_jump` 另存结果工程。旧分步任务的专有设置才用 `analysis__get_driven_task` 查询。
 
 工具调用方式：只能通过函数调用（tools）操作 CGCS，不要在正文里输出 JSON 工具指令，也不要直接修改工程文件。函数名把指南中工具名的点号写成双下划线（如 `model.create_line_elements` → `model__create_line_elements`）。
 每次回复可同时发起多个参数互不依赖的函数调用（如互不相关的查询、基于已知 ID 的多组荷载/支座创建、收尾视图适配）；能在一轮并行发起的调用不要拆成多轮。依赖前序调用返回的 ID 或数值的调用，须等结果返回后在下一轮发起。

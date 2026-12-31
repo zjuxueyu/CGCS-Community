@@ -1,6 +1,8 @@
 #include "AiDrives.h"
+#include "AiDriveChannels.h"
 #include "AiDynamicAnalysis.h"
 #include "analysis/IdealJointDrive.h"
+#include "analysis/ModelContactOptions.h"
 #include "analysis/JointDriveTasks.h"
 #include <Eigen/Eigenvalues>
 #include <QJsonArray>
@@ -19,28 +21,29 @@ QJsonObject extendSchema(QJsonObject schema) {
     const auto more = toolSchema(R"JSON({
       "inheritDriveTaskId":{"type":"integer","description":"复制指定驱动任务的惯量、单拉索和接触条件，不继承驱动命令"},
       "useJointMotors":{"type":"boolean","description":"关节驱动总开关。未指定的轴保持被动"},
-      "jointDrives":{"type":"array","description":"任务独立的关节驱动。先用 analysis.read_drives 查询轴。默认 ideal，不施加电机限幅。","items":{
+      "jointDrives":{"type":"array","description":"先用 analysis.read_drives 查询轴。新轴默认理想位置控制。更新按 jointId、axis 合并，改变指令物理量时须重给 points。","items":{
         "type":"object","required":["jointId","axis"],"properties":{
           "jointId":{"type":"integer","description":"运动副约束 ID"},
           "axis":{"type":"string","enum":["rotation","translation","x","y","z"]},
-          "mode":{"type":"string","enum":["ideal","position","velocity","effort","power"]},
+          "controlMode":{"type":"string","enum":["position","velocity","effort","power"],"description":"位置、速度、力矩或推力、功率。后两种须启用 motorLimitsEnabled。"},
+          "motorLimitsEnabled":{"type":"boolean","description":"新轴、首次启用的空白轴及用 controlMode 和 points 接管被动阻尼轴时默认 false，直接施加理想位置或速度。true 使用有输出上限的电机。已有曲线局部修改保留原开关。"},
+          "idealVelocity":{"type":"boolean","description":"兼容字段。true 表示理想速度，按时间积分为相对位置。"},
+          "mode":{"type":"string","enum":["ideal","position","velocity","effort","power"],"description":"旧接口，ideal 表示理想驱动，其余表示开启电机限制的对应控制。与新字段同时给出时必须一致。"},
           "angleUnit":{"type":"string","enum":["rad","deg"],"description":"默认 rad。仅转换角度、角速度及其上下限，增益始终按弧度"},
-          "enabled":{"type":"boolean"},
-          "points":{"type":"array","description":"[时间s,目标] 或 [时间s,位置,速度,力矩/推力前馈或功率]。两列目标按模式取位置、速度、力矩/推力或W。理想位置从[0,0]起。平移用m。",
+          "enabled":{"type":"boolean","description":"同时提供 controlMode 和 points 时默认激活。false 取消曲线并恢复原有被动阻尼，true 可重新激活保存的曲线。"},
+          "points":{"type":"array","description":"[时间s,目标] 或 [时间s,位置,速度,力矩/推力前馈或功率]。理想位置从 [0,0] 起，分段线性插值。理想速度仅给速度，位置由积分得到。理想模式下四列中的非目标值须为零。平移用 m 或 m/s。",
                     "items":{"type":"array","items":{"type":"number"}}},
           "kp":{"type":"number"},"kd":{"type":"number"},
           "limit":{"type":"number","description":"电机力矩 N·m 或推力 N 上限，正值"},
           "power":{"type":"number","description":"功率上限 W，0 不限"},
           "speed":{"type":"number","description":"速度上限，0 不限"},
-          "limitsEnabled":{"type":"boolean","description":"启用弹性限位"},
+          "limitsEnabled":{"type":"boolean","description":"电机的弹性行程限位开关，需 motorLimitsEnabled=true。"},
           "lowerLimit":{"type":"number"},"upperLimit":{"type":"number"},
           "limitStiffness":{"type":"number"},"limitDamping":{"type":"number"}
         }}},
-      "cableDrives":{"type":"array","description":"原长增量，单段 duration+deltaLength 或多点 timeDeltaTable，单位 s、m。连续索启用摩擦后从第 1 段收放。","items":{
-        "type":"object","required":["elementId"],"properties":{
-          "elementId":{"type":"integer"},"startTime":{"type":"number"},"duration":{"type":"number"},
-          "deltaLength":{"type":"number"},"timeDeltaTable":{"type":"array","items":{"type":"array","items":{"type":"number"}}}
-        }}},
+      "includeDynamics":{"type":"boolean","description":"driven 默认 true，须设 totalTime 和 timeStep。false 为逐步静力，按 driveStepCount 求解。"},
+      "driveStepCount":{"type":"integer","minimum":1,"maximum":10000000,"description":"逐步静力步数，默认 100。动力时保存供切换使用。"},
+      "curveAbscissa":{"type":"string","enum":["seconds","step"],"description":"本次输入曲线的横坐标，默认秒。逐步静力可用 step，0 到 driveStepCount。读回始终用秒。"},
       "bodies":{"type":"array","description":"覆盖刚体质心偏移(m)与质心惯量(kg·m²)，初始全局轴顺序 xx yy zz xy xz yz","items":{
         "type":"object","required":["id","inertia"],"properties":{
           "id":{"type":"integer"},"com":{"type":"array","items":{"type":"number"}},"inertia":{"type":"array","items":{"type":"number"}}
@@ -60,6 +63,9 @@ QJsonObject extendSchema(QJsonObject schema) {
     })JSON");
     for (auto it = more.begin(); it != more.end(); ++it)
         fields.insert(it.key(), it.value());
+    channels::extend(fields);
+    // Static drives take a step count. Dynamic requests still require both time fields.
+    schema["required"] = QJsonArray{"analysisType"};
     schema["properties"] = fields;
     return schema;
 }
@@ -83,6 +89,7 @@ QJsonObject readSchema() {
        "taskId":{"type":"integer"},"jointId":{"type":"integer"},"axis":{"type":"string","enum":["rotation","translation","x","y","z"]},
        "elementId":{"type":"integer"},"atTime":{"type":"number","description":"额外采样该时刻的指令，单位秒，非求解结果"},
        "offset":{"type":"integer"},"limit":{"type":"integer","description":"轴和索计划分页，默认 12，最大 32"},
+       "channelOffset":{"type":"integer"},"channelLimit":{"type":"integer","description":"气室、支座、对应驱动分别分页，默认 12，最大 32"},
        "pointOffset":{"type":"integer"},"pointLimit":{"type":"integer","description":"每条曲线返回的点数，默认 8，最大 100"}
     }})JSON");
 }
@@ -102,6 +109,37 @@ const AnalysisTask* lookup(const AnalysisTaskState& state, int id) {
         if (t.id == id && id > 0)
             return &t;
     return nullptr;
+}
+
+// The editor separates the commanded quantity from the motor switch.
+// Projects use mode=ideal plus idealVelocity for prescribed motion.
+QString axisControl(const QJsonObject& spec) {
+    const auto mode = spec.value("mode").toString("ideal");
+    if (mode != "ideal") return mode;
+    return spec.value("idealVelocity").toBool() ? "velocity" : "position";
+}
+
+bool zeroSpeedServo(const QJsonObject& spec) {
+    if (spec.value("mode") != "velocity" || !spec.value("enabled").toBool(true)) return false;
+    const auto points = spec.value("points").toArray();
+    return !points.isEmpty() && std::all_of(points.begin(), points.end(), [](const auto& point) {
+        const auto row = point.toArray();
+        return row.size() == 4 && row.at(2) == 0. && row.at(3) == 0.;
+    });
+}
+
+bool passiveDamper(const QJsonObject& spec) {
+    return zeroSpeedServo(spec) && !spec.value("showZeroSpeed").toBool();
+}
+
+bool unusedServo(const QJsonObject& spec) {
+    if (spec.value("enabled").toBool(true) || (spec.value("mode") != "position" && spec.value("mode") != "velocity"))
+        return false;
+    const auto points = spec.value("points").toArray();
+    return !points.isEmpty() && std::all_of(points.begin(), points.end(), [](const auto& point) {
+        const auto row = point.toArray();
+        return row.size() == 4 && row.at(1) == 0. && row.at(2) == 0. && row.at(3) == 0.;
+    });
 }
 
 void patchAxes(const QJsonObject& p, const model::GuiModel& model, DynamicAnalysisOptions& o, bool edit) {
@@ -128,11 +166,44 @@ void patchAxes(const QJsonObject& p, const model::GuiModel& model, DynamicAnalys
                 slot = i;
         const bool linear = key == "translation";
         require(!linear || !patch.contains("angleUnit"), tag + "平移轴使用米，不接受角度单位。");
-        const double factor = patch.value("angleUnit") == "deg" ? degrees : 1.;
-        const auto old = slot < 0 ? QJsonObject{} : axes.at(slot).toObject();
-        const auto mode = patch.value("mode").toString(old.value("mode").toString("ideal"));
-        const bool ideal = mode == "ideal";
-        const bool changed = slot >= 0 && old.value("mode") != mode;
+        const auto unit = patch.value("angleUnit").toString("rad");
+        require(unit == "deg" || unit == "rad", tag + "角度单位只支持 deg 或 rad。");
+        const double factor = unit == "deg" ? degrees : 1.;
+        const auto stored = slot < 0 ? QJsonObject{} : axes.at(slot).toObject();
+        const bool standby = passiveDamper(stored);
+        const bool newCommand = patch.contains("points") && (patch.contains("controlMode") || patch.contains("idealVelocity"));
+        const bool activate = patch.value("enabled").toBool(newCommand);
+        // The solver sees only the top-level motor. A passive axis can
+        // hold a second, dormant curve that the editor reopens on demand.
+        const bool editCurve = standby && (activate || newCommand ||
+                                           (patch.contains("enabled") && patch.contains("points")));
+        const bool reopen = editCurve && stored.value("inactiveCurve").isObject();
+        const auto old = reopen ? stored.value("inactiveCurve").toObject() : stored;
+        require(!reopen || old.value("axis") == key, tag + "未激活曲线的轴不匹配。");
+        const bool firstUse = (editCurve && !reopen) ||
+                              (activate && !standby && !stored.contains("passiveMotor") && unusedServo(stored));
+        const bool oldLimited = old.value("mode").toString("ideal") != "ideal";
+        const auto oldControl = axisControl(old);
+        const auto legacy = patch.value("mode").toString();
+        const bool legacyMode = patch.contains("mode");
+        const bool speedAlias = patch.value("idealVelocity").toBool();
+        const bool limited = patch.value("motorLimitsEnabled").toBool(
+            legacyMode ? legacy != "ideal" : oldLimited && !speedAlias && !firstUse && !(standby && newCommand));
+        auto control = oldControl;
+        if (legacyMode && legacy != "ideal") control = legacy;
+        else if (legacyMode && oldLimited) control = "position";
+        if (speedAlias) control = "velocity";
+        else if (patch.contains("idealVelocity") && !limited) control = "position";
+        control = patch.value("controlMode").toString(control);
+        require(control == "position" || control == "velocity" || control == "effort" || control == "power",
+                tag + "未知的关节控制方式。");
+        require(limited || control == "position" || control == "velocity",
+                tag + "力、力矩和功率控制须开启 motorLimitsEnabled。");
+        const bool prescribedSpeed = !limited && control == "velocity";
+        const auto mode = limited ? control : QStringLiteral("ideal");
+        require(!legacyMode || legacy == mode, tag + "mode 与 controlMode 或 motorLimitsEnabled 冲突。");
+        require(!patch.contains("idealVelocity") || speedAlias == prescribedSpeed,
+                tag + "idealVelocity 与控制方式或电机开关冲突。");
         Motor defaults;
         defaults.axis = key;
         defaults.mode = mode;
@@ -144,21 +215,28 @@ void patchAxes(const QJsonObject& p, const model::GuiModel& model, DynamicAnalys
         defaults.upperLimit = linear ? .1 : std::numbers::pi / 2;
         defaults.lowerLimit = -defaults.upperLimit;
         auto spec = model::jointMotorsToJson({defaults}).first().toObject();
-        if (slot >= 0 && !(old.value("mode") == "ideal" && !ideal))
+        if (slot >= 0 && oldLimited == limited)
             spec = old;
+        if (oldLimited && limited && oldControl != control) {
+            // The previous controller can have a zero gain that was unused.
+            // Match the editor's initial gain unless the patch supplies one.
+            if (control == "position" && spec.value("kp").toDouble() == 0.) spec["kp"] = defaults.kp;
+            if (control == "velocity" && spec.value("kd").toDouble() == 0.) spec["kd"] = defaults.kd;
+        }
         spec["mode"] = mode;
-        spec["enabled"] = patch.value("enabled").toBool(slot < 0 || old.value("enabled").toBool(true));
+        spec["idealVelocity"] = prescribedSpeed;
+        spec["enabled"] = patch.value("enabled").toBool(newCommand || slot < 0 || old.value("enabled").toBool(true));
         for (auto name : {"kp", "kd", "limit", "power", "speed", "limitsEnabled", "lowerLimit", "upperLimit",
                           "limitStiffness", "limitDamping"}) {
             if (!patch.contains(name))
                 continue;
-            require(!ideal, tag + "理想位置不使用电机设置，请先选择电机模式。");
+            require(limited, tag + "理想驱动不使用电机参数。请先开启 motorLimitsEnabled。");
             spec[name] = patch[name];
         }
         for (auto name : {"lowerLimit", "upperLimit", "speed"})
             if (patch.contains(name))
                 spec[name] = patch[name].toDouble() * factor;
-        if (ideal) {
+        if (!limited && (slot < 0 || oldLimited)) {
             spec["limitsEnabled"] = false;
             for (auto name : {"kp", "kd", "power", "speed", "limit"})
                 spec[name] = 0.;
@@ -169,29 +247,44 @@ void patchAxes(const QJsonObject& p, const model::GuiModel& model, DynamicAnalys
                 auto row = value.toArray();
                 require(row.size() == 2 || row.size() == 4, tag + "时程每行应有 2 或 4 列。");
                 if (row.size() == 2) {
-                    const int col = mode == "velocity" ? 2 : (mode == "effort" || mode == "power") ? 3 : 1;
+                    const int col = control == "velocity" ? 2 : control == "position" ? 1 : 3;
                     QJsonArray expanded{row.at(0), 0., 0., 0.};
                     expanded[col] = row.at(1);
                     row = expanded;
                 }
                 row[1] = row.at(1).toDouble() * factor;
                 row[2] = row.at(2).toDouble() * factor;
-                require(!ideal || (row[2].toDouble() == 0. && row[3].toDouble() == 0.),
-                        tag + "理想位置只指定时间和位置。");
+                require(limited || (row.at(prescribedSpeed ? 1 : 2).toDouble() == 0. && row.at(3).toDouble() == 0.),
+                        tag + (prescribedSpeed ? "理想速度只指定时间和速度。" : "理想位置只指定时间和位置。"));
                 rows.append(row);
             }
             spec["points"] = rows;
-        } else if (changed) {
-            require((mode == "position" && old["mode"] == "ideal") || (ideal && old["mode"] == "position"),
-                    tag + "切换指令物理量时请重新提供 points。");
+        } else if (slot >= 0 && oldControl != control) {
+            throw std::invalid_argument((tag + "切换指令物理量时请重新提供 points。").toStdString());
+        } else if (slot >= 0 && oldLimited != limited) {
+            // A motor switch alone keeps the primary target in its original
+            // units. A servo's auxiliary target and feed-forward do not apply
+            // to a prescribed displacement or speed.
             QJsonArray rows;
             for (const auto& point : old["points"].toArray()) {
                 const auto row = point.toArray();
-                rows.append(QJsonArray{row.at(0), row.at(1), 0., 0.});
+                require(row.size() == 4, tag + "原时程格式无效，请重新提供 points。");
+                rows.append(QJsonArray{row.at(0), control == "position" ? row.at(1).toDouble() : 0.,
+                                       control == "velocity" ? row.at(2).toDouble() : 0., 0.});
             }
             spec["points"] = rows;
         } else {
             require(slot >= 0 || !spec["enabled"].toBool(), tag + "新驱动需指定 points，零位保持可填 [[0,0]]。");
+        }
+        if (firstUse && !limited && !patch.contains("points")) {
+            // A damper's timestamp is not a motion knot. Start with the
+            // same blank full-duration curve as the drive editor.
+            auto rows = standby ? QJsonArray{} : spec.value("points").toArray();
+            if (rows.isEmpty() || (!prescribedSpeed && rows.first().toArray().at(0).toDouble() > 0.))
+                rows.prepend(QJsonArray{0., 0., 0., 0.});
+            if (rows.size() == 1 && rows.first().toArray().at(0).toDouble() == 0.)
+                rows.append(QJsonArray{std::max(1.e-9, o.totalTime), 0., 0., 0.});
+            spec["points"] = rows;
         }
         QJsonObject normalized;
         try {
@@ -199,6 +292,32 @@ void patchAxes(const QJsonObject& p, const model::GuiModel& model, DynamicAnalys
                 model::jointMotorsToJson(model::jointMotorsFromJson({spec}, joint->type)).first().toObject();
         } catch (const std::exception& ex) {
             throw std::invalid_argument((tag + QString::fromUtf8(ex.what())).toStdString());
+        }
+        // Save the same two-way fallback as the editor. In particular,
+        // disabling a command must not turn off a finger's passive damper.
+        if (standby && !editCurve && !normalized.value("enabled").toBool()) {
+            // Cancelling an already inactive curve leaves the damper in
+            // force. An explicitly disabled replacement stays a draft.
+            auto damper = normalized;
+            damper["enabled"] = true;
+            if (passiveDamper(damper)) normalized = damper;
+        }
+        if (zeroSpeedServo(normalized) && ((slot >= 0 && !standby) || patch.value("enabled").toBool() || newCommand))
+            normalized["showZeroSpeed"] = true;
+        if (standby && passiveDamper(normalized)) {
+            if (stored.value("inactiveCurve").isObject())
+                normalized["inactiveCurve"] = stored.value("inactiveCurve");
+        } else if (standby || stored.value("passiveMotor").isObject()) {
+            auto backup = standby ? stored : stored.value("passiveMotor").toObject();
+            require(backup.value("axis") == key && passiveDamper(backup), tag + "被动阻尼备份无效。");
+            backup.remove("jointId");
+            backup.remove("inactiveCurve");
+            if (normalized.value("enabled").toBool()) {
+                normalized["passiveMotor"] = backup;
+            } else {
+                backup["inactiveCurve"] = normalized;
+                normalized = backup;
+            }
         }
         normalized["jointId"] = id;
         if (slot < 0)
@@ -208,48 +327,6 @@ void patchAxes(const QJsonObject& p, const model::GuiModel& model, DynamicAnalys
     }
     cfg.remove("motorOverrides");
     cfg["jointDrives"] = axes;
-}
-
-void setCables(const QJsonArray& values, const model::GuiModel& m, DynamicAnalysisOptions& o) {
-    o.cableDrives.clear();
-    QSet<int> used;
-    for (auto entry : values) {
-        auto v = entry.toObject();
-        DrivenCableSchedule c;
-        c.elementId = v["elementId"].toInt();
-        const auto* el = m.findElement(c.elementId);
-        const auto tag = QString("索 #%1 · ").arg(c.elementId);
-        require(el && model::isLineElement(*el) && el->analysisType == 1 && el->stiffness > 0. &&
-                    el->restLength > 0. && !used.contains(c.elementId),
-                tag + "需要未重复的弹性线单元，EA 和原长必须为正。");
-        used.insert(c.elementId);
-        const auto valid = [&](double delta) { return el->restLength + delta > 1.e-6 * el->restLength; };
-        if (v.contains("timeDeltaTable")) {
-            require(!v.contains("startTime") && !v.contains("duration") && !v.contains("deltaLength"),
-                    tag + "多点时程和单段斜坡只能二选一。");
-            double previous = -1.;
-            for (auto pair : v["timeDeltaTable"].toArray()) {
-                const auto row = pair.toArray();
-                require(row.size() == 2 && row[0].toDouble() >= 0. && row[0].toDouble() > previous &&
-                            valid(row[1].toDouble()),
-                        tag + "时程须为 [非负递增时间,原长增量]，各时刻目标原长必须为正。");
-                previous = row[0].toDouble();
-                c.timeDeltaTable.push_back({previous, row[1].toDouble()});
-            }
-            require(c.timeDeltaTable.size() >= 2, tag + "时程至少两个点。");
-            c.startTime = c.timeDeltaTable.front()[0];
-            c.duration = previous - c.startTime;
-            c.deltaLength = c.timeDeltaTable.back()[1];
-        } else {
-            c.startTime = v["startTime"].toDouble();
-            c.duration = v["duration"].toDouble();
-            c.deltaLength = v["deltaLength"].toDouble();
-            require(c.startTime >= 0 && c.startTime < o.totalTime && c.duration > 0 && c.deltaLength != 0. &&
-                        valid(c.deltaLength),
-                    tag + "斜坡须在分析时段内开始，持续时间为正，原长增量非零且目标原长为正。");
-        }
-        o.cableDrives.push_back(std::move(c));
-    }
 }
 
 void physicalSettings(const QJsonObject& p, const model::GuiModel& m, DynamicAnalysisOptions& o) {
@@ -320,10 +397,38 @@ void physicalSettings(const QJsonObject& p, const model::GuiModel& m, DynamicAna
     }
 }
 
-void numericalOptions(const QJsonObject& p, DynamicAnalysisOptions& o) {
-    o.timeStep = p["timeStep"].toDouble(o.timeStep);
-    o.totalTime = p["totalTime"].toDouble(o.totalTime);
-    o.outputEveryNSteps = p["outputEveryNSteps"].toInt(o.outputEveryNSteps);
+int staticSteps(const DynamicAnalysisOptions& o) {
+    const bool fromGrid = o.robotDynamics.value("quasiStatic").toBool() && o.timeStep > 0.;
+    const auto fallback = fromGrid ? int(std::clamp(std::round(o.totalTime / o.timeStep), 1., 1.e7)) : 100;
+    return o.robotDynamics.value("driveStepCount").toInt(fallback);
+}
+
+void numericalOptions(const QJsonObject& p, DynamicAnalysisOptions& o, bool editing) {
+    auto& cfg = o.robotDynamics;
+    const bool wasStatic = cfg.value("quasiStatic").toBool();
+    const bool dynamic = p["includeDynamics"].toBool(!wasStatic);
+    require(editing || !dynamic || (p.contains("totalTime") && p.contains("timeStep")),
+            "动力驱动须指定 totalTime 和 timeStep，单位为秒。");
+    const auto count = p["driveStepCount"].toInt(staticSteps(o));
+    require(count >= 1 && count <= 10000000, "驱动步数须为 1 至 1000 万。");
+    if (p.contains("driveStepCount") || !dynamic) cfg["driveStepCount"] = count;
+    o.totalTime = p["totalTime"].toDouble(editing ? o.totalTime : 1.);
+    const auto dt = p["timeStep"].toDouble(cfg.value("driveDynamicDt").toDouble(o.timeStep));
+    const auto stride = p["outputEveryNSteps"].toInt(cfg.value("driveDynamicStride").toInt(o.outputEveryNSteps));
+    require(dt >= 1.e-9 && dt <= 1000. && stride > 0, "动力步长须为 1e-9 至 1000 s，输出间隔须为正。");
+    if (dynamic) {
+        cfg.remove("quasiStatic");
+        cfg.remove("driveDynamicDt");
+        cfg.remove("driveDynamicStride");
+        o.timeStep = dt;
+        o.outputEveryNSteps = stride;
+    } else {
+        cfg["quasiStatic"] = true;
+        cfg["driveDynamicDt"] = dt;
+        cfg["driveDynamicStride"] = stride;
+        o.timeStep = o.totalTime / count;
+        o.outputEveryNSteps = 1;
+    }
     const auto grid = dynamic::checkTimeGrid(o);
     require(grid.isEmpty(), grid);
     o.massModel = p["massModel"].toString(o.massModel);
@@ -349,6 +454,41 @@ void numericalOptions(const QJsonObject& p, DynamicAnalysisOptions& o) {
     o.stepTolerance = p["stepTolerance"].toDouble(o.stepTolerance);
     require(o.maxNewtonIterations > 0 && o.residualTolerance > 0 && o.stepTolerance > 0,
             "牛顿迭代次数与容差须为正。");
+}
+
+QJsonObject inSeconds(QJsonObject p, const DynamicAnalysisOptions& o) {
+    if (p.value("curveAbscissa").toString("seconds") == "seconds") return p;
+    require(p["curveAbscissa"] == "step" && o.robotDynamics.value("quasiStatic").toBool(),
+            "仅逐步静力分析允许以驱动步为横坐标。");
+    const int steps = staticSteps(o);
+    const auto seconds = [&](const QJsonValue& x) {
+        require(x.isDouble() && x.toDouble() >= 0. && x.toDouble() <= steps,
+                "驱动步坐标应在 0 至 driveStepCount 之间。");
+        return (x.toDouble() / steps) * o.totalTime;
+    };
+    for (const auto key : {"jointDrives", "cableDrives", "inflationDrives", "supportDrives"}) {
+        if (!p.contains(key)) continue;
+        auto rows = p.value(key).toArray();
+        for (int i = 0; i < rows.size(); ++i) {
+            auto row = rows.at(i).toObject();
+            for (const auto name : {"startTime", "duration"})
+                if (row.contains(name)) row[name] = seconds(row.value(name));
+            for (const auto name : {"points", "timeDeltaTable"}) {
+                if (!row.contains(name)) continue;
+                auto points = row.value(name).toArray();
+                for (int j = 0; j < points.size(); ++j) {
+                    auto point = points.at(j).toArray();
+                    require(!point.isEmpty(), "曲线点不能为空。");
+                    point[0] = seconds(point.first());
+                    points[j] = point;
+                }
+                row[name] = points;
+            }
+            rows[i] = row;
+        }
+        p[key] = rows;
+    }
+    return p;
 }
 
 void initialState(const QJsonObject& p, const model::GuiModel& m, const AnalysisTaskState& state,
@@ -392,6 +532,15 @@ bool isDrive(const AnalysisTask* t) {
 }
 void describeSettings(QJsonObject& data, const AnalysisTask& task) {
     const auto& o = task.dynamicOptions;
+    if (isDrive(&task)) {
+        data["includeDynamics"] = !o.robotDynamics.value("quasiStatic").toBool();
+        data["driveStepCount"] = staticSteps(o);
+        data["curveAbscissa"] = "seconds";
+        if (o.robotDynamics.value("quasiStatic").toBool()) {
+            data["driveDynamicDt"] = o.robotDynamics.value("driveDynamicDt").toDouble(o.timeStep);
+            data["driveDynamicStride"] = o.robotDynamics.value("driveDynamicStride").toInt(o.outputEveryNSteps);
+        }
+    }
     data["startFromCurrentState"] = o.startFromCurrentState;
     data["baseStaticTaskId"] = o.baseStaticTaskId;
     data["considerSelfWeight"] = task.options.considerSelfWeight;
@@ -421,6 +570,15 @@ void describeSettings(QJsonObject& data, const AnalysisTask& task) {
     dynamic::describeContact(data, o);
 }
 } // namespace
+
+bool hasCommands(const model::GuiModel& m, const DynamicAnalysisOptions& o) {
+    if (!o.cableDrives.empty() || hasActiveDrives(m, o) || !o.robotDynamics.value("motors").toArray().isEmpty())
+        return true;
+    for (const auto key : {"supportDrives", "inflationDrives"})
+        for (const auto& value : o.robotDynamics.value(key).toArray())
+            if (value.toObject().value("enabled").toBool(true)) return true;
+    return false;
+}
 
 bool sameSettings(const AnalysisTask& current, const AnalysisTask& revised) {
     const auto& a = current.dynamicOptions;
@@ -457,7 +615,8 @@ QString configure(const QJsonObject& p, const model::GuiModel& m, const Analysis
         for (auto key : {"groundMotions", "velocityImpacts", "impactLoad", "cableRuptures", "ruptureStressMPa"})
             require(!p.contains(key), "驱动分析不能包含其他分析类型的激励。");
         if (!editing) {
-            if (p.contains("jointDrives") || p.contains("inheritDriveTaskId") || p.contains("motors")) {
+            if (p.contains("jointDrives") || p.contains("inheritDriveTaskId") || p.contains("motors") ||
+                p.contains("inflationDrives") || p.contains("supportDrives")) {
                 AnalysisTaskState source;
                 if (p.contains("inheritDriveTaskId")) {
                     auto* ref = lookup(state, p["inheritDriveTaskId"].toInt());
@@ -483,6 +642,8 @@ QString configure(const QJsonObject& p, const model::GuiModel& m, const Analysis
                 t.dynamicOptions.analysisType = "driven";
                 t.dynamicOptions.outputEveryNSteps = defaultDynamicOutputEveryNSteps(p["timeStep"].toDouble());
                 t.dynamicOptions.useJointMotors = false;
+                t.dynamicOptions.startFromCurrentState = true;
+                t.dynamicOptions.robotDynamics["jointDrives"] = QJsonArray{};
             }
         } else {
             require(isDrive(&t), "仅能编辑驱动动力任务。");
@@ -493,23 +654,38 @@ QString configure(const QJsonObject& p, const model::GuiModel& m, const Analysis
             }
         }
         auto& o = t.dynamicOptions;
-        numericalOptions(p, o);
+        numericalOptions(p, o, editing);
         initialState(p, m, state, t);
         if (const auto error = dynamic::inheritGround(p, m, lookup(state, o.baseStaticTaskId), t); !error.isEmpty())
             return error;
         if (const auto contactError = dynamic::configureContact(p, m, t); !contactError.isEmpty())
             return contactError;
-        o.useJointMotors = p["useJointMotors"].toBool((!editing && p.contains("jointDrives")) || o.useJointMotors);
+        if (editing && !o.useJointMotors && p.contains("jointDrives") && !o.robotDynamics.contains("jointDrives"))
+            o.robotDynamics["jointDrives"] = QJsonArray{};
+        const bool addingAxes = !p["jointDrives"].toArray().isEmpty() &&
+                                (!editing || o.robotDynamics.value("jointDrives").toArray().isEmpty());
+        o.useJointMotors = p["useJointMotors"].toBool(addingAxes || (editing && o.useJointMotors) || p.contains("motors"));
         t.options.includeJointMotors = o.useJointMotors;
-        if (p.contains("cableDrives"))
-            setCables(p["cableDrives"].toArray(), m, o);
-        patchAxes(p, m, o, editing);
+        const auto commands = inSeconds(p, o);
+        patchAxes(commands, m, o, editing);
         physicalSettings(p, m, o);
-        if (o.useJointMotors && o.robotDynamics.contains("jointDrives"))
+        channels::apply(commands, m, o);
+        require(!o.robotDynamics.value("quasiStatic").toBool() || o.robotDynamics.value("motors").toArray().isEmpty(),
+                "旧式刚体铰电机需要动力效应。逐步静力请使用 jointDrives。");
+        if (o.useJointMotors && o.robotDynamics.contains("jointDrives")) {
             (void)jointDriveModel(m, o);
-        require(editing || !o.cableDrives.empty() || hasActiveDrives(m, o) ||
-                    !o.robotDynamics.value("motors").toArray().isEmpty(),
-                "请启用至少一条关节驱动或提供索驱动计划。");
+            if (o.robotDynamics.value("quasiStatic").toBool()) {
+                for (const auto& value : o.robotDynamics.value("jointDrives").toArray()) {
+                    const auto axis = value.toObject();
+                    if (!axis.value("enabled").toBool(true)) continue;
+                    require(axis["mode"] != "power", "功率控制需要考虑动力效应。");
+                    if (axis["mode"] == "velocity")
+                        for (const auto& point : axis["points"].toArray())
+                            require(point.toArray().at(2).toDouble() == 0., "启用电机限制的非零速度控制需要考虑动力效应。");
+                }
+            }
+        }
+        require(editing || hasCommands(m, o), "请至少提供一条关节、索、充气或支座驱动。");
     } catch (const std::exception& e) {
         return QString::fromUtf8(e.what());
     }
@@ -518,21 +694,27 @@ QString configure(const QJsonObject& p, const model::GuiModel& m, const Analysis
 
 QJsonObject counts(const AnalysisTask& t) {
     const auto& o = t.dynamicOptions;
-    int enabled = 0, ideal = 0;
+    int enabled = 0, ideal = 0, curves = 0;
     for (auto raw : o.robotDynamics.value("jointDrives").toArray()) {
         const auto spec = raw.toObject();
         if (o.useJointMotors && spec.value("enabled").toBool(true)) {
             ++enabled;
+            if (!passiveDamper(spec)) ++curves;
             if (spec["mode"] == "ideal")
                 ++ideal;
         }
     }
     QJsonObject data{{"cableDriveCount", int(o.cableDrives.size())},
+                     {"includeDynamics", !o.robotDynamics.value("quasiStatic").toBool()},
+                     {"driveStepCount", staticSteps(o)},
+                     {"supportDriveCount", o.robotDynamics.value("supportDrives").toArray().size()},
+                     {"inflationDriveCount", o.robotDynamics.value("inflationDrives").toArray().size()},
                      {"useJointMotors", o.useJointMotors},
                      {"surfaceContactCount", o.robotDynamics.value("surfaceContacts").toArray().size()},
                      {"pulleyCount", o.robotDynamics.value("pulleys").toArray().size()},
                      {"resultAxisCount", int(t.dynamicResult.motorHistory.size())}};
     if (o.robotDynamics.contains("jointDrives")) {
+        data["activeJointCurveCount"] = curves;
         data["enabledAxes"] = enabled;
         data["idealAxes"] = ideal;
     }
@@ -546,10 +728,18 @@ QJsonArray slice(const QJsonArray& src, int first, int count) {
         part.append(src.at(j));
     return part;
 }
-QJsonArray sample(const Motor& motor, double time) {
-    if (motor.mode == "ideal") {
-        auto s = idealJointStateAt(motor, time);
-        return {time, s.position, s.velocity, 0.};
+void sample(QJsonObject& row, const Motor& motor, double time) {
+    // Match the editor's companion column. The raw finite-servo command
+    // may separately contain an explicit rate target or feed-forward.
+    if (motor.mode == "ideal" || motor.mode == "position" || motor.mode == "velocity") {
+        const auto motion = motor.mode == "velocity" ? integratedSpeedAt(motor.points, time)
+                                                     : idealJointStateAt(motor, time);
+        row["referencePosition"] = motion.position;
+        row["referenceVelocity"] = motion.velocity;
+        if (motor.mode == "ideal") {
+            row["command"] = QJsonArray{time, motion.position, motion.velocity, 0.};
+            return;
+        }
     }
     const auto& points = motor.points;
     auto hi =
@@ -557,7 +747,7 @@ QJsonArray sample(const Motor& motor, double time) {
     const auto& a = hi == points.begin() ? points.front() : *(hi - 1);
     const auto& b = hi == points.end() ? points.back() : *hi;
     double w = a[0] == b[0] ? 0. : (time - a[0]) / (b[0] - a[0]);
-    return {time, std::lerp(a[1], b[1], w), std::lerp(a[2], b[2], w), std::lerp(a[3], b[3], w)};
+    row["command"] = QJsonArray{time, std::lerp(a[1], b[1], w), std::lerp(a[2], b[2], w), std::lerp(a[3], b[3], w)};
 }
 } // namespace
 
@@ -580,7 +770,7 @@ ToolResult read(const QJsonObject& p, const model::GuiModel& m, const AnalysisTa
                     (!p.contains("elementId") || (elementId > 0 && !jointId && key.isEmpty())),
                 "请核对过滤条件，运动副和索分别查询。");
         require(!sampled || (isDrive(task) && time >= 0), "采样指令需要驱动任务编号与非负时刻。");
-        QJsonObject data{{"units", "s, m, rad, m/s, rad/s, N, N·m, W"},
+        QJsonObject data{{"units", "s, m, rad, m/s, rad/s, N, N·m, W, Pa, m³"},
                          {"defaultMode", "ideal"},
                          {"pointColumns", QJsonArray{"time", "position", "velocity", "effortOrPower"}},
                          {"pointOffset", first},
@@ -632,7 +822,8 @@ ToolResult read(const QJsonObject& p, const model::GuiModel& m, const AnalysisTa
                 bool active = present && o.useJointMotors && row.value("enabled").toBool(true);
                 if (present) {
                     if (sampled && active)
-                        row["command"] = sample(model::jointMotorsFromJson({row}, joint.type).front(), time);
+                        sample(row, model::jointMotorsFromJson({row}, joint.type).front(), time);
+                    row["passiveDamping"] = passiveDamper(row);
                     pagePoints(row, "points");
                     if (row.value("mode") == "ideal") {
                         for (auto field : {"kp", "kd", "speed", "power", "limit", "limitsEnabled", "lowerLimit",
@@ -640,8 +831,13 @@ ToolResult read(const QJsonObject& p, const model::GuiModel& m, const AnalysisTa
                             row.remove(field);
                     }
                 } else {
-                    row = {{"jointId", joint.id}, {"axis", axis}, {"mode", "ideal"}, {"enabled", false}};
+                    row = {{"jointId", joint.id}, {"axis", axis}, {"mode", "ideal"}, {"enabled", false},
+                           {"passiveDamping", false}};
                 }
+                row["controlMode"] = axisControl(row);
+                row["motorLimitsEnabled"] = row.value("mode") != "ideal";
+                row["idealVelocity"] = row.value("idealVelocity").toBool();
+                row["curveActive"] = active && !row.value("passiveDamping").toBool();
                 QJsonArray nodes;
                 for (int id : joint.subnodeIds)
                     nodes.append(id);
@@ -655,10 +851,11 @@ ToolResult read(const QJsonObject& p, const model::GuiModel& m, const AnalysisTa
             }
         }
         if (!jointId && key.isEmpty()) {
-            for (const auto& c : o.cableDrives) {
+            for (int i = 0; i < int(o.cableDrives.size()); ++i) {
+                const auto& c = o.cableDrives[i];
                 if ((elementId && elementId != c.elementId) || !include())
                     continue;
-                QJsonObject row{{"elementId", c.elementId}};
+                QJsonObject row{{"elementId", c.elementId}, {"_scheduleIndex", i}};
                 if (c.timeDeltaTable.empty()) {
                     row["startTime"] = c.startTime;
                     row["duration"] = c.duration;
@@ -707,9 +904,26 @@ ToolResult read(const QJsonObject& p, const model::GuiModel& m, const AnalysisTa
         data["pulleys"] = pulleys;
         data["total"] = count;
         data["nextOffset"] = offset < count - limit ? QJsonValue(offset + limit) : QJsonValue(QJsonValue::Null);
+        channels::describe(data, m, o, p);
+        if (task) {
+            const auto effective = resolvedModelContactOptions(m, o.robotDynamics);
+            data["effectiveAutomaticRigidContact"] = o.rigidBodyContact || effective.value("rigidBodyContact").toBool();
+            data["effectiveSurfaceContactCount"] = effective.value("surfaceContacts").toArray().size();
+            data["effectivePulleyCount"] = effective.value("pulleys").toArray().size();
+            int active = data["cableCurveCount"].toInt();
+            for (const auto key : {"supportDrives", "inflationDrives", "jointDrives"}) {
+                const bool joint = key == QStringLiteral("jointDrives");
+                if (joint && !o.useJointMotors) continue;
+                for (const auto& entry : o.robotDynamics.value(key).toArray()) {
+                    const auto row = entry.toObject();
+                    if (row.value("enabled").toBool(true) && (!joint || !passiveDamper(row))) ++active;
+                }
+            }
+            data["activeCurveCount"] = active;
+        }
         return {true,
                 task ? "已读取驱动设置。command 是插值指令，实际响应请读 post.read_drive_results。"
-                     : "已列出模型可用关节轴。传 taskId 可读取任务设置。",
+                     : "已列出关节、气室和支座。索编号查 query.model_items。传 taskId 读取任务设置。",
                 data};
     } catch (const std::exception& e) {
         return toolError(QString::fromUtf8(e.what()), "invalid_parameters", true);

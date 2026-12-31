@@ -1888,7 +1888,7 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
         struct FrameDrive {
             int row = -1;
             double baseRestLength = 0.0;
-            const gt::analysis::DrivenCableSchedule* schedule = nullptr;
+            std::vector<const gt::analysis::DrivenCableSchedule*> schedules;
         };
         std::vector<FrameDrive> frameDrives;
         {
@@ -1901,8 +1901,13 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
                         FrameDrive frameDrive;
                         frameDrive.row = lineRowOffset + static_cast<int>(i);
                         frameDrive.baseRestLength = tables.elementTable(frameDrive.row, 4);
-                        frameDrive.schedule = &drive;
-                        frameDrives.push_back(frameDrive);
+                        auto existing=std::find_if(frameDrives.begin(), frameDrives.end(),
+                            [&](const auto& prior){return prior.row==frameDrive.row;});
+                        if (existing!=frameDrives.end()) existing->schedules.push_back(&drive);
+                        else {
+                            frameDrive.schedules.push_back(&drive);
+                            frameDrives.push_back(std::move(frameDrive));
+                        }
                         break;
                     }
                 }
@@ -1924,9 +1929,11 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
             -> const gt::analysis::SolverTables& {
             for (const FrameDrive& frameDrive : frameDrives) {
                 if (frameDrive.row >= 0 && frameDrive.row < dynamicFrameTables.elementTable.rows()) {
+                    double target=frameDrive.baseRestLength;
+                    for (auto* command:frameDrive.schedules)
+                        target+=gt::analysis::drivenCableDeltaAt(*command,dynStep.time);
                     dynamicFrameTables.elementTable(frameDrive.row, 4) =
-                        std::max(frameDrive.baseRestLength * 1.0e-6, frameDrive.baseRestLength
-                            + gt::analysis::drivenCableDeltaAt(*frameDrive.schedule, dynStep.time));
+                        std::max(frameDrive.baseRestLength * 1.0e-6,target);
                 }
             }
             if (!gt::analysis::DynamicAnalysisService::applyFrictionFrameRestLengths(
@@ -4987,15 +4994,7 @@ void MainWindow::handleEditAnalysisTask() {
     refreshSceneModelBindings();
 
     gt::analysis::AnalysisTask updated;
-    if (task->typeKey == QStringLiteral("drivensimulation")) {
-        if (!ensureAnalysisPrerequisite(QStringLiteral("Driven Simulation"))) {
-            return;
-        }
-        updated = *task;
-        if (!editDrivenSimulationTask(updated)) {
-            return;
-        }
-    } else if (task->typeKey == QStringLiteral("modal")) {
+    if (task->typeKey == QStringLiteral("modal")) {
         if (!ensureAnalysisPrerequisite(QStringLiteral("模态分析"))) {
             return;
         }
@@ -5006,7 +5005,7 @@ void MainWindow::handleEditAnalysisTask() {
     } else if (task->typeKey == QStringLiteral("globalstability")) {
         openGlobalStabilityTool(task->id);
         return;
-    } else if (task->typeKey == QStringLiteral("dynamic")) {
+    } else if (task->typeKey == QStringLiteral("dynamic") || task->typeKey == QStringLiteral("drivensimulation")) {
         if (!ensureAnalysisPrerequisite(QCoreApplication::translate("CGCS", "动力时程分析"))) {
             return;
         }
@@ -5861,11 +5860,13 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
     }
     if (task.dynamicOptions.analysisType == QStringLiteral("driven")
         && task.dynamicOptions.cableDrives.empty()
+        && task.dynamicOptions.robotDynamics.value("inflationDrives").toArray().isEmpty()
+        && task.dynamicOptions.robotDynamics.value("supportDrives").toArray().isEmpty()
         && !(analysisBaselineModel() && gt::analysis::hasActiveDrives(*analysisBaselineModel(), task.dynamicOptions))
         && task.dynamicOptions.robotDynamics.value(QStringLiteral("motors")).toArray().isEmpty()) {
         warn(QCoreApplication::translate("CGCS", "驱动动力分析"),
             QCoreApplication::translate("CGCS", "该驱动分析任务没有任何驱动计划，结构会保持平衡（变形为 0）。\n"
-                           "请在分析页的关节驱动中启用至少一个轴，或添加索原长变化计划。"));
+                           "请在驱动窗口启用至少一条索、关节、支座或充气时程。"));
         return false;
     }
     // A drop from rest starts with the unbalanced weight. Keep checking any
@@ -6243,7 +6244,10 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
         }
         // The legacy model contains new span IDs. A whole-line schedule
         // must follow the inlet span during solve as well as force recovery.
-        for (auto& drive : dynOptions.cableDrives) {
+        const auto spans=dynOptions.robotDynamics.value("cableDriveSegments").toArray();
+        for (size_t i=0;i<dynOptions.cableDrives.size();++i) {
+            if (int(i)<spans.size() && spans.at(i).toInt()>0) continue;
+            auto& drive=dynOptions.cableDrives[i];
             for (const auto& cable : dynOptions.frictionalCables) {
                 if (drive.elementId == cable.originalElementId && !cable.segmentElementIds.empty()) {
                     drive.elementId = cable.segmentElementIds.front();
@@ -6541,15 +6545,17 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
                     completedTask->hasResult = !completedTask->staticResult.steps.empty();
                     completedTask->runtimeStatus =
                         completedTask->dynamicResult.completed ? QStringLiteral("completed") : QStringLiteral("failed");
+                    const bool quasiStatic = completedTask->dynamicResult.integratorUsed == "quasi_static";
                     completedTask->runtimeMessage =
-                        QStringLiteral("积分步 %1/%2 | 步长 %3 s | %4")
+                        (quasiStatic ? QStringLiteral("静力步 %1/%2 | 步长 %3 s | %4")
+                                     : QStringLiteral("积分步 %1/%2 | 步长 %3 s | %4"))
                             .arg(completedTask->dynamicResult.completedSteps)
                             .arg(completedTask->dynamicResult.totalSteps)
                             .arg(completedTask->dynamicResult.timeStepUsed > 0.0
                                      ? completedTask->dynamicResult.timeStepUsed
                                      : completedTask->dynamicOptions.timeStep,
                                  0, 'g', 4)
-                            .arg(completedTask->dynamicResult.integratorUsed);
+                            .arg(quasiStatic ? QStringLiteral("逐步静力平衡") : completedTask->dynamicResult.integratorUsed);
                     if (!completedTask->dynamicResult.completed && !completedTask->dynamicResult.warnings.empty()) {
                         const auto& notes = completedTask->dynamicResult.warnings;
                         const auto failure = std::find_if(notes.rbegin(), notes.rend(), [](const QString& note) {
@@ -6570,6 +6576,9 @@ bool MainWindow::startBackgroundDynamicAnalysisTask(gt::analysis::AnalysisTask& 
                         jobUi->statusText = completedTask->dynamicResult.completed
                                                 ? QStringLiteral("后台动力时程分析完成")
                                                 : QStringLiteral("后台动力时程分析中止（未收敛，请减小 dt）");
+                        if (quasiStatic)
+                            jobUi->statusText = completedTask->dynamicResult.completed
+                                ? QStringLiteral("逐步静力分析完成") : QStringLiteral("逐步静力分析中止");
                         jobUi->summaryText = completedTask->runtimeMessage;
                     }
                 }
@@ -8597,6 +8606,9 @@ bool MainWindow::editDynamicAnalysisTask(gt::analysis::AnalysisTask& task,
         }
         dialogTask.dynamicOptions.velocityImpacts = std::move(nodeOnlyImpacts);
     }
+    // The drive toolbar owns all target selection. In its settings window
+    // only solver, loading and contact parameters are editable.
+    dialog.setProperty("unifiedDriveHost",true);
     dialog.setTask(dialogTask, useAutomaticOutputStrideDefault);
 
     // 对话框须非模态，使断索/速度冲击目标可从视口连续点选；用 QEventLoop 等待返回。
@@ -8770,13 +8782,15 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
     }
     if (task.dynamicOptions.analysisType == QStringLiteral("driven")
         && task.dynamicOptions.cableDrives.empty()
+        && task.dynamicOptions.robotDynamics.value("inflationDrives").toArray().isEmpty()
+        && task.dynamicOptions.robotDynamics.value("supportDrives").toArray().isEmpty()
         && !(analysisBaselineModel() && gt::analysis::hasActiveDrives(*analysisBaselineModel(), task.dynamicOptions))
         && task.dynamicOptions.robotDynamics.value(QStringLiteral("motors")).toArray().isEmpty()) {
         QMessageBox::warning(
             this,
             QCoreApplication::translate("CGCS", "驱动动力分析"),
             QCoreApplication::translate("CGCS", "该驱动分析任务没有任何驱动计划，结构会保持平衡（变形为 0）。\n"
-                           "请在分析页的关节驱动中启用至少一个轴，或添加索原长变化计划。"));
+                           "请在驱动窗口启用至少一条索、关节、支座或充气时程。"));
         return false;
     }
     clearAnalysisPreviewCache();
@@ -8943,7 +8957,7 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
     struct FrameDrive {
         int row = -1;
         double baseRestLength = 0.0;
-        const gt::analysis::DrivenCableSchedule* schedule = nullptr;
+        std::vector<const gt::analysis::DrivenCableSchedule*> schedules;
     };
     std::vector<FrameDrive> frameDrives;
     {
@@ -8956,8 +8970,13 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
                     FrameDrive frameDrive;
                     frameDrive.row = lineRowOffset + static_cast<int>(i);
                     frameDrive.baseRestLength = tables.elementTable(frameDrive.row, 4);
-                    frameDrive.schedule = &drive;
-                    frameDrives.push_back(frameDrive);
+                    auto existing=std::find_if(frameDrives.begin(), frameDrives.end(),
+                        [&](const auto& prior){return prior.row==frameDrive.row;});
+                    if (existing!=frameDrives.end()) existing->schedules.push_back(&drive);
+                    else {
+                        frameDrive.schedules.push_back(&drive);
+                        frameDrives.push_back(std::move(frameDrive));
+                    }
                     break;
                 }
             }
@@ -8980,9 +8999,11 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         }
         for (const FrameDrive& frameDrive : frameDrives) {
             if (frameDrive.row >= 0 && frameDrive.row < dynamicFrameTables.elementTable.rows()) {
+                double target=frameDrive.baseRestLength;
+                for (auto* command:frameDrive.schedules)
+                    target+=gt::analysis::drivenCableDeltaAt(*command,dynStep.time);
                 dynamicFrameTables.elementTable(frameDrive.row, 4) =
-                    std::max(frameDrive.baseRestLength * 1.0e-6, frameDrive.baseRestLength
-                        + gt::analysis::drivenCableDeltaAt(*frameDrive.schedule, dynStep.time));
+                    std::max(frameDrive.baseRestLength * 1.0e-6,target);
             }
         }
         if (!gt::analysis::DynamicAnalysisService::applyFrictionFrameRestLengths(
@@ -9068,11 +9089,12 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
                                        ? task.dynamicResult.timeStepUsed
                                        : task.dynamicOptions.timeStep,
                                    0, 'g', 4)
-                              .arg(task.dynamicResult.integratorUsed);
+                              .arg(task.dynamicResult.integratorUsed == "quasi_static" ? QStringLiteral("逐步静力平衡") : task.dynamicResult.integratorUsed);
     // 未完成时把失败原因（含残差）显式带出来，便于判断是发散/奇异/容差问题。
     QString dynamicFailureReason;
     if (!task.dynamicResult.completed && !task.dynamicResult.warnings.empty()) {
-        dynamicFailureReason = task.dynamicResult.warnings.front();
+        dynamicFailureReason = task.dynamicResult.integratorUsed == "quasi_static"
+            ? task.dynamicResult.warnings.back() : task.dynamicResult.warnings.front();
         task.runtimeMessage += QStringLiteral(" | %1").arg(dynamicFailureReason);
     }
 
@@ -9377,9 +9399,6 @@ bool MainWindow::editDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
             dialog.addCurrentInflationLoadId(ref.id);
         }
     }
-    if (!findAnalysisTask(task.id) && baselineModelForLoads && gt::analysis::hasDriveAxes(*baselineModelForLoads))
-        dialog.offerJointDriveWindow();
-
     if (viewport_ != nullptr) {
         elementConnection = connect(viewport_,
                                     &SceneViewportWidget::elementSegmentPicked,
@@ -9494,12 +9513,6 @@ bool MainWindow::editDrivenSimulationTask(gt::analysis::AnalysisTask& task) {
     }
     refreshSceneModelBindings();
 
-    if (dialogCode == DrivenSimulationTaskDialog::OpenJointDrives) {
-        const auto* model = analysisBaselineModel();
-        if (!model) return false;
-        task = gt::analysis::makeJointDriveTask(task.id, dialog.resultTask().name, *model, analysisTaskState_);
-        return gt::ui::editJointDrives(this, *model, task, true);
-    }
     if (dialogCode != QDialog::Accepted) {
         return false;
     }

@@ -389,6 +389,29 @@ double symbolZoomFactor(double typicalSpacingPixels, double configuredNodeSize) 
     return std::clamp(typicalSpacingPixels * 0.3 / std::max(1.0, configuredNodeSize), 0.25, 1.0);
 }
 
+QPointF supportScreenDirection(const QVector3D& rotated) {
+    const QPointF projected(rotated.x(), -rotated.z());
+    const double length = std::hypot(projected.x(), projected.y());
+    return length > 0.2 ? projected / length : QPointF(0.0, 1.0);
+}
+
+double supportGroundV(SupportGlyph glyph) {
+    return glyph==SupportGlyph::Fixed ? 10. : glyph==SupportGlyph::Pinned ? 11.5 : 13.6;
+}
+
+// A support's foot and hatching sit away from its anchor. Include them when
+// picking a support drive, even when the ground direction projects sideways.
+QRectF supportPickBounds(QPointF anchor, QPointF down, SupportGlyph glyph, double zoom) {
+    const double ui=std::max(0.75,double(gt::ui::UiScale::instance().scale()));
+    const double size=.85*ui*zoom;
+    const QPointF side(-down.y(),down.x());
+    const QPointF halfWidth=side*(11.5*size);
+    const QPointF foot=anchor+down*(2.4*ui*std::max(zoom,.4)
+                              +size*(supportGroundV(glyph)+(zoom>.75 ? 4.2 : 0.)));
+    const QPolygonF box{anchor-halfWidth,anchor+halfWidth,foot+halfWidth,foot-halfWidth};
+    return box.boundingRect();
+}
+
 // zoomFactor follows the node size; crowdFactor < 1 shrinks crowded symbols.
 // Small symbols drop the hatching so a dense row reads as one ground line.
 void drawSupportMarker(QPainter& painter,
@@ -412,24 +435,21 @@ void drawSupportMarker(QPainter& painter,
     // Glyph in local units: u across, v from the node toward the ground.
     QPainterPath body;
     QVector<QPair<QPointF, double>> rollers;
-    double groundV = 0.0;
+    const double groundV = supportGroundV(glyph);
     switch (glyph) {
     case SupportGlyph::Fixed:
         body.addPolygon(QPolygonF{at(-6.0, 0.0), at(6.0, 0.0), at(6.0, 10.0), at(-6.0, 10.0)});
         body.closeSubpath();
-        groundV = 10.0;
         break;
     case SupportGlyph::Pinned:
         body.addPolygon(QPolygonF{at(0.0, 0.0), at(7.0, 11.5), at(-7.0, 11.5)});
         body.closeSubpath();
-        groundV = 11.5;
         break;
     case SupportGlyph::Roller:
         body.addPolygon(QPolygonF{at(0.0, 0.0), at(7.0, 9.0), at(-7.0, 9.0)});
         body.closeSubpath();
         rollers.push_back({at(-3.9, 11.3), 2.3 * s});
         rollers.push_back({at(3.9, 11.3), 2.3 * s});
-        groundV = 13.6;
         break;
     }
 
@@ -10533,15 +10553,6 @@ void SceneViewportWidget::renderForegroundOverlay(QPainter& painter,
             }
         }
 
-        const auto supportScreenDirection = [this](const gt::model::Constraint& constraint) {
-            // Orthographic view: a unit direction projects to at most unit length.
-            // Looking (almost) along it, fall back to screen-down.
-            const QVector3D rotated = applyViewRotation(supportGroundDirection(constraint), QVector3D());
-            const QPointF projected(rotated.x(), -rotated.z());
-            const double length = std::hypot(projected.x(), projected.y());
-            return length > 0.2 ? projected / length : QPointF(0.0, 1.0);
-        };
-
         // Shrink each support symbol toward its nearest 3D neighbour (converted to pixels
         // via frame.scale * zoomScale_) so a dense boundary row stays readable while keeping
         // symbol sizes invariant under view rotation.
@@ -10615,7 +10626,7 @@ void SceneViewportWidget::renderForegroundOverlay(QPainter& painter,
                 }
                 const QString typeKey = constraint.type.trimmed().toLower();
                 if (typeKey == QStringLiteral("support")) {
-                    const QPointF groundDirection = supportScreenDirection(constraint);
+                    const QPointF groundDirection = supportScreenDirection(applyViewRotation(supportGroundDirection(constraint), {}));
                     const SupportGlyph glyph = supportGlyphFor(constraint);
                     for (int subnodeId : constraint.subnodeIds) {
                         QPointF p;
@@ -10679,7 +10690,7 @@ void SceneViewportWidget::renderForegroundOverlay(QPainter& painter,
 
             painter.setRenderHint(QPainter::Antialiasing, true);
             if (typeKey == QStringLiteral("support")) {
-                const QPointF groundDirection = supportScreenDirection(constraint);
+                const QPointF groundDirection = supportScreenDirection(applyViewRotation(supportGroundDirection(constraint), {}));
                 const SupportGlyph glyph = supportGlyphFor(constraint);
                 for (int i = 0; i < anchors.size(); ++i) {
                     drawSupportMarker(painter, anchors[i], groundDirection, glyph, overlayUi, symbolZoom,
@@ -11067,6 +11078,7 @@ void SceneViewportWidget::renderForegroundOverlay(QPainter& painter,
         if (!drivePreviews_.isEmpty() && !galleryCell) {
             renderDrivePreview(painter, viewRect, frame, previewPointMap, overlayUi, overlayFontScale);
         }
+        const bool drivePick=property("driveSelectionActive").toBool();
         const auto visiblePreviewSegments = activePreviewSegments() + measurementSegments_;
         for (const PreviewSegment& segment : visiblePreviewSegments) {
             QPointF a;
@@ -11075,7 +11087,11 @@ void SceneViewportWidget::renderForegroundOverlay(QPainter& painter,
                 || !previewScreenPoint(segment.endSubnodeId, &b)) {
                 continue;
             }
-            painter.setPen(QPen(segment.color, sp(2.2), segment.style, Qt::RoundCap, Qt::RoundJoin));
+            if (drivePick) {
+                painter.setPen(QPen(QColor(20,25,32,215),sp(6.5),Qt::SolidLine,Qt::RoundCap));
+                painter.drawLine(a,b);
+            }
+            painter.setPen(QPen(segment.color, sp(drivePick ? 4. : 2.2), segment.style, Qt::RoundCap, Qt::RoundJoin));
             painter.drawLine(a, b);
         }
         for (const PreviewMarker& marker : previewMarkers_) {
@@ -11094,6 +11110,28 @@ void SceneViewportWidget::renderForegroundOverlay(QPainter& painter,
             markerFont.setPointSizeF((marker.emphasis ? 10.5 : 8.0) * overlayFontScale);
             markerFont.setBold(marker.emphasis);
             painter.setFont(markerFont);
+            if (drivePick && marker.emphasis && !marker.label.isEmpty()) {
+                // Keep the focused joint readable over nearby constraints and body faces.
+                painter.save();
+                painter.setPen(QPen(QColor("#111b27"),sp(4.0)));
+                painter.setBrush(marker.color);
+                painter.drawEllipse(p,sp(8.0),sp(8.0));
+                painter.setPen(QPen(marker.color,sp(2.0)));
+                painter.setBrush(Qt::NoBrush);
+                painter.drawEllipse(p,sp(12.0),sp(12.0));
+                const QFontMetricsF fm(markerFont);
+                const QSizeF size(fm.horizontalAdvance(marker.label)+sp(10.),fm.height()+sp(3.));
+                QRectF badge(p+QPointF(sp(14.),-size.height()-sp(4.)),size);
+                if (badge.right()>safeRect.right()-sp(8.)) badge.moveRight(p.x()-sp(14.));
+                if (badge.top()<safeRect.top()) badge.moveTop(p.y()+sp(4.));
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(QColor("#101924"));
+                painter.drawRoundedRect(badge,sp(4.),sp(4.));
+                painter.setPen(marker.color);
+                painter.drawText(badge,Qt::AlignCenter,marker.label);
+                painter.restore();
+                continue;
+            }
             if (marker.emphasis) {
                 painter.setPen(QPen(QColor(255, 255, 255, 245), sp(2.4)));
                 painter.setBrush(QColor(marker.color.red(), marker.color.green(), marker.color.blue(), 72));
@@ -11660,6 +11698,10 @@ bool SceneViewportWidget::shouldRenderInflationLoadBySelection(int loadId) const
 }
 
 bool SceneViewportWidget::shouldRenderConstraintBySelection(int constraintId) const {
+    if (pickMode_ == PickMode::Constraint && elementPickFilterActive_
+        && !elementPickFilterIdSet_.contains(constraintId)) {
+        return false;
+    }
     if (elementPickFilterActiveForElementPick()) {
         return false;
     }
@@ -12930,6 +12972,9 @@ int SceneViewportWidget::nearestConstraintAt(const QPointF& screenPoint,
         return 0;
     }
 
+    const bool drivePick=pickMode_==PickMode::Constraint && property("driveSelectionActive").toBool();
+    const double supportZoom=drivePick && displayStyle_.adaptiveNodeSize
+        ? symbolZoomFactor(typicalNodeSpacing()*frame.scale*zoomScale_,displayStyle_.nodeSize) : 1.;
     auto considerPoint = [&](int constraintId, const QPointF& point) {
         const QPointF delta = point - screenPoint;
         const double distance = std::hypot(delta.x(), delta.y());
@@ -12963,6 +13008,15 @@ int SceneViewportWidget::nearestConstraintAt(const QPointF& screenPoint,
             }
             anchors.push_back(point);
             considerPoint(constraint.id, point);
+            if (drivePick && typeKey==QStringLiteral("support")) {
+                const auto down=supportScreenDirection(applyViewRotation(supportGroundDirection(constraint), {}));
+                const auto bounds=supportPickBounds(point,down,supportGlyphFor(constraint),supportZoom);
+                if (bounds.adjusted(-2,-2,2,2).contains(screenPoint)) {
+                    const QPointF nearest(std::clamp(screenPoint.x(),bounds.left(),bounds.right()),
+                                          std::clamp(screenPoint.y(),bounds.top(),bounds.bottom()));
+                    considerPoint(constraint.id,nearest);
+                }
+            }
         }
 
         considerSegment(constraint.id, anchors, 0, 1);
@@ -13694,6 +13748,7 @@ void SceneViewportWidget::updateSelectionFromRect(Qt::KeyboardModifiers modifier
     // Element/boundary pickers can own their member lists outside this viewport. Deliver
     // empty boxes too, so an unmodified box can clear those pending targets.
     if (ownerSubnodeIds.isEmpty() && hitItems.isEmpty()
+        && !(pickMode_ == PickMode::Constraint && elementPickFilterActive_)
         && pickMode_ != PickMode::Element && pickMode_ != PickMode::Boundary) {
         if (!modifiers.testFlag(Qt::ShiftModifier) && !modifiers.testFlag(Qt::ControlModifier)) {
             clearSelectionInternal(true);
@@ -14154,6 +14209,9 @@ SceneViewportWidget::BoxSelectionHits SceneViewportWidget::collectSelectionHits(
     }
 
     if (displayOptions_.showConstraints) {
+        const bool drivePick=pickMode_==PickMode::Constraint && property("driveSelectionActive").toBool();
+        const double supportZoom=drivePick && displayStyle_.adaptiveNodeSize
+            ? symbolZoomFactor(typicalNodeSpacing()*frame.scale*zoomScale_,displayStyle_.nodeSize) : 1.;
         for (const auto& constraint : guiModel_->constraints()) {
             if (!shouldRenderConstraintBySelection(constraint.id)) {
                 continue;
@@ -14168,7 +14226,11 @@ SceneViewportWidget::BoxSelectionHits SceneViewportWidget::collectSelectionHits(
                     continue;
                 }
                 anchors.push_back(p);
-                const QRectF markerRect(p.x() - 8.0, p.y() + 4.0, 16.0, 11.0);
+                QRectF markerRect(p.x() - 8.0, p.y() + 4.0, 16.0, 11.0);
+                if (drivePick && constraint.type.trimmed().compare("support",Qt::CaseInsensitive)==0) {
+                    const auto down=supportScreenDirection(applyViewRotation(supportGroundDirection(constraint), {}));
+                    markerRect=supportPickBounds(p,down,supportGlyphFor(constraint),supportZoom);
+                }
                 if (useCrossing && (box.intersects(markerRect) || box.contains(p))) {
                     hitConstraint = true;
                     break;

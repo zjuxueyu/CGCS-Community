@@ -2237,37 +2237,8 @@ void MainWindow::openDrivenDynamicTool() {
                                  QCoreApplication::translate("CGCS", "请切换到分析工作区后再使用驱动动力分析。"));
         return;
     }
-    if (!ensureAnalysisPrerequisite(QStringLiteral("驱动动力分析"))) {
-        return;
-    }
-    if (analysisBaselineModel() == nullptr) {
-        QMessageBox::warning(this,
-                             QCoreApplication::translate("CGCS", "驱动动力分析"),
-                             QCoreApplication::translate("CGCS", "没有可用于分析的设计模型。"));
-        return;
-    }
-
-    // 复用动力时程弹窗，分析类型预选到"驱动分析"（用户无需再切下拉）。
-    const int newTaskId = gt::analysis::nextTaskId(analysisTaskState_);
-    gt::analysis::AnalysisTask newTask = gt::analysis::makeDynamicTask(
-        newTaskId,
-        QCoreApplication::translate("CGCS", "驱动动力 %1").arg(analysisTaskState_.tasks.size() + 1));
-    gt::analysis::DynamicAnalysisOptions& opt = newTask.dynamicOptions;
-    opt.analysisType = QStringLiteral("driven");
-    opt.integrator = gt::analysis::DynamicIntegrator::HHTAlpha; // 驱动起停有加速度阶跃→默认数值阻尼
-    opt.hhtAlpha = -0.05;
-    opt.massModel = QStringLiteral("lumped");
-
-    if (!editDynamicAnalysisTask(newTask, true)) {
-        return;
-    }
-    analysisTaskState_.tasks.push_back(std::move(newTask));
-    refreshTaskTreeView();
-    if (QTreeWidgetItem* taskItem = findAnalysisTaskTreeItem(taskTree_, newTaskId)) {
-        taskTree_->setCurrentItem(taskItem);
-    }
-    markProjectDirty();
-    setStatusOverrideText(QCoreApplication::translate("CGCS", "已创建驱动动力任务，在任务上右键运行分析。"));
+    // The toolbox and the toolbar must edit the same kind of drive task.
+    if (auto* drive = findChild<QToolButton*>("analysisDrive")) drive->click();
 }
 
 void MainWindow::openModelHealthCheckTool() {

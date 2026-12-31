@@ -428,6 +428,7 @@ add_executable(general_tensegrity_native
     src/export/MainWindowCalculationReport.cpp
     src/ai/tools/MainWindowAiAnalysisTools.cpp
     src/ai/tools/AiDrives.cpp
+    src/ai/tools/AiDriveChannels.cpp
     src/ai/tools/AiTurnedParts.cpp
     src/geometry/TurnedPart.h
     src/ai/tools/AiViewportRendering.h
@@ -435,6 +436,7 @@ add_executable(general_tensegrity_native
     src/rendering/RenderFields.h
     src/ai/tools/MainWindowAiAssets.cpp
     src/ai/tools/AiDrives.h
+    src/ai/tools/AiDriveChannels.h
     src/ai/tools/AiDriveResults.inl
     src/ai/tools/AiCableJump.inl
     src/ai/tools/MainWindowAiAdvancedModelTools.cpp
@@ -466,6 +468,11 @@ add_executable(general_tensegrity_native
     src/analysis/DrivenTimeHistory.cpp
     src/analysis/DrivenTimeHistory.h
     src/analysis/DriveTimePath.h
+    src/analysis/CableDriveSegments.h
+    src/analysis/SupportDrivePath.h
+    src/analysis/DriveEquilibrium.cpp
+    src/analysis/DriveEquilibrium.h
+    src/analysis/DynamicInflationDrives.h
     src/analysis/PressureFrameForces.h
     src/analysis/DrivenSimulationService.h
     src/analysis/DrivenSimulationTypes.h
@@ -475,6 +482,14 @@ add_executable(general_tensegrity_native
     src/dialogs/JointDrivePanel.cpp
     src/dialogs/JointDrivePanel.h
     src/dialogs/JointDriveDialog.cpp
+    src/dialogs/MotorLimitsDialog.cpp
+    src/dialogs/MotorLimitsDialog.h
+    src/dialogs/DriveSelectionDialog.cpp
+    src/dialogs/DriveSelectionDialog.h
+    src/dialogs/SteppedDriveAdapter.cpp
+    src/dialogs/SteppedDriveAdapter.h
+    src/dialogs/ActuatorSchedules.cpp
+    src/dialogs/ActuatorSchedules.h
     src/dialogs/JointDriveDialog.h
     src/analysis/JointDriveTasks.cpp
     src/analysis/JointDriveTasks.h

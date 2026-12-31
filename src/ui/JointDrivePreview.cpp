@@ -11,6 +11,7 @@
 #include <QApplication>
 #include <QHash>
 #include <QJsonObject>
+#include <QLineF>
 #include <QLinearGradient>
 #include <QRadialGradient>
 #include <QMouseEvent>
@@ -19,6 +20,7 @@
 #include <QWheelEvent>
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace gt::ui {
 namespace {
@@ -29,22 +31,27 @@ QString label(const char* chinese, const char* english) {
     return QString::fromUtf8(isEnglish() ? english : chinese);
 }
 
-// Only angle/position commands have a kinematic interpretation. Keep the
-// response of torque, velocity and power controllers in the dynamic solver.
+// Prescribed speeds determine the target pose by integration. Finite
+// speed, torque and power controllers need a dynamic response instead.
 bool positionAt(const QJsonObject& drive, double time, double& result) {
     const QString mode = drive.value("mode").toString();
     if (mode != "ideal" && mode != "position")
         return false;
     model::JointMotor motor;
+    motor.mode = mode;
+    motor.idealVelocity = mode == "ideal" && drive.value("idealVelocity").toBool();
     motor.points.clear();
     for (const auto& entry : drive.value("points").toArray()) {
         const auto row = entry.toArray();
-        if (row.size() < 2 || !row[0].isDouble() || !row[1].isDouble())
+        if (row.size() < 2 || !row[0].isDouble() || !row[1].isDouble() ||
+            (motor.idealVelocity && (row.size() < 3 || !row[2].isDouble())))
             return false;
         const double t = row[0].toDouble(), position = row[1].toDouble();
-        if (!std::isfinite(t) || !std::isfinite(position) || (!motor.points.empty() && t <= motor.points.back()[0]))
+        const double speed = mode == "ideal" && row.size() >= 3 ? row[2].toDouble() : 0.;
+        if (!std::isfinite(t) || !std::isfinite(position) || !std::isfinite(speed) ||
+            (!motor.points.empty() && t <= motor.points.back()[0]))
             return false;
-        motor.points.push_back({t, position, 0., 0.});
+        motor.points.push_back({t, position, speed, 0.});
     }
     if (motor.points.empty())
         return false;
@@ -101,6 +108,12 @@ enum class Member { Cable, Rod, Beam };
 struct Segment {
     Pin a, b;
     Member type;
+    int elementId;
+};
+
+struct Membrane {
+    int id;
+    Pin a, b, c;
 };
 
 // A node-only rigid body has no surface mesh. Show its projected pin
@@ -134,9 +147,19 @@ struct JointDrivePreview::Scene {
     std::vector<Body> bodies;
     std::vector<Joint> joints;
     std::vector<Segment> segments;
+    std::vector<Membrane> membranes;
+    QSet<int> eligibleCables, selectedCables, selectedMembranes;
+    QHash<int, QString> memberNames;
+    // Routes are hit-tested against the very same screen-space segments that were painted.
+    std::vector<std::pair<int, QLineF>> cableHits;
+    int hoveredCable = -1;
+    bool boxing = false;
+    QString defaultToolTip;
     std::vector<std::pair<model::Element,QJsonObject>> shapedMembers;
     QHash<int,Pin> shapePins;
     std::vector<Pin> supports;
+    std::vector<int> supportIds;
+    int selectedConstraint = -1;
     QHash<int, int> jointIndex;
     std::vector<std::pair<int, bool>> order;
     std::vector<std::pair<int, QPointF>> hits;
@@ -178,6 +201,7 @@ struct JointDrivePreview::Scene {
                 const auto support = pins.value(c.subnodeIds.front());
                 bodies[support.body].fixed = true;
                 supports.push_back(support);
+                supportIds.push_back(c.id);
             }
         }
         for (const auto& c : model.constraints()) {
@@ -210,16 +234,23 @@ struct JointDrivePreview::Scene {
             bodies[b.body].incoming = true;
             joints.push_back(std::move(joint));
         }
-        auto segment = [&](int a, int b, Member type) {
+        auto segment = [&](int a, int b, Member type, int elementId = -1) {
             if (pins.contains(a) && pins.contains(b))
-                segments.push_back({pins.value(a), pins.value(b), type});
+                segments.push_back({pins.value(a), pins.value(b), type, elementId});
         };
         for (const auto& beam : model.beamElements())
             if (beam.enabled)
                 segment(beam.startSubnodeId, beam.endSubnodeId, Member::Beam);
         for (const auto& element : model.elements()) {
+            if (model::isMembraneElement(element)) {
+                const auto& ids = element.subnodeIds;
+                if (ids.size() == 3 && pins.contains(ids[0]) && pins.contains(ids[1]) && pins.contains(ids[2]))
+                    membranes.push_back({element.id, pins.value(ids[0]), pins.value(ids[1]), pins.value(ids[2])});
+                continue;
+            }
             if (!model::isLineElement(element))
                 continue;
+            memberNames.insert(element.id, element.name);
             const auto pulley = model::linePulleySettings(model,element);
             if (model::isAxialSpring(element) || !pulley.isEmpty()) {
                 shapedMembers.emplace_back(element,pulley);
@@ -228,7 +259,7 @@ struct JointDrivePreview::Scene {
             }
             for (size_t i = 1; i < element.subnodeIds.size(); ++i)
                 segment(element.subnodeIds[i - 1], element.subnodeIds[i],
-                        model::isCableRole(element.role) ? Member::Cable : Member::Rod);
+                        model::isCableRole(element.role) ? Member::Cable : Member::Rod, element.id);
         }
         // Start with all supported bodies, then free roots. Revisiting a
         // body through a new edge implies a loop or conflicting supports.
@@ -267,6 +298,38 @@ struct JointDrivePreview::Scene {
                 }
     }
 
+    int cableAt(QPointF cursor) const {
+        double nearest = dp(8);
+        int id = -1;
+        for (const auto& [element, line] : cableHits) {
+            if (!eligibleCables.contains(element)) continue;
+            const auto d = line.p2() - line.p1();
+            const double len2 = QPointF::dotProduct(d, d);
+            const double u = len2 > 0. ? std::clamp(QPointF::dotProduct(cursor - line.p1(), d) / len2, 0., 1.) : 0.;
+            const double distance = QLineF(cursor, line.pointAt(u)).length();
+            if (distance < nearest || (distance == nearest && selectedCables.contains(id))) {
+                nearest = distance;
+                id = element;
+            }
+        }
+        return id;
+    }
+
+    QSet<int> cablesIn(QRectF box) const {
+        QSet<int> ids;
+        const QLineF edges[] = {{box.topLeft(), box.topRight()}, {box.topRight(), box.bottomRight()},
+                                {box.bottomRight(), box.bottomLeft()}, {box.bottomLeft(), box.topLeft()}};
+        for (const auto& [element, line] : cableHits) {
+            if (!eligibleCables.contains(element) || ids.contains(element)) continue;
+            if (box.contains(line.p1()) || box.contains(line.p2()) ||
+                std::any_of(std::begin(edges), std::end(edges), [&](const auto& edge) {
+                    return line.intersects(edge) == QLineF::BoundedIntersection;
+                }))
+                ids.insert(element);
+        }
+        return ids;
+    }
+
     int pick(QPointF cursor) const {
         double radius = dp(13);
         int nearest = -1;
@@ -284,20 +347,47 @@ struct JointDrivePreview::Scene {
 JointDrivePreview::JointDrivePreview(const model::GuiModel& model, QWidget* parent)
     : QWidget(parent), scene_(std::make_unique<Scene>(model)) {
     setObjectName("jointDrivePreview");
-    setAccessibleName(label("关节目标姿态示意", "Joint target pose preview"));
+    setAccessibleName(label("结构与驱动预览", "Structure and drive preview"));
     setMouseTracking(true);
     setMinimumSize(dps(270, 185));
     setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     setCursor(Qt::OpenHandCursor);
     setToolTip(label("点击选择关节，左键旋转，右键平移，滚轮缩放，双击复位。\n"
-                     "预览仅显示固定基座的位置目标，不计算接触、惯性或弹性变形。\n"
-                     "闭环、多重支承或仅有非位置指令时显示参考构型。",
+                     "预览显示固定基座下的位置目标和理想速度积分得到的姿态，不计算接触、惯性或弹性变形。\n"
+                     "闭环、多重支承或没有目标姿态时显示参考构型。",
                      "Click a joint to select. Drag to orbit, right-drag to pan, scroll to zoom and double-click to reset.\n"
-                     "Position targets only, with the base held fixed. Contact, inertia and elastic deformation are omitted.\n"
-                     "Closed loops, multiple supports or no position commands show the reference pose."));
+                     "Shows position targets and integrated ideal speeds with a fixed base. Omits contact, inertia and deformation.\n"
+                     "Closed loops, multiple supports or no target pose show the reference pose."));
 }
 
 JointDrivePreview::~JointDrivePreview() = default;
+
+void JointDrivePreview::setCableSelection(const QSet<int>& eligible, const QSet<int>& selected) {
+    auto& s = *scene_;
+    if (s.eligibleCables == eligible && s.selectedCables == selected) return;
+    if (s.eligibleCables.isEmpty() != eligible.isEmpty()) {
+        if (!eligible.isEmpty()) {
+            s.defaultToolTip = toolTip();
+            setToolTip(label("点选索，Shift + 左键拖动框选。连续索点选任意一段即可。\n"
+                             "左键旋转，右键平移，滚轮缩放，双击复位。",
+                             "Click cables or Shift-drag to cross-select. Any span picks its full cable.\n"
+                             "Drag to orbit, right-drag to pan, scroll to zoom, double-click to reset."));
+        } else {
+            setToolTip(s.defaultToolTip);
+        }
+        s.boxing = false;
+    }
+    s.eligibleCables = eligible;
+    s.selectedCables = selected;
+    if (!eligible.contains(s.hoveredCable)) s.hoveredCable = -1;
+    update();
+}
+
+void JointDrivePreview::setHighlightedMembranes(const QSet<int>& elementIds) {
+    if (scene_->selectedMembranes == elementIds) return;
+    scene_->selectedMembranes = elementIds;
+    update();
+}
 
 void JointDrivePreview::setAccentColor(const QColor& color) {
     if (scene_->accent != color) {
@@ -309,6 +399,7 @@ void JointDrivePreview::setAccentColor(const QColor& color) {
 void JointDrivePreview::setFrame(const QJsonArray& drives, double seconds, int selectedJoint, const QString& selectedAxis) {
     auto& s = *scene_;
     s.selected = s.jointIndex.value(selectedJoint, -1);
+    s.selectedConstraint = selectedJoint;
     s.axis = selectedAxis;
     s.time = std::isfinite(seconds) ? seconds : 0.;
     s.hasCommands = s.hasTargets = false;
@@ -348,12 +439,15 @@ void JointDrivePreview::setFrame(const QJsonArray& drives, double seconds, int s
 void JointDrivePreview::paintEvent(QPaintEvent*) {
     auto& s = *scene_;
     s.hits.clear();
+    s.cableHits.clear();
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     const bool dark = palette().color(QPalette::Window).lightness() < 128;
     const QColor paper(dark ? "#172331" : "#f8fbfe"), ink(dark ? "#c6d7ea" : "#425974");
     const QColor edge(dark ? "#34485a" : "#d8e2ec");
     const QColor accent = s.accent.isValid() ? s.accent : QColor(dark ? "#60b9ff" : "#1675d1");
+    const QColor selectedColor = s.eligibleCables.isEmpty() && s.accent.isValid()
+                                 ? s.accent : QColor(dark ? "#ffca63" : "#d76713");
     const QRectF canvas = QRectF(rect()).adjusted(.5, .5, -.5, -.5);
     QPainterPath mask;
     mask.addRoundedRect(canvas, dp(8), dp(8));
@@ -395,6 +489,11 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
     for (const auto& link : s.segments) {
         includePin(link.a);
         includePin(link.b);
+    }
+    for (const auto& m : s.membranes) {
+        includePin(m.a);
+        includePin(m.b);
+        includePin(m.c);
     }
     for (const auto& a : s.supports)
         includePin(a);
@@ -448,6 +547,7 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
         QPolygonF vertices;
         QColor color;
         bool mesh;
+        bool membrane = false;
     };
     std::vector<Surface> surfaces;
     const V light = (.55 * forward + .8 * up - .35 * right).normalized();
@@ -455,6 +555,16 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
     if (s.selected >= 0) {
         const auto& joint = s.joints[s.selected];
         active = s.bodies[joint.b].fixed && !s.bodies[joint.a].fixed ? joint.a : joint.b;
+    }
+    auto worldPin = [&](const Pin& a) -> V { return s.bodies[a.body].pose * a.point; };
+    for (const auto& face : s.membranes) {
+        const V a = worldPin(face.a), b = worldPin(face.b), c = worldPin(face.c);
+        const bool marked = s.selectedMembranes.contains(face.id);
+        QColor color = marked ? selectedColor : QColor(dark ? "#608bb3" : "#64809c");
+        const V normal = (b - a).cross(c - a).normalized();
+        color = color.lighter(int(88. + 22. * std::abs(normal.dot(light))));
+        color.setAlpha(marked ? 190 : s.selectedMembranes.isEmpty() ? 112 : 55);
+        surfaces.push_back({forward.dot(a + b + c) / 3., {project(a), project(b), project(c)}, color, false, true});
     }
     for (int i = 0; i < int(s.bodies.size()); ++i) {
         const auto& body = s.bodies[i];
@@ -496,17 +606,28 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
             p.setPen(QPen(face.color, dp(6), Qt::SolidLine, Qt::RoundCap));
             p.drawLine(path[0], path[1]);
         } else {
-            p.setPen(QPen(face.mesh ? face.color : face.color.darker(130), face.mesh ? .7 : dp(1)));
+            p.setPen(QPen(face.mesh ? face.color : face.color.darker(130), face.mesh || face.membrane ? .7 : dp(1)));
             p.drawPolygon(path);
         }
     }
-    auto pin = [&](const Pin& a) { return project(s.bodies[a.body].pose * a.point); };
+    auto pin = [&](const Pin& a) { return project(worldPin(a)); };
     const QColor cableColor(dark ? "#49b6ab" : "#22857e");
+    const bool selecting = !s.eligibleCables.isEmpty();
+    auto drawMember = [&](int id, QPointF a, QPointF b, Member kind) {
+        const bool eligible = selecting && s.eligibleCables.contains(id);
+        const bool cable = eligible || kind == Member::Cable;
+        const bool beam = kind == Member::Beam;
+        if (eligible || s.selectedCables.contains(id))
+            s.cableHits.emplace_back(id, QLineF(a, b));
+        QColor color = beam ? QColor("#eb9437") : cable ? cableColor : ink;
+        if (selecting && !eligible) color.setAlpha(100);
+        else if (!selecting && !s.selectedCables.isEmpty() && !s.selectedCables.contains(id))
+            color.setAlpha(110);
+        p.setPen(QPen(color, dp(eligible ? 2.3 : beam ? 4 : cable ? 1.5 : 2.5), Qt::SolidLine, Qt::RoundCap));
+        p.drawLine(a, b);
+    };
     for (const auto& link : s.segments) {
-        const bool beam = link.type == Member::Beam, cable = link.type == Member::Cable;
-        const QColor color = beam ? QColor("#eb9437") : cable ? cableColor : ink;
-        p.setPen(QPen(color, dp(beam ? 4 : cable ? 1.5 : 2.5), Qt::SolidLine, Qt::RoundCap));
-        p.drawLine(pin(link.a), pin(link.b));
+        drawMember(link.elementId, pin(link.a), pin(link.b), link.type);
     }
     auto locate=[&](int id,QVector3D* out) {
         const auto it=s.shapePins.constFind(id);
@@ -531,18 +652,37 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
                 if(!locate(id,&v)) { path.clear(); break; }
                 path.push_back(v);
             }
-            p.setPen(QPen(cableColor,dp(1.5),Qt::SolidLine,Qt::RoundCap));
-            for(size_t i=1;i<path.size();++i) p.drawLine(screen(path[i-1]),screen(path[i]));
+            for (size_t i = 1; i < path.size(); ++i)
+                drawMember(e.id, screen(path[i-1]), screen(path[i]), Member::Cable);
+        }
+    }
+    // Draw full routes over the mesh and over crossing lines. A dark/light
+    // outline keeps them visible against both the mesh and the canvas.
+    for (int pass = 0; pass < 2; ++pass) {
+        for (const auto& [id, line] : s.cableHits) {
+            const bool hovered = id == s.hoveredCable;
+            if (!hovered && !s.selectedCables.contains(id)) continue;
+            const auto color = hovered ? QColor(dark ? "#ffffff" : "#1475d1") : selectedColor;
+            p.setPen(QPen(pass ? color : paper, dp(pass ? 3.2 : 5.5), Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(line);
+            if (pass && !selecting && line.length()<dp(18)) {
+                p.setPen(QPen(color,dp(1.6)));
+                p.setBrush(Qt::NoBrush);
+                p.drawEllipse(line.center(),dp(5),dp(5));
+            }
         }
     }
     p.setPen(QPen(ink, dp(1)));
     p.setBrush(paper);
-    for (const auto& support : s.supports) {
-        const auto a = pin(support);
-        const int r = dp(6);
+    for (size_t i=0; i<s.supports.size(); ++i) {
+        const auto a = pin(s.supports[i]);
+        const bool selected=s.supportIds[i]==s.selectedConstraint;
+        p.setPen(QPen(selected ? selectedColor : ink, dp(selected ? 2 : 1)));
+        p.setBrush(selected ? selectedColor : paper);
+        const int r = dp(selected ? 10 : 6);
         p.drawPolygon(QPolygonF{a, a + QPointF(-r, r), a + QPointF(r, r)});
     }
-    for (int index = 0; index <= int(s.joints.size()); ++index) {
+    for (int index = 0; !selecting && index <= int(s.joints.size()); ++index) {
         const bool selected = index == int(s.joints.size());
         if (selected ? s.selected < 0 : index == s.selected)
             continue;
@@ -592,10 +732,26 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
         p.drawText(QRectF(a.x() - dp(7), a.y() - dp(8), dp(14), dp(16)), Qt::AlignCenter,
                    QString(QChar('X' + i)));
     }
-    if (s.referenceOnly || (s.hasCommands && !s.hasTargets)) {
+    if (selecting && s.hoveredCable >= 0) {
+        const QString name = QString("#%1  %2").arg(s.hoveredCable).arg(s.memberNames.value(s.hoveredCable)).trimmed();
+        const QString text = p.fontMetrics().elidedText(name, Qt::ElideRight, width() - dp(56));
+        const QRectF badge(dp(10), dp(10), p.fontMetrics().horizontalAdvance(text) + dp(20), dp(24));
+        p.setBrush(paper);
+        p.setPen(QPen(cableColor, 1.));
+        p.drawRoundedRect(badge, dp(5), dp(5));
+        p.setPen(ink);
+        p.drawText(badge, Qt::AlignCenter, text);
+    } else if (s.referenceOnly || (s.hasCommands && !s.hasTargets)) {
         p.setPen(ink);
         p.drawText(rect().adjusted(dp(12), dp(10), -dp(12), -dp(10)), Qt::AlignTop | Qt::AlignRight,
                    label("参考构型", "Reference pose"));
+    }
+    if (s.boxing && s.dragging) {
+        QColor fill = selectedColor;
+        fill.setAlpha(40);
+        p.setPen(QPen(selectedColor, dp(1), Qt::DashLine));
+        p.setBrush(fill);
+        p.drawRect(QRectF(s.press, s.last).normalized());
     }
     p.setClipping(false);
     p.setPen(edge);
@@ -604,22 +760,40 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
 }
 
 void JointDrivePreview::mousePressEvent(QMouseEvent* event) {
-    scene_->last = scene_->press = event->position();
-    scene_->dragging = false;
-    setCursor(Qt::ClosedHandCursor);
+    auto& s = *scene_;
+    s.last = s.press = event->position();
+    s.dragging = false;
+    s.boxing = event->button() == Qt::LeftButton && event->modifiers().testFlag(Qt::ShiftModifier)
+               && !s.eligibleCables.isEmpty();
+    setCursor(s.boxing ? Qt::CrossCursor : Qt::ClosedHandCursor);
 }
 
 void JointDrivePreview::mouseMoveEvent(QMouseEvent* event) {
     auto& s = *scene_;
     if (event->buttons() == Qt::NoButton) {
-        setCursor(s.pick(event->position()) >= 0 ? Qt::PointingHandCursor : Qt::OpenHandCursor);
+        if (s.eligibleCables.isEmpty()) {
+            setCursor(onJointSelected && s.pick(event->position()) >= 0 ? Qt::PointingHandCursor : Qt::OpenHandCursor);
+            return;
+        }
+        const int hover = s.cableAt(event->position());
+        if (s.hoveredCable != hover) {
+            s.hoveredCable = hover;
+            update();
+        }
+        setCursor(event->modifiers().testFlag(Qt::ShiftModifier) ? Qt::CrossCursor
+                  : hover >= 0 ? Qt::PointingHandCursor : Qt::OpenHandCursor);
         return;
     }
     if (!s.dragging && (event->position() - s.press).manhattanLength() < QApplication::startDragDistance())
         return;
     s.dragging = true;
+    s.hoveredCable = -1;
     const auto d = event->position() - s.last;
     s.last = event->position();
+    if (s.boxing) {
+        update();
+        return;
+    }
     if (event->buttons() & Qt::LeftButton) {
         s.yaw -= .01 * d.x();
         s.elevation = std::clamp(s.elevation + .01 * d.y(), -1.52, 1.52);
@@ -632,7 +806,24 @@ void JointDrivePreview::mouseMoveEvent(QMouseEvent* event) {
 void JointDrivePreview::mouseReleaseEvent(QMouseEvent* event) {
     setCursor(Qt::OpenHandCursor);
     auto& s = *scene_;
-    if (s.dragging || event->button() != Qt::LeftButton || !onJointSelected)
+    const bool rectangle = s.boxing && s.dragging;
+    s.boxing = false;
+    if (event->button() != Qt::LeftButton)
+        return;
+    if (!s.eligibleCables.isEmpty()) {
+        QSet<int> picked;
+        if (rectangle) {
+            picked = s.cablesIn(QRectF(s.press, event->position()).normalized());
+        } else if (!s.dragging) {
+            const int id = s.cableAt(event->position());
+            if (id >= 0) picked.insert(id);
+        }
+        s.hoveredCable = -1;
+        update();
+        if (!picked.isEmpty() && onCablesPicked) onCablesPicked(picked);
+        return;
+    }
+    if (s.dragging || !onJointSelected)
         return;
     const int i = s.pick(event->position());
     if (i < 0)
@@ -646,6 +837,8 @@ void JointDrivePreview::mouseReleaseEvent(QMouseEvent* event) {
 void JointDrivePreview::mouseDoubleClickEvent(QMouseEvent*) {
     auto& s = *scene_;
     s.dragging = true;
+    s.hoveredCable = -1;
+    s.boxing = false;
     s.yaw = -.56;
     s.elevation = .36;
     s.pan = {};
@@ -653,8 +846,17 @@ void JointDrivePreview::mouseDoubleClickEvent(QMouseEvent*) {
     update();
 }
 
+void JointDrivePreview::leaveEvent(QEvent* event) {
+    if (scene_->hoveredCable >= 0) {
+        scene_->hoveredCable = -1;
+        update();
+    }
+    QWidget::leaveEvent(event);
+}
+
 void JointDrivePreview::wheelEvent(QWheelEvent* event) {
     auto& s = *scene_;
+    s.hoveredCable = -1;
     s.zoom = std::clamp(s.zoom * std::pow(1.15, event->angleDelta().y() / 120.), .15, 12.);
     update();
     event->accept();
