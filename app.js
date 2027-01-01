@@ -168,9 +168,21 @@ function showSaved() {
 function renderUpdates() {
   const root = "https://github.com/zjuxueyu/CGCS-Community";
   const version = $("updateVersion").textContent;
-  const guide = root + "/blob/" + version + "/docs/";
+  const currentGuide = root + "/blob/" + version + "/docs/";
+  const guide = root + "/blob/v0.12.0/docs/";
   const downloads = root + "/releases/download/" + version + "/";
   const changes = [
+    [currentGuide + "UPDATES.md", "版本更新", "Software updates",
+     "从 v0.12.1 起，可在软件内检查新版本。若有匹配的增量包，只需下载新增和变更的文件。旧版及个人工程保留。",
+     "Starting with v0.12.1, check for releases in CGCS. A matching incremental package downloads only new and changed files. The old version and personal projects stay in place."],
+    [currentGuide + "SLIDING_CABLES.md", "连续索驱动", "Cable drives",
+     "在驱动时程中点选或框选索段。启用索摩擦后，可在所选段施加收放量，并查看各段张力和导向点滑移。",
+     "Select cable segments in the drive timeline. With cable friction enabled, reel in or pay out at the selected segments and inspect segment tensions and slip at the guides."],
+    [currentGuide + "SEALED_GAS.md", "充气结构模态分析", "Inflated structures",
+     "在充气平衡态下计算频率和振型时，计入压力随构形变化的影响。定量气室还计入气体压缩刚度。",
+     "Modal analysis at the inflated equilibrium accounts for changes in pressure loading as the surface deforms. Sealed chambers also include gas compression stiffness."]
+  ];
+  const membrane = [
     [guide + "MEMBRANE_CUTTING.md", "膜结构裁剪", "Membrane patterning",
      "沿索、梁与膜网格的共边生成裁剪线，可逐条删除或手动补线。划分并展平后，核对相邻裁片的共缝长度，导出 DXF 下料图。",
      "Generate cut lines along mesh edges shared with cables and beams. Remove or add lines, flatten the panels, compare shared seam lengths and export DXF cutting drawings."],
@@ -200,7 +212,9 @@ function renderUpdates() {
   const rows = entries => entries.map(([href,zh,eng,a,b]) =>
     `<div><a href="${href}">${t(zh,eng)}${icon(href.startsWith("#") ? "down" : "arrow")}</a><p>${t(a,b)}</p></div>`).join("");
   $("updateList").innerHTML = rows(changes) +
-    `<div class="updateFiles"><a href="${downloads}CGCS-Source.zip">${icon("export")}${t("下载源码", "Source ZIP")}</a><a href="${downloads}SHA256SUMS.txt">SHA-256</a><a href="${root}/releases">${t("历史版本", "All versions")}${icon("arrow")}</a></div>` +
+    `<div class="updateFiles"><a href="${downloads}CGCS-Update-0.12.0-to-0.12.1.exe">${icon("export")}${t("v0.12.0 → v0.12.1 增量包", "v0.12.0 → v0.12.1 incremental update")}</a>` +
+    `<a href="${downloads}CGCS-Source.zip">${icon("export")}${t("下载源码", "Source ZIP")}</a><a href="${downloads}SHA256SUMS.txt">SHA-256</a><a href="${root}/releases">${t("历史版本", "All versions")}${icon("arrow")}</a></div>` +
+    '<h3 class="releaseVersion">v0.12.0</h3>' + rows(membrane) +
     '<h3 class="releaseVersion">v0.11.0</h3>' + rows(previous);
 }
 function revealUpdates() {

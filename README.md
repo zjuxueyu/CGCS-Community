@@ -15,6 +15,7 @@
 
 ## 更新记录
 
+- **v0.12.1**　[软件内检查更新](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/UPDATES.md)、连续索分段驱动及充气平衡态模态分析。[从 v0.12.0 增量更新](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.1/CGCS-Update-0.12.0-to-0.12.1.exe)。
 - **v0.12.0**　[膜结构裁剪与裁剪后反算](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/MEMBRANE_CUTTING.md)支持沿索梁共边编辑裁剪线、展平裁片并导出 DXF。可在相同荷载下比较原设计与裁片回代后的平衡结果。
 - **v0.11.0**　[接触与碰撞](index.html#impact)、索与弹簧、关节驱动、同步回放和约束反力计算。详见[主页更新记录](index.html#updates)。
 
