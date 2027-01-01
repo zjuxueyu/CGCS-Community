@@ -3761,6 +3761,20 @@ void writeMatrixStats(QTextStream& out,
     }
 }
 
+// Saved modal frames omit the chamber records. Recover them from the same
+// reference mesh and load selection used to obtain the saved equilibrium.
+gt::analysis::SolverTables savedModalTables(const gt::io::ProjectWorkspace& workspace,
+                                           const gt::analysis::AnalysisTask& task) {
+    const auto* baseline = diagnosticAnalysisBaseline(workspace);
+    if (baseline && !baseline->inflationLoads().empty() && !task.options.activeLoadGroupIds.empty()) {
+        auto options = task.options;
+        options.considerLoads = true;
+        auto tables = gt::analysis::FormFindingModelBuilder::build(*baseline, options);
+        if (!tables.inflationLoadRecords.empty()) return tables;
+    }
+    return gt::analysis::FormFindingModelBuilder::build(task.resultModel);
+}
+
 int diagnoseModal(const QStringList& args) {
     const QStringList positionalArgs = diagnosticPositionalArgs(args);
     if (positionalArgs.size() < 3) {
@@ -3789,8 +3803,9 @@ int diagnoseModal(const QStringList& args) {
     gt::analysis::FormFindingResult baseResult;
     gt::analysis::ModalAnalysisOptions options;
     qint64 baseSolveMs = 0;
-    if (modalTask != nullptr && modalTask->hasResult && modalTask->result.solution.size() > 0
-        && !modalTask->resultModel.generalizedNodes().empty()) {
+    const bool saved = modalTask != nullptr && modalTask->hasResult && modalTask->result.solution.size() > 0
+                       && !modalTask->resultModel.generalizedNodes().empty();
+    if (saved) {
         baseModel = modalTask->resultModel;
         baseResult = modalTask->result;
         options = modalTask->modalOptions;
@@ -3802,8 +3817,10 @@ int diagnoseModal(const QStringList& args) {
         }
         const gt::analysis::AnalysisTask* staticTask = firstStaticTask(workspace.analysisTaskState);
         gt::analysis::FormFindingOptions staticOptions =
-            staticTask != nullptr ? staticTask->options : gt::analysis::defaultStaticOptions();
-        staticOptions.considerLoads = staticOptions.considerLoads && !staticOptions.activeLoadGroupIds.empty();
+            modalTask ? modalTask->options :
+            (staticTask ? staticTask->options : gt::analysis::defaultStaticOptions());
+        staticOptions.considerLoads = (modalTask || staticOptions.considerLoads)
+                                      && !staticOptions.activeLoadGroupIds.empty();
         staticOptions.considerGroundContact = false;
         staticOptions.iterationCallback = {};
         staticOptions.stageCallback = {};
@@ -3826,12 +3843,14 @@ int diagnoseModal(const QStringList& args) {
     }
 
     timer.restart();
-    const gt::analysis::SolverTables modalTables =
-        gt::analysis::FormFindingModelBuilder::build(baseModel, gt::analysis::FormFindingOptions());
+    const auto modalTables = saved ? savedModalTables(workspace, *modalTask)
+        : !baseResult.tables.inflationLoadRecords.empty() ? std::move(baseResult.tables)
+        : gt::analysis::FormFindingModelBuilder::build(baseModel);
     const qint64 tableBuildMs = timer.elapsed();
 
     timer.restart();
-    const gt::math::Vector rebasedState = rebaseDiagnosticFormFindingState(baseResult, modalTables);
+    const gt::math::Vector rebasedState = modalTables.inflationLoadRecords.empty()
+        ? rebaseDiagnosticFormFindingState(baseResult, modalTables) : baseResult.solution;
     const qint64 rebaseMs = timer.elapsed();
 
     // 可选参数：[eigenSolver auto|sparse|dense] [modeCount]，便于对比稀疏与稠密求解。
@@ -3896,6 +3915,8 @@ int diagnoseModal(const QStringList& args) {
         << ",sturmCount," << result.eigenSturmCount << "\n";
     out << "KpNonZeros," << result.projectedStiffnessMatrix.nonZeros()
         << ",MpNonZeros," << result.projectedMassMatrix.nonZeros() << "\n";
+    out << "chambers," << modalTables.inflationLoadRecords.size()
+        << ",KpLowRankColumns," << result.projectedStiffnessColumns.cols() << "\n";
     out << "loadProjectMs," << loadProjectMs << "\n";
     out << "tableBuildMs," << tableBuildMs << "\n";
     out << "rebaseMs," << rebaseMs << "\n";
@@ -3910,7 +3931,7 @@ int diagnoseModal(const QStringList& args) {
     // 稠密统计（含全谱特征值）只对小规模问题做，避免数万自由度时内存爆炸。
     constexpr int kDenseStatsDofLimit = 3000;
     if (result.projectedDofNumber <= kDenseStatsDofLimit) {
-        writeMatrixStats(out, QStringLiteral("Kp"), gt::math::Matrix(result.projectedStiffnessMatrix));
+        writeMatrixStats(out, QStringLiteral("Kp"), result.denseProjectedStiffness());
         writeMatrixStats(out, QStringLiteral("Mp"), gt::math::Matrix(result.projectedMassMatrix));
     }
     const int count = std::min(20, result.modeCount);
@@ -3956,11 +3977,9 @@ int diagnoseDynamic(const QStringList& args) {
         return 3;
     }
 
-    const gt::analysis::SolverTables tables =
-        gt::analysis::FormFindingModelBuilder::build(modalTask->resultModel,
-                                                     gt::analysis::FormFindingOptions());
-    const gt::math::Vector equilibriumState =
-        rebaseDiagnosticFormFindingState(modalTask->result, tables);
+    const auto tables = savedModalTables(workspace, *modalTask);
+    const gt::math::Vector equilibriumState = tables.inflationLoadRecords.empty()
+        ? rebaseDiagnosticFormFindingState(modalTask->result, tables) : modalTask->result.solution;
 
     // 模态分析获得参考频率与振型。
     gt::analysis::ModalAnalysisOptions modalOptions = modalTask->modalOptions;

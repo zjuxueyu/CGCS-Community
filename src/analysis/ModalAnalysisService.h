@@ -45,7 +45,13 @@ struct ModalAnalysisResult {
     gt::math::Matrix nodeTable;
     gt::math::SparseMatrix massMatrix;
     gt::math::SparseMatrix projectedMassMatrix;
+    // Kp = B + U diag(s) U^T. Keep the local tangent B sparse even for a
+    // closed chamber spanning every node. Without a split, B alone is Kp.
     gt::math::SparseMatrix projectedStiffnessMatrix;
+    gt::math::Matrix projectedStiffnessColumns;
+    gt::math::Vector projectedStiffnessSigns;
+    gt::math::Vector applyProjectedStiffness(const gt::math::Vector& x) const;
+    gt::math::Matrix denseProjectedStiffness() const;
     gt::math::SparseMatrix constraintSpace;
     gt::math::Vector equilibriumState;
     gt::math::Vector omegaSquared;

@@ -460,6 +460,11 @@ add_executable(general_tensegrity_native
     src/ai/tools/MainWindowAiViewTools.cpp
     src/analysis/CasadiEquilibriumSystemBuilder.cpp
     src/analysis/CasadiEquilibriumSystemBuilder.h
+    src/analysis/SealedGas.cpp
+    src/analysis/SealedGas.h
+    src/analysis/SealedGasSystem.h
+    src/analysis/LowRankSystem.cpp
+    src/analysis/LowRankSystem.h
     src/analysis/AnalysisTaskTypes.h
     src/analysis/DesignCodeCheck.cpp
     src/analysis/DesignCodeCheck.h

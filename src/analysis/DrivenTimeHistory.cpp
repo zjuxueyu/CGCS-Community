@@ -3,6 +3,7 @@
 #include "analysis/DriveTimePath.h"
 #include "analysis/DynamicAnalysisService.h"
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
+#include "analysis/SealedGasSystem.h"
 #include "analysis/DrivenContact.h"
 #include "analysis/FormFindingResultFrame.h"
 #include "analysis/PressureFrameForces.h"
@@ -126,6 +127,7 @@ DrivenSimulationResult runDrivenTimeHistory(DrivenSimulationResult result,
             return out;
         };
     } else if(air) {
+        path.inflationOnly=true;
         const auto n=tables.inflationLoadRecords.size();
         if(n<spans.size()) throw std::invalid_argument("缺少充气驱动的气室三角面。");
         path.updatePotential=[&,n](SolverTables& table,double time) {
@@ -202,7 +204,9 @@ DrivenSimulationResult runDrivenTimeHistory(DrivenSimulationResult result,
         throw std::runtime_error(QString("动力驱动在第 %1 步未收敛。%2").arg(history.completedSteps+1)
             .arg(details.join("\n")).toStdString());
     }
-    auto system=CasadiEquilibriumSystemBuilder::build(tables);
+    // Postprocessing needs only the coordinate map.
+    std::shared_ptr<SealedGas> gas;
+    auto system=buildSplitSystem(tables, gas);
     result.stepCount=frames;
     result.stoppedByUser=cancelled;
     result.lengthValues.clear();result.deltaValues.clear();result.targetLengthValues.clear();

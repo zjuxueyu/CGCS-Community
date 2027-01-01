@@ -171,6 +171,9 @@ struct GeneralizedSolveStopped {};
 
 class ShiftedLdlt {
 public:
+    ShiftedLdlt(const Matrix& columns, const Vector& signs)
+        : columns_(columns), signs_(signs) {}
+
     // 分解 K − σM；奇异或主元非有限时返回 false。
     bool factorize(const SparseMatrix& stiffness, const SparseMatrix& mass, double sigma) {
         SparseMatrix shifted = stiffness - sigma * mass;
@@ -194,7 +197,40 @@ public:
             return false;
         }
         negativeCount_ = static_cast<int>((pivots.array() < 0.0).count());
-        return true;
+        if (columns_.cols() == 0) {
+            return true;
+        }
+
+        // B = stiffness − σM, Z = B⁻¹U, C = S + UᵀZ, S = diag(±1).
+        // 对 [B U; Uᵀ −S] 分别消去两个对角块，得到
+        // neg(B + USUᵀ) = neg(B) + pos(C) − pos(S)。允许 B 本身不定。
+        Matrix z = ldlt_.solve(columns_);
+        if (!z.allFinite()) {
+            return false;
+        }
+        Matrix schur = columns_.transpose() * z;
+        schur = (0.5 * (schur + schur.transpose())).eval();
+        schur.diagonal() += signs_;
+        if (!schur.allFinite()) {
+            return false;
+        }
+        Eigen::SelfAdjointEigenSolver<Matrix> eig(schur);
+        if (eig.info() != Eigen::Success || !eig.eigenvalues().allFinite()) {
+            return false;
+        }
+        const Vector& d = eig.eigenvalues();
+        const double scale = std::max(1.0, d.cwiseAbs().maxCoeff());
+        if (d.cwiseAbs().minCoeff() <= kSingularPivotRatio * scale) {
+            return false;
+        }
+        negativeCount_ += static_cast<int>((d.array() > 0.0).count() - (signs_.array() > 0.0).count());
+
+        // Woodbury: (B + USUᵀ)⁻¹ = B⁻¹ − Z C⁻¹ Zᵀ。
+        // 预先将 C 的特征向量和尺度合入 Z，每次回代只需两次瘦矩阵乘法。
+        correction_.noalias() = z * eig.eigenvectors();
+        correction_ *= d.cwiseAbs().cwiseSqrt().cwiseInverse().asDiagonal();
+        correctionSigns_ = d.cwiseSign();
+        return correction_.allFinite() && negativeCount_ >= 0 && negativeCount_ <= shifted.rows();
     }
 
     // Sylvester 惯性定理：负主元个数 = 小于 σ 的广义特征值个数。
@@ -202,11 +238,26 @@ public:
 
     void solve(const Eigen::Map<const Vector>& rhs, Eigen::Map<Vector>& out) const {
         out.noalias() = ldlt_.solve(rhs);
+        if (correction_.cols()) {
+            const Vector weights = correctionSigns_.cwiseProduct(correction_.transpose() * rhs);
+            out.noalias() -= correction_ * weights;
+        }
     }
 
-    Matrix solve(const Matrix& rhs) const { return ldlt_.solve(rhs); }
+    Matrix solve(const Matrix& rhs) const {
+        Matrix out = ldlt_.solve(rhs);
+        if (correction_.cols()) {
+            const Matrix weights = correctionSigns_.asDiagonal() * (correction_.transpose() * rhs);
+            out.noalias() -= correction_ * weights;
+        }
+        return out;
+    }
 
 private:
+    const Matrix& columns_;
+    const Vector& signs_;
+    Matrix correction_;
+    Vector correctionSigns_;
     Eigen::SimplicialLDLT<SparseMatrix, Eigen::Lower> ldlt_;
     bool analyzed_ = false;
     Eigen::Index patternNonZeros_ = -1;
@@ -304,8 +355,12 @@ private:
     GeneralizedSolveMonitor& monitor_;
 };
 
-double medianDiagonalRatio(const SparseMatrix& stiffness, const SparseMatrix& mass) {
-    const Vector stiffnessDiagonal = stiffness.diagonal();
+double medianDiagonalRatio(const SparseMatrix& stiffness, const SparseMatrix& mass,
+                           const Matrix& columns, const Vector& signs) {
+    Vector stiffnessDiagonal = stiffness.diagonal();
+    for (Eigen::Index i = 0; i < signs.size(); ++i) {
+        stiffnessDiagonal.array() += signs(i) * columns.col(i).array().square();
+    }
     const Vector massDiagonal = mass.diagonal();
     std::vector<double> ratios;
     ratios.reserve(static_cast<std::size_t>(stiffnessDiagonal.size()));
@@ -510,12 +565,34 @@ SpectraGeneralizedEigenResult solveSmallestGeneralizedEigenpairsSpectra(
     const SparseMatrix& stiffness,
     const SparseMatrix& mass,
     const SpectraGeneralizedEigenOptions& options,
-    const SpectraGeneralizedProgressCallback& progressCallback) {
+    const SpectraGeneralizedProgressCallback& progressCallback,
+    const Matrix& columns,
+    const Vector& signs) {
     SpectraGeneralizedEigenResult result;
     const int n = static_cast<int>(stiffness.rows());
     if (n <= 2 || stiffness.cols() != n || mass.rows() != n || mass.cols() != n) {
         result.status = QStringLiteral("invalid_matrix");
         return result;
+    }
+    if (columns.cols() != signs.size() || (columns.cols() && columns.rows() != n)
+        || !columns.allFinite() || !signs.allFinite()
+        || ((signs.array() != 0.0) && (signs.array().abs() != 1.0)).any()) {
+        result.status = QStringLiteral("invalid_low_rank_update");
+        return result;
+    }
+    // 零系数列不参与运算，保证 Woodbury 中 S 可逆。
+    const Eigen::Index active = (signs.array() != 0.0).count();
+    if (active < signs.size()) {
+        Matrix u(n, active);
+        Vector s(active);
+        Eigen::Index j = 0;
+        for (Eigen::Index i = 0; i < signs.size(); ++i) {
+            if (signs(i) != 0.0) {
+                u.col(j) = columns.col(i);
+                s(j++) = signs(i);
+            }
+        }
+        return solveSmallestGeneralizedEigenpairsSpectra(stiffness, mass, options, progressCallback, u, s);
     }
     const int targetCount = std::clamp(options.eigenvalueCount, 1, n - 2);
     const int maxIterations = std::max(1, options.maxIterations);
@@ -528,9 +605,9 @@ SpectraGeneralizedEigenResult solveSmallestGeneralizedEigenpairsSpectra(
     try {
         // 1) 选移位：从谱底附近的负移位起步，惯性数 > 0（σ 下方还有特征值）或
         //    分解奇异时继续下移，直到 K − σM 正定。
-        const double scale = medianDiagonalRatio(stiffness, mass);
+        const double scale = medianDiagonalRatio(stiffness, mass, columns, signs);
         double sigma = -kInitialShiftRatio * scale;
-        ShiftedLdlt factor;
+        ShiftedLdlt factor(columns, signs);
         bool shiftAccepted = false;
         for (int attempt = 0; attempt < kMaxShiftAttempts; ++attempt) {
             monitor.report(QStringLiteral("factorize"), sigma, result.factorizations, 0);
@@ -557,7 +634,7 @@ SpectraGeneralizedEigenResult solveSmallestGeneralizedEigenpairsSpectra(
         result.iterations += pass.iterations;
 
         // 3) 未收敛够数时收缩已得振型补算；随后用 Sturm 计数核对 λ_k 以下没有漏根。
-        ShiftedLdlt sturmFactor;
+        ShiftedLdlt sturmFactor(columns, signs);
         double sturmShift = std::numeric_limits<double>::quiet_NaN();
         for (int round = 0; round < kMaxDeflationRounds; ++round) {
             const int foundCount = static_cast<int>(found.values.size());
@@ -635,6 +712,10 @@ SpectraGeneralizedEigenResult solveSmallestGeneralizedEigenpairsSpectra(
             subspace.leftCols(foundCount) = basis;
             subspace.rightCols(extra.cols()) = extra;
             Matrix reducedStiffness = subspace.transpose() * (stiffness * subspace);
+            if (columns.cols()) {
+                const Matrix projected = columns.transpose() * subspace;
+                reducedStiffness.noalias() += projected.transpose() * (signs.asDiagonal() * projected);
+            }
             Matrix reducedMass = subspace.transpose() * (mass * subspace);
             reducedStiffness = 0.5 * (reducedStiffness + reducedStiffness.transpose());
             reducedMass = 0.5 * (reducedMass + reducedMass.transpose());
@@ -654,7 +735,12 @@ SpectraGeneralizedEigenResult solveSmallestGeneralizedEigenpairsSpectra(
         result.residualNorms = Vector(keptCount);
         for (int idx = 0; idx < keptCount; ++idx) {
             const Vector phi = result.eigenvectors.col(idx);
-            result.residualNorms(idx) = (stiffness * phi - result.eigenvalues(idx) * (mass * phi)).norm();
+            Vector residual = stiffness * phi - result.eigenvalues(idx) * (mass * phi);
+            if (columns.cols()) {
+                const Vector weights = signs.cwiseProduct(columns.transpose() * phi);
+                residual.noalias() += columns * weights;
+            }
+            result.residualNorms(idx) = residual.norm();
         }
         result.convergedCount = keptCount;
         result.operatorApplications = monitor.operatorApplications();

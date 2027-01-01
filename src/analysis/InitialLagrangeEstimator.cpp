@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
+#include "analysis/SealedGasSystem.h"
 #include "analysis/FormFindingModelBuilder.h"
 #include "model/GuiModel.h"
 
@@ -292,7 +293,10 @@ InitialLagrangeEstimateResult InitialLagrangeEstimator::estimate(
     }
 
     const auto buildSystemStart = Clock::now();
-    const CasadiEquilibriumSystem system = CasadiEquilibriumSystemBuilder::build(tables);
+    // The gas correction has no multiplier columns. Only that constraint block
+    // and the complete residual are used to estimate the initial reactions.
+    std::shared_ptr<SealedGas> gas;
+    const CasadiEquilibriumSystem system = buildSplitSystem(tables, gas);
     const auto buildSystemEnd = Clock::now();
     result.buildSystemTimeMs = elapsedMs(buildSystemStart, buildSystemEnd);
     if (options.stageCallback) {

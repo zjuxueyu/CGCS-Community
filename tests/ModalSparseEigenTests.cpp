@@ -224,13 +224,19 @@ void compareWithDense(const SparseMatrix& stiffness,
                       const SparseMatrix& mass,
                       int count,
                       double absoluteFloor,
-                      const std::string& label) {
-    Eigen::GeneralizedSelfAdjointEigenSolver<Matrix> dense{Matrix(stiffness), Matrix(mass)};
+                      const std::string& label,
+                      const Matrix& columns = {},
+                      const Vector& signs = {}) {
+    Matrix full(stiffness);
+    if (columns.cols()) {
+        full.noalias() += columns * signs.asDiagonal() * columns.transpose();
+    }
+    Eigen::GeneralizedSelfAdjointEigenSolver<Matrix> dense{full, Matrix(mass)};
     require(dense.info() == Eigen::Success, label + ": dense reference solve");
     gt::math::SpectraGeneralizedEigenOptions options;
     options.eigenvalueCount = count;
     const gt::math::SpectraGeneralizedEigenResult sparse =
-        gt::math::solveSmallestGeneralizedEigenpairsSpectra(stiffness, mass, options);
+        gt::math::solveSmallestGeneralizedEigenpairsSpectra(stiffness, mass, options, {}, columns, signs);
     require(sparse.converged, label + ": sparse solve converged (" + sparse.status.toStdString() + ")");
     require(sparse.sturmCheckPassed, label + ": Sturm count matches");
     require(sparse.eigenvalues.size() == count, label + ": eigenvalue count");
@@ -243,8 +249,13 @@ void compareWithDense(const SparseMatrix& stiffness,
                     + std::to_string(reference));
         const Vector phi = sparse.eigenvectors.col(idx);
         require(std::abs(phi.dot(mass * phi) - 1.0) < 1.0e-8, label + ": mode is mass-normalised");
-        require(sparse.residualNorms(idx) <= 1.0e-7 * std::max(1.0, Matrix(stiffness).norm()),
+        require(sparse.residualNorms(idx) <= 1.0e-7 * std::max(1.0, full.norm()),
                 label + ": residual of mode " + std::to_string(idx + 1));
+        if (columns.cols()) {
+            const double direct = (full * phi - value * (mass * phi)).norm();
+            require(std::abs(direct - sparse.residualNorms(idx)) < 1.e-10 * full.norm(),
+                    label + ": residual includes all low-rank columns");
+        }
     }
 }
 
@@ -272,6 +283,37 @@ void testNegativeStiffnessDirections() {
     compareWithDense(shifted, mass, 8, 1.0, "indefinite square membrane");
 }
 
+void testLowRankStiffness() {
+    // The positive term stabilizes an indefinite base and creates a double
+    // eigenvalue at 4. The negative term moves another mode below the Sturm cut.
+    constexpr int n = 64;
+    SparseMatrix base(n, n), mass(n, n);
+    mass.setIdentity();
+    for (int i = 0; i < n; ++i) {
+        base.insert(i, i) = i == 0 ? -2.0 : i + 1.0;
+    }
+    Matrix columns = Matrix::Zero(n, 3);
+    columns(0, 0) = std::sqrt(6.0);
+    columns(39, 1) = std::sqrt(34.5);
+    columns.col(2).setOnes();
+    Vector signs(3);
+    signs << 1., -1., 0.;
+    compareWithDense(base, mass, 8, 1., "indefinite base with signed update", columns, signs);
+
+    // Coupled columns and non-diagonal M. A destabilizing update must move
+    // the shift below the smallest eigenvalue of the updated pencil.
+    oneDimensional(n + 2, true, &base, &mass);
+    columns.col(0) = Vector::LinSpaced(n, -.1, .15);
+    columns.col(1).setConstant(.1);
+    columns.col(2) = .5 * columns.col(0);
+    signs(2) = 1.;
+    compareWithDense(base, mass, 9, 1., "coupled low-rank columns", columns, signs);
+    const auto invalid = gt::math::solveSmallestGeneralizedEigenpairsSpectra(
+        base, mass, {}, {}, columns, signs.head(2));
+    require(!invalid.converged && invalid.status == QStringLiteral("invalid_low_rank_update"),
+            "mismatched low-rank input rejected");
+}
+
 } // namespace
 
 int main() {
@@ -282,6 +324,7 @@ int main() {
         testSquareMembraneRepeatedRoots();
         testFreeFreeZeroMode();
         testNegativeStiffnessDirections();
+        testLowRankStiffness();
     } catch (const std::exception& ex) {
         out << "FAILED after " << checks << " checks: " << ex.what() << "\n";
         return 1;

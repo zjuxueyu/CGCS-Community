@@ -53,6 +53,7 @@
 #include "dialogs/StlAnchorImportDialog.h"
 #include "dialogs/SubnodeEditDialog.h"
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
+#include "analysis/SealedGasSystem.h"
 #include "analysis/DrivenSimulationService.h"
 #include "analysis/DrivenSimulationTypes.h"
 #include "analysis/DynamicAnalysisService.h"
@@ -323,8 +324,8 @@ gt::math::Vector rebaseFormFindingStateToCurrentSystem(const gt::analysis::FormF
 
 gt::math::Vector rebaseFormFindingStateToCurrentTables(const gt::analysis::FormFindingResult& formResult,
                                                        const gt::analysis::SolverTables& currentTables) {
-    const gt::analysis::CasadiEquilibriumSystem system =
-        gt::analysis::CasadiEquilibriumSystemBuilder::build(currentTables);
+    std::shared_ptr<gt::analysis::SealedGas> gas;
+    const auto system = gt::analysis::buildSplitSystem(currentTables, gas);
     return rebaseFormFindingStateToCurrentSystem(formResult, currentTables, system);
 }
 
@@ -469,8 +470,9 @@ QString rebuildFormFindingResultForCurrentModel(gt::model::GuiModel* workingMode
     try {
         const gt::analysis::SolverTables rebasedTables =
             gt::analysis::FormFindingModelBuilder::build(*workingModel, options);
-        const gt::analysis::CasadiEquilibriumSystem rebasedSystem =
-            gt::analysis::CasadiEquilibriumSystemBuilder::build(rebasedTables);
+        // Rebasing only reads the coordinates, initial guess and residual.
+        std::shared_ptr<gt::analysis::SealedGas> gas;
+        const auto rebasedSystem = gt::analysis::buildSplitSystem(rebasedTables, gas);
         const gt::math::Vector rebasedSolution =
             rebuildEquilibriumGuessForCurrentModel(*workingModel,
                                                    options,
@@ -1169,6 +1171,21 @@ QString localizedModalAnalysisError(QString error) {
     return error;
 }
 
+gt::analysis::ModalAnalysisResult analyzeModalEquilibrium(
+    const gt::model::GuiModel& preview,
+    const gt::analysis::FormFindingResult& equilibrium,
+    const gt::analysis::ModalAnalysisOptions& options) {
+    // The solved tables contain exactly the selected chambers, load factors,
+    // reference volumes and associated DOF numbering. A geometry-only preview
+    // drops both pressure derivatives and can change the membrane masses.
+    if (!equilibrium.tables.inflationLoadRecords.empty()) {
+        return gt::analysis::ModalAnalysisService::analyze(equilibrium.tables, equilibrium.solution, options);
+    }
+    const auto tables = gt::analysis::FormFindingModelBuilder::build(preview);
+    const auto state = rebaseFormFindingStateToCurrentTables(equilibrium, tables);
+    return gt::analysis::ModalAnalysisService::analyze(tables, state, options);
+}
+
 BackgroundModalSolveResult runBackgroundModalSolve(
     const gt::analysis::AnalysisTask& taskSnapshot,
     const gt::analysis::FormFindingResult& baseResult,
@@ -1246,14 +1263,7 @@ BackgroundModalSolveResult runBackgroundModalSolve(
                     .toLocal8Bit()
                     .constData());
         }
-        const gt::analysis::SolverTables modalTables =
-            gt::analysis::FormFindingModelBuilder::build(output.modalModel,
-                                                         gt::analysis::FormFindingOptions());
-        const gt::math::Vector rebasedState =
-            rebaseFormFindingStateToCurrentTables(output.equilibriumResult, modalTables);
-        output.modalResult = gt::analysis::ModalAnalysisService::analyze(modalTables,
-                                                                         rebasedState,
-                                                                         modalOptions);
+        output.modalResult = analyzeModalEquilibrium(output.modalModel, output.equilibriumResult, modalOptions);
     } catch (const std::exception& ex) {
         output.errorMessage = localizedModalAnalysisError(decodeExceptionText(ex.what()));
         output.solveOk = false;
@@ -1519,8 +1529,8 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
             ensureVelocitySubnodeMapped(impulse.subnodeId);
         }
         // 当前状态起步：传空状态，动力服务回退到 system.initialGuess（存储几何）。
-        const gt::analysis::CasadiEquilibriumSystem system =
-            gt::analysis::CasadiEquilibriumSystemBuilder::build(tables);
+        std::shared_ptr<gt::analysis::SealedGas> gas;
+        const auto system = gt::analysis::buildSplitSystem(tables, gas);
         const gt::math::Vector rebasedState =
             dynOptions.startFromCurrentState
                 ? gt::math::Vector()
@@ -7981,16 +7991,9 @@ bool MainWindow::executeModalAnalysisTask(gt::analysis::AnalysisTask& task) {
                     .toLocal8Bit()
                     .constData());
         }
-        const gt::analysis::SolverTables modalTables =
-            gt::analysis::FormFindingModelBuilder::build(modalModel,
-                                                         gt::analysis::FormFindingOptions());
-        const gt::math::Vector rebasedState =
-            rebaseFormFindingStateToCurrentTables(equilibriumResult, modalTables);
         progress.setRange(0, 100);
         progress.setValue(0);
-        modalResult = gt::analysis::ModalAnalysisService::analyze(modalTables,
-                                                                  rebasedState,
-                                                                  modalOptions);
+        modalResult = analyzeModalEquilibrium(modalModel, equilibriumResult, modalOptions);
         QApplication::restoreOverrideCursor();
     } catch (const std::exception& ex) {
         QApplication::restoreOverrideCursor();
@@ -8422,7 +8425,8 @@ bool MainWindow::executeDynamicAnalysisTask(gt::analysis::AnalysisTask& task) {
         dynTableOptions.initialGuess = gt::math::Vector();
         tables = gt::analysis::buildDynamicTables(materialReference ? baselineModel : dynModel,
                                                    dynTableOptions, task.dynamicOptions);
-        system = gt::analysis::CasadiEquilibriumSystemBuilder::build(tables);
+        std::shared_ptr<gt::analysis::SealedGas> gas;
+        system = gt::analysis::buildSplitSystem(tables, gas);
         const gt::math::Vector rebasedState =
             dynamicEquilibriumState(equilibriumResult,tables,system,materialReference);
 

@@ -1,6 +1,7 @@
 #include "analysis/SlidingCableLaw.h"
 #include "model/AxialSpring.h"
 #include "analysis/StaticEquilibriumSolve.h"
+#include "analysis/SealedGasSystem.h"
 #include "analysis/FormFindingService.h"
 #include "analysis/DrivenContact.h"
 #include "analysis/DriveEquilibrium.h"
@@ -29,6 +30,9 @@ using gt::analysis::BodyRecord;
 using gt::analysis::FormFindingResult;
 using gt::analysis::MembraneStressResult;
 using gt::analysis::SolverTables;
+using gt::analysis::SealedGas;
+using gt::analysis::SealedGasDriveCache;
+using gt::analysis::buildSplitSystem;
 using gt::analysis::computeOrthotropicMembraneStress;
 using gt::analysis::kMembraneTableColumnCount;
 using gt::analysis::kMembraneTableE1hColumn;
@@ -629,7 +633,7 @@ double medianSelectedRowNorm(const std::vector<int>& rows, RowNormAccessor&& row
 EquationRowScaling autoEquationRowScaling(const SolverTables& tables,
                                           const gt::analysis::CasadiEquilibriumSystem& system,
                                           const gt::analysis::FormFindingOptions& options,
-                                          const Vector& initialGuess) {
+                                          const Vector& initialGuess, const SealedGas* gas) {
     EquationRowScaling scaling;
     if (system.unknownNumber <= 0 || initialGuess.size() != system.unknownNumber) {
         scaling.rowScale = Vector::Ones(std::max(0, system.unknownNumber));
@@ -650,18 +654,23 @@ EquationRowScaling autoEquationRowScaling(const SolverTables& tables,
             return scaling;
         }
 
-        std::vector<double> rowSquaredNorms(static_cast<std::size_t>(system.unknownNumber), 0.0);
-        for (int outer = 0; outer < jacobian.outerSize(); ++outer) {
-            for (SparseMatrix::InnerIterator it(jacobian, outer); it; ++it) {
-                const int row = static_cast<int>(it.row());
-                if (row >= 0 && row < system.unknownNumber) {
-                    rowSquaredNorms[static_cast<std::size_t>(row)] += it.value() * it.value();
+        Vector rowSquaredNorms = Vector::Zero(system.unknownNumber);
+        if (gas) {
+            const Matrix u = gas->columns(initialGuess);
+            rowSquaredNorms = gt::analysis::lowRankRowSquaredNorms(
+                jacobian, u, u * gas->signs(initialGuess).asDiagonal());
+        } else {
+            for (int outer = 0; outer < jacobian.outerSize(); ++outer) {
+                for (SparseMatrix::InnerIterator it(jacobian, outer); it; ++it) {
+                    const int row = static_cast<int>(it.row());
+                    if (row >= 0 && row < system.unknownNumber)
+                        rowSquaredNorms[row] += it.value() * it.value();
                 }
             }
         }
 
         const auto rowNorm = [&rowSquaredNorms](int row) {
-            return std::sqrt(rowSquaredNorms[static_cast<std::size_t>(row)]);
+            return std::sqrt(rowSquaredNorms[row]);
         };
         std::vector<int> structuralRows;
         structuralRows.reserve(static_cast<std::size_t>(std::max(0, system.dofNumber)));
@@ -841,9 +850,18 @@ std::vector<InternalMembraneNode> collectInternalMembraneNodes(
     return nodes;
 }
 
-double medianInternalDiagonal(const SparseMatrix& jacobian,
-                              const std::vector<InternalMembraneNode>& internalNodes,
+double medianInternalDiagonal(const std::vector<InternalMembraneNode>& internalNodes,
                               const SolverTables& tables) {
+    std::shared_ptr<SealedGas> gas;
+    const auto probe = buildSplitSystem(tables, gas);
+    const SparseMatrix jacobian = probe.sparseJacobianFunction
+        ? probe.sparseJacobianFunction(probe.initialGuess)
+        : probe.jacobianFunction(probe.initialGuess).sparseView();
+    Vector diagonal = jacobian.diagonal();
+    if (gas) {
+        const Matrix u = gas->columns(probe.initialGuess);
+        diagonal += u.cwiseAbs2() * gas->signs(probe.initialGuess);
+    }
     std::vector<double> values;
     values.reserve(internalNodes.size() * 3);
     for (const InternalMembraneNode& node : internalNodes) {
@@ -854,7 +872,7 @@ double medianInternalDiagonal(const SparseMatrix& jacobian,
         for (int dof = 0; dof < 3; ++dof) {
             const int idx = 3 * row + dof;
             if (idx >= 0 && idx < jacobian.rows() && idx < jacobian.cols()) {
-                const double value = std::abs(jacobian.coeff(idx, idx));
+                const double value = std::abs(diagonal[idx]);
                 if (std::isfinite(value) && value > 0.0) {
                     values.push_back(value);
                 }
@@ -963,16 +981,16 @@ bool supportMultiplierKeys(const SolverTables& tables,
 gt::analysis::LevenbergMarquardtResult solvePreparedEquilibrium(
     const gt::analysis::CasadiEquilibriumSystem& system, SolverTables& tables,
     const gt::analysis::FormFindingOptions& solveOptions, const Vector& initialGuess,
-    bool preserveReactions, const gt::analysis::ContactAugmentation& augment) {
+    bool preserveReactions, const gt::analysis::ContactAugmentation& augment, const SealedGas* gas) {
     const EquationRowScaling equationRowScaling =
-        autoEquationRowScaling(tables, system, solveOptions, initialGuess);
+        autoEquationRowScaling(tables, system, solveOptions, initialGuess, gas);
     // The row scaling defines the residual whose RMS is compared with the tolerance (force units;
     // moments and support offsets converted to force). The solver iterates on this same residual;
     // it only chooses the units of the unknowns.
     auto solve = [&](const Vector& guess) {
         return gt::analysis::solveStaticEquilibrium(system, system.constraintNumber,
                                                     equationRowScaling.rowScale, guess, solveOptions,
-                                                    preserveReactions);
+                                                    preserveReactions, gas);
     };
     auto solveResult=solve(initialGuess);
     // At the first take-up many guides can switch simultaneously. Continue
@@ -1027,18 +1045,35 @@ SingleSolveResult runSingleFormFindingSolve(const gt::model::GuiModel& guiModel,
                                             const gt::analysis::FormFindingOptions& options,
                                             const Vector& forcedInitialGuess,
                                             const QString& forcedInitialGuessSource,
-                                            const FormFindingResult* previousMeshResult = nullptr) {
+                                            const FormFindingResult* previousMeshResult = nullptr,
+                                            SealedGasDriveCache* cache = nullptr) {
     SingleSolveResult single;
     single.result.tables = std::move(tables);
     auto stageStart = std::chrono::steady_clock::now();
     // Attach the contact operator exactly once, retaining its multiplier
     // update alongside the residual/tangent so AL iterations reuse the AD graph.
     auto surfaces=std::exchange(single.result.tables.surfaceContacts,QJsonArray{});
-    if(options.slidingLaw){
+    std::shared_ptr<SealedGas> gas;
+    const QString algorithm = gt::analysis::normalizedFormFindingAlgorithm(options.solverAlgorithm);
+    const bool canSplit = algorithm == "improved_lm" || algorithm == "damped_newton";
+    if (cache && (options.slidingLaw || !surfaces.isEmpty() || !canSplit)) cache = nullptr;
+    if (cache && cache->gas && cache->gas->update(single.result.tables)) {
+        gas = cache->gas;
+        single.system = cache->system;
+    } else if (options.slidingLaw) {
         auto elastic=single.result.tables;
         options.slidingLaw->strip(elastic);
-        single.system=gt::analysis::CasadiEquilibriumSystemBuilder::build(elastic);
+        if (canSplit) gas = SealedGas::prepare(elastic);
+        if (gas) SealedGas::strip(elastic);
+        single.system = gt::analysis::CasadiEquilibriumSystemBuilder::build(elastic);
         options.slidingLaw->attach(single.system,single.result.tables);
+        if (gas) gas->attach(single.system);
+    } else if (canSplit) {
+        single.system = buildSplitSystem(single.result.tables, gas);
+        if (cache) {
+            cache->gas = gas;
+            if (gas) cache->system = single.system;
+        }
     } else single.system = gt::analysis::CasadiEquilibriumSystemBuilder::build(single.result.tables);
     single.result.tables.surfaceContacts=std::move(surfaces);
     const auto augment=gt::analysis::addDrivenContact(single.system,single.result.tables);
@@ -1135,7 +1170,7 @@ SingleSolveResult runSingleFormFindingSolve(const gt::model::GuiModel& guiModel,
 
     stageStart = std::chrono::steady_clock::now();
     auto solveResult = solvePreparedEquilibrium(single.system, single.result.tables, solveOptions,
-                                                initialGuess, !cachedFormFindingReactions, augment);
+                                                initialGuess, !cachedFormFindingReactions, augment, gas.get());
     emitStage(options, QStringLiteral("solve"), stageStart);
 
     single.result.solution = solveResult.x;
@@ -1307,7 +1342,8 @@ FormFindingResult runRemeshedMembraneHomotopy(const gt::model::GuiModel& initial
     FormFindingResult initialState;
     if (options.initialGuess.size() > 0 || !initialModel.solutionGuess().values.empty()) {
         initialState.tables = gt::analysis::FormFindingModelBuilder::build(initialModel, options);
-        const auto system = gt::analysis::CasadiEquilibriumSystemBuilder::build(initialState.tables);
+        std::shared_ptr<SealedGas> gas;
+        const auto system = buildSplitSystem(initialState.tables, gas);
         initialState.dofNumber = system.dofNumber;
         initialState.solution = options.initialGuess.size() == system.unknownNumber
             ? options.initialGuess
@@ -1407,11 +1443,7 @@ FormFindingResult runRemeshedMembraneHomotopy(const gt::model::GuiModel& initial
         SolverTables tables = gt::analysis::FormFindingModelBuilder::build(stageModel, stageOptions);
         auto internalNodes = collectInternalMembraneNodes(stageModel, tables);
         if (baseStiffness == 0.0) {
-            const auto probe = gt::analysis::CasadiEquilibriumSystemBuilder::build(tables);
-            const SparseMatrix jacobian = probe.sparseJacobianFunction
-                ? probe.sparseJacobianFunction(probe.initialGuess)
-                : probe.jacobianFunction(probe.initialGuess).sparseView();
-            baseStiffness = std::max(1.0e-12, medianInternalDiagonal(jacobian, internalNodes, tables));
+            baseStiffness = std::max(1.0e-12, medianInternalDiagonal(internalNodes, tables));
         }
         for (auto& node : internalNodes) {
             const int subnodeId = tables.solverNodeToSubnodeId.at(node.solverNodeId - 1);
@@ -1542,11 +1574,12 @@ FormFindingOptions FormFindingService::withAdaptiveResidualTolerance(const FormF
 }
 
 LevenbergMarquardtResult detail::solveDriveStep(CasadiEquilibriumSystem& system, SolverTables& tables,
-                                                const FormFindingOptions& options, const math::Vector& guess) {
+                                                const FormFindingOptions& options, const math::Vector& guess,
+                                                const SealedGas* gas) {
     const auto augment = addDrivenContact(system, tables);
     auto configured = FormFindingService::withAdaptiveResidualTolerance(options, tables);
     configured.dofCountHint = system.dofNumber;
-    auto result = solvePreparedEquilibrium(system, tables, configured, guess, true, augment);
+    auto result = solvePreparedEquilibrium(system, tables, configured, guess, true, augment, gas);
     // Redundant joint constraints can still fail the geometry check when the
     // scaled force RMS has just reached tolerance. Continue at the same load
     // with a tighter tolerance. Never accept on residual alone or commit slip
@@ -1559,10 +1592,21 @@ LevenbergMarquardtResult detail::solveDriveStep(CasadiEquilibriumSystem& system,
         configured.maxIterations -= used;
         configured.residualTolerance *= .01;
         configured.autoResidualTolerance = false;
-        result = solvePreparedEquilibrium(system, tables, configured, result.x, true, augment);
+        result = solvePreparedEquilibrium(system, tables, configured, result.x, true, augment, gas);
         result.output.iterations += used;
     }
     return result;
+}
+
+FormFindingResult solveInflationStep(const model::GuiModel& guiModel,
+                                     const FormFindingOptions& options, SealedGasDriveCache& cache) {
+    const auto algorithm = normalizedFormFindingAlgorithm(options.solverAlgorithm);
+    if (algorithm != "improved_lm" && algorithm != "damped_newton")
+        return FormFindingService::run(guiModel, options);
+    const auto start = std::chrono::steady_clock::now();
+    auto tables = FormFindingModelBuilder::build(guiModel, options);
+    emitStage(options, QStringLiteral("build_tables"), start);
+    return runSingleFormFindingSolve(guiModel, std::move(tables), options, {}, {}, nullptr, &cache).result;
 }
 
 FormFindingResult FormFindingService::run(const gt::model::GuiModel& guiModel,
@@ -1610,13 +1654,8 @@ FormFindingResult FormFindingService::run(const gt::model::GuiModel& guiModel,
                                          QString()).result;
     }
 
-    gt::analysis::CasadiEquilibriumSystem probeSystem =
-        gt::analysis::CasadiEquilibriumSystemBuilder::build(baseTables);
-    const SparseMatrix probeJacobian = probeSystem.sparseJacobianFunction
-                                           ? probeSystem.sparseJacobianFunction(probeSystem.initialGuess)
-                                           : probeSystem.jacobianFunction(probeSystem.initialGuess).sparseView();
     const double baseStiffness =
-        std::max(1.0e-12, medianInternalDiagonal(probeJacobian, internalNodes, baseTables));
+        std::max(1.0e-12, medianInternalDiagonal(internalNodes, baseTables));
 
     const std::vector<double> factors = normalizedMembraneHomotopyFactors(options);
     Vector acceptedInitialGuess = options.initialGuess;

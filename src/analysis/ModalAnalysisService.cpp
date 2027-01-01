@@ -3,6 +3,7 @@
 #include "util/ExceptionText.h"
 
 #include "analysis/ConstraintTangentState.h"
+#include "analysis/SealedGasSystem.h"
 #include "math/SpectraEigenSolver.h"
 
 #include <QStringList>
@@ -257,6 +258,24 @@ ModalDenseEigenResult solveModalDenseEigenInBackground(const Matrix& stiffnessMa
 
 namespace gt::analysis {
 
+Vector ModalAnalysisResult::applyProjectedStiffness(const Vector& x) const {
+    Vector y = projectedStiffnessMatrix * x;
+    if (projectedStiffnessColumns.cols()) {
+        const Vector weights = projectedStiffnessSigns.asDiagonal() * (projectedStiffnessColumns.transpose() * x);
+        y.noalias() += projectedStiffnessColumns * weights;
+    }
+    return y;
+}
+
+Matrix ModalAnalysisResult::denseProjectedStiffness() const {
+    Matrix full(projectedStiffnessMatrix);
+    if (projectedStiffnessColumns.cols()) {
+        full.noalias() += projectedStiffnessColumns * projectedStiffnessSigns.asDiagonal()
+                          * projectedStiffnessColumns.transpose();
+    }
+    return full;
+}
+
 ModalAnalysisResult ModalAnalysisService::analyze(const SolverTables& inputTables,
                                                   const Vector& equilibriumState,
                                                   const ModalAnalysisOptions& options) {
@@ -268,7 +287,8 @@ ModalAnalysisResult ModalAnalysisService::analyze(const SolverTables& inputTable
                                : QStringLiteral("consistent");
 
     reportProgress(options, QStringLiteral("build_system"), QStringLiteral("正在建立模态分析方程..."), 1, kTotalSteps);
-    const CasadiEquilibriumSystem system = CasadiEquilibriumSystemBuilder::build(inputTables);
+    std::shared_ptr<SealedGas> gas;
+    const auto system = buildSplitSystem(inputTables, gas);
     result.dofNumber = system.dofNumber;
     result.constraintNumber = system.constraintNumber;
     result.unknownNumber = system.unknownNumber;
@@ -289,6 +309,14 @@ ModalAnalysisResult ModalAnalysisService::analyze(const SolverTables& inputTable
     const SparseMatrix stiffness = constraint_tangent::symmetrized(
         jacobian.block(0, 0, system.dofNumber, system.dofNumber));
     result.projectedStiffnessMatrix = constraint_tangent::project(stiffness, result.constraintSpace);
+    if (gas) {
+        // The gas energy has no multiplier derivatives. Project only its
+        // mechanical rows, using the same tangent basis as the local part.
+        const Matrix columns = gas->columns(state);
+        result.projectedStiffnessColumns =
+            result.constraintSpace.transpose() * columns.topRows(system.dofNumber);
+        result.projectedStiffnessSigns = gas->signs(state);
+    }
 
     reportProgress(options, QStringLiteral("mass"), QStringLiteral("正在通过动能自动微分生成质量矩阵..."), 4, kTotalSteps);
     ModalMassOptions massOptions;
@@ -309,6 +337,9 @@ ModalAnalysisResult ModalAnalysisService::analyze(const SolverTables& inputTable
     const QString solverKey = normalizedEigenSolverKey(options.eigenSolver);
     // 阶数接近自由度数时 Lanczos 无从截断，直接全谱稠密分解。
     const bool tooManyModesForLanczos = targetCount > projectedDof - 3;
+    if (gas && tooManyModesForLanczos && projectedDof > kModalDenseDofHardLimit) {
+        throw std::invalid_argument("Too many modes for a large sealed-gas model. Request fewer modes for sparse Lanczos.");
+    }
     bool useDense = tooManyModesForLanczos
                     || (solverKey == QStringLiteral("auto") && projectedDof <= kModalAutoDenseDofLimit)
                     || (solverKey == QStringLiteral("dense") && projectedDof <= kModalDenseDofHardLimit);
@@ -352,7 +383,9 @@ ModalAnalysisResult ModalAnalysisService::analyze(const SolverTables& inputTable
                     snapshot.totalSteps = kTotalSteps;
                     snapshot.progress = 5.0 / static_cast<double>(kTotalSteps);
                     return options.progressCallback(snapshot);
-                });
+                },
+                result.projectedStiffnessColumns,
+                result.projectedStiffnessSigns);
         if (sparseResult.status == QStringLiteral("stopped")) {
             throw std::runtime_error("Modal analysis stopped by user.");
         }
@@ -387,7 +420,7 @@ ModalAnalysisResult ModalAnalysisService::analyze(const SolverTables& inputTable
         }
     }
     if (useDense) {
-        const Matrix projectedStiffness(result.projectedStiffnessMatrix);
+        const Matrix projectedStiffness = result.denseProjectedStiffness();
         const Matrix projectedMass(result.projectedMassMatrix);
         Eigen::LLT<Matrix> massCheck(projectedMass);
         if (massCheck.info() != Eigen::Success) {
@@ -437,7 +470,7 @@ ModalAnalysisResult ModalAnalysisService::analyze(const SolverTables& inputTable
         }
         const Vector phi = result.modeVectorsReduced.col(idx);
         result.modalResidualNorms(idx) =
-            (result.projectedStiffnessMatrix * phi
+            (result.applyProjectedStiffness(phi)
              - lambda * result.projectedMassMatrix * phi).norm();
     }
 

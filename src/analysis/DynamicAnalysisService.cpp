@@ -9,6 +9,8 @@
 #include "analysis/DynamicAnalysisService.h"
 #include "analysis/DriveEquilibrium.h"
 #include "analysis/DynamicInflationDrives.h"
+#include "analysis/SealedGas.h"
+#include "analysis/LowRankSystem.h"
 #include "analysis/PressureFrameForces.h"
 #include "analysis/DriveTimePath.h"
 #include "analysis/CableDriveSegments.h"
@@ -162,6 +164,42 @@ double medianPositive(std::vector<double>* values) {
     return median;
 }
 
+// Gas stiffness in the frozen Rayleigh matrix need not be evaluated at the
+// current trial state. Retain that basis separately, including across a
+// reference-volume change or a substep retry with different Newmark a1.
+struct GasDamping {
+    Matrix basis;
+    Vector signs;
+
+    void freeze(const SealedGas& gas, const Vector& state, double betaK) {
+        basis = std::sqrt(std::abs(betaK)) * gas.columns(state);
+        signs = gas.signs(state);
+        if (betaK < 0.) signs *= -1.;
+    }
+
+    void addForce(Vector& force, const Vector& velocity, double scale = 1.) const {
+        if (!basis.cols()) return;
+        const auto dofs = basis.topRows(velocity.size());
+        const Vector modes = signs.cwiseProduct(dofs.transpose() * velocity);
+        force.noalias() += scale * (dofs * modes);
+    }
+
+    // J_eff = J_sparse + left * right^T. The stiffness and viscous terms
+    // have independent directions as soon as the chamber deforms.
+    std::pair<Matrix, Matrix> correction(const SealedGas* gas, const Vector& state, double a1) const {
+        Matrix right = gas ? gas->columns(state) : Matrix(state.size(), 0);
+        Vector weights = gas ? gas->signs(state) : Vector();
+        if (basis.cols()) {
+            right.conservativeResize(Eigen::NoChange, right.cols() + basis.cols());
+            right.rightCols(basis.cols()) = std::sqrt(std::abs(a1)) * basis;
+            weights.conservativeResize(right.cols());
+            weights.tail(signs.size()) = (a1 < 0. ? -1. : 1.) * signs;
+        }
+        Matrix left = right * weights.asDiagonal();
+        return {std::move(left), std::move(right)};
+    }
+};
+
 // 与找形一致的自动方程行缩放：按平动/转动/约束分组取中位行范数，把转动行、约束行
 // 缩放到与平动（结构）行同量级。这里**从有效雅可比 J_eff=K_T+a0M+a1C 计算**，从而平衡
 // 被 a0M 抬高的 dof 行与 O(1) 的约束行，缓解 KKT 鞍点矩阵随 Δt 减小而变病态的问题。
@@ -169,21 +207,19 @@ double medianPositive(std::vector<double>* values) {
 Vector computeKktRowScale(const SparseMatrix& jeff0,
                           const SolverTables& tables,
                           int dofNumber,
-                          int unknownNumber) {
+                          int unknownNumber, const Vector& fullRowSq = {}) {
     Vector rowScale = Vector::Ones(std::max(0, unknownNumber));
     if (jeff0.rows() != unknownNumber || jeff0.cols() != unknownNumber || unknownNumber <= 0) {
         return rowScale;
     }
-    std::vector<double> rowSq(static_cast<std::size_t>(unknownNumber), 0.0);
-    for (int k = 0; k < jeff0.outerSize(); ++k) {
-        for (SparseMatrix::InnerIterator it(jeff0, k); it; ++it) {
-            const int r = static_cast<int>(it.row());
-            if (r >= 0 && r < unknownNumber) {
-                rowSq[static_cast<std::size_t>(r)] += it.value() * it.value();
-            }
-        }
+    Vector rowSq = fullRowSq;
+    if (!rowSq.size()) {
+        rowSq = Vector::Zero(unknownNumber);
+        for (int k = 0; k < jeff0.outerSize(); ++k)
+            for (SparseMatrix::InnerIterator it(jeff0, k); it; ++it)
+                rowSq[it.row()] += it.value() * it.value();
     }
-    const auto rowNorm = [&](int r) { return std::sqrt(rowSq[static_cast<std::size_t>(r)]); };
+    const auto rowNorm = [&](int r) { return std::sqrt(rowSq[r]); };
 
     std::vector<int> translationRows;
     std::vector<int> rotationRows;
@@ -531,16 +567,23 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     const int idealCount = static_cast<int>(ideal.size());
     if (idealCount && requested)
         throw std::invalid_argument("Cable trajectory derivatives are unavailable with prescribed joint motion.");
+    // Modal calibration, implicit contact metrics and sensitivities consume
+    // an explicit full tangent. Those paths keep their original AD system.
+    const bool splitAllowed = !requested && !(unified && surfaces) && !(options.dampingRatio > 0.);
+    std::shared_ptr<SealedGas> gas;
     const auto buildEquilibriumSystem = [&](const SolverTables& sourceTables) {
+        if (splitAllowed) gas = SealedGas::prepare(sourceTables);
         std::optional<SolverTables> elastic;
-        if(sliding){
+        if (sliding || gas) {
             elastic.emplace(sourceTables);
-            sliding->strip(*elastic);
+            if (sliding) sliding->strip(*elastic);
+            if (gas) SealedGas::strip(*elastic);
         }
         auto base=detail::buildParametric(elastic?*elastic:sourceTables,tensionOnly,requested?&partials:nullptr);
         if(sliding)sliding->attach(base,sourceTables);
         if (idealCount)
             detail::addIdealJointConstraints(base, activeTables, 0);
+        if (gas) gas->attach(base);
         return base;
     };
     CasadiEquilibriumSystem system = buildEquilibriumSystem(tables);
@@ -1258,6 +1301,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     // 否则被断索的刚度残留在阻尼里 = 断索仍对结构施加速度比例约束力。在下方时间积分系数
     // 算好后用 rebuildDampingMatrices 构建（初值在 x0），断索时再以当时状态重算。
     SparseMatrix damping(dofNumber, dofNumber);
+    GasDamping gasDamping;
 
     // 4) 时间积分系数。HHT-α 时按 β=(1-α)²/4, γ=1/2-α 推荐取值。
     const bool useHht = options.integrator == DynamicIntegrator::HHTAlpha;
@@ -1386,6 +1430,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 dampSum = effAlphaM * mass;
             }
             if (effBetaK != 0.0) {
+                if (gas) gasDamping.freeze(*gas, evalState, effBetaK);
+                else gasDamping = {};
                 const SparseMatrix& jacobian = currentJacobian(evalState);
                 SparseMatrix k0 = SparseMatrix(jacobian.block(0, 0, dofNumber, dofNumber));
                 if (excludeGroundFromStiffnessDamping) {
@@ -1422,7 +1468,12 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             "初始运动约束 %1 行，独立 %2 行，冗余 %3 行。保留全部约束，按最小范数确定冗余反力增量。")
             .arg(constraintNumber).arg(constraintNumber - initialRedundancy).arg(initialRedundancy));
     }
-    const Vector rowScale = computeKktRowScale(jeff0, tables, dofNumber, unknownNumber);
+    const Vector rowScale = [&] {
+        if (!gas) return computeKktRowScale(jeff0, tables, dofNumber, unknownNumber);
+        const auto [left, right] = gasDamping.correction(gas.get(), x0, a1);
+        return computeKktRowScale(jeff0, tables, dofNumber, unknownNumber,
+                                  lowRankRowSquaredNorms(jeff0, left, right));
+    }();
 
     // 5) 外荷载模式（每个工况一个 dof 维空间向量）。
     std::vector<Vector> loadPatterns;
@@ -1760,6 +1811,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         Vector imbalanceVector = r0 - f0 - friction0 - normalContact0 + eventBias(0.0);
         if (useDamping) {
             imbalanceVector += damping * velocity;
+            gasDamping.addForce(imbalanceVector, velocity);
         }
         const double imbalance = imbalanceVector.norm();
         const double scale = std::max(1.0, f0.norm());
@@ -2127,6 +2179,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         if (surfaces && !unified) rhs += surfaces->force(x,velocity,0.,0.);
         if (useDamping) {
             rhs -= damping * velocity;
+            gasDamping.addForce(rhs, velocity, -1.);
         }
         rhs -= eventBias(tCut);
         if (projectAcceleration(rhs, tCut)) return;
@@ -2167,6 +2220,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         if (surfaces && !unified) rhs += surfaces->force(x,velocity,0.,0.);
         if (useDamping) {
             rhs -= damping * velocity;
+            gasDamping.addForce(rhs, velocity, -1.);
         }
         rhs -= eventBias(eventFrameTime);
         if (projectAcceleration(rhs, eventFrameTime)) return;
@@ -2218,8 +2272,6 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     // 驱动值同时写入 workTables，保证后续任何重建（断索/慢路径驱动）不丢驱动进度。
     bool driveSlowPathWarned = false;
     const auto applyDrivesAtTime = [&](double t) -> bool {
-        // Pressure and sealed-gas volume enter the potential itself. As in
-        // DrivenTimeHistory, refresh that graph only when a target changes.
         // The shared work table also contains all cable rest lengths at t.
         const bool chamberChanged = inflation.apply(workTables, t);
         bool anyChanged = chamberChanged;
@@ -2262,7 +2314,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             drive.lastApplied = target;
             anyChanged = true;
         }
-        if (needRebuild || chamberChanged) {
+        if (needRebuild || (chamberChanged && !(gas && gas->update(workTables)))) {
             if (needRebuild && !driveSlowPathWarned) {
                 result.warnings.push_back(
                     QStringLiteral("驱动：存在未被元素级导数覆盖的驱动索（如端点连接刚体），"
@@ -2661,6 +2713,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 if(path && path->updatePotential) {
                     path->updatePotential(*scheduled,piece.tEnd);
                     bool rebuild=path->restLengthRows.empty() || !system.setLineRestLength;
+                    if (path->inflationOnly && path->restLengthRows.empty() && gas)
+                        rebuild = !gas->update(*scheduled);
                     for(int row:path->restLengthRows){
                         const int index=row-int(tables.elementTable.rows())+int(tables.lineElementIds.size());
                         if(sliding && index>=0 && sliding->contains(tables.lineElementIds.at(index))) continue;
@@ -2709,6 +2763,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
             residualNorm = std::numeric_limits<double>::quiet_NaN();
             bool converged = false;
             bool factorized = false;
+            int gasRows = 0;
             QString pieceFailureNote;
             // 惰性回溯（watchdog）：摩擦/接触阻尼工况默认仍走全步 Newton（顺利路径零额外
             // 残差装配、保持二阶收敛），只有当某次全步未使残差实质下降（振荡/走坏的信号）
@@ -2764,6 +2819,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 }
                 if (useDamping) {
                     dofResidual += damping * vTrial;
+                    gasDamping.addForce(dofResidual, vTrial);
                 }
                 dofResidual -= fNext;
                 if (useGroundFriction) {
@@ -2860,8 +2916,27 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                         // 本段按不收敛处理，交给二分重试。
                         break;
                     }
-                    fixReactionGauge(jeff);
-                    scaleSparseRows(&jeff, rowScale);
+                    if (gas || gasDamping.basis.cols()) {
+                        auto [left, right] = gasDamping.correction(gas.get(), x, a1);
+                        if (!left.allFinite() || !right.allFinite()) break;
+                        // A redundant reaction gauge uses the true diagonal for
+                        // its scale, but it is applied only to the physical KKT.
+                        if (initialRedundancy) {
+                            SparseMatrix fullDiagonal = jeff;
+                            for (int i = 0; i < dofNumber; ++i)
+                                fullDiagonal.coeffRef(i,i) += left.row(i).dot(right.row(i));
+                            ConstraintReactionGauge(fullDiagonal, dofNumber, constraintNumber).apply(jeff);
+                        } else {
+                            fixReactionGauge(jeff);
+                        }
+                        scaleSparseRows(&jeff, rowScale);
+                        left.array().colwise() *= rowScale.array();
+                        gasRows = static_cast<int>(left.cols());
+                        jeff = borderedSystem(jeff, left, right, -Matrix::Identity(gasRows, gasRows));
+                    } else {
+                        fixReactionGauge(jeff);
+                        scaleSparseRows(&jeff, rowScale);
+                    }
                     if (!jeffPatternMatchesAnalyzed(jeff)) {
                         analyzedOuter.assign(jeff.outerIndexPtr(),
                                              jeff.outerIndexPtr() + jeff.outerSize() + 1);
@@ -2968,7 +3043,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                         double constraintScale = 0.0;
                         for (int outer = 0; outer < jeff.outerSize(); ++outer) {
                             for (SparseMatrix::InnerIterator it(jeff, outer); it; ++it) {
-                                if (it.row() >= dofNumber) {
+                                if (it.row() >= dofNumber && it.row() < unknownNumber) {
                                     constraintScale = std::max(constraintScale, std::abs(it.value()));
                                 }
                             }
@@ -3004,8 +3079,12 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                     factorized = true;
                 }
                 // 求解 (D·J_eff) Δ = -(D·R)，D 为行缩放对角阵；Δ 与未缩放系统一致。
-                const Vector scaledRhs =
+                Vector scaledRhs =
                     rowScale.size() == residual.size() ? Vector(rowScale.cwiseProduct(residual)) : residual;
+                if (gasRows) {
+                    scaledRhs.conservativeResize(unknownNumber + gasRows);
+                    scaledRhs.tail(gasRows).setZero();
+                }
                 Vector delta;
                 bool solveOk = false;
                 if (stepUsedDamped) {
@@ -3022,6 +3101,10 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
                 {
                     delta = linearSolver.solve(-scaledRhs);
                     solveOk = linearSolver.info() == Eigen::Success;
+                }
+                if (gasRows && solveOk) {
+                    solveOk = delta.allFinite();
+                    delta.conservativeResize(unknownNumber);
                 }
                 if (!solveOk) {
                     // 回代失败多因步长过大致有效雅可比病态：本段按不收敛处理、交给二分重试，

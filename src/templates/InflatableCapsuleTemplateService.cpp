@@ -172,14 +172,6 @@ std::vector<int> closedRingPath(const CapsuleRing& ring) {
     return path;
 }
 
-double capsuleVolume(double cylinderLength, double radius) {
-    return kPi * radius * radius * cylinderLength + 4.0 * kPi * radius * radius * radius / 3.0;
-}
-
-double halfCapsuleVolume(double cylinderLength, double radius) {
-    return 0.5 * capsuleVolume(cylinderLength, radius);
-}
-
 int gcdInt(int a, int b) {
     a = std::abs(a);
     b = std::abs(b);
@@ -964,17 +956,15 @@ InflatableCapsuleTemplateResult createInflatableCapsule(gt::model::GuiModel& mod
             options.pressureMode == QStringLiteral("sealed_gas") || options.pressureMode == QStringLiteral("sealedgas")
                 ? gt::model::InflationPressureMode::SealedGas
                 : gt::model::InflationPressureMode::ConstantPressure;
-        const double referenceVolume = pressureMode == gt::model::InflationPressureMode::SealedGas
-                                           ? (options.halfCapsule ? halfCapsuleVolume(options.cylinderLength, options.radius)
-                                                                  : capsuleVolume(options.cylinderLength, options.radius))
-                                           : 0.0;
+        // Let addInflationLoad store the initial mesh volume, including
+        // the planar cap for a half capsule, so the initial pressure matches.
         const int loadId = model.addInflationLoad(QCoreApplication::translate("CGCS", "%1 充气内压").arg(options.name),
                                                   result.membraneElementIds,
                                                   groupId,
                                                   pressureMode,
                                                   options.initialGaugePressure,
                                                   options.externalPressure,
-                                                  referenceVolume,
+                                                  /*referenceVolume=*/0.0,
                                                   options.gasTemperature,
                                                   options.volumeRegularization,
                                                   options.halfCapsule ? gt::model::InflationClosureMode::AutoPlanarCap

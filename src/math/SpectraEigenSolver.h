@@ -68,10 +68,14 @@ struct SpectraGeneralizedEigenResult {
     QString status;
 };
 
+// K = stiffness + columns * diag(signs) * columnsᵀ，signs 每项为 ±1 或 0。
+// 低秩项同时参与移位回代、惯性计数、Ritz 精修和残差，不显式展开。
 SpectraGeneralizedEigenResult solveSmallestGeneralizedEigenpairsSpectra(
     const SparseMatrix& stiffness,
     const SparseMatrix& mass,
     const SpectraGeneralizedEigenOptions& options,
-    const SpectraGeneralizedProgressCallback& progressCallback = {});
+    const SpectraGeneralizedProgressCallback& progressCallback = {},
+    const Matrix& columns = {},
+    const Vector& signs = {});
 
 } // namespace gt::math

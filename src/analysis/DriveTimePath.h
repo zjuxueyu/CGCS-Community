@@ -10,5 +10,8 @@ struct DriveTimePath {
     std::function<void(SolverTables&,double)> updatePotential;
     std::vector<int> restLengthRows;
     double turnaround = -1.;
+    // Only this callback contract permits reusing the mechanical graph
+    // after an updatePotential() that has no driven cable rows.
+    bool inflationOnly = false;
 };
 } // namespace gt::analysis

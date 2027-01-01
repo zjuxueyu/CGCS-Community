@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -111,6 +112,43 @@ void estimateMatchesCreatedMesh() {
           "a 100k-element target is estimated above the preview limit");
 }
 
+void checkInitialPressure(const InflatableCapsuleTemplateOptions& options, const std::string& label) {
+    GuiModel model;
+    const auto result = gt::templates::createInflatableCapsule(model, options);
+    const auto* load = model.findInflationLoad(result.inflationLoadId);
+    const auto closure = options.halfCapsule ? InflationClosureMode::AutoPlanarCap
+                                             : InflationClosureMode::ClosedSurface;
+    check(result.ok && load && load->pressureMode == InflationPressureMode::SealedGas
+          && load->closureMode == closure, label + ": missing chamber");
+    double volume = 0.;
+    check(model.inflationCavityVolume(result.membraneElementIds, closure, &volume)
+          && volume > 0., label + ": invalid mesh volume");
+    check(std::abs(load->referenceVolume - volume) < 1.e-11 * volume,
+          label + ": reference volume must match the closed mesh");
+    const double gauge = (load->externalPressure + load->initialGaugePressure) * load->referenceVolume
+                         / std::hypot(volume, load->volumeRegularization) - load->externalPressure;
+    // The default volume regularization shifts the pressure by about 5e-8 Pa.
+    check(std::abs(gauge - options.initialGaugePressure) < 1.e-6, label + ": wrong starting pressure");
+}
+
+void capsulesStartAtRequestedPressure() {
+    InflatableCapsuleTemplateOptions options;
+    options.pressureMode = QStringLiteral("sealed_gas");
+    options.initialGaugePressure = 300.;
+    for (const char* density : {"coarse", "medium", "fine"}) {
+        options.meshDensity = QString::fromLatin1(density);
+        options.halfCapsule = true;
+        checkInitialPressure(options, std::string("sealed half capsule ") + density);
+        options.halfCapsule = false;
+        checkInitialPressure(options, std::string("sealed full capsule ") + density);
+    }
+    options.halfCapsule = false;
+    options.meshDensity = QStringLiteral("coarse");
+    options.length = 2. * options.radius;
+    options.initialGaugePressure = 1275.25;
+    checkInitialPressure(options, "sealed sphere");
+}
+
 void defaultTemplateIsNotQuadratic() {
     // ~10k membranes; rebuilding the lookup cache per element took ~10 s.
     InflatableCapsuleTemplateOptions options;
@@ -130,6 +168,7 @@ int main(int argc, char** argv) {
     try {
         bulkLookupsSeeAppendedItems();
         estimateMatchesCreatedMesh();
+        capsulesStartAtRequestedPressure();
         defaultTemplateIsNotQuadratic();
     } catch (const std::exception& exception) {
         std::cerr << "FAILED: " << exception.what() << '\n';

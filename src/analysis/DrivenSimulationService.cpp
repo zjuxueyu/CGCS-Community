@@ -18,6 +18,7 @@
 
 #include "analysis/AnalysisTaskTypes.h"
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
+#include "analysis/SealedGasSystem.h"
 #include "analysis/FormFindingModelBuilder.h"
 #include "analysis/FormFindingResultFrame.h"
 #include "analysis/FormFindingService.h"
@@ -496,8 +497,8 @@ FormFindingOptions buildStepOptions(const DrivenSimulationOptions& options,
 
 Vector rebaseStateToTables(const FormFindingResult& formResult,
                            const SolverTables& currentTables) {
-    const gt::analysis::CasadiEquilibriumSystem system =
-        gt::analysis::CasadiEquilibriumSystemBuilder::build(currentTables);
+    std::shared_ptr<gt::analysis::SealedGas> gas;
+    const auto system = gt::analysis::buildSplitSystem(currentTables, gas);
 
     Vector qPart = system.initialGuess.head(system.dofNumber);
     Vector lambdaPart = Vector::Zero(system.constraintNumber);
@@ -981,6 +982,10 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
         if(sliding->empty())throw std::invalid_argument("当前模型没有可滑移的连续索。");
     }
     result.steps.reserve(primaryLengthValues.size());
+    // Only scalar gas targets change along this history. This cache is local
+    // to the unchanged base model and is never shared with another task.
+    const bool volumeHistory = airDriven && !airPressureDriven && !timed;
+    SealedGasDriveCache gasCache;
 
     for (int stepIndex = 0; stepIndex < static_cast<int>(primaryLengthValues.size()); ++stepIndex) {
         std::vector<double> stepTargetLengths;
@@ -1182,14 +1187,15 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
             Vector stepGuess = currentGuess;
             // Prescribed support values change only the constraint RHS. All
             // bodies, DOFs and multipliers are already present in baseTables.
-            if (!supportDriven || timed) {
+            if ((!supportDriven || timed) && !(volumeHistory && gasCache.gas)) {
                 const SolverTables stepTables = FormFindingModelBuilder::build(workingModel, tableOptions);
                 if (stepTables.elementTable.rows() != baseTables.elementTable.rows()
                     || stepTables.nodeTable.rows() != baseTables.nodeTable.rows()
                     || stepGuess.size() <= 0) {
                     stepGuess = rebaseStateToTables(baseResult, stepTables);
                 } else {
-                    const auto system=CasadiEquilibriumSystemBuilder::build(stepTables);
+                    std::shared_ptr<SealedGas> gas;
+                    const auto system = buildSplitSystem(stepTables, gas);
                     if (stepGuess.size() != system.unknownNumber)
                         stepGuess = rebaseStateToTables(baseResult, stepTables);
                 }
@@ -1252,7 +1258,9 @@ DrivenSimulationResult DrivenSimulationService::run(const gt::model::GuiModel& b
                     && stepOptions.initialGuess.size()>0)
                     setDrivenContactReference(stepOptions.contactOptions,baseTables,stepOptions.initialGuess);
                 try {
-                    stepResult=FormFindingService::run(workingModel,stepOptions);
+                    stepResult = volumeHistory
+                        ? solveInflationStep(workingModel, stepOptions, gasCache)
+                        : FormFindingService::run(workingModel, stepOptions);
                 } catch (const CableStockError& error) {
                     if (timed || !sliding || !lineDriven) throw;
                     materialFailure = QString::fromUtf8(error.what());

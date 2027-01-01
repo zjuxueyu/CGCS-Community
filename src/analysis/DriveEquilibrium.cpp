@@ -11,6 +11,7 @@
 #include "analysis/IdealJointSystem.h"
 #include "analysis/ModalMassMatrixBuilder.h"
 #include "analysis/PressureFrameForces.h"
+#include "analysis/SealedGas.h"
 #include "analysis/PulleyCableTables.h"
 #include "analysis/SlidingCableLaw.h"
 #include "analysis/SupportDrivePath.h"
@@ -361,12 +362,14 @@ DynamicAnalysisResult analyzeDriveEquilibrium(const SolverTables &input, const V
     settings.maxIterations = o.maxNewtonIterations;
 
     CasadiEquilibriumSystem base;
+    std::shared_ptr<SealedGas> gas;
     Vector accepted;
     for (int step = 0; step <= result.totalSteps; ++step) {
         // Evaluate the exact final knot even when N * (T/N) rounds away
         // from T. This also selects the correct outgoing endpoint velocity.
         const double time = byCount && step == result.totalSteps ? o.totalTime : step * result.timeStepUsed;
-        bool rebuild = air.apply(tables, time) || step == 0;
+        const bool airChanged = air.apply(tables, time);
+        bool rebuild = step == 0 || (airChanged && !(gas && gas->update(tables)));
         for (int i = 0; i < int(rows.size()); ++i) {
             const int row = rows[i];
             const double delta = drivenCableDeltaAt(o.cableDrives[i], time);
@@ -382,12 +385,16 @@ DynamicAnalysisResult analyzeDriveEquilibrium(const SolverTables &input, const V
             if (!base.setLineRestLength || !base.setLineRestLength(row, target)) rebuild = true;
         }
         if (rebuild) {
-            if (sliding) {
+            gas = SealedGas::prepare(tables);
+            if (sliding || gas) {
                 auto elastic = tables;
-                sliding->strip(elastic);
+                if (sliding) sliding->strip(elastic);
+                if (gas) SealedGas::strip(elastic);
                 base = detail::buildParametric(elastic, unilateral, nullptr);
-                sliding->attach(base, tables);
-                for (int row : rows) if (row>=0) base.setLineRestLength(row, tables.elementTable(row, 4));
+                if (sliding) {
+                    sliding->attach(base, tables);
+                    for (int row : rows) if (row>=0) base.setLineRestLength(row, tables.elementTable(row, 4));
+                }
             } else {
                 base = detail::buildParametric(tables, unilateral, nullptr);
             }
@@ -420,8 +427,9 @@ DynamicAnalysisResult analyzeDriveEquilibrium(const SolverTables &input, const V
         auto system = base;
         bindStep(system, actuators, ideal, time, contacts, accepted,
                  supports.offset(time, 0, system.constraintNumber, int(ideal.size())));
+        if (gas) gas->attach(system);
         const Vector guess = step == 0 ? initialContactGuess(system, tables, accepted, contacts) : accepted;
-        auto solution = detail::solveDriveStep(system, tables, settings, guess);
+        auto solution = detail::solveDriveStep(system, tables, settings, guess, gas.get());
         const double rms = residualRmsNorm(solution.residual);
         if (solution.exitFlag <= 0 || !solution.x.allFinite() || !std::isfinite(rms)) {
             result.warnings.push_back(QStringLiteral("拟静力驱动第 %1 步 t=%2 s 未收敛，残差 %3。请检查约束与静力平衡条件，或减小步长。")

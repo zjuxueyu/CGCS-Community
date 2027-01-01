@@ -1,5 +1,6 @@
 #include "analysis/LevenbergMarquardtSolver.h"
 #include "analysis/LevenbergMarquardtXSolver.h"
+#include "analysis/LowRankSystem.h"
 
 #include <QDateTime>
 
@@ -29,6 +30,8 @@ using gt::analysis::FormFindingIteration;
 using gt::analysis::FormFindingOptions;
 using gt::analysis::LevenbergMarquardtOutput;
 using gt::analysis::LevenbergMarquardtResult;
+using gt::analysis::LowRankFunction;
+using gt::analysis::LowRankUpdate;
 using gt::math::Matrix;
 using gt::math::SparseMatrix;
 using gt::math::Vector;
@@ -404,6 +407,74 @@ std::pair<Vector, QString> solveSparseNewtonStep(const SparseMatrix& jacobian, c
     }
     return {delta, QStringLiteral("sparse_lu")};
 }
+
+// Auxiliary variables never participate in the nonlinear residual, convergence
+// tests, or damping. Both augmented matrices can be indefinite, so use the
+// checked sparse LU path, not the positive-definite normal-equation solver.
+std::pair<Vector, QString> solveBorderedNewton(const SparseMatrix& base, const Vector& residual,
+                                              const LowRankUpdate& update) {
+    const int m = int(update.left.cols());
+    const auto system = gt::analysis::borderedSystem(base, update.left, update.right,
+                                                     -Matrix::Identity(m, m));
+    Vector rhs = Vector::Zero(system.rows());
+    rhs.head(residual.size()) = residual;
+    auto step = solveSparseNewtonStep(system, rhs);
+    if (step.first.size() != system.rows()) return {};
+    step.first.conservativeResize(residual.size());
+    const Vector error = base * step.first + update.left * (update.right.transpose() * step.first)
+                         + residual;
+    if (!(error.norm() <= 1.e-6 * std::max(residual.norm(), 1.e-300))) return {};
+    step.second += QStringLiteral("_low_rank");
+    return step;
+}
+
+void ensureSparseDiagonalPresent(SparseMatrix* matrix);
+
+class BorderedNormalEquations {
+    SparseMatrix normal_;
+    Vector diagonal_, damping_, rhs_;
+
+public:
+    void prepare(const SparseMatrix& base, const LowRankUpdate& update, const Vector& residual) {
+        const int n = int(base.cols()), m = int(update.left.cols());
+        // J = B + U V^T. J^T J = B^T B + Q C Q^T, Q = [B^T U, V],
+        // C = [0 I; I U^T U]. The full Gram block matters for shared nodes.
+        Matrix q(n, 2 * m);
+        q.leftCols(m).noalias() = base.transpose() * update.left;
+        q.rightCols(m) = update.right;
+        Matrix corner = Matrix::Zero(2 * m, 2 * m);  // -inverse(C)
+        corner.topLeftCorner(m, m).noalias() = update.left.transpose() * update.left;
+        corner.bottomLeftCorner(m, m).diagonal().setConstant(-1.);
+        corner.topRightCorner(m, m).diagonal().setConstant(-1.);
+        SparseMatrix local = base.transpose() * base;
+        ensureSparseDiagonalPresent(&local);
+        diagonal_ = local.diagonal();
+        const Matrix correction = 2. * q.leftCols(m) + update.right * corner.topLeftCorner(m, m);
+        const Vector fullDiagonal = diagonal_ +
+            (correction.array() * update.right.array()).rowwise().sum().matrix();
+        damping_ = dampingDiagonalFromNormalDiagonal(fullDiagonal);
+        rhs_ = Vector::Zero(n + 2 * m);
+        rhs_.head(n) = base.transpose() * residual +
+                       update.right * (update.left.transpose() * residual);
+        normal_ = gt::analysis::borderedSystem(local, q, q, corner);
+    }
+
+    std::pair<Vector, QString> solveStep(double lambda) {
+        // A rejected trial only changes the physical diagonal.
+        for (double shift = std::max(0., lambda);;) {
+            for (int i = 0; i < diagonal_.size(); ++i)
+                normal_.coeffRef(i, i) = diagonal_[i] + shift * damping_[i];
+            auto step = solveSparseNewtonStep(normal_, rhs_);
+            if (step.first.size() == normal_.cols()) {
+                step.first.conservativeResize(diagonal_.size());
+                step.second += QStringLiteral("_low_rank_lm");
+                return step;
+            }
+            if (shift >= 1.e-4) return {};
+            shift = std::min(1.e-4, std::max(shift * 10., 1.e-12));
+        }
+    }
+};
 
 std::pair<Vector, QString> solveUnitDampedLeastSquares(const Matrix& jacobian,
                                                        const Vector& residual,
@@ -1314,7 +1385,7 @@ LevenbergMarquardtResult solveImprovedLevenbergMarquardt(
     const std::function<Matrix(const Vector&)>& jacobianFunction,
     const std::function<SparseMatrix(const Vector&)>& sparseJacobianFunction,
     const Vector& initialGuess,
-    const FormFindingOptions& options) {
+    const FormFindingOptions& options, const LowRankFunction& update) {
     LevenbergMarquardtResult result;
     result.output.algorithm = options.solverAlgorithm.trimmed().isEmpty()
                                   ? QStringLiteral("improved_lm")
@@ -1348,6 +1419,7 @@ LevenbergMarquardtResult solveImprovedLevenbergMarquardt(
     Matrix denseJacobian;
     CachedSparseDampedSolver cachedSolver;
     CachedNormalMatrixBuilder normalBuilder;
+    BorderedNormalEquations bordered;
     // Non-monotone acceptance (watchdog), as in solveDampedNewton: while the damping is small
     // the step is close to the Newton step, whose linearization of stiff members (axial stretch
     // of rotating slender beams) can raise the residual for a few iterations although the
@@ -1389,7 +1461,9 @@ LevenbergMarquardtResult solveImprovedLevenbergMarquardt(
             }
 
             stageStart = std::chrono::steady_clock::now();
-            if (usedSparseJacobian) {
+            if (update) {
+                bordered.prepare(sparseJacobian, update(x), residual);
+            } else if (usedSparseJacobian) {
                 Vector dampingDiagonal = dampingDiagonalFromNormalDiagonal(sparseNormalDiagonal(sparseJacobian));
                 Vector rhs = sparseJacobian.transpose() * residual;
                 cachedSolver.setSystem(normalBuilder.compute(sparseJacobian),
@@ -1424,11 +1498,12 @@ LevenbergMarquardtResult solveImprovedLevenbergMarquardt(
             trial.acceptedNorm = residualNorm;
 
             stageStart = std::chrono::steady_clock::now();
-            const auto [delta, methodName] =
+            const auto [delta, methodName] = update ? bordered.solveStep(trialLambda) :
                 usedSparseJacobian
                     ? cachedSolver.solveStep(trialLambda)
                     : solveDampedLeastSquares(denseJacobian, residual, trialLambda);
             result.output.linearSolveTimeMs += elapsedMilliseconds(stageStart, std::chrono::steady_clock::now());
+            if (update && delta.size() != x.size()) return trial;
             recordLinearSolveMethod(&result.output, methodName);
             trial.stepNorm = delta.norm();
 
@@ -1840,7 +1915,7 @@ LevenbergMarquardtResult solveDampedNewton(
     const std::function<Matrix(const Vector&)>& jacobianFunction,
     const std::function<SparseMatrix(const Vector&)>& sparseJacobianFunction,
     const Vector& initialGuess,
-    const FormFindingOptions& options) {
+    const FormFindingOptions& options, const LowRankFunction& update) {
     LevenbergMarquardtResult result;
     result.output.algorithm = QStringLiteral("damped_newton");
 
@@ -1899,7 +1974,19 @@ LevenbergMarquardtResult solveDampedNewton(
 
         stageStart = std::chrono::steady_clock::now();
         std::pair<Vector, QString> step;
-        if (usedSparseJacobian) {
+        if (update) {
+            const auto factors = update(x);
+            step = solveBorderedNewton(sparseJacobian, residual, factors);
+            if (step.first.size() != x.size()) {
+                BorderedNormalEquations fallback;
+                fallback.prepare(sparseJacobian, factors, residual);
+                step = fallback.solveStep(0.);
+                if (step.first.size() != x.size()) {
+                    result.exitFlag = -1;
+                    break;
+                }
+            }
+        } else if (usedSparseJacobian) {
             step = solveSparseNewtonStep(sparseJacobian, residual);
             if (step.first.size() != x.size()) {
                 // singular J (mechanisms, redundant constraints): least-squares step
@@ -2178,8 +2265,11 @@ LevenbergMarquardtResult dispatchAlgorithm(
     const std::function<Matrix(const Vector&)>& jacobianFunction,
     const Vector& initialGuess,
     const FormFindingOptions& options,
-    const std::function<SparseMatrix(const Vector&)>& sparseJacobianFunction) {
+    const std::function<SparseMatrix(const Vector&)>& sparseJacobianFunction,
+    const LowRankFunction& update = {}) {
     const QString algorithm = normalizedAlgorithmName(options);
+    if (update && algorithm != QStringLiteral("damped_newton") && algorithm != QStringLiteral("improved_lm"))
+        throw std::logic_error("Low-rank tangent is unsupported by this solver.");
     if (algorithm == QStringLiteral("lm")) {
         return solveClassicLevenbergMarquardt(residualFunction,
                                               jacobianFunction,
@@ -2213,7 +2303,7 @@ LevenbergMarquardtResult dispatchAlgorithm(
                                  jacobianFunction,
                                  sparseJacobianFunction,
                                  initialGuess,
-                                 options);
+                                 options, update);
     }
     if (algorithm == QStringLiteral("broyden")) {
         return solveBroyden(residualFunction,
@@ -2225,7 +2315,7 @@ LevenbergMarquardtResult dispatchAlgorithm(
                                            jacobianFunction,
                                            sparseJacobianFunction,
                                            initialGuess,
-                                           options);
+                                           options, update);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2260,7 +2350,7 @@ double positiveMedian(std::vector<double> values) {
 //     constraint gradients). Blocks: coordinates (the first `structural`), multipliers (the rest);
 //  3. the units are multiplied by the median equilibrium row factor, so a typical equilibrium row
 //     has entries of order 1. The rows themselves are not reweighted.
-Vector variableUnits(const SparseMatrix& j, int structural) {
+Vector variableUnits(const SparseMatrix& j, int structural, const LowRankUpdate* update) {
     const int rows = static_cast<int>(j.rows());
     const int cols = static_cast<int>(j.cols());
     Vector r = Vector::Ones(rows);
@@ -2270,6 +2360,10 @@ Vector variableUnits(const SparseMatrix& j, int structural) {
     const auto measure = [&] {
         rowMax.setZero();
         colMax.setZero();
+        if (update) {
+            update->measureMaxima(j, r, c, rowMax, colMax);
+            return;
+        }
         for (int outer = 0; outer < j.outerSize(); ++outer) {
             for (SparseMatrix::InnerIterator it(j, outer); it; ++it) {
                 const int row = static_cast<int>(it.row());
@@ -2330,9 +2424,10 @@ constexpr double kPrecisionCheckProgress = 0.99;      // "improved" = best RMS d
 bool atPrecisionLimit(const std::function<Vector(const Vector&)>& residualFunction,
                       const std::function<SparseMatrix(const Vector&)>& jacobian,
                       const Vector& x,
-                      int structural) {
+                      int structural, const LowRankFunction& update) {
     const Vector residual = residualFunction(x);
-    const auto newton = solveSparseNewtonStep(jacobian(x), residual);
+    const auto newton = update ? solveBorderedNewton(jacobian(x), residual, update(x))
+                               : solveSparseNewtonStep(jacobian(x), residual);
     const Vector& delta = newton.first;
     if (delta.size() != x.size()) {
         return false;  // singular or inaccurate: no verdict
@@ -2359,6 +2454,18 @@ LevenbergMarquardtResult LevenbergMarquardtSolver::solve(
     const Vector& initialGuess,
     const FormFindingOptions& options,
     const std::function<SparseMatrix(const Vector&)>& sparseJacobianFunction) {
+    return detail::solveWithLowRank(residualFunction, jacobianFunction, initialGuess, options,
+                                    sparseJacobianFunction, {});
+}
+
+LevenbergMarquardtResult detail::solveWithLowRank(
+    const std::function<Vector(const Vector&)>& residualFunction,
+    const std::function<Matrix(const Vector&)>& jacobianFunction,
+    const Vector& initialGuess, const FormFindingOptions& options,
+    const std::function<SparseMatrix(const Vector&)>& sparseJacobianFunction,
+    const LowRankFunction& update) {
+    if (update && !sparseJacobianFunction)
+        throw std::logic_error("Low-rank solve requires a sparse local tangent.");
     if (!residualFunction) {
         throw std::runtime_error("LevenbergMarquardtSolver requires a residual function.");
     }
@@ -2375,14 +2482,25 @@ LevenbergMarquardtResult LevenbergMarquardtSolver::solve(
     };
     const SparseMatrix startJacobian = callerJacobian(initialGuess);
     if (startJacobian.rows() != n || startJacobian.cols() != n) {
+        if (update) throw std::logic_error("Non-square low-rank equilibrium tangent.");
         return dispatchAlgorithm(residualFunction, jacobianFunction, initialGuess, options, sparseJacobianFunction);
     }
     const int structural = options.dofCountHint > 0 ? std::min(options.dofCountHint, n) : n;
     const double tolerance = options.residualTolerance;
-    const Vector units = variableUnits(startJacobian, structural);
+    const LowRankUpdate initialUpdate = update ? update(initialGuess) : LowRankUpdate{};
+    const Vector units = variableUnits(startJacobian, structural, update ? &initialUpdate : nullptr);
     const auto toCoordinates = [&](const Vector& y) -> Vector {
         return initialGuess + units.cwiseProduct(y);
     };
+    LowRankFunction updateInUnits;
+    if (update) {
+        updateInUnits = [&](const Vector& y) {
+            auto factors = update(toCoordinates(y));
+            factors.right.array().colwise() *= units.array();
+            factors.balance();
+            return factors;
+        };
+    }
 
     // The best point evaluated so far, for the precision check.
     double bestRms = std::numeric_limits<double>::infinity();
@@ -2442,7 +2560,7 @@ LevenbergMarquardtResult LevenbergMarquardtSolver::solve(
             return false;
         }
         iterationsWithoutProgress = 0;
-        if (atPrecisionLimit(residualFunction, callerJacobian, toCoordinates(bestY), structural)) {
+        if (atPrecisionLimit(residualFunction, callerJacobian, toCoordinates(bestY), structural, update)) {
             stoppedAtPrecisionLimit = true;
             return true;
         }
@@ -2453,7 +2571,7 @@ LevenbergMarquardtResult LevenbergMarquardtSolver::solve(
                                                         jacobianInUnits,
                                                         Vector::Zero(n),
                                                         inner,
-                                                        sparseJacobianInUnits);
+                                                        sparseJacobianInUnits, updateInUnits);
     result.x = result.x.size() == n ? toCoordinates(result.x) : initialGuess;
     if (result.residual.size() != n) {
         result.residual = residualFunction(result.x);
@@ -2464,7 +2582,7 @@ LevenbergMarquardtResult LevenbergMarquardtSolver::solve(
     const double finalRms = residualRmsNorm(result.residual);
     if (finalRms <= tolerance) {
         result.exitFlag = 1;
-    } else if (atPrecisionLimit(residualFunction, callerJacobian, result.x, structural)) {
+    } else if (atPrecisionLimit(residualFunction, callerJacobian, result.x, structural, update)) {
         result.exitFlag = 1;
         result.output.convergedAtPrecisionLimit = true;
         result.output.precisionLimitResidualRatio = tolerance > 0.0 ? finalRms / tolerance : 0.0;

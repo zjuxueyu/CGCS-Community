@@ -3,6 +3,8 @@
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
 #include "analysis/JointReactionGauge.h"
 #include "analysis/LevenbergMarquardtSolver.h"
+#include "analysis/LowRankSystem.h"
+#include "analysis/SealedGas.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -16,7 +18,8 @@ namespace gt::analysis {
 inline LevenbergMarquardtResult solveStaticEquilibrium(
     const CasadiEquilibriumSystem& system, int constraintCount,
     const math::Vector& rowScale, const math::Vector& initialGuess,
-    const FormFindingOptions& options, bool preserveInitialReactions = true) {
+    const FormFindingOptions& options, bool preserveInitialReactions = true,
+    const SealedGas* gas = nullptr) {
     using math::Matrix;
     using math::SparseMatrix;
     using math::Vector;
@@ -47,7 +50,21 @@ inline LevenbergMarquardtResult solveStaticEquilibrium(
     if (system.sparseJacobianFunction) {
         sparse = [&](const Vector& x) {
             SparseMatrix jacobian = system.sparseJacobianFunction(x);
-            fix(jacobian);
+            if (gas && constraintCount > 0) {
+                // The nullspace depends only on the constraint columns. For a
+                // redundant block its scale also needs the full physical diagonal.
+                if (ConstraintReactionGauge(jacobian, dofs, constraintCount).nullity() > 0) {
+                    const Matrix u = gas->columns(x);
+                    const Vector correction = u.cwiseAbs2() * gas->signs(x);
+                    SparseMatrix fullDiagonal = jacobian;
+                    for (int i = 0; i < dofs; ++i)
+                        if (correction(i) != 0.) fullDiagonal.coeffRef(i, i) += correction(i);
+                    ConstraintReactionGauge(fullDiagonal, dofs, constraintCount).apply(jacobian);
+                    hasRedundancy = true;
+                }
+            } else {
+                fix(jacobian);
+            }
             for (int col = 0; col < jacobian.outerSize(); ++col)
                 for (SparseMatrix::InnerIterator it(jacobian, col); it; ++it)
                     it.valueRef() *= rowScale(it.row());
@@ -55,7 +72,17 @@ inline LevenbergMarquardtResult solveStaticEquilibrium(
             return jacobian;
         };
     }
-    auto result = LevenbergMarquardtSolver::solve(residual, dense, initialGuess, options, sparse);
+    LowRankFunction update;
+    if (gas) {
+        update = [&](const Vector& x) {
+            Matrix u = gas->columns(x);
+            Matrix v = u * gas->signs(x).asDiagonal();
+            u.array().colwise() *= rowScale.array();
+            return LowRankUpdate{std::move(u), std::move(v)};
+        };
+    }
+    auto result = gas ? detail::solveWithLowRank(residual, dense, initialGuess, options, sparse, update)
+                      : LevenbergMarquardtSolver::solve(residual, dense, initialGuess, options, sparse);
     if (result.exitFlag <= 0 || !hasRedundancy) return result;
 
     // A stalled Newton step in the reaction nullspace need not move the
