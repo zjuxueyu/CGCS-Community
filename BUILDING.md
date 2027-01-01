@@ -2,7 +2,7 @@
 
 首次编译需要联网，建议预留数十 GB 磁盘空间。脚本会优先使用已有工具，按需下载依赖。没有缓存时，整个过程可能需要数小时。
 
-1. [下载源码](https://github.com/zjuxueyu/CGCS-Community/archive/refs/tags/v0.12.0.zip)，完整解压到路径较短、可写的目录，例如 `D:\CGCS`。
+1. [下载源码](https://github.com/zjuxueyu/CGCS-Community/archive/refs/tags/v0.12.1.zip)，完整解压到路径较短、可写的目录，例如 `D:\CGCS`。
 2. 双击 **`build.bat`**。如果缺少微软 C++ 编译工具，请阅读许可条款，确认同意后输入 `y`，按提示完成安装。若系统要求重启，请在重启后再次运行脚本。
 3. 看到 **构建完成** 后，打开 `build\Release\cgcs.exe`。修改源码后，再次双击 `build.bat` 即可增量编译。
 
@@ -14,7 +14,7 @@
 |---|---|
 | `build.bat --check` | 只检查环境，不安装工具或编译程序 |
 | `build.bat --jobs 2` | 最多同时运行两个编译任务，适合内存有限的电脑 |
-| `build.bat --tests` | 编译后额外测试文档导入、地面接触和共旋梁 |
+| `build.bat --tests` | 编译后额外测试版本更新、增量包、文档导入、地面接触和共旋梁 |
 | `build.bat --package` | 编译后在 `dist` 目录生成安装包和免安装压缩包 |
 | `build.bat --no-pause` | 结束时不等待按键，适合从其他脚本调用 |
 
@@ -66,6 +66,18 @@ build\py\Scripts\python tools\check_examples.py
 打包前需准备好离线文档读取器、Visual C++ x64 可再发行组件和 .NET Framework 4.8 的 C# 编译器。如需指定运行库目录，请运行 `python tools\package_windows.py --help` 查看 `--crt` 参数。
 
 请保留 `CGCS_USE_GMSH_DLL=OFF`。CGCS 通过 GEO 和 MSH 文件与独立运行的 Gmsh 4.15.2 交换数据，备用网格划分工具为 TQMesh。分发安装包和免安装版时，请一并提供 `dist` 目录中对应版本的 Gmsh 源码包，详见[第三方组件说明](THIRD_PARTY_NOTICES.md)。
+
+### 文件级增量包
+
+在已完成构建的 Windows x64 开发人员命令提示符中，使用旧版正式发布的免安装 ZIP 作为基准。请先核对旧版的 SHA-256，将它保存在输出目录之外。
+
+```bat
+python tools\package_windows.py --dist dist --base-archive "D:\releases\v0.12.0\CGCS-portable.zip" --base-version 0.12.0
+```
+
+脚本会额外生成 `CGCS-Update-0.12.0-to-0.12.1.exe` 并在临时目录中测试。下一次发布请相应更换基准版本与归档。把增量包和完整安装包一起上传到官方仓库的 GitHub Release，保留生成的文件名。使用 `v主版本.次版本.修订号` 标签并设为最新正式版。客户端只检查正式版，只有 GitHub 提供有效 SHA-256 的附件才能在客户端内下载。[升级方式](docs/UPDATES.md)
+
+### 测试
 
 默认构建会执行以下检查。求解器测试见[源码导览](docs/SOURCE.md)。
 

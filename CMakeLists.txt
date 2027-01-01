@@ -5,7 +5,7 @@ if(CGCS_ENABLE_MKL)
     list(APPEND VCPKG_MANIFEST_FEATURES "mkl")
 endif()
 
-project(GeneralTensegrityNative VERSION 0.12.0 LANGUAGES CXX)
+project(GeneralTensegrityNative VERSION 0.12.1 LANGUAGES CXX)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_CXX_STANDARD 20)
@@ -16,6 +16,12 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOUIC ON)
 
 find_package(Qt6 REQUIRED COMPONENTS Widgets OpenGL OpenGLWidgets Network Xml)
+add_executable(cgcs_release_tests EXCLUDE_FROM_ALL tests/ReleaseTests.cpp)
+target_include_directories(cgcs_release_tests PRIVATE src)
+target_link_libraries(cgcs_release_tests PRIVATE Qt6::Core Qt6::Network)
+if(MSVC)
+    target_compile_options(cgcs_release_tests PRIVATE /utf-8 /permissive- /Zc:__cplusplus)
+endif()
 find_package(fcl CONFIG REQUIRED)
 set(GT_VCPKG_RUNTIME_DLLS)
 # GeometryWorkbench uses the solid kernel even outside IGES import.
@@ -312,6 +318,7 @@ endfunction()
 
 add_executable(general_tensegrity_native
     src/main.cpp
+    src/updates/ReleaseUpdates.cpp
     src/windows/cgcs.rc
     src/MainWindow.cpp
     src/postprocessing/MainWindowPostProcessing.cpp

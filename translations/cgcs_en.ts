@@ -17359,5 +17359,11 @@ Specify an impact load or a velocity impulse. For free fall, start from the curr
       <source>弹簧或阻尼器通过端点运动受力，请驱动支座或关节。</source>
       <translation>Drive a support or joint to load the spring or damper through the motion of its endpoints.</translation>
     </message>
+    <message>
+      <source>该驱动分析任务没有任何驱动计划，结构会保持平衡（变形为 0）。
+请在驱动窗口启用至少一条索、关节、支座或充气时程。</source>
+      <translation>No drive schedule is defined. The structure will remain in equilibrium with zero deformation.
+Enable at least one cable, joint, support or inflation history in the drive window.</translation>
+    </message>
   </context>
 </TS>

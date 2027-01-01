@@ -11487,6 +11487,8 @@ int main(int argc, char* argv[]) {
     MainWindow window;
     window.showMaximized();
     splash.finish(&window);
+    auto *updateAction = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+U")), &window);
+    QObject::connect(updateAction, &QShortcut::activated, &window, [&window] { cgcs::updates::checkNow(&window); });
     auto *welcomeAction = new QShortcut(QKeySequence(Qt::Key_F1), &window);
     QObject::connect(welcomeAction,&QShortcut::activated,&window,[&window](){
         const auto path = cgcs::community::welcome(&window,true);
@@ -11508,5 +11510,6 @@ int main(int argc, char* argv[]) {
             window.openModelFileInBackground(projectPath);
         }
     }
+    cgcs::updates::scheduleCheck(&window);
     return app.exec();
 }

@@ -17,6 +17,7 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include "AppVersion.h"
+#include "updates/ReleaseUpdates.h"
 
 namespace cgcs::community {
 inline const QStringList &exampleFiles() {
@@ -90,6 +91,9 @@ inline QString welcome(QWidget *parent, bool force) {
         if (gt::ui::isEnglish()) url.setFragment(QStringLiteral("en"));
         QDesktopServices::openUrl(url);
     });
+    auto* updates = new QPushButton(gt::ui::isEnglish() ? QStringLiteral("Check for updates") : QStringLiteral("检查更新"), &dlg);
+    actions->addWidget(updates);
+    QObject::connect(updates, &QPushButton::clicked, &dlg, [&dlg] { cgcs::updates::checkNow(&dlg); });
     auto* language = new QPushButton(gt::ui::isEnglish() ? QStringLiteral("简体中文") : QStringLiteral("English"), &dlg);
     language->setObjectName(QStringLiteral("languageButton"));
     actions->addWidget(language);

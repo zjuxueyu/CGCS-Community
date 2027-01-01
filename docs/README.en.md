@@ -2,26 +2,32 @@
 
 **[Project homepage](https://zjuxueyu.github.io/CGCS-Community/?lang=en)**
 
-[简体中文](../README.md) · [Windows installer](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS_Setup.exe) · [Portable ZIP](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS-portable.zip) · [Examples](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS-Examples.zip) · [Source](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/SOURCE.md)
+[简体中文](../README.md) · [Windows installer](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.1/CGCS_Setup.exe) · [Portable ZIP](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.1/CGCS-portable.zip) · [Examples](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.1/CGCS-Examples.zip) · [Source](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/SOURCE.md)
 
 **CGCS** (Constrained General Cable Structures) is a desktop application for nonlinear analysis and optimization in structural engineering, mechanical engineering and robotics. You can combine cables, including continuous cables, with bars, beams, membranes and rigid bodies in a single 3D model, solve for static equilibrium and dynamic response, and replay the results.
 
 <details>
-<summary><strong>v0.12.0 · What’s new</strong>　2026-12-30</summary>
+<summary><strong>v0.12.1 · What’s new</strong>　2027-01-01</summary>
+
+**v0.12.1 · Software updates and drive controls**
+
+- Open **F1 → Check for updates** or press **Ctrl+Alt+U**. CGCS checks GitHub Releases on startup and offers a matching incremental download when available. [Update guide](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/UPDATES.md)
+- **Upgrading from v0.12.0** requires a one-time manual upgrade. Use the [incremental installer](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.1/CGCS-Update-0.12.0-to-0.12.1.exe) for a standard installation or extract the new portable ZIP to a fresh directory.
+- Edit cable, joint, support and inflation histories together. Select [sliding cable segments](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/SLIDING_CABLES.md) to control reel-in or payout. [Sealed-gas modal analysis](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/SEALED_GAS.md) includes the effect of gas compression on stiffness.
 
 **v0.12.0 · Membrane patterning**
 
-- [Generate cut lines](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/MEMBRANE_CUTTING.md#english) along cables and beams, edit individual lines and save them in the project. Compare shared seam lengths on flattened panels and export DXF drawings.
+- [Generate cut lines](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/MEMBRANE_CUTTING.md#english) along cables and beams, edit individual lines and save them in the project. Compare shared seam lengths on flattened panels and export DXF drawings.
 - Reconstruct the model from net panel dimensions. Compare shape, membrane forces, cable tensions and support reactions under the same loads. Export CSV results before deciding whether to apply the model.
 
 **v0.11.0 · Contact, impact and drives**
 
-- Select [contact surfaces](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/SURFACE_CONTACT_PLAYBACK.md), preview collision shapes or detect rigid-body collisions automatically. Follow the carriage and cable tension in the [bistable drop test](#bistable-drop-test).
-- Combine [sliding cables](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/SLIDING_CABLES.md) and finite-radius pulleys with [axial springs and dampers](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/AXIAL_SPRINGS.md).
-- Compare prescribed joint motion with motor limits. Press **Ctrl+Alt+R** to open the [rigid–flexible quadruped](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/ROBOTICS.md).
-- Follow response curves during [playback](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/VIEWPORT_RENDERING.md). Reaction calculations now account for [redundant constraints](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/REDUNDANT_CONSTRAINTS.md) during impact, equilibrium and stability analysis.
+- Select [contact surfaces](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/SURFACE_CONTACT_PLAYBACK.md), preview collision shapes or detect rigid-body collisions automatically. Follow the carriage and cable tension in the [bistable drop test](#bistable-drop-test).
+- Combine [sliding cables](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/SLIDING_CABLES.md) and finite-radius pulleys with [axial springs and dampers](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/AXIAL_SPRINGS.md).
+- Compare prescribed joint motion with motor limits. Press **Ctrl+Alt+R** to open the [rigid–flexible quadruped](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/ROBOTICS.md).
+- Follow response curves during [playback](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/VIEWPORT_RENDERING.md). Reaction calculations now account for [redundant constraints](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/REDUNDANT_CONSTRAINTS.md) during impact, equilibrium and stability analysis.
 
-[Version source](https://github.com/zjuxueyu/CGCS-Community/tree/v0.12.0) · [Previous versions](https://github.com/zjuxueyu/CGCS-Community/releases)
+[Version source](https://github.com/zjuxueyu/CGCS-Community/tree/v0.12.1) · [Previous versions](https://github.com/zjuxueyu/CGCS-Community/releases)
 
 </details>
 
@@ -64,7 +70,7 @@ Under **Modeling**, select **Go to impact** to view the first saved frame with h
 
 **Windows x64**　Run the [installer](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe) or extract the entire [portable ZIP](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-portable.zip) and open `cgcs.exe`.
 
-**Building from source**　Extract the [source ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/tags/v0.12.0.zip) and double-click `build.bat`. The first build needs internet access. See the [build and test guide](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/BUILDING.md).
+**Building from source**　Extract the [source ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/tags/v0.12.1.zip) and double-click `build.bat`. The first build needs internet access. See the [build and test guide](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/BUILDING.md).
 
 ## Contributing
 
@@ -74,7 +80,7 @@ If CGCS helps with your research or design work, consider starring the project o
 
 ## License and contact
 
-CGCS Community v0.12.0 is available in source form under the [CGCS Community terms](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/LICENSE.md). Commercial redistribution requires separate written permission. [Third-party components](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/THIRD_PARTY_NOTICES.md) retain their own licenses.
+CGCS Community v0.12.1 is available in source form under the [CGCS Community terms](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/LICENSE.md). Commercial redistribution requires separate written permission. [Third-party components](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/THIRD_PARTY_NOTICES.md) retain their own licenses.
 
 For research collaborations, engineering questions or commercial licensing, contact [xueyu@bjut.edu.cn](mailto:xueyu@bjut.edu.cn).
 

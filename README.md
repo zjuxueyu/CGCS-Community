@@ -2,26 +2,32 @@
 
 **[项目主页](https://zjuxueyu.github.io/CGCS-Community/)**
 
-[English](docs/README.en.md) · [Windows 安装版](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS_Setup.exe) · [免安装版](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS-portable.zip) · [下载算例](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.0/CGCS-Examples.zip) · [源码导览](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/SOURCE.md)
+[English](docs/README.en.md) · [Windows 安装版](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.1/CGCS_Setup.exe) · [免安装版](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.1/CGCS-portable.zip) · [下载算例](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.1/CGCS-Examples.zip) · [源码导览](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/SOURCE.md)
 
 **CGCS**（Constrained General Cable Structures）是一款面向结构工程、机械工程与机器人领域的非线性分析与优化软件。用户可以在三维视图中组合索（含连续索）、杆、梁、膜和刚体，求解结构的静力平衡与动力响应，并回放分析结果。
 
 <details>
-<summary><strong>v0.12.0 · 更新记录</strong>　2026-12-30</summary>
+<summary><strong>v0.12.1 · 更新记录</strong>　2027-01-01</summary>
+
+**v0.12.1 · 版本更新与驱动控制**
+
+- 按 **F1 → 检查更新** 或 **Ctrl+Alt+U** 查询 GitHub 最新正式版。启动时自动检查，有匹配的增量包时优先下载增量包。[更新说明](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/UPDATES.md)
+- **从 v0.12.0 升级**需要手动操作一次。已安装的用户可直接下载[增量包](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.1/CGCS-Update-0.12.0-to-0.12.1.exe)，免安装版用户可将新版 ZIP 解压到新目录。
+- 在同一窗口编辑索、关节、支座和充气时程，支持选择[连续索的收放段](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/SLIDING_CABLES.md)。[定量气室模态分析](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/SEALED_GAS.md)计入气体压缩对刚度的影响。
 
 **v0.12.0 · 膜结构裁剪**
 
-- [沿索和梁分区裁剪](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/MEMBRANE_CUTTING.md)，逐条调整裁剪线，保存工程后可继续编辑。展平后核对共缝长度，导出 DXF 下料图。
+- [沿索和梁分区裁剪](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/MEMBRANE_CUTTING.md)，逐条调整裁剪线，保存工程后可继续编辑。展平后核对共缝长度，导出 DXF 下料图。
 - 用裁片净尺寸回代，在相同荷载下比较原设计和回代模型的平衡形态、膜力、索力与支座反力。可先导出 CSV，再决定是否应用结果。
 
 **v0.11.0 · 接触、碰撞与驱动**
 
-- 支持[点选接触面、预览碰撞外形](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/SURFACE_CONTACT_PLAYBACK.md)和自动检测刚体碰撞。可在[双稳态落锤算例](#双稳态落锤碰撞)中同步查看滑座运动和索力变化。
-- [连续索](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/SLIDING_CABLES.md)可绕有限半径滑轮滑移，支持[轴向弹簧和阻尼器](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/AXIAL_SPRINGS.md)。
-- 关节可采用理想位置驱动或有限输出电机。按 **Ctrl+Alt+R** 打开[刚柔四足算例](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/ROBOTICS.md)。
-- [动力回放](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/VIEWPORT_RENDERING.md)可同步显示响应曲线，改进了平衡、冲击和稳定性分析中的[冗余约束反力计算](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/docs/REDUNDANT_CONSTRAINTS.md)。
+- 支持[点选接触面、预览碰撞外形](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/SURFACE_CONTACT_PLAYBACK.md)和自动检测刚体碰撞。可在[双稳态落锤算例](#双稳态落锤碰撞)中同步查看滑座运动和索力变化。
+- [连续索](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/SLIDING_CABLES.md)可绕有限半径滑轮滑移，支持[轴向弹簧和阻尼器](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/AXIAL_SPRINGS.md)。
+- 关节可采用理想位置驱动或有限输出电机。按 **Ctrl+Alt+R** 打开[刚柔四足算例](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/ROBOTICS.md)。
+- [动力回放](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/VIEWPORT_RENDERING.md)可同步显示响应曲线，改进了平衡、冲击和稳定性分析中的[冗余约束反力计算](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/REDUNDANT_CONSTRAINTS.md)。
 
-[版本源码](https://github.com/zjuxueyu/CGCS-Community/tree/v0.12.0) · [历史版本](https://github.com/zjuxueyu/CGCS-Community/releases)
+[版本源码](https://github.com/zjuxueyu/CGCS-Community/tree/v0.12.1) · [历史版本](https://github.com/zjuxueyu/CGCS-Community/releases)
 
 </details>
 
@@ -64,7 +70,7 @@ CGCS 用**广义自由度**描述节点平移、梁截面转动和刚体运动�
 
 **Windows x64**　运行[安装程序](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe)，或完整解压[免安装版](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-portable.zip) 后运行 `cgcs.exe`。
 
-**从源码编译**　解压[源码 ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/tags/v0.12.0.zip)，双击 `build.bat`。首次构建需要联网。详见[构建与测试](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/BUILDING.md)。
+**从源码编译**　解压[源码 ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/tags/v0.12.1.zip)，双击 `build.bat`。首次构建需要联网。详见[构建与测试](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/BUILDING.md)。
 
 ## 参与项目
 
@@ -74,7 +80,7 @@ CGCS 用**广义自由度**描述节点平移、梁截面转动和刚体运动�
 
 ## 许可与联系
 
-CGCS Community v0.12.0 按[使用与分发条款](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/LICENSE.md) 公开源码。商业分发须另行获得书面授权。[第三方组件](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.0/THIRD_PARTY_NOTICES.md) 遵循各自的许可。
+CGCS Community v0.12.1 按[使用与分发条款](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/LICENSE.md) 公开源码。商业分发须另行获得书面授权。[第三方组件](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/THIRD_PARTY_NOTICES.md) 遵循各自的许可。
 
 科研合作、工程交流或商业授权咨询，欢迎联系 [xueyu@bjut.edu.cn](mailto:xueyu@bjut.edu.cn)。
 

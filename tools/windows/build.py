@@ -325,6 +325,9 @@ def build(options):
     run(exe, "--verify-examples", cwd=RELEASE, env=runtime)
     run(PY, "tools/check_examples.py")
     if options.tests:
+        run("cmake", "--build", "--preset", "msvc-release", "--target", "cgcs_release_tests")
+        run(RELEASE / "cgcs_release_tests.exe", cwd=RELEASE)
+        run(PY, "tests/PackageDeltaTests.py")
         run(PY, "tests/ImportDocumentReaderTests.py")
         run(PY, "tests/run_native_dynamic_ground_contact_tests.py")
         run(PY, "tests/run_solid_modeling_integration_tests.py", "--source",
