@@ -261,9 +261,11 @@ function(gt_deploy_qt_runtime target_name)
         return()
     endif()
 
+    # Packaging requires Qt6Xml.dll even when the release linker drops its import.
     add_custom_command(TARGET ${target_name} POST_BUILD
         COMMAND "${GT_WINDEPLOYQT_EXECUTABLE}"
             --release
+            --xml
             --no-compiler-runtime
             --no-opengl-sw
             --dir "$<TARGET_FILE_DIR:${target_name}>"
