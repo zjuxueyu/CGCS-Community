@@ -107,8 +107,11 @@ void checkDriveExamples(const QTemporaryDir &tmp) {
                   "expected native eight-axis quadruped");
             for (const auto &item : drives) {
                 const auto axis = item.toObject();
+                // Preserve the original 11 knots, with 63 intermediate
+                // samples on each of the six moving spans of the backflip.
+                const int pointCount = key == "backflip" ? 11 + 6 * 63 : 4;
                 check(axis["mode"] == "ideal" && axis["enabled"].toBool()
-                          && axis["points"].toArray().size() == (key == "backflip" ? 11 : 4),
+                          && axis["points"].toArray().size() == pointCount,
                       "wrong quadruped example trajectory");
             }
         }
