@@ -69,13 +69,13 @@ build\py\Scripts\python tools\check_examples.py
 
 ### 文件级增量包
 
-在已完成构建的 Windows x64 开发人员命令提示符中，使用旧版正式发布的免安装 ZIP 作为基准。请先核对旧版的 SHA-256，将它保存在输出目录之外。
+v0.12.1 是首个支持软件内更新提醒的版本。发布后续版本时，先更新目标版本号并完成构建，再使用已发布的完整免安装 ZIP 作为基准。请先核对基准包的 SHA-256，并把它保存在输出目录之外。以下示例适用于目标版本高于 v0.12.1 的情况。
 
 ```bat
-python tools\package_windows.py --dist dist --base-archive "D:\releases\v0.12.0\CGCS-portable.zip" --base-version 0.12.0
+python tools\package_windows.py --dist dist --base-archive "D:\releases\v0.12.1\CGCS-portable.zip" --base-version 0.12.1
 ```
 
-脚本会额外生成 `CGCS-Update-0.12.0-to-0.12.1.exe` 并在临时目录中测试。下一次发布请相应更换基准版本与归档。把增量包和完整安装包一起上传到官方仓库的 GitHub Release，保留生成的文件名。使用 `v主版本.次版本.修订号` 标签并设为最新正式版。客户端只检查正式版，只有 GitHub 提供有效 SHA-256 的附件才能在客户端内下载。[升级方式](docs/UPDATES.md)
+脚本会额外生成从 v0.12.1 升级到目标版本的增量包，并在临时目录中测试。把增量包和完整安装包一起上传到官方仓库的 GitHub Release，保留生成的文件名。使用 `v主版本.次版本.修订号` 标签并设为最新正式版。客户端只检查正式版，只有 GitHub 提供有效 SHA-256 的附件才能在客户端内下载。[升级方式](docs/UPDATES.md)
 
 ### 测试
 

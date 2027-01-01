@@ -11,8 +11,7 @@
 
 **v0.12.1 · Software updates and drive controls**
 
-- Open **F1 → Check for updates** or press **Ctrl+Alt+U**. CGCS checks GitHub Releases on startup and offers a matching incremental download when available. [Update guide](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/UPDATES.md)
-- **Upgrading from v0.12.0** requires a one-time manual upgrade. Use the [incremental installer](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.1/CGCS-Update-0.12.0-to-0.12.1.exe) for a standard installation or extract the new portable ZIP to a fresh directory.
+- For new installations and upgrades, download the full v0.12.1 installer or portable ZIP above. Starting with v0.12.1, CGCS notifies you of new releases on startup. To check manually, use **F1 → Check for updates** or **Ctrl+Alt+U**. [Update guide](https://github.com/zjuxueyu/CGCS-Community/blob/main/docs/UPDATES.md)
 - Edit cable, joint, support and inflation histories together. Select [sliding cable segments](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/SLIDING_CABLES.md) to control reel-in or payout. [Sealed-gas modal analysis](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/SEALED_GAS.md) includes the effect of gas compression on stiffness.
 
 **v0.12.0 · Membrane patterning**
@@ -70,7 +69,7 @@ Under **Modeling**, select **Go to impact** to view the first saved frame with h
 
 **Windows x64**　Run the [installer](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe) or extract the entire [portable ZIP](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-portable.zip) and open `cgcs.exe`.
 
-**Building from source**　Extract the [source ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/tags/v0.12.1.zip) and double-click `build.bat`. The first build needs internet access. See the [build and test guide](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/BUILDING.md).
+**Building from source**　Extract the [source ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/tags/v0.12.1.zip) and double-click `build.bat`. The first build needs internet access. See the [build and test guide](https://github.com/zjuxueyu/CGCS-Community/blob/main/BUILDING.md).
 
 ## Contributing
 

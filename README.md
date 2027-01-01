@@ -11,8 +11,7 @@
 
 **v0.12.1 · 版本更新与驱动控制**
 
-- 按 **F1 → 检查更新** 或 **Ctrl+Alt+U** 查询 GitHub 最新正式版。启动时自动检查，有匹配的增量包时优先下载增量包。[更新说明](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/UPDATES.md)
-- **从 v0.12.0 升级**需要手动操作一次。已安装的用户可直接下载[增量包](https://github.com/zjuxueyu/CGCS-Community/releases/download/v0.12.1/CGCS-Update-0.12.0-to-0.12.1.exe)，免安装版用户可将新版 ZIP 解压到新目录。
+- 首次使用或从旧版升级，请下载上方的 v0.12.1 完整安装版或免安装版。从 v0.12.1 起，CGCS 启动时会检查更新并提示新版本。按 **F1 → 检查更新** 或 **Ctrl+Alt+U** 可手动检查。[更新说明](https://github.com/zjuxueyu/CGCS-Community/blob/main/docs/UPDATES.md)
 - 在同一窗口编辑索、关节、支座和充气时程，支持选择[连续索的收放段](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/SLIDING_CABLES.md)。[定量气室模态分析](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/docs/SEALED_GAS.md)计入气体压缩对刚度的影响。
 
 **v0.12.0 · 膜结构裁剪**
@@ -70,7 +69,7 @@ CGCS 用**广义自由度**描述节点平移、梁截面转动和刚体运动�
 
 **Windows x64**　运行[安装程序](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS_Setup.exe)，或完整解压[免安装版](https://github.com/zjuxueyu/CGCS-Community/releases/latest/download/CGCS-portable.zip) 后运行 `cgcs.exe`。
 
-**从源码编译**　解压[源码 ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/tags/v0.12.1.zip)，双击 `build.bat`。首次构建需要联网。详见[构建与测试](https://github.com/zjuxueyu/CGCS-Community/blob/v0.12.1/BUILDING.md)。
+**从源码编译**　解压[源码 ZIP](https://github.com/zjuxueyu/CGCS-Community/archive/refs/tags/v0.12.1.zip)，双击 `build.bat`。首次构建需要联网。详见[构建与测试](https://github.com/zjuxueyu/CGCS-Community/blob/main/BUILDING.md)。
 
 ## 参与项目
 
