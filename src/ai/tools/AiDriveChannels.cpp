@@ -24,7 +24,7 @@ void extend(QJsonObject& fields) {
       "cableDrives":{"type":"array","description":"完整替换索驱动，[] 清空。时间 s、原长增量 m，负值收索。每条用 duration+deltaLength 或 timeDeltaTable。同步组首项提供曲线，其余成员可只给目标和组号。","items":{
         "type":"object","required":["elementId"],"properties":{
           "elementId":{"type":"integer","minimum":1},
-          "segmentIndex":{"type":"integer","minimum":0,"description":"0 或省略为整索，连续索启用摩擦后可指定从 1 开始的索段。"},
+          "segmentIndex":{"type":"integer","minimum":0,"description":"连续索可指定从 1 开始的索段，0 或省略为整索。未启用索摩擦时保留所选段号，按整索收放，每根索限一条指令。启用后可分别驱动同一根索的不同段。"},
           "groupId":{"type":"integer","minimum":1,"description":"相同正整数代表共用一条曲线。省略表示独立驱动。"},
           "startTime":{"type":"number","minimum":0},"duration":{"type":"number"},"deltaLength":{"type":"number"},
           "timeDeltaTable":{"type":"array","description":"[[时间,原长增量],...]，单点表示全程恒定增量，多点线性插值。","items":{"type":"array","items":{"type":"number"}}}
@@ -143,12 +143,14 @@ void setCables(const QJsonArray& input, const model::GuiModel& model, Options& o
                     && el->analysisType == 1 && std::isfinite(el->stiffness) && el->stiffness > 0.
                     && std::isfinite(el->restLength) && el->restLength > 0. && el->subnodeIds.size() >= 2,
                 tag + "需要有效的弹性线单元，EA 和原长必须为正。");
-        require(segment >= 0 && (!segment || (o.considerCableFriction
-                    && analysis::isDrivenFrictionSegmentCable(*el) && segment < int(el->subnodeIds.size()))),
-                tag + "分段驱动需要启用连续索摩擦，段号从 1 到节点数减一。");
+        require(segment >= 0 && (!segment || (analysis::isDrivenFrictionSegmentCable(*el)
+                    && segment < int(el->subnodeIds.size()))),
+                tag + "仅连续索可指定索段，段号从 1 到节点数减一。");
         const Target target{id, segment};
         require(!assigned.contains(target) && !(segment ? whole : split).contains(id),
                 tag + "驱动目标重复或同时指定了整索与索段。");
+        require(o.considerCableFriction || !split.contains(id),
+                tag + "未启用连续索摩擦时每根索只能保留一条驱动指令。");
         assigned.insert(target);
         (segment ? split : whole).insert(id);
         require(!v.contains("groupId") || group > 0, tag + "groupId 必须为正整数。");
@@ -168,7 +170,7 @@ void setCables(const QJsonArray& input, const model::GuiModel& model, Options& o
             }
         }
         c.elementId = id;
-        if (segment) spans[id].push_back(int(cables.size()));
+        if (segment && o.considerCableFriction) spans[id].push_back(int(cables.size()));
         else {
             for (const auto& point : cablePoints(c)) {
                 const double targetLength = el->restLength + point[1];
@@ -398,10 +400,6 @@ void apply(const QJsonObject& p, const model::GuiModel& model, Options& options)
     // A mixed request is atomic, including its grouping metadata.
     for (const auto key : {"cableDrives", "inflationDrives", "supportDrives"})
         require(!p.contains(key) || p.value(key).isArray(), QString("%1 必须是数组。").arg(key));
-    if (!p.contains("cableDrives") && !options.considerCableFriction) {
-        for (const auto span : options.robotDynamics.value("cableDriveSegments").toArray())
-            require(span.toInt() == 0, "仍有索段驱动。请同时移除分段命令或保留连续索摩擦。");
-    }
     if (!p.contains("supportDrives") && !options.robotDynamics.value("quasiStatic").toBool()) {
         for (const auto& entry : options.robotDynamics.value("supportDrives").toArray()) {
             const auto row = entry.toObject();

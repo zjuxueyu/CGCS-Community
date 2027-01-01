@@ -926,9 +926,9 @@ void MainWindow::registerAiAnalysisCreationTools() {
                 if (!gt::model::isLineElement(*drivenElement) || drivenElement->subnodeIds.size() < 2)
                     return invalid("Select a line element for line driving.");
                 // Canonicalise the inlet alias before checking duplicate commands.
-                if (frictionEnabled && gt::analysis::isDrivenFrictionSegmentCable(*drivenElement)) {
+                if (gt::analysis::isDrivenFrictionSegmentCable(*drivenElement)) {
                     const int segmentCount = static_cast<int>(drivenElement->subnodeIds.size()) - 1;
-                    if (range.segmentIndex == 0) range.segmentIndex = 1;
+                    if (frictionEnabled && range.segmentIndex == 0) range.segmentIndex = 1;
                     if (range.segmentIndex > segmentCount) {
                         QJsonObject data;
                         data.insert(QStringLiteral("elementId"), range.elementId);
@@ -959,13 +959,13 @@ void MainWindow::registerAiAnalysisCreationTools() {
                                               QStringLiteral("Driven startStep/endStep must satisfy 1 <= startStep <= endStep <= stepCount."),
                                               data};
                 }
-                if (range.segmentIndex == 0) {
+                if (!frictionEnabled || range.segmentIndex == 0) {
                     const double rest = drivenElement->restLength > 0. ? drivenElement->restLength
                                       : model->lineElementLengthPrecise(*drivenElement);
                     if (!(rest + std::min(range.startDelta, range.endDelta) > 0.))
                         return invalid("The driven line length must remain positive.");
                 }
-                const QString rangeKey = QStringLiteral("%1:%2").arg(range.elementId).arg(range.segmentIndex);
+                const QString rangeKey = QStringLiteral("%1:%2").arg(range.elementId).arg(frictionEnabled ? range.segmentIndex : 0);
                 if (seenRangeKeys.contains(rangeKey)) {
                     QJsonObject data;
                     data.insert(QStringLiteral("elementId"), range.elementId);

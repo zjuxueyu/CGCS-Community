@@ -50,8 +50,10 @@ void exercise() {
     o.robotDynamics["quasiStatic"] = true;
     o.cableDrives = {{otherId, .25, .5, -.01, {}}, {longId, .25, .5, -.01, {}}};
     ActuatorSchedules lines(model, o, false), chambers(model, o, true);
-    check(lines.curves.size() == 3 && chambers.curves.size() == 2, "target filtering");
+    check(lines.curves.size() == 4 && chambers.curves.size() == 2, "one target per cable span");
     const int a = indexOf(lines, longId), b = indexOf(lines, shortId), c = indexOf(lines, otherId);
+    check(lines.curves[a].enabled && lines.curves[a].segmentIndex == 1 && lines.curves[a+1].segmentIndex == 2,
+          "legacy whole-cable command uses the first inlet");
     const int p = indexOf(chambers, pressure), v = indexOf(chambers, sealed);
     const auto* stable = &lines.curves.front();
     check(lines.members(a) == std::vector<int>{a}, "coincident ramps were implicitly grouped");
@@ -63,6 +65,21 @@ void exercise() {
     lines.curves[b].enabled = true;
     auto saved = o;
     lines.save(saved);
+    check(!saved.robotDynamics.contains("cableDriveSegments"), "legacy whole entry changed on save");
+    {
+        auto both = lines;
+        auto friction = saved;
+        friction.considerCableFriction = true;
+        both.setCableFriction(true);
+        both.applyCableSelection({{a,b},{a+1},{c}});
+        both.save(friction);
+        const auto spans = friction.robotDynamics["cableDriveSegments"].toArray();
+        check(spans == QJsonArray{0,1,2,0} && friction.robotDynamics["segmentDriveGroups"].toArray().size()==1,
+              "adding an inlet to a legacy group must make the original inlet explicit");
+        ActuatorSchedules reloaded(model, friction, false);
+        check(reloaded.members(a)==std::vector<int>{a,b} && reloaded.multipleSpansOnOneCable()
+              && reloaded.curves[a].points==lines.curves[a].points, "legacy inlet group damaged on reload");
+    }
     check(saved.cableDrives.size() == 3 && saved.cableDrives[0].elementId == otherId
           && saved.cableDrives[1].elementId == longId && saved.cableDrives[2].elementId == shortId,
           "native cable order or identity");
@@ -132,8 +149,8 @@ void exercise() {
     external.cableDrives.push_back(external.cableDrives[0]);
     external.cableDrives.push_back({999, 0., 1., -.1, {}});
     ActuatorSchedules invalid(model, external, false);
-    check(invalid.curves.size()==5 && !invalid.error().isEmpty(), "missing or duplicate cable silently lost");
-    invalid.curves[3].enabled = invalid.curves[4].enabled = false;
+    check(invalid.curves.size()==6 && !invalid.error().isEmpty(), "missing or duplicate cable silently lost");
+    invalid.curves[4].enabled = invalid.curves[5].enabled = false;
     check(invalid.error().isEmpty(), "invalid entries could not be removed");
 }
 } // namespace

@@ -13,6 +13,7 @@
 class QCheckBox;
 class QComboBox;
 class QDoubleSpinBox;
+class QFormLayout;
 class QSpinBox;
 class QLabel;
 class QListWidget;
@@ -20,11 +21,12 @@ class QStackedWidget;
 class QPushButton;
 class QStandardItemModel;
 class QTableWidget;
+class QVBoxLayout;
 namespace gt::ui { class ContactSettingsButton; }
 
 // 动力时程分析任务配置对话框。
 // 顶部"分析类型"下拉：地震分析 / 断索分析 / 驱动分析 / 冲击模拟。
-// 公共时程设置（总时长/分析步长/积分格式/质量模型）+ 高级求解内参二级弹窗。
+// 驱动时程的高级参数直接嵌入右栏，其他时程任务仍可单独编辑求解参数。
 // 地震页：支持 X/Y/Z 三向同时输入，每向独立选地震波 + 调幅系数。
 class DynamicAnalysisTaskDialog : public QDialog {
     Q_OBJECT
@@ -84,6 +86,8 @@ private:
     void editCableSchedule(int row);
     void updateCableScheduleDisplay(int row);
     void openAdvancedSettings();
+    QWidget* createSolverPanel(gt::analysis::DynamicAnalysisOptions& options,
+                               bool& automaticStride, bool drive);
     void populateWavePool();
     void importWaveFile();
     void refreshDirectionCombos();
@@ -105,6 +109,12 @@ private:
     gt::analysis::AnalysisTask task_;
 
     // 公共控件。
+    QWidget* typeHeader_ = nullptr;
+    QVBoxLayout* commonLayout_ = nullptr;
+    QFormLayout* basicForm_ = nullptr;
+    QLayout* contactTools_ = nullptr;
+    QLayout* groundRow_ = nullptr;
+    QPushButton* advancedButton_ = nullptr;
     QComboBox* analysisTypeCombo_ = nullptr;
     QStackedWidget* typeStack_ = nullptr;
     QDoubleSpinBox* totalTimeSpin_ = nullptr;
@@ -145,6 +155,10 @@ private:
     // 驱动页：驱动计划表（每行 索单元下拉 + 起始时刻 + 持续时间 + 原长变化 ΔL，线性斜坡；
     // ΔL<0 = 收缩/张拉）。可驱动索与断索共用 availableCables_（都是线单元）。
     QTableWidget* driveTable_ = nullptr;
+    QVBoxLayout* drivenLayout_ = nullptr;
+    QWidget* driveSolverPanel_ = nullptr;
+    QWidget* rigidSettings_ = nullptr;
+    QLabel* driveSummary_ = nullptr;
     QCheckBox* motorsEnabled_ = nullptr;
     QLabel* motorList_ = nullptr;
     QPushButton* motorOverrideButton_ = nullptr;
@@ -164,23 +178,7 @@ private:
     QStandardItemModel* velocityImpactTargetModel_ = nullptr;
     QTableWidget* velocityImpactTable_ = nullptr;
 
-    // 高级求解内参（二级弹窗编辑）。
-    double advNewmarkGamma_ = 0.6;
-    double advNewmarkBeta_ = 0.3025;
-    double advHhtAlpha_ = 0.0;
-    double advRayleighAlphaM_ = 0.0;
-    double advRayleighBetaK_ = 0.0;
-    double advDampingRatio_ = 0.01; // 模态阻尼比 ζ（运行期自动反算阻尼系数），默认 1%
-    QString advDampingModel_ = QStringLiteral("rayleigh"); // "rayleigh"/"stiffness"，随分析类型自动切换
-    int advOutputEveryNSteps_ = 1;
     // Only new tasks opt in. Existing tasks always retain their persisted stride; once a user
     // edits the advanced output field, a new task also stops following dt automatically.
     bool automaticOutputStrideDefault_ = false;
-    bool advConsiderCableFriction_ = false;
-    double advCableFrictionMu_ = 0.3;
-    int advContactStepsPerPeriod_ = 40;
-    int advMaxAutomaticContactSubsteps_ = 1000;
-    int advMaxNewtonIterations_ = 30;
-    // "auto"/"lu"/"damped_lm"：线性求解模式，见 DynamicAnalysisOptions::linearSolver。
-    QString advLinearSolver_ = QStringLiteral("auto");
 };

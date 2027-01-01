@@ -22,7 +22,6 @@ struct Cable {
 
 struct Response {
     Vector lengths, angle, tension, rest;
-    Matrix tangent;
 };
 
 // A sticking guide preserves the amount of material on either side.
@@ -76,7 +75,7 @@ static void solveBlock(const Cable& c,const Vector& L,const Vector& logCap,
     }
 }
 
-static void respond(const Cable& c,Response& r,const Matrix* jac) {
+static void respond(const Cable& c,Response& r,std::vector<Triplet>* tangent) {
     const int n=c.count(),k=c.first;
     const Vector L=r.lengths.segment(k,n);
     Vector preferred=c.initial+c.input;
@@ -128,27 +127,35 @@ static void respond(const Cable& c,Response& r,const Matrix* jac) {
         std::abs(R.sum()-preferred.sum())>1.e-9*std::max(1.,L.sum()))
         throw std::runtime_error("Invalid sliding cable material balance.");
     r.tension.segment(k,n)=T;r.rest.segment(k,n)=R;
-    if(!jac || T.maxCoeff()==0.)return;
-    // Differentiate material conservation and all active capstan equalities.
-    // Jacobian rows are span lengths followed by the current guide angles.
+    if(!tangent || T.maxCoeff()==0.)return;
+    // H = dT/d(lengths, angles). Only spans in the same sliding block
+    // interact. A sticking guide ends a block, so no global DOFs enter here.
     const int offset=int(r.lengths.size());
     for(int i=0,j;i<n;i=j){
         for(j=i+1;j<n && active[j-1];++j){}
         if(j==i+1){
-            r.tangent.row(k+i)=(c.ea/R[i])*jac->row(k+i);
+            tangent->emplace_back(k+i,k+i,c.ea/R[i]);
             continue;
         }
-        Eigen::RowVectorXd dsum=Eigen::RowVectorXd::Zero(jac->cols()),dlog=dsum;
+        // d log(T) jumps at each active guide. Material conservation
+        // subtracts the weighted mean jump from every span in the block.
         double weight=0.;
-        for(int t=i;t<j;++t){
-            if(t>i)dlog+=active[t-1]*c.fraction*c.scale[t-1]*jac->row(offset+k+t-1);
-            const double w=R[t]*T[t]/(c.ea+T[t]);
-            weight+=w;
-            dsum+=(R[t]/L[t])*jac->row(k+t)-w*dlog;
-            r.tangent.row(k+t)=dlog;
+        for(int t=i;t<j;++t)weight+=R[t]*T[t]/(c.ea+T[t]);
+        double downstream=0.;
+        for(int s=j-1;s>=i;--s){
+            const double jump=s+1<j ? active[s]*c.fraction*c.scale[s] : 0.;
+            for(int t=i;t<j;++t){
+                if(weight>1.e-22)
+                    tangent->emplace_back(k+t,k+s,T[t]*(R[s]/L[s])/weight);
+                if(jump!=0.){
+                    const double local=t>s ? jump : 0.;
+                    const double angle=weight>1.e-22
+                        ? T[t]*(local-jump*downstream/weight) : local;
+                    if(angle!=0.)tangent->emplace_back(k+t,offset+k+s,angle);
+                }
+            }
+            downstream+=R[s]*T[s]/(c.ea+T[s]);
         }
-        if(weight>1.e-22)for(int t=i;t<j;++t)
-            r.tangent.row(k+t)=T[t]*(r.tangent.row(k+t)+dsum/weight);
     }
 }
 static S angle(const S& u,const S& v){
@@ -234,22 +241,29 @@ struct SlidingCableLaw::Data {
         }
     }
 
-    material::Response evaluate(const Vector& x,Matrix* K=nullptr,Vector* residual=nullptr) const {
+    material::Response evaluate(const Vector& x,SparseMatrix* K=nullptr,Vector* residual=nullptr) const {
         material::Response r;
         const auto q=vectorToDm(x.head(dofs));
         const auto value=dmToVector(shape(std::vector<casadi::DM>{q})[0]);
         if(!value.allFinite())throw std::runtime_error("无效的连续索绕行几何。");
         r.lengths=value.head(size);r.angle=value.tail(size);
         r.tension.resize(size);r.rest.resize(size);
-        for(const auto& c:cables)material::respond(c,r,nullptr);
+        std::vector<Triplet> entries;
+        if(K)entries.reserve(4*size);
+        for(const auto& c:cables)material::respond(c,r,K ? &entries : nullptr);
         if(residual)
             *residual=dmToVector(work(std::vector<casadi::DM>{q,vectorToDm(r.tension)})[0]);
         if(K){
             const auto d=differential(std::vector<casadi::DM>{q,vectorToDm(r.tension)});
-            const Matrix jac=dmToMatrix(d[0]);
-            r.tangent=Matrix::Zero(size,dofs);
-            for(const auto& c:cables)material::respond(c,r,&jac);
-            *K=dmToMatrix(d[1])+jac.topRows(size).transpose()*r.tangent;
+            // Geometric stiffness + (dL/dq)^T H d(L,angles)/dq.
+            const SparseMatrix jac=dmToSparseMatrix(d[0]);
+            SparseMatrix H(size,2*size);
+            H.setFromTriplets(entries.begin(),entries.end());
+            const SparseMatrix dT=H*jac;
+            const SparseMatrix dL=jac.topRows(size);
+            *K=dmToSparseMatrix(d[1]);
+            *K+=SparseMatrix(dL.transpose()*dT);
+            K->makeCompressed();
         }
         return r;
     }
@@ -375,14 +389,17 @@ void SlidingCableLaw::attach(CasadiEquilibriumSystem& sys,const SolverTables& t)
         v.head(d->dofs)+=g;return v;
     };
     sys.jacobianFunction=[d,f=sys.jacobianFunction](const Vector& x)->Matrix{
-        Matrix m=f(x),K;
-        d->evaluate(x,&K);m.topLeftCorner(d->dofs,d->dofs)+=K;return m;
+        Matrix m=f(x);
+        SparseMatrix K;
+        d->evaluate(x,&K);
+        m.topLeftCorner(d->dofs,d->dofs)+=K;
+        return m;
     };
     if(sys.sparseJacobianFunction)
         sys.sparseJacobianFunction=[d,f=sys.sparseJacobianFunction](const Vector& x)->SparseMatrix{
             SparseMatrix m=f(x);
-            Matrix K;d->evaluate(x,&K);
-            SparseMatrix correction=K.sparseView();
+            SparseMatrix correction;
+            d->evaluate(x,&correction);
             correction.conservativeResize(m.rows(),m.cols());
             m+=correction;m.makeCompressed();return m;
         };

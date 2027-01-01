@@ -149,6 +149,14 @@ inline QString configureContact(const QJsonObject& p, const model::GuiModel& mod
                     && e.analysisType == 1 && e.subnodeIds.size() >= 3;
             }))
             return QStringLiteral("启用连续索摩擦需要至少一根经过 3 个及以上节点的 type1 索。");
+    } else if (!p.contains("cableDrives")) {
+        // A replacement list is checked separately against the new friction setting.
+        QSet<int> driven;
+        for (const auto& command : o.cableDrives) {
+            if (driven.contains(command.elementId))
+                return QStringLiteral("连续索 #%1 有多段驱动。关闭连续索摩擦前请仅保留一段。").arg(command.elementId);
+            driven.insert(command.elementId);
+        }
     }
     const auto modelSettings=model.modelContactOptions();
     if (p.contains("surfaceContacts") || p.contains("pulleys")) {

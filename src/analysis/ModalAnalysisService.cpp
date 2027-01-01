@@ -1,4 +1,5 @@
 #include "analysis/ModalAnalysisService.h"
+#include "analysis/DampingModes.h"
 
 #include "util/ExceptionText.h"
 
@@ -276,9 +277,12 @@ Matrix ModalAnalysisResult::denseProjectedStiffness() const {
     return full;
 }
 
-ModalAnalysisResult ModalAnalysisService::analyze(const SolverTables& inputTables,
-                                                  const Vector& equilibriumState,
-                                                  const ModalAnalysisOptions& options) {
+static ModalAnalysisResult solveModes(const SolverTables& inputTables,
+                                      const Vector& equilibriumState,
+                                      const ModalAnalysisOptions& options,
+                                      const CasadiEquilibriumSystem* prepared,
+                                      const SparseMatrix* initialMass,
+                                      bool buildDisplayFrames) {
     constexpr int kTotalSteps = 8;
     ModalAnalysisResult result;
     result.nodeTable = inputTables.nodeTable;
@@ -287,8 +291,10 @@ ModalAnalysisResult ModalAnalysisService::analyze(const SolverTables& inputTable
                                : QStringLiteral("consistent");
 
     reportProgress(options, QStringLiteral("build_system"), QStringLiteral("正在建立模态分析方程..."), 1, kTotalSteps);
+    // A prepared damping-calibration system already has a complete tangent.
+    // For standalone modes only the local pressure derivative goes into B.
     std::shared_ptr<SealedGas> gas;
-    const auto system = buildSplitSystem(inputTables, gas);
+    const auto system = prepared ? *prepared : buildSplitSystem(inputTables, gas);
     result.dofNumber = system.dofNumber;
     result.constraintNumber = system.constraintNumber;
     result.unknownNumber = system.unknownNumber;
@@ -319,17 +325,21 @@ ModalAnalysisResult ModalAnalysisService::analyze(const SolverTables& inputTable
     }
 
     reportProgress(options, QStringLiteral("mass"), QStringLiteral("正在通过动能自动微分生成质量矩阵..."), 4, kTotalSteps);
-    ModalMassOptions massOptions;
-    massOptions.massModel = result.massModelUsed;
-    const ModalMassSystem massSystem = ModalMassMatrixBuilder::build(inputTables, massOptions);
-    if (!massSystem.massMatrixFunction || massSystem.dofNumber != system.dofNumber) {
-        throw std::runtime_error("Modal mass system is incompatible with the equilibrium DOF layout.");
+    if (initialMass && initialMass->rows() == system.dofNumber && initialMass->cols() == system.dofNumber) {
+        result.massMatrix = *initialMass;
+    } else {
+        ModalMassOptions massOptions;
+        massOptions.massModel = result.massModelUsed;
+        const ModalMassSystem massSystem = ModalMassMatrixBuilder::build(inputTables, massOptions);
+        if (!massSystem.massMatrixFunction || massSystem.dofNumber != system.dofNumber) {
+            throw std::runtime_error("Modal mass system is incompatible with the equilibrium DOF layout.");
+        }
+        const Vector qState = state.head(system.dofNumber);
+        result.massMatrix = massSystem.sparseMassMatrixFunction
+                                ? constraint_tangent::symmetrized(massSystem.sparseMassMatrixFunction(qState))
+                                : constraint_tangent::symmetrized(massSystem.massMatrixFunction(qState).sparseView());
+        result.warnings = massSystem.warnings;
     }
-    const Vector qState = state.head(system.dofNumber);
-    result.massMatrix = massSystem.sparseMassMatrixFunction
-                            ? constraint_tangent::symmetrized(massSystem.sparseMassMatrixFunction(qState))
-                            : constraint_tangent::symmetrized(massSystem.massMatrixFunction(qState).sparseView());
-    result.warnings = massSystem.warnings;
     result.projectedMassMatrix = constraint_tangent::project(result.massMatrix, result.constraintSpace);
 
     const int projectedDof = result.projectedDofNumber;
@@ -474,13 +484,25 @@ ModalAnalysisResult ModalAnalysisService::analyze(const SolverTables& inputTable
              - lambda * result.projectedMassMatrix * phi).norm();
     }
 
-    reportProgress(options, QStringLiteral("modes"), QStringLiteral("正在生成振型显示数据..."), 6, kTotalSteps);
-    result.deformedNodeTables = buildDeformedNodeTables(inputTables,
-                                                        system,
-                                                        state.head(system.dofNumber),
-                                                        result.modeVectors);
+    if (buildDisplayFrames) {
+        reportProgress(options, QStringLiteral("modes"), QStringLiteral("正在生成振型显示数据..."), 6, kTotalSteps);
+        result.deformedNodeTables = buildDeformedNodeTables(inputTables, system, state.head(system.dofNumber),
+                                                            result.modeVectors);
+    }
     reportProgress(options, QStringLiteral("finished"), QStringLiteral("模态分析完成。"), kTotalSteps, kTotalSteps);
     return result;
+}
+
+ModalAnalysisResult ModalAnalysisService::analyze(const SolverTables& tables, const Vector& state,
+                                                  const ModalAnalysisOptions& options) {
+    return solveModes(tables, state, options, nullptr, nullptr, true);
+}
+
+ModalAnalysisResult detail::dampingModes(const SolverTables& tables, const Vector& state,
+                                        const ModalAnalysisOptions& options,
+                                        const CasadiEquilibriumSystem* system,
+                                        const SparseMatrix* initialMass) {
+    return solveModes(tables, state, options, system, initialMass, false);
 }
 
 } // namespace gt::analysis

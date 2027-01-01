@@ -9,20 +9,57 @@ using namespace gt::analysis;
 using namespace gt::math;
 namespace {
 void check(bool ok,const char* msg){if(!ok)throw std::runtime_error(msg);}
+void addPoint(SolverTables& t,Vector& x,int i,const Vector3& p){
+    x.segment(3*i,3)=p;
+    t.nodeTable(i,0)=i+1;
+    t.nodeTable.block(i,1,1,3)=p.transpose();
+    BodyRecord b;b.nodeId=i+1;b.solverType=4;b.baseIndex=3*i;b.solverNodeIds={i+1};
+    b.ownedSubnodeIds=b.activeSubnodeIds={i+1};b.initialOwnedCoords=b.initialActiveCoords={p};
+    t.referencedSubnodeIds.push_back(i+1);
+    b.mass=1.;t.bodyRecords.push_back(b);t.solverNodeToSubnodeId.push_back(i+1);t.subnodeIdToSolverId[i+1]=i+1;
+}
+void sharedGuide(){
+    // Two independent material paths share node 3. The last path is disconnected.
+    SolverTables t;
+    t.nodeTable=Matrix::Zero(9,4);
+    Vector x=Vector::Zero(27+2); // leave room for two constraint multipliers
+    const Vector3 points[]={{-1,0,0},{0,-1,0},{0,0,.25},{0,1,0},{1,0,0},{.15,2,-.1},
+                            {3,0,0},{4,.2,0},{5,0,0}};
+    for(int i=0;i<9;++i)addPoint(t,x,i,points[i]);
+    t.lineElementIds=t.modelElementIds={11,21,31};
+    t.elementTable=Matrix::Zero(3,10);
+    t.elementTable<<0,1,1000,0,2.,3,1,3,5,0,
+                    0,1,1200,0,3.,4,2,3,4,6,
+                    0,1, 800,0,2.,3,7,8,9,0;
+    SlidingCableLaw law(t,nullptr,.15);
+    CasadiEquilibriumSystem sys;
+    sys.dofNumber=27;sys.constraintNumber=2;sys.unknownNumber=29;
+    sys.residualFunction=[](const Vector& v){return Vector::Zero(v.size());};
+    sys.jacobianFunction=[](const Vector& v){return Matrix::Zero(v.size(),v.size());};
+    sys.sparseJacobianFunction=[](const Vector& v){return SparseMatrix(v.size(),v.size());};
+    law.attach(sys,t);
+    law.commit(x);
+    law.prescribe(21,3,-.08); // slide through both guides of the middle path
+    const Matrix K(sys.sparseJacobianFunction(x));
+    check(K.rows()==29 && K.cols()==29 && K.rightCols(2).isZero() && K.bottomRows(2).isZero(),
+          "sliding tangent leaked into constraint rows");
+    check(K.block(0,18,18,9).isZero() && K.block(18,0,9,18).isZero() && K.block(18,18,9,9).norm()>1.,
+          "disconnected cable tangent");
+    check(K.block(3,15,3,3).norm()>1.,"missing coupling through two sliding guides");
+    check((K-sys.jacobianFunction(x)).norm()<1.e-8,"shared guide sparse tangent");
+    for(int i=0;i<x.size();++i){
+        Vector dx=Vector::Zero(x.size());dx[i]=1.e-6;
+        const Vector fd=(sys.residualFunction(x+dx)-sys.residualFunction(x-dx))/(2.*dx[i]);
+        check((K.col(i)-fd).norm()<1.e-5*std::max(1.,fd.norm()),"shared guide tangent derivative");
+    }
+}
 void run(double radius,double mu,int N){
     SolverTables t;
     t.nodeTable=Matrix::Zero(N,4);
     Vector x=Vector::Zero(3*N);
     for(int i=0;i<N;++i){
         const int j=i-N/2;
-        Vector3 p(j, j>0 ? -.25*j : 0.,0.);
-        x.segment(3*i,3)=p;
-        t.nodeTable(i,0)=i+1;
-        t.nodeTable.block(i,1,1,3)=p.transpose();
-        BodyRecord b;b.nodeId=i+1;b.solverType=4;b.baseIndex=3*i;b.solverNodeIds={i+1};
-        b.ownedSubnodeIds=b.activeSubnodeIds={i+1};b.initialOwnedCoords=b.initialActiveCoords={p};
-        t.referencedSubnodeIds.push_back(i+1);
-        b.mass=1.;t.bodyRecords.push_back(b);t.solverNodeToSubnodeId.push_back(i+1);t.subnodeIdToSolverId[i+1]=i+1;
+        addPoint(t,x,i,Vector3(j, j>0 ? -.25*j : 0.,0.));
     }
     t.elementTable=Matrix::Zero(1,N+6);t.elementTable(0,1)=1;t.elementTable(0,2)=1000;
     t.elementTable(0,4)=N-1.-.03;t.elementTable(0,5)=N;t.lineElementIds=t.modelElementIds={11};
@@ -96,6 +133,7 @@ void run(double radius,double mu,int N){
 int main(int argc,char**argv){
     QCoreApplication app(argc,argv);
     try {
+        sharedGuide();
         run(0.,0.,3);run(0.,.15,3);run(.08,.15,3);run(.08,.15,5);
         std::cout<<"sliding cable checks passed\n";
         return 0;

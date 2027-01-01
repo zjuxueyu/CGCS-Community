@@ -164,6 +164,9 @@ DrivenSimulationResult runDrivenTimeHistory(DrivenSimulationResult result,
     dyn.considerStaticLoads=true;
     dyn.considerGroundContact=opt.considerGroundContact;
     dyn.frictionMu=contactMu;
+    dyn.frictionRegularizationVelocity=config.value("frictionRegularizationVelocity").toDouble(dyn.frictionRegularizationVelocity);
+    dyn.contactStiffness=config.value("contactStiffness").toDouble(dyn.contactStiffness);
+    dyn.contactDampingRatio=config.value("contactDampingRatio").toDouble(dyn.contactDampingRatio);
     // The displacement-drive timeline has no integrator override. Suppress
     // the alternating high-frequency mode after a contact projection or a
     // change in substep size (notably for stiff cable and pulley systems).

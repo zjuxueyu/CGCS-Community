@@ -11,6 +11,7 @@
 #include "ui/UiScale.h"
 #include <QApplication>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QDoubleSpinBox>
@@ -118,25 +119,130 @@ void verifyEditors(gt::io::ProjectWorkspace& project, const QString& shots) {
 
     QTimer::singleShot(0, [&] {
         auto* page = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        check(find<QDoubleSpinBox>(page, "driveFriction")->isEnabled() &&
-              find<QCheckBox>(page, "driveAutoSteps")->isEnabled(), "joint editor without ground");
-        if (!shots.isEmpty()) {
-            page->resize(1190, 690);
-            page->grab().save(QDir(shots).filePath("joint.png"));
+        auto* rigid = find<QCheckBox>(page, "rigidBodyContact");
+        auto* ground = find<QCheckBox>(page, "driveGround");
+        auto* kinetic = find<QDoubleSpinBox>(page, "driveFriction");
+        auto* st = find<QDoubleSpinBox>(page, "staticFrictionMu");
+        auto* stick = find<QCheckBox>(page, "contactStickSlip");
+        auto* velocity = find<QDoubleSpinBox>(page, "frictionRegularizationVelocity");
+        auto* ok = find<QPushButton>(page, "driveAccept");
+        auto* advanced = find<QPushButton>(page, "jointDynamics");
+        check(rigid->isChecked() && !ground->isChecked() && kinetic->isEnabled() && stick->isChecked()
+              && st->isVisible() && st->value() == .65 && kinetic->value() == .42 && velocity->isVisible()
+              && find<QCheckBox>(page, "driveAutoSteps")->isEnabled(), "inline drive friction with rigid collisions");
+        rigid->click();
+        check(!kinetic->isEnabled() && !velocity->isEnabled(), "friction requires an active contact");
+        ground->click();
+        check(kinetic->isEnabled() && velocity->isEnabled(), "ground uses shared friction");
+        st->setValue(.2);
+        check(!ok->isEnabled() && !advanced->isEnabled(), "invalid static friction cannot leave drive page");
+        st->setValue(0.);
+        check(ok->isEnabled() && advanced->isEnabled(), "static coefficient may follow kinetic");
+        stick->click();
+        check(!st->isEnabled() && velocity->isEnabled(), "regularized Coulomb controls");
+        stick->click();
+        st->setValue(.65);
+        rigid->click();
+        ground->click();
+        auto* time = find<QWidget>(page, "jointTime");
+        auto* plots = find<QWidget>(page, "jointPlot")->parentWidget();
+        check(!plots->findChild<QCheckBox*>() && !plots->findChild<QDoubleSpinBox*>(),
+              "right column reserved for drive curves");
+        auto* cableMu = find<QDoubleSpinBox>(page, "driveCableFrictionMu");
+        QWidget* controls[] = {ground, rigid, kinetic, stick, st, velocity,
+                               find<QCheckBox>(page, "driveCableFriction"), cableMu,
+                               find<QCheckBox>(page, "driveWeight"), find<QCheckBox>(page, "driveAutoSteps"),
+                               advanced, ok};
+        auto bounds = [page](QWidget* w) { return QRect(w->mapTo(page, QPoint()), w->size()); };
+        for (int width : {880, 1190}) {
+            page->resize(width, 690);
+            QApplication::processEvents(QEventLoop::AllEvents, 50);
+            if (!shots.isEmpty())
+                page->grab().save(QDir(shots).filePath(width == 880 ? "joint-narrow.png" : "joint.png"));
+            check(page->width() == width && cableMu->width() > 60, "drive footer fits the requested width");
+            QList<QRect> occupied;
+            for (auto* control : controls) {
+                const auto rect = bounds(control);
+                check(control->isVisible() && rect.top() > bounds(time).bottom() && page->rect().contains(rect)
+                      && control->parentWidget()->rect().contains(control->geometry()),
+                      "drive controls fit below the timeline");
+                for (const auto& other : occupied)
+                    check(!rect.intersects(other), "drive controls must not overlap when wrapping");
+                occupied.append(rect);
+            }
+            st->setValue(.2);
+            QApplication::processEvents(QEventLoop::AllEvents, 50);
+            if (width == 880 && !shots.isEmpty())
+                page->grab().save(QDir(shots).filePath("joint-warning.png"));
+            check(!ok->isEnabled() && bounds(st).top() > bounds(time).bottom() && page->rect().contains(bounds(st)),
+                  "friction errors leave the coefficient editable");
+            st->setValue(.65);
         }
-        QTimer::singleShot(0, [] {
-            auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-            auto* box = find<QCheckBox>(dlg, "rigidBodyContact");
-            check(box->isChecked(), "joint editor reopens stored settings");
-            box->click();
-            dlg->reject();
-        });
-        find<QPushButton>(page, "contactSettings")->click();
-        find<QPushButton>(page, "driveAccept")->click();
+        auto* dynamics = find<QCheckBox>(page, "driveDynamics");
+        dynamics->click();
+        QApplication::processEvents(QEventLoop::AllEvents, 50);
+        check(!find<QCheckBox>(page, "driveAutoSteps")->isVisible() && !velocity->isEnabled()
+              && bounds(ground).top() > bounds(time).bottom() && page->rect().contains(bounds(velocity)),
+              "static drives retain the contact footer");
+        if (!shots.isEmpty()) page->grab().save(QDir(shots).filePath("joint-static.png"));
+        dynamics->click();
+        ok->click();
     });
     check(gt::ui::editDynamicTask(nullptr, model, task, [](auto&) { return false; }), "accept drive editor");
     checkContact(task);
     checkContact(gt::analysis::makeJointDriveTask(5, "inherit", model, project.analysisTaskState));
+
+    DynamicAnalysisTaskDialog advanced;
+    advanced.setProperty("unifiedDriveHost", true);
+    advanced.setJointMotorModel(model);
+    advanced.setTask(task, true);
+    advanced.show();
+    QApplication::processEvents();
+    check(!find<QPushButton>(&advanced, "contactSettings")->isVisible() &&
+          !find<QDoubleSpinBox>(&advanced, "dynamicFriction")->isVisible() &&
+          !advanced.findChild<QWidget*>("dynamicCableFrictionMu"), "no duplicate drive friction editors");
+    auto* integrator = find<QComboBox>(&advanced, "dynamicIntegrator");
+    auto* gamma = find<QDoubleSpinBox>(&advanced, "dynamicNewmarkGamma");
+    auto* beta = find<QDoubleSpinBox>(&advanced, "dynamicNewmarkBeta");
+    auto* alpha = find<QDoubleSpinBox>(&advanced, "dynamicHhtAlpha");
+    auto* step = find<QDoubleSpinBox>(&advanced, "dynamicTimeStepSpin");
+    auto* stride = find<QSpinBox>(&advanced, "dynamicOutputStride");
+    check(gamma->isVisible() && beta->isVisible() && alpha->isVisible() && stride->isVisible() &&
+          find<QDoubleSpinBox>(&advanced, "contactStiffness")->isVisible(), "solver and normal law inline");
+    integrator->setCurrentIndex(integrator->findData("hht"));
+    check(alpha->isEnabled() && !gamma->isEnabled() && !beta->isEnabled(), "HHT inputs");
+    alpha->setValue(-.1);
+    integrator->setCurrentIndex(integrator->findData("newmark"));
+    check(!alpha->isEnabled() && gamma->isEnabled() && beta->isEnabled(), "Newmark inputs");
+    gamma->setValue(.6);
+    beta->setValue(.3025);
+    step->setValue(.0005);
+    check(stride->value() == 20, "inline stride follows time step");
+    stride->setValue(3);
+    step->setValue(.00025);
+    find<QDoubleSpinBox>(&advanced, "dynamicDampingRatio")->setValue(.012);
+    find<QSpinBox>(&advanced, "dynamicMaxNewton")->setValue(77);
+    find<QDoubleSpinBox>(&advanced, "contactStiffness")->setValue(98765.);
+    const auto updated = advanced.resultTask().dynamicOptions;
+    check(updated.newmarkGamma == .6 && updated.newmarkBeta == .3025 && updated.hhtAlpha == -.1 &&
+          updated.dampingRatio == .012 && updated.outputEveryNSteps == 3 && updated.maxNewtonIterations == 77 &&
+          updated.contactStiffness == 98765. && updated.frictionMu == .42 && updated.staticFrictionMu == .65,
+          "merged solver edits and preservation of drive friction");
+    if (!shots.isEmpty()) {
+        advanced.resize(980, 660);
+        QApplication::processEvents();
+        advanced.grab().save(QDir(shots).filePath("drive-advanced.png"));
+    }
+    auto statics = task;
+    statics.dynamicOptions.robotDynamics["quasiStatic"] = true;
+    advanced.setTask(statics);
+    check(!advanced.findChild<QWidget*>("dynamicNewmarkGamma") &&
+          !advanced.findChild<QWidget*>("dynamicOutputStride") &&
+          advanced.findChild<QSpinBox*>("dynamicMaxNewton"), "static drive shows only applicable solver controls");
+    checkContact(advanced.resultTask());
+    advanced.setTask(task);
+    checkContact(advanced.resultTask());
+    advanced.hide();
 }
 
 void verifyMechanism() {

@@ -99,7 +99,7 @@ struct Axis {
         const auto group = catalog->members(slot);
         leader = slot == group.front();
         title = c.title;
-        if (group.size() > 1) title = label("索组 #%1 · %2 根", "Group #%1 · %2 cables").arg(c.id).arg(group.size());
+        if (group.size() > 1) title = label("索组 #%1 · %2 项", "Group #%1 · %2 members").arg(c.id).arg(group.size());
         drive.points.clear();
         for (const auto& p : c.points) drive.points.push_back({p[0],0.,0.,p[1]});
     }
@@ -111,12 +111,6 @@ struct Axis {
         sync();
         return true;
     }
-    QSet<int> cableIds() const {
-        QSet<int> ids;
-        if (cable()) for (int i:catalog->members(slot)) ids.insert(catalog->curves[i].id);
-        return ids;
-    }
-
     bool ideal() const { return drive.mode == "ideal"; }
     bool speedControl() const { return ideal() ? drive.idealVelocity : drive.mode == "velocity"; }
     bool fixedOrigin() const { return ideal() && !drive.idealVelocity; }
@@ -182,7 +176,8 @@ struct Axis {
         return linear() ? label("推力", "Force") : label("力矩", "Torque");
     }
     QString mode() const {
-        if (catalog) return cable() ? label("索驱动","Cable") : type=="support" ? label("支座位移","Support") : label("充气","Air");
+        if (cable()) return label("索驱动","Cable");
+        if (catalog) return type=="support" ? label("支座位移","Support") : label("充气","Air");
         if (column() == 1) return label("位置", "Position");
         if (column() == 2) return label("速度", "Speed");
         return quantity();
@@ -590,9 +585,9 @@ class DriveEditor final : public QDialog {
     QTableWidget *joints, *points;
     QLabel *caption, *count, *clock, *notice;
     QLineEdit* name;
-    QDoubleSpinBox *duration, *step, *mu;
-    QCheckBox *gravity, *ground, *autoSteps;
-    ContactSettingsButton* contacts;
+    QDoubleSpinBox *duration, *step;
+    QCheckBox *gravity, *autoSteps;
+    DriveContactPanel* contacts;
     QPushButton *apply, *motor, *add, *remove, *paste;
     QComboBox* controlMode;
     QCheckBox* limits;
@@ -641,6 +636,7 @@ class DriveEditor final : public QDialog {
     void updateMode() {
         const bool dynamic = dynamics->isChecked();
         autoSteps->setVisible(dynamic);
+        contacts->setDynamic(dynamic);
         step->setVisible(dynamic);
         stepLabel->setVisible(dynamic);
         stepCount->setVisible(!dynamic);
@@ -667,7 +663,7 @@ class DriveEditor final : public QDialog {
         noTargets->setVisible(!n);
         joints->setVisible(n>0);
         targetPanel->setVisible(current>=0);
-        apply->setEnabled(n > 0);
+        apply->setEnabled(n > 0 && contacts->valid());
         if (!n) play->setChecked(false);
         play->setEnabled(n > 0);
         timeline->setEnabled(n > 0);
@@ -853,7 +849,16 @@ class DriveEditor final : public QDialog {
         caption->setText(a.title);
         caption->setToolTip(caption->text());
         if (a.auxiliary()) {
-            preview->setCableSelection({},a.cableIds());
+            if (a.cable()) {
+                QSet<int> whole;
+                QSet<QPair<int,int>> spans;
+                for (int i : cables->members(a.slot)) {
+                    const auto& c = cables->curves[i];
+                    if (c.segmentIndex) spans.insert({c.id, c.segmentIndex});
+                    else whole.insert(c.id);
+                }
+                preview->setCableSelection({}, whole, spans);
+            }
             if (a.type=="inflation") {
                 const auto& membranes=a.curve().membranes;
                 preview->setHighlightedMembranes(QSet<int>(membranes.begin(),membranes.end()));
@@ -1210,6 +1215,7 @@ class DriveEditor final : public QDialog {
     }
     void syncCatalogs(int focus) {
         for (int i=jointCount;i<int(axes.size());++i) axes[i].sync();
+        contacts->setMultipleSpans(cables->multipleSpansOnOneCable());
         current=-1;
         refresh();
         focusDrive(focus);
@@ -1244,7 +1250,8 @@ class DriveEditor final : public QDialog {
             }
             std::vector<JointChoice> fixed;
             for (const auto& c:supports->curves) fixed.push_back({c.id,c.axis,c.title,c.enabled});
-            selector=std::make_unique<Picker>(this,source,definitions,seconds(),choices,*cables,*chambers,first,index,fixed);
+            selector=std::make_unique<Picker>(this,source,definitions,seconds(),choices,*cables,*chambers,
+                                              first,index,fixed);
         }
         const int result=selector->exec();
         if (result==Picker::MainViewport) {
@@ -1265,12 +1272,10 @@ class DriveEditor final : public QDialog {
                 }
             }
             const auto groups=selector->cableGroups();
-            cables->setGroups(groups);
-            for (auto& c:cables->curves) c.enabled=false;
             for (const auto& group:groups) {
                 if (!axes[jointCount+group.front()].activeCurve()) added=jointCount+group.front();
-                for (const int i:group) cables->curves[i].enabled=true;
             }
+            cables->applyCableSelection(groups);
             for (int i=0;i<int(chambers->curves.size());++i) {
                 auto& c=chambers->curves[i];
                 const bool on=selector->checked(Picker::Chamber,i);
@@ -1717,27 +1722,19 @@ public:
         gravity->setChecked(task.options.considerSelfWeight ||
             std::find(task.options.activeLoadGroupIds.begin(), task.options.activeLoadGroupIds.end(),
                       model.selfWeightGroupId()) != task.options.activeLoadGroupIds.end());
-        ground = new QCheckBox(label("地面接触", "Ground contact"));
-        ground->setObjectName("driveGround");
-        mu = spin("driveFriction", 0., 10., 6, o.frictionMu);
-        mu->setFixedWidth(dp(94));
         autoSteps = new QCheckBox(label("自动子步", "Auto substeps"));
-        autoSteps->setToolTip(label("按接触刚度自动细分时间步", "Subdivide the time step based on contact stiffness"));
         autoSteps->setObjectName("driveAutoSteps");
-        contacts = new ContactSettingsButton(ground, mu, autoSteps, this);
-        contacts->setModel(model);
-        contacts->load(o);
-        env->addWidget(gravity);
-        env->addSpacing(dp(14));
-        env->addWidget(ground);
-        env->addWidget(new QLabel(label("摩擦系数 μ", "Friction μ")));
-        env->addWidget(mu);
-        env->addSpacing(dp(10));
-        env->addWidget(autoSteps);
-        env->addWidget(contacts);
-        env->addStretch();
+        contacts = new DriveContactPanel(model, o, gravity, autoSteps, this);
+        contacts->setMultipleSpans(cables->multipleSpansOnOneCable());
+        connect(contacts, &DriveContactPanel::cableFrictionChanged, this, [this](bool enabled) {
+            cables->setCableFriction(enabled);
+            contacts->setMultipleSpans(cables->multipleSpansOnOneCable());
+            if (current >= 0 && axes[current].cable()) frame();
+        });
+        env->addWidget(contacts, 1);
         auto* settings = button("jointDynamics", label("高级参数…", "Advanced…"));
-        settings->setToolTip(label("求解参数、惯量、连续索摩擦和优化", "Solver, inertia, sliding cable friction and optimization"));
+        settings->setToolTip(label("时间积分、阻尼、迭代与输出、刚体接触、惯量和优化",
+                                   "Integration, damping, iteration, output, rigid contacts, inertia and optimization"));
         env->addWidget(settings);
         auto* actions = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
         apply = actions->button(QDialogButtonBox::Ok);
@@ -1747,6 +1744,9 @@ public:
         actions->button(QDialogButtonBox::Cancel)->setText(label("取消", "Cancel"));
         env->addWidget(actions, 0, Qt::AlignRight);
         root->addLayout(env);
+        connect(contacts, &DriveContactPanel::validityChanged, settings, &QWidget::setEnabled);
+        connect(contacts, &DriveContactPanel::validityChanged, this, &DriveEditor::updateChannels);
+        settings->setEnabled(contacts->valid());
         connect(actions, &QDialogButtonBox::rejected, this, &QDialog::reject);
         auto finish = [this](int result) {
             play->setChecked(false);
@@ -1847,12 +1847,12 @@ public:
         std::erase(task.options.activeLoadGroupIds, weightId);
         task.options.considerLoads = !task.options.activeLoadGroupIds.empty();
         task.options.considerSelfWeight = gravity->isChecked();
-        task.options.considerGroundContact = ground->isChecked();
         auto& o = task.dynamicOptions;
         o.useJointMotors = std::any_of(axes.begin(), axes.begin()+jointCount, [](const Axis& a) { return a.solverEnabled(); });
         task.options.includeJointMotors = o.useJointMotors;
         o.analysisType = "driven";
         contacts->save(o);
+        task.options.considerGroundContact = o.considerGroundContact;
         task.options.includeRigidContact = o.rigidBodyContact;
         o.totalTime = duration->value();
         o.timeStep = step->value() * .001;

@@ -533,6 +533,7 @@ signals:
     void subnodePicked(int subnodeId);
     void elementPicked(int elementId);
     void elementSegmentPicked(int elementId, int segmentIndex);
+    void elementSegmentsBoxPicked(const QVector<QPair<int, int>>& segments);
     void constraintPicked(int constraintId);
     void beamElementPicked(int beamElementId);
     void pickModeEnded();
@@ -619,6 +620,7 @@ private:
     struct BoxSelectionHits {
         QVector<int> subnodeIds;
         QVector<int> elementIds;
+        QVector<QPair<int, int>> elementSegments;
         QVector<int> loadIds;
         QVector<int> constraintIds;
         QVector<int> superElementIds;
@@ -627,6 +629,7 @@ private:
         bool isEmpty() const noexcept {
             return subnodeIds.isEmpty()
                    && elementIds.isEmpty()
+                   && elementSegments.isEmpty()
                    && loadIds.isEmpty()
                    && constraintIds.isEmpty()
                    && superElementIds.isEmpty()

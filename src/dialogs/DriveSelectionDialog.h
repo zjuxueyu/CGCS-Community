@@ -7,7 +7,6 @@ class SceneViewportWidget;
 class QTableWidget;
 class QStackedWidget;
 class QPushButton;
-class QCheckBox;
 class QLabel;
 class QListWidget;
 namespace gt::model { class GuiModel; }
@@ -49,7 +48,6 @@ private:
     QListWidget *groups, *members;
     QLabel *hint, *summary;
     QPushButton *remove, *split, *drop;
-    QCheckBox* whole;
     std::vector<std::vector<int>> sets;
     QSet<int> eligible;
     void showSelection();

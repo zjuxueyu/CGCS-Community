@@ -256,7 +256,7 @@ void recordLoads(DynamicStepState &state, const SolverTables &tables, const Moda
 } // namespace
 
 DynamicAnalysisResult analyzeDriveEquilibrium(const SolverTables &input, const Vector &equilibriumState,
-                                             const DynamicAnalysisOptions &o) {
+                                             const DynamicAnalysisOptions &o, FrameCoordinates* frameCoordinates) {
     validateOptions(o);
     DynamicAnalysisResult result;
     result.massModelUsed = "none";
@@ -331,7 +331,7 @@ DynamicAnalysisResult analyzeDriveEquilibrium(const SolverTables &input, const V
     std::unordered_set<int> unilateral, driven;
     for (const auto &id : config.value("tensionOnly").toArray()) unilateral.insert(id.toInt());
     std::vector<int> rows;
-    const auto segments=cableDriveSegments(o,sliding.get());
+    const auto segments=cableDriveSegments(o,sliding.get(),tables);
     for (const auto &drive : o.cableDrives) {
         if (segments[rows.size()]) {
             rows.push_back(-1);
@@ -399,6 +399,7 @@ DynamicAnalysisResult analyzeDriveEquilibrium(const SolverTables &input, const V
                 base = detail::buildParametric(tables, unilateral, nullptr);
             }
             if (!ideal.empty()) detail::addIdealJointConstraints(base, tables, 0);
+            if (step == 0 && frameCoordinates) *frameCoordinates = base.coordinateFunction;
         }
         if (step == 0) {
             result.dofNumber = base.dofNumber;

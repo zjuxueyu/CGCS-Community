@@ -143,6 +143,15 @@ void movingSupports() {
     const int first = tables.subnodeIdToSolverId.at(1) - 1;
     const int second = tables.subnodeIdToSolverId.at(2) - 1;
     check(tables.constraintTable.rows() == 5, "moving a slider added an unintended support");
+    const auto solve = [&]() {
+        FrameCoordinates coordinates;
+        auto r = DynamicAnalysisService::analyze(tables, {}, o, nullptr, &coordinates);
+        check(bool(coordinates), "missing playback coordinate map");
+        for (const auto& state : r.steps)
+            check(coordinates(state.displacement).isApprox(state.nodeTable.middleCols(1, 3), 1.e-12),
+                  "playback differs from stored solver coordinates");
+        return r;
+    };
     const auto validate = [&](const DynamicAnalysisResult& r, bool dynamic, bool reel) {
         check(r.completed && r.steps.size() == 11, "support history failed");
         for (const auto& state : r.steps) {
@@ -165,14 +174,14 @@ void movingSupports() {
             }
         }
     };
-    validate(DynamicAnalysisService::analyze(tables, {}, o), false, false);
+    validate(solve(), false, false);
     o.cableDrives.push_back({cable, 0., .1, -.01, {}});
-    validate(DynamicAnalysisService::analyze(tables, {}, o), false, true);
+    validate(solve(), false, true);
     o.robotDynamics.remove("quasiStatic");
-    const auto mixed = DynamicAnalysisService::analyze(tables, {}, o);
+    const auto mixed = solve();
     validate(mixed, true, true);
     o.cableDrives.clear();
-    const auto only = DynamicAnalysisService::analyze(tables, {}, o);
+    const auto only = solve();
     validate(only, true, false);
     check(mixed.steps.back().nodeTable(second, 1) < only.steps.back().nodeTable(second, 1) - 1.e-4,
           "moving supports suppressed cable actuation");
@@ -232,6 +241,62 @@ void slidingGuide() {
         check(paired.completed && !paired.steps.back().frictionContacts.empty(), "two driven spans");
         const auto& contact=paired.steps.back().frictionContacts.front();
         near(contact.leftRestLength+contact.rightRestLength,1.97,1.e-8,"two inlet material balance");
+    }
+
+    o.cableDrives.resize(1);
+    for (int inlet : {1,2}) {
+        o.robotDynamics["cableDriveSegments"] = QJsonArray{inlet};
+        const auto driven = DynamicAnalysisService::analyze(tables, {}, o);
+        check(driven.completed && !driven.steps.back().frictionContacts.empty(), "dynamic inlet drive");
+        const auto& contact = driven.steps.back().frictionContacts.front();
+        check(inlet == 1 ? contact.leftForce > contact.rightForce : contact.rightForce > contact.leftForce,
+              "dynamic drive ignored the selected inlet");
+    }
+}
+
+void frictionlessInlet() {
+    GuiModel model;
+    model.addSingleNode("base", {}, 1.f);
+    model.addSingleNode("guide", {1, 0, 0}, 1.f);
+    model.addSingleNode("slider", {1, 1, 0}, 1.f);
+    model.addSupportConstraint("base", 1, {true, true, true}, {});
+    model.addSupportConstraint("guide", 2, {true, true, true}, {1, 0, 0});
+    model.addSupportConstraint("slider", 3, {true, false, true}, {1, 1, 0});
+    const int id = model.addElement("cable", std::vector<int>{1, 2, 3}, 1, "Cable", 1000., 2.);
+    auto o = options();
+    o.cableDrives.push_back({id, 0., .1, -.02, {}});
+    const auto tables = buildDynamicTables(model, {}, o);
+    const auto slider = tables.subnodeIdToSolverId.at(3) - 1;
+    for (bool dynamic : {false, true}) {
+        o.robotDynamics["quasiStatic"] = !dynamic;
+        const auto whole = DynamicAnalysisService::analyze(tables, {}, o);
+        check(whole.completed && whole.steps.back().nodeTable(slider, 2) < .999,
+              "frictionless whole-line drive did not move the slider");
+        for (int inlet : {1,2}) {
+            auto selected = o;
+            selected.robotDynamics["cableDriveSegments"] = QJsonArray{inlet};
+            const auto driven = DynamicAnalysisService::analyze(tables, {}, selected);
+            check(driven.completed && driven.steps.size() == whole.steps.size()
+                  && selected.robotDynamics["cableDriveSegments"].toArray() == QJsonArray{inlet},
+                  "frictionless drive lost its selected inlet");
+            for (size_t i = 0; i < whole.steps.size(); ++i) {
+                check(driven.steps[i].frictionContacts.empty()
+                      && driven.steps[i].displacement.isApprox(whole.steps[i].displacement, 1.e-10),
+                      "frictionless inlet did not drive the whole cable");
+            }
+        }
+        for (const auto& bad : {QJsonArray{3}, QJsonArray{1,2}, QJsonArray{0,2}}) {
+            auto invalid = o;
+            if (bad.size() == 2) invalid.cableDrives.push_back(o.cableDrives.front());
+            invalid.robotDynamics["cableDriveSegments"] = bad;
+            bool rejected = false;
+            try {
+                DynamicAnalysisService::analyze(tables, {}, invalid);
+            } catch (const std::invalid_argument&) {
+                rejected = true;
+            }
+            check(rejected, "invalid or duplicate frictionless drive silently accepted");
+        }
     }
 }
 
@@ -392,6 +457,7 @@ int main(int argc, char **argv) {
         cableAndCancel();
         movingSupports();
         slidingGuide();
+        frictionlessInlet();
         slider(false);
         slider(true);
         slider(true, true);

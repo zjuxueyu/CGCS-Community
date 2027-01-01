@@ -456,6 +456,43 @@ std::unique_ptr<MainWindow> load(const QString& path) {
     return w;
 }
 
+void checkCableSpans(MainWindow& w, Session& session, int cable) {
+    session.stage = "cableSpans";
+    const O first{{"elementId",cable},{"segmentIndex",1},{"duration",1.},{"deltaLength",-.01}};
+    auto second = first;
+    second["segmentIndex"] = 2;
+    const auto created = session.call(w, "analysis.create_dynamic_task",
+        {{"analysisType","driven"},{"totalTime",1.},{"timeStep",.01},{"considerCableFriction",false},
+         {"cableDrives",A{second}}});
+    const int id = created["taskId"].toInt();
+    const auto spans = [&] { return task(w,id).dynamicOptions.robotDynamics["cableDriveSegments"].toArray(); };
+    check(spans() == A{2}, "frictionless drive lost its selected span");
+    const auto& tools = w.*member(Registry{});
+    auto invalid = first;
+    invalid["segmentIndex"] = 3;
+    auto tooShort = first;
+    tooShort["deltaLength"] = -10.;
+    for (const auto& lines : {A{first,second}, A{invalid}, A{tooShort}})
+        check(!tools.execute({"analysis.update_drives",{{"taskId",id},{"cableDrives",lines}}}).ok
+              && spans() == A{2}, "invalid frictionless span edit was accepted or changed the task");
+
+    session.call(w, "analysis.update_drives",
+                 {{"taskId",id},{"considerCableFriction",true},{"cableDrives",A{second,first}}});
+    const O disable{{"taskId",id},{"considerCableFriction",false}};
+    for (const auto* tool : {"analysis.update_drives", "analysis.update_contact_settings"}) {
+        const auto result = tools.execute({tool,disable});
+        check(!result.ok && result.message.contains("保留一段") && task(w,id).dynamicOptions.considerCableFriction
+              && spans() == A{2,1}, "disabled friction while two spans of one cable were driven");
+    }
+    session.call(w, "analysis.update_drives",
+                 {{"taskId",id},{"considerCableFriction",false},{"cableDrives",A{second}}});
+    session.call(w, "analysis.update_contact_settings", {{"taskId",id},{"considerCableFriction",true}});
+    session.call(w, "analysis.update_drives", disable);
+    const auto read = session.call(w, "analysis.read_drives", {{"taskId",id}});
+    check(!task(w,id).dynamicOptions.considerCableFriction && only(read,"cableDrives")["segmentIndex"] == 2,
+          "toggling friction changed the selected span");
+}
+
 void exercise(const QTemporaryDir& dir) {
     const QString base = qEnvironmentVariable("CGCS_MIXED_MODEL",dir.filePath("mixed-base.cgcs"));
     const bool prepare = qEnvironmentVariableIntValue("CGCS_MIXED_PREPARE") != 0;
@@ -484,6 +521,7 @@ void exercise(const QTemporaryDir& dir) {
     check(((*reopened).*member(Tasks{})).tasks.size() == 2,"unexpected task count on disk");
     verify(*reopened,session,moving,dynamic,ids);
     verify(*reopened,session,stepped,equilibrium,ids);
+    checkCableSpans(*reopened, session, ids.cables.front());
 }
 
 } // namespace

@@ -145,6 +145,27 @@ void segments() {
     check(d.robotDynamics.value("segmentDriveGroups").toArray().isEmpty(),"separate equal segment commands merged on save");
     d.robotDynamics["cableDriveSegments"] = QJsonArray{1};
     check(!ui::exportSteppedDrive(m, t).isEmpty(), "truncated segment map accepted");
+
+    d.considerCableFriction = false;
+    d.robotDynamics["cableDriveSegments"] = QJsonArray{1,2};
+    check(!ui::exportSteppedDrive(m,t).isEmpty() && t.typeKey == "dynamic"
+          && s.frictionMode == "enabled" && s.drivenElementRanges.size() == 2,
+          "frictionless export silently discarded a second inlet");
+    d.cableDrives.resize(1);
+    d.robotDynamics["cableDriveSegments"] = QJsonArray{3};
+    check(!ui::exportSteppedDrive(m,t).isEmpty(), "out-of-range inlet accepted without friction");
+    d.robotDynamics["cableDriveSegments"] = QJsonArray{2};
+    success(ui::exportSteppedDrive(m,t));
+    check(s.frictionMode == "disabled" && s.drivenElementRanges.size() == 1
+          && s.drivenElementRanges.front().segmentIndex == 2, "frictionless export lost the picked inlet");
+    success(ui::importSteppedDrive(m,t));
+    check(!d.considerCableFriction && d.robotDynamics["cableDriveSegments"].toArray() == QJsonArray{2}
+          && d.cableDrives.front().timeDeltaTable == ui::ActuatorPoints{{.5,.025},{1.5,-.01}},
+          "frictionless reopen lost the inlet or schedule");
+    d.considerCableFriction = true;
+    success(ui::exportSteppedDrive(m,t));
+    check(s.frictionMode == "enabled" && s.drivenElementRanges.front().segmentIndex == 2,
+          "re-enabling friction changed the selected inlet");
 }
 
 void legacyLengths() {

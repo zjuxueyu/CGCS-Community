@@ -1,6 +1,7 @@
 #include "dialogs/SteppedDriveAdapter.h"
 
 #include "analysis/AnalysisTaskTypes.h"
+#include "analysis/DrivenSimulationService.h"
 #include "model/JointMotor.h"
 
 #include <QJsonArray>
@@ -338,6 +339,9 @@ void importSettings(const DrivenSimulationOptions& s, const Grid& grid, DynamicA
     d.outputEveryNSteps = s.dynamicDrive["outputEveryNSteps"].toInt(1);
     d.autoContactTimeStep = s.dynamicDrive["autoContactTimeStep"].toBool(true);
     d.frictionMu = s.dynamicDrive["frictionMu"].toDouble();
+    d.frictionRegularizationVelocity = s.dynamicDrive["frictionRegularizationVelocity"].toDouble(d.frictionRegularizationVelocity);
+    d.contactStiffness = s.dynamicDrive["contactStiffness"].toDouble(d.contactStiffness);
+    d.contactDampingRatio = s.dynamicDrive["contactDampingRatio"].toDouble(d.contactDampingRatio);
     d.rayleighAlphaM = s.dynamicDrive["massDamping"].toDouble();
     d.robotDynamics["driveStepCount"] = grid.count;
     if (!grid.timed) {
@@ -396,6 +400,15 @@ void exportSettings(const Model& model, const AnalysisTask& task, const Grid& gr
     auto& config = s.dynamicDrive;
     if (config.value("massDamping").toDouble() != d.rayleighAlphaM) config["massDamping"] = d.rayleighAlphaM;
     if (config.value("frictionMu").toDouble() != d.frictionMu) config["frictionMu"] = d.frictionMu;
+    // A legacy task may have no dynamic settings at all. Only persist
+    // non-default values or updates to previously saved contact parameters.
+    const DynamicAnalysisOptions defaults;
+    const auto saveContact = [&](const QString& key, double value, double fallback) {
+        if (config.value(key).toDouble(fallback) != value) config[key] = value;
+    };
+    saveContact("frictionRegularizationVelocity", d.frictionRegularizationVelocity, defaults.frictionRegularizationVelocity);
+    saveContact("contactStiffness", d.contactStiffness, defaults.contactStiffness);
+    saveContact("contactDampingRatio", d.contactDampingRatio, defaults.contactDampingRatio);
     if (config.value("autoContactTimeStep").toBool(true) != d.autoContactTimeStep) config["autoContactTimeStep"] = d.autoContactTimeStep;
     const bool wasTimed = config.value("enabled").toBool(false);
     if (wasTimed != grid.timed) config["enabled"] = grid.timed;
@@ -424,17 +437,25 @@ const Range* findRange(const std::vector<Range>& list, Predicate predicate) {
 void exportCables(const Model& model, const AnalysisTask& task, const Grid& grid, DrivenSimulationOptions& s) {
     const auto& d = task.dynamicOptions;
     const auto& old = task.drivenOptions;
-    const auto segments = d.robotDynamics["cableDriveSegments"].toArray();
-    require(segments.isEmpty() || segments.size() == int(d.cableDrives.size()), "分段索与时程条数不一致。");
+    const auto raw = d.robotDynamics.value("cableDriveSegments");
+    const auto segments = raw.toArray();
+    require(raw.isUndefined() || (raw.isArray() && segments.size() == int(d.cableDrives.size())),
+            "分段索与时程条数不一致。");
     std::set<std::pair<int,int>> seen;
     for (int i = 0; i < int(d.cableDrives.size()); ++i) {
         const auto& cmd = d.cableDrives[i];
         const int segment = segments.isEmpty() ? 0 : segments[i].toInt(-1);
-        require(segment >= 0 && (segment == 0 || d.considerCableFriction), "分段索驱动须启用连续索摩擦。");
-        // A whole continuous cable feeds the first segment in the sliding solver.
-        const auto key = std::make_pair(cmd.elementId, d.considerCableFriction ? std::max(1, segment) : segment);
-        require(cmd.elementId > 0 && !seen.contains(key), "索或索段驱动编号无效或重复。");
-        seen.insert(key);
+        require(cmd.elementId > 0 && segment >= 0, "索或索段驱动编号无效。");
+        if (segment > 0) {
+            const auto* cable = model.findElement(cmd.elementId);
+            require(cable && isDrivenFrictionSegmentCable(*cable) && segment < int(cable->subnodeIds.size()),
+                    "驱动索段不存在，请检查连续索和段号。");
+        }
+        // Retain the selected inlet for reopening, but check uniqueness by
+        // the effective target used by the stepped solver.
+        const int inlet = d.considerCableFriction ? std::max(1, segment) : 0;
+        require(seen.emplace(cmd.elementId, inlet).second, d.considerCableFriction ?
+                "索或索段驱动编号重复。" : "关闭连续索摩擦时，同一根索只能设置一条驱动曲线。");
         auto points = cmd.timeDeltaTable;
         if (points.empty()) points = {{cmd.startTime, 0.}, {cmd.startTime + cmd.duration, cmd.deltaLength}};
         const auto span = grid.ramp(points);

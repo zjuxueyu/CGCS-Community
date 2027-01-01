@@ -1,6 +1,6 @@
 #pragma once
 
-#include "analysis/DynamicAnalysisTypes.h"
+#include "analysis/DynamicAnalysisService.h"
 
 namespace gt::analysis {
 class SealedGas;
@@ -8,7 +8,8 @@ class SealedGas;
 // Each time sample is a load parameter. Accept history only after static equilibrium.
 DynamicAnalysisResult analyzeDriveEquilibrium(const SolverTables &tables,
                                              const gt::math::Vector &equilibriumState,
-                                             const DynamicAnalysisOptions &options);
+                                             const DynamicAnalysisOptions &options,
+                                             FrameCoordinates* frameCoordinates = nullptr);
 
 namespace detail {
 // Implemented alongside the ordinary static solve to share scaling, guide

@@ -91,7 +91,7 @@
 - `drivenElementRanges` 必须是非空数组。
 - `startDelta` 和 `endDelta` 是相对该单元基准原长的变化量。
 - `startStep` 和 `endStep` 定义生效步区间；普通线单元 `segmentIndex=0`。
-- 连续索启用摩擦后，`segmentIndex` 沿子节点顺序从 1 起算，省略或 0 表示第 1 段。指令作用在指定段，滑移会重新分配相邻段的材料长度。关闭索摩擦时，增量作用在整根索上。
+- 连续索的 `segmentIndex` 沿子节点顺序从 1 起算。开启索摩擦时，在指定段收放，省略或 0 表示第 1 段。滑移会重新分配相邻段的材料长度。关闭索摩擦时，保留所选段号，增量作用在整根索上，每根索只允许一条指令。
 - 例如已有双索驱动任务 3，要保留动作并打开动力和连续索滑移，可调用 `analysis.update_driven_task {"taskId":3,"frictionMode":"enabled","globalFrictionMu":0.1,"dynamicDrive":{"enabled":true,"duration":1,"timeStep":0.001}}`。系数和步长应按实际模型核对。重新求解后用 `post.read_cable_friction`。
 
 ## 空气驱动：气量驱动

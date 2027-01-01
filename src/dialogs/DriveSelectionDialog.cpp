@@ -9,7 +9,6 @@
 #include <QToolButton>
 #include <QStyledItemDelegate>
 #include <QMouseEvent>
-#include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QEventLoop>
 #include <QFrame>
@@ -197,25 +196,15 @@ DriveSelectionDialog::DriveSelectionDialog(QWidget* parent, const model::GuiMode
     members->setMinimumHeight(dp(44));
     layout->addWidget(members,1);
     auto* actions = new QHBoxLayout;
-    split = button("separateCables",trDrive("拆成单索","Split group"));
+    split = button("separateCables",trDrive("拆分索组","Split group"));
     drop = button("dropCable",trDrive("移出所选","Remove"));
     actions->addWidget(split);
     actions->addWidget(drop);
     layout->addLayout(actions);
-    whole = new QCheckBox(trDrive("整索拾取","Pick whole cables"),pane);
-    whole->setToolTip(trDrive("取消勾选后可点选连续索的单个摩擦段。", "Uncheck to pick individual friction segments."));
-    whole->setObjectName("pickWholeCable");
-    const bool editingSpan = first == Cable && index >= 0 && index < int(lines.curves.size())
-                             && lines.curves[index].segmentIndex > 0;
-    whole->setChecked(!editingSpan && std::none_of(lines.curves.begin(),lines.curves.end(),
-                           [](const auto& c){return c.enabled && c.segmentIndex > 0;}));
-    whole->setVisible(viewport && std::any_of(lines.curves.begin(),lines.curves.end(),
-                            [](const auto& c){return c.segmentIndex > 0;}));
-    layout->insertWidget(0,whole);
     candidateLines = nullptr;
     if (!viewport) {
         candidateLines = makeTable(int(lines.curves.size()), "selectCables");
-        layout->addWidget(new QLabel(trDrive("选择加入当前组的索或索段", "Choose cables or segments for this group")));
+        layout->addWidget(new QLabel(trDrive("选择加入当前组的索段", "Select cable spans for this group")));
         layout->addWidget(candidateLines,2);
         for (int i = 0; i < candidateLines->rowCount(); ++i) {
             const auto& c = lines.curves[i];
@@ -354,10 +343,12 @@ void DriveSelectionDialog::showSelection() {
         split->setEnabled(members->count()>1);
         remove->setEnabled(members->count() || groups->count()>1);
         drop->setEnabled(false);
-        hint->setText(viewport
-            ? trDrive("点选增减，框选加入整索。",
-                      "Click to add or remove. Box-select whole cables.")
-            : trDrive("组内共用第一项的时程。", "The first member sets the group schedule."));
+        const auto action = viewport ? trDrive("点选增减，框选加入。", "Click to toggle or box-select to add. ")
+                                     : trDrive("组内共用第一项的时程。", "The first member sets the schedule. ");
+        hint->setText(action + (lines.cableFrictionEnabled()
+            ? trDrive("索摩擦已开启，按所选段收放。", "Cable friction on. Feed each selected span.")
+            : trDrive("仅高亮所选段。索摩擦关闭时按整根索计算，每根只计一次。",
+                      "Only picked spans are highlighted. With friction off each cable is driven once as a whole.")));
     } else if (!viewport) {
         hint->setText(trDrive("勾选需要激活的驱动。", "Check the drives to activate."));
     } else if (page()==Chamber) {
@@ -374,9 +365,9 @@ void DriveSelectionDialog::redrawGroups(int index) {
     groups->clear();
     for (int i=0;i<int(sets.size());++i) {
         const auto& g=sets[i];
-        const auto title=g.empty() ? trDrive("点选索加入","Pick cables")
+        const auto title=g.empty() ? trDrive("点选索段加入","Pick cable spans")
             : g.size()==1 ? lines.curves[g.front()].title
-            : trDrive("索组 #%1 · %2 根","Group #%1 · %2 cables").arg(lines.curves[g.front()].id).arg(g.size());
+            : trDrive("索组 #%1 · %2 项","Group #%1 · %2 members").arg(lines.curves[g.front()].id).arg(g.size());
         groups->addItem(QString("D%1    %2").arg(i+1).arg(title));
     }
     groups->setCurrentRow(index);
@@ -386,19 +377,29 @@ void DriveSelectionDialog::pickCables(const QSet<int>& rows, bool toggle) {
     const int row=groups->currentRow();
     if (page()!=Cable || row<0 || rows.isEmpty()) return;
     auto& group=sets[row];
+    const bool whole = !lines.cableFrictionEnabled();
+    QSet<int> picked;
     for (int i=0; i<int(lines.curves.size()); ++i) {
         const auto& c=lines.curves[i];
         if (!rows.contains(i) || !c.issue.isEmpty()) continue;
+        if (whole) {
+            // A box crossing several spans must only add one length command.
+            if (picked.contains(c.id)) continue;
+            picked.insert(c.id);
+            const auto same = std::find_if(group.begin(), group.end(),
+                [&](int j) { return lines.curves[j].id == c.id; });
+            if (same != group.end() && *same != i) {
+                if (toggle) *same = i;
+                continue;
+            }
+        }
         if (std::find(group.begin(),group.end(),i)!=group.end()) {
             if (toggle) std::erase(group,i);
             continue;
         }
-        // An element may have independent segment schedules or one whole-line
-        // schedule. Do not leave both in the solver after replacing one.
         for (auto& other:sets)
             std::erase_if(other,[&](int j){
-                const auto& previous=lines.curves[j];
-                return j==i || (previous.id==c.id && (!previous.segmentIndex || !c.segmentIndex));
+                return j == i || (whole && lines.curves[j].id == c.id);
             });
         group.push_back(i);
     }
@@ -528,8 +529,8 @@ bool DriveSelectionDialog::confirm() {
         });
         if (!different) continue;
         if (QMessageBox::question(picking ? static_cast<QWidget*>(viewport) : static_cast<QWidget*>(this),windowTitle(),
-            trDrive("所选索原有的时程不同。确认各组都采用第一根索的时程？",
-                    "Some selected cables have different schedules. Use the first cable’s schedule for each group?"),
+            trDrive("所选索段原有的时程不同。确认各组都采用第一项的时程？",
+                    "Some selected spans have different schedules. Use the first member’s schedule for each group?"),
             QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Yes) return false;
         break;
     }
@@ -608,7 +609,7 @@ void DriveSelectionDialog::pickInViewport() {
         const int slot=segment;
         segment=0;
         if (constraint || !candidates.contains(id)) return;
-        if (page()==Cable && slot>0 && !whole->isChecked()) {
+        if (page()==Cable && slot>0) {
             for (int i=0;i<int(lines.curves.size());++i) {
                 const auto& c=lines.curves[i];
                 if (c.id==id && c.segmentIndex==slot && c.issue.isEmpty()) {
@@ -619,6 +620,17 @@ void DriveSelectionDialog::pickInViewport() {
         }
         pickObjects({id},true);
     });
+    connect(viewport,&SceneViewportWidget::elementSegmentsBoxPicked,&loop,
+        [&](const QVector<QPair<int,int>>& spans) {
+            if (page()!=Cable) return;
+            const QSet<QPair<int,int>> hits(spans.begin(),spans.end());
+            QSet<int> rows;
+            for (int i=0;i<int(lines.curves.size());++i) {
+                const auto& c=lines.curves[i];
+                if (hits.contains({c.id,c.segmentIndex})) rows.insert(i);
+            }
+            pickCables(rows,false);
+        });
     connect(viewport,&SceneViewportWidget::boxSelectionRequested,&loop,
         [&](const QVector<int>&,const QVector<int>& elements,const QVector<int>&,const QVector<int>& constraints,
             const QVector<int>&,const QVector<int>&,Qt::KeyboardModifiers,bool point) {

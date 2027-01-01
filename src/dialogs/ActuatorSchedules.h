@@ -17,6 +17,8 @@ struct ActuatorSchedule {
     enum class Kind { Cable, Pressure, Volume, Support };
     int id = 0;
     int segmentIndex = 0;
+    // A saved whole-line command is displayed at its historical inlet, span 1.
+    bool legacyWhole = false;
     int subnodeId = 0;
     QString axis;
     std::vector<int> membranes;
@@ -49,13 +51,17 @@ public:
     void setDuration(double seconds);
     void setPoints(int index, const ActuatorPoints& points);
     std::vector<int> members(int index) const;
+    bool cableFrictionEnabled() const { return friction_; }
+    void setCableFriction(bool enabled) { friction_ = enabled; }
+    bool multipleSpansOnOneCable() const;
+    void applyCableSelection(const std::vector<std::vector<int>>& groups);
     void setGroups(const std::vector<std::vector<int>>& groups);
     QString problem(int index) const;
     QString error() const;
     void save(analysis::DynamicAnalysisOptions& options) const;
 
 private:
-    bool air_, supports_;
+    bool air_, supports_, friction_;
     std::vector<std::vector<int>> groups_;
     std::vector<int> membership_;
 };

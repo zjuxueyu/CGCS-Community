@@ -13753,6 +13753,7 @@ void SceneViewportWidget::updateSelectionFromRect(Qt::KeyboardModifiers modifier
         return;
     }
 
+    if (!hitItems.elementSegments.isEmpty()) emit elementSegmentsBoxPicked(hitItems.elementSegments);
     emit boxSelectionRequested(ownerSubnodeIds,
                                hitItems.elementIds,
                                hitItems.loadIds,
@@ -13917,6 +13918,7 @@ SceneViewportWidget::BoxSelectionHits SceneViewportWidget::collectSelectionHits(
 
     const bool scanElements = (presentation || displayOptions_.showEntities)
                               && (displayOptions_.showMembranes || !guiModel_->elements().empty());
+    const bool pickDriveSpans = pickMode_ == PickMode::Element && property("driveSelectionActive").toBool();
     if (scanElements) {
     for (const auto& element : guiModel_->elements()) {
         if (!shouldRenderElementBySelection(element)) {
@@ -13980,32 +13982,34 @@ SceneViewportWidget::BoxSelectionHits SceneViewportWidget::collectSelectionHits(
             }
         }
 
+        const bool collectSpans = pickDriveSpans && !isMembrane && element.subnodeIds.size() > 2;
         if(shapedMember(*guiModel_,element)) {
             const bool solid=studioRendered_ || displayOptions_.showActualSections;
             const auto shape=memberLines(*guiModel_,element,solid);
+            // A pulley arc can have several rendered edges per physical span.
+            QSet<int> inside, outside;
             allPointsInside=!shape.empty();
             for(const auto& edge:shape) {
                 const auto a=projectPoint(edge.a,safeRect,frame.scale,frame.center);
                 const auto b=projectPoint(edge.b,safeRect,frame.scale,frame.center);
                 const double radius=solid?edge.radius*frame.scale*zoomScale_:0.;
-                if(useCrossing) {
-                    if(segmentHitsRect(a,b,box.adjusted(-radius,-radius,radius,radius))) {
-                        hitElement=true;
-                        break;
-                    }
-                } else {
-                    const auto inner=box.adjusted(radius,radius,-radius,-radius);
-                    if(inner.isEmpty() || !inner.contains(a) || !inner.contains(b)) {
-                        allPointsInside=false;
-                        break;
-                    }
-                }
+                const auto inner=box.adjusted(radius,radius,-radius,-radius);
+                const bool hit = useCrossing ? segmentHitsRect(a,b,box.adjusted(-radius,-radius,radius,radius))
+                                             : !inner.isEmpty() && inner.contains(a) && inner.contains(b);
+                if (collectSpans) (hit ? inside : outside).insert(int(edge.segment) + 1);
+                hitElement |= hit;
+                allPointsInside &= hit;
+                if (!collectSpans && (useCrossing ? hitElement : !allPointsInside)) break;
             }
+            if (!useCrossing) inside.subtract(outside);
+            for (int span : inside) hits.elementSegments.append({element.id, span});
             if(useCrossing?hitElement:allPointsInside) hits.elementIds.push_back(element.id);
             continue;
         }
 
+        int segmentIndex = 0;
         for (const auto& edge : elementEdgePairs(element)) {
+            ++segmentIndex;
             QPointF aPoint;
             QPointF bPoint;
             if (!tryScreenPointForSubnode(edge.first, safeRect, frame, pointMap, &aPoint)
@@ -14013,13 +14017,12 @@ SceneViewportWidget::BoxSelectionHits SceneViewportWidget::collectSelectionHits(
                 allPointsInside = false;
                 continue;
             }
-            if (useCrossing && segmentHitsRect(aPoint, bPoint, box)) {
-                hitElement = true;
-                break;
-            }
-            if (!box.contains(aPoint) || !box.contains(bPoint)) {
-                allPointsInside = false;
-            }
+            const bool hit = useCrossing ? segmentHitsRect(aPoint, bPoint, box)
+                                         : box.contains(aPoint) && box.contains(bPoint);
+            if (collectSpans && hit) hits.elementSegments.append({element.id, segmentIndex});
+            hitElement |= hit;
+            allPointsInside &= hit;
+            if (useCrossing && hit && !collectSpans) break;
         }
         if ((!useCrossing && allPointsInside) || (useCrossing && hitElement)) {
             hits.elementIds.push_back(element.id);

@@ -9,6 +9,7 @@
 #include <QCheckBox>
 #include <QDialog>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QFontDatabase>
 #include <QImage>
 #include <QJsonArray>
@@ -168,8 +169,10 @@ void run(const QString& shots) {
             auto* groups = find<QListWidget>(picker, "cableGroups");
             auto* members = find<QListWidget>(picker, "cableMembers");
             check(cables->isVisible() && groups->count()==1 && !members->count(), "missing empty cable group");
-            for (int id : {f.tendon, f.second})
-                cables->item(target(cables,id,"0"),0)->setCheckState(Qt::Checked);
+            check(!picker.findChild<QCheckBox*>("pickWholeCable") && visibleRows(cables)==3,
+                  "pick one of two spans or the single cable");
+            cables->item(target(cables,f.tendon,"2"),0)->setCheckState(Qt::Checked);
+            cables->item(target(cables,f.second,"0"),0)->setCheckState(Qt::Checked);
             check(groups->count()==1 && members->count()==2, "expected two members and the tendon counted once");
             cables->item(target(cables,f.second,"0"),0)->setCheckState(Qt::Unchecked);
             check(members->count()==1, "removing a whole cable did not update the group");
@@ -206,7 +209,8 @@ void run(const QString& shots) {
 
     const auto& o = task.dynamicOptions;
     check(!o.useJointMotors && o.robotDynamics["quasiStatic"].toBool() && o.cableDrives.size()==2
-          && o.robotDynamics["cableDriveGroups"].toArray().size()==1
+          && o.robotDynamics["segmentDriveGroups"].toArray().size()==1
+          && o.robotDynamics["cableDriveSegments"].toArray()==QJsonArray{2,0}
           && o.robotDynamics["inflationDrives"].toArray().size()==2, "missing method or channels");
     const auto& cables = o.cableDrives;
     check(cables[0].timeDeltaTable == cables[1].timeDeltaTable && !cables[0].timeDeltaTable.empty()
@@ -252,11 +256,85 @@ void run(const QString& shots) {
         check(near(last(),-12.5), "split commands still linked");
     });
     const auto& changed = reopened.dynamicOptions;
-    check(changed.cableDrives.size()==2 && changed.robotDynamics["cableDriveGroups"].toArray().isEmpty()
+    check(changed.cableDrives.size()==2 && changed.robotDynamics["segmentDriveGroups"].toArray().isEmpty()
           && changed.robotDynamics["inflationDrives"]==o.robotDynamics["inflationDrives"], "split damaged other drives");
     for (const auto& drive : changed.cableDrives)
         check(near(gt::analysis::drivenCableDeltaAt(drive,1.), drive.elementId==f.second ? -.008 : -.0125),
               "split cable targets saved incorrectly");
+
+    auto segmented = gt::analysis::makeJointDriveTask(2, "Span drive", f.model, {});
+    segmented.dynamicOptions.considerCableFriction = false;
+    segmented.dynamicOptions.cableFrictionMu = .123456789123;
+    edit(f.model, segmented, [&](QDialog& dialog) {
+        auto* friction = find<QCheckBox>(dialog, "driveCableFriction");
+        auto* mu = find<QDoubleSpinBox>(dialog, "driveCableFrictionMu");
+        check(friction->isVisible() && mu->isVisible() && !mu->isEnabled(), "cable friction belongs on drive page");
+        visit("driveSelectionDialog", [&]{ click(dialog, "addCableDrive"); }, [&](QDialog& picker) {
+            auto* targets = find<QTableWidget>(picker, "selectCables");
+            check(visibleRows(targets)==3, "span list must be independent of friction");
+            targets->item(target(targets, f.tendon, "1"), 0)->setCheckState(Qt::Checked);
+            targets->item(target(targets, f.tendon, "2"), 0)->setCheckState(Qt::Checked);
+            check(find<QListWidget>(picker,"cableMembers")->count()==1, "same cable counted twice");
+        });
+        check(!friction->isChecked() && friction->isEnabled(), "selecting a span enabled friction");
+        auto* points = find<QTableWidget>(dialog, "jointPoints");
+        points->item(points->rowCount()-1,1)->setText("-12.5");
+        snapshot(dialog, "drive-whole");
+    });
+    check(!segmented.dynamicOptions.considerCableFriction && segmented.dynamicOptions.cableDrives.size()==1
+          && segmented.dynamicOptions.robotDynamics["cableDriveSegments"].toArray()==QJsonArray{2},
+          "frictionless drive lost its picked span");
+    const auto original = segmented.dynamicOptions.cableDrives.front().timeDeltaTable;
+    edit(f.model, segmented, [&](QDialog& dialog) {
+        auto* friction = find<QCheckBox>(dialog, "driveCableFriction");
+        auto* mu = find<QDoubleSpinBox>(dialog, "driveCableFrictionMu");
+        auto* preview = find<QWidget>(dialog, "jointPreview");
+        QApplication::processEvents();
+        const auto picked = preview->grab().toImage();
+        friction->click();
+        check(friction->isChecked() && friction->isEnabled() && mu->isEnabled(), "enable picked span");
+        check(preview->grab().toImage() == picked, "friction must not change the highlighted span");
+        mu->setValue(.348125);
+        snapshot(dialog, "drive-span");
+    });
+    check(segmented.dynamicOptions.considerCableFriction && near(segmented.dynamicOptions.cableFrictionMu, .348125)
+          && segmented.dynamicOptions.robotDynamics["cableDriveSegments"].toArray() == QJsonArray{2}
+          && segmented.dynamicOptions.cableDrives.front().timeDeltaTable == original,
+          "friction or span not saved");
+    segmented.dynamicOptions.cableFrictionMu = 5.123456789123;
+    edit(f.model, segmented, [&](QDialog& dialog) {
+        auto* friction = find<QCheckBox>(dialog, "driveCableFriction");
+        check(friction->isEnabled() && friction->isChecked(), "friction mode lost on reopen");
+        auto* preview = find<QWidget>(dialog, "jointPreview");
+        QApplication::processEvents();
+        const auto second = preview->grab().toImage();
+        friction->click();
+        check(!friction->isChecked(), "a single span should allow turning off friction");
+        check(preview->grab().toImage() == second, "disabling friction must keep the second span highlighted");
+        visit("driveSelectionDialog", [&]{ click(dialog, "addCableDrive"); }, [&](QDialog& picker) {
+            auto* targets = find<QTableWidget>(picker, "selectCables");
+            find<QListWidget>(picker,"cableGroups")->setCurrentRow(0);
+            check(targets->item(target(targets, f.tendon, "2"),0)->checkState()==Qt::Checked,
+                  "picked span lost on toggle");
+            targets->item(target(targets, f.tendon, "1"), 0)->setCheckState(Qt::Checked);
+        });
+        check(preview->grab().toImage() != second, "picking another span must move the preview highlight");
+    });
+    check(!segmented.dynamicOptions.considerCableFriction && segmented.dynamicOptions.cableFrictionMu == 5.123456789123 &&
+          segmented.dynamicOptions.robotDynamics["cableDriveSegments"].toArray()==QJsonArray{1}
+          && segmented.dynamicOptions.cableDrives.front().timeDeltaTable == original,
+          "switching the inlet on a whole cable lost its schedule");
+    edit(f.model, segmented, [&](QDialog& dialog) {
+        auto* friction = find<QCheckBox>(dialog, "driveCableFriction");
+        friction->click();
+        visit("driveSelectionDialog", [&]{ click(dialog, "addCableDrive"); }, [&](QDialog& picker) {
+            auto* targets = find<QTableWidget>(picker, "selectCables");
+            targets->item(target(targets, f.tendon, "2"), 0)->setCheckState(Qt::Checked);
+        });
+        check(!friction->isEnabled() && friction->isChecked(), "independent spans cannot be collapsed silently");
+        click(dialog,"driveRemove");
+        check(friction->isEnabled(), "removing the extra span should unlock friction");
+    });
 }
 } // namespace
 

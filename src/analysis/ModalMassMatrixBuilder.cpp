@@ -1117,26 +1117,6 @@ std::vector<int> dofsForNodes(const std::unordered_map<int, std::vector<int>>& n
     return dofs;
 }
 
-casadi::SX localSolverNodeVelocity(const casadi::SX& nodeCoords,
-                                   const casadi::SX& q,
-                                   const casadi::SX& localQdot,
-                                   const std::vector<int>& globalDofs,
-                                   int solverNodeIdOneBased) {
-    const casadi::SX x = nodeVector(nodeCoords, solverNodeIdOneBased);
-    const casadi::SX jac = casadi::SX::jacobian(x, q);
-    casadi::SX velocity = casadi::SX::zeros(3, 1);
-    for (int localIdx = 0; localIdx < static_cast<int>(globalDofs.size()); ++localIdx) {
-        const int dof = globalDofs[static_cast<std::size_t>(localIdx)];
-        if (dof < 0 || dof >= static_cast<int>(localQdot.size1())) {
-            continue;
-        }
-        for (int row = 0; row < 3; ++row) {
-            velocity(row) = velocity(row) + jac(row, dof) * localQdot(dof);
-        }
-    }
-    return velocity;
-}
-
 casadi::SX localQdotAt(const casadi::SX& localQdot,
                        const std::vector<int>& globalDofs,
                        int globalDof) {
@@ -1412,6 +1392,17 @@ casadi::SX buildRemainingKineticEnergy(const SolverTables& tables,
     const int dofNumber = static_cast<int>(q.size1());
     const auto nodeDofs = buildSolverNodeDofMap(tables);
 
+    // Each coordinate row depends only on its owner's DOFs. One directional
+    // derivative supplies all endpoint velocities, including rigid offsets.
+    // Skip it entirely when the element mass plan covers the whole model.
+    SX nodeVelocities;
+    const auto velocityAt = [&](int solverNodeId) {
+        if (nodeVelocities.is_empty()) {
+            nodeVelocities = SX::jtimes(nodeCoords, q, qdot);
+        }
+        return nodeVector(nodeVelocities, solverNodeId);
+    };
+
     auto validNode = [solverNodeCount](int nodeId) {
         return nodeId > 0 && nodeId <= solverNodeCount;
     };
@@ -1433,7 +1424,7 @@ casadi::SX buildRemainingKineticEnergy(const SolverTables& tables,
             if (dofs.empty()) {
                 continue;
             }
-            const casadi::SX v = localSolverNodeVelocity(nodeCoords, q, qdot, dofs, solverNodeId);
+            const casadi::SX v = velocityAt(solverNodeId);
             energy = energy + 0.5 * share * dotSelf(v);
         }
     }
@@ -1474,8 +1465,8 @@ casadi::SX buildRemainingKineticEnergy(const SolverTables& tables,
             if (dofs.empty()) {
                 continue;
             }
-            const casadi::SX va = localSolverNodeVelocity(nodeCoords, q, qdot, dofs, a);
-            const casadi::SX vb = localSolverNodeVelocity(nodeCoords, q, qdot, dofs, b);
+            const casadi::SX va = velocityAt(a);
+            const casadi::SX vb = velocityAt(b);
             if (consistent) {
                 energy = energy + segmentMass / 6.0
                                       * (dotSelf(va) + casadi::SX::dot(va, vb) + dotSelf(vb));
@@ -1512,9 +1503,9 @@ casadi::SX buildRemainingKineticEnergy(const SolverTables& tables,
         if (dofs.empty()) {
             continue;
         }
-        const casadi::SX v1 = localSolverNodeVelocity(nodeCoords, q, qdot, dofs, n1);
-        const casadi::SX v2 = localSolverNodeVelocity(nodeCoords, q, qdot, dofs, n2);
-        const casadi::SX v3 = localSolverNodeVelocity(nodeCoords, q, qdot, dofs, n3);
+        const casadi::SX v1 = velocityAt(n1);
+        const casadi::SX v2 = velocityAt(n2);
+        const casadi::SX v3 = velocityAt(n3);
         if (consistent) {
             energy = energy + mass / 12.0
                                   * (dotSelf(v1) + dotSelf(v2) + dotSelf(v3)
@@ -1542,10 +1533,8 @@ casadi::SX buildRemainingKineticEnergy(const SolverTables& tables,
         if (dofs.empty()) {
             continue;
         }
-        const casadi::SX v1 =
-            localSolverNodeVelocity(nodeCoords, q, qdot, dofs, beam.startSolverNodeId);
-        const casadi::SX v2 =
-            localSolverNodeVelocity(nodeCoords, q, qdot, dofs, beam.endSolverNodeId);
+        const casadi::SX v1 = velocityAt(beam.startSolverNodeId);
+        const casadi::SX v2 = velocityAt(beam.endSolverNodeId);
         const casadi::SX w1 = localBeamNodeRotationVelocity(qdot, dofs, beam.startBaseIndex);
         const casadi::SX w2 = localBeamNodeRotationVelocity(qdot, dofs, beam.endBaseIndex);
         if (!consistent) {

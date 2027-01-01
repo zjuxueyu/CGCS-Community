@@ -9,28 +9,61 @@ namespace gt::model { class GuiModel; }
 
 namespace gt::ui {
 
-// Shared between the time-history and joint-drive editors. Advanced values
-// stay in the parent dialog draft until that editor itself is accepted.
+struct ContactSources {
+    void setModel(const model::GuiModel& model, QCheckBox* autoSteps);
+    void setTask(const analysis::DynamicAnalysisOptions& options);
+    bool frictionActive(bool ground, bool rigid) const;
+    int pairCount() const { return modelPairs >= 0 ? modelPairs : taskPairs; }
+    int modelPairs = -1;
+    int taskPairs = 0;
+    bool modelRigid = false;
+    bool modelPulleys = false;
+    bool hasPairs = false;
+    bool hasRepulsion = false;
+};
+
+class RigidContactFields;
+class FrictionFields;
+class ContactSpinBox;
+
+// Ordinary time histories use the contact dialog. Drive curves place the
+// friction controls in the editor and the normal law in the solver settings.
 class ContactSettingsButton final : public QPushButton {
 public:
     ContactSettingsButton(QCheckBox* ground, QDoubleSpinBox* friction, QCheckBox* autoSteps, QWidget* parent);
     void setModel(const model::GuiModel& model);
-    bool modelDefinesPulleys() const { return modelPulleys_; }
+    bool modelDefinesPulleys() const { return sources_.modelPulleys; }
     void load(const analysis::DynamicAnalysisOptions& options);
     void save(analysis::DynamicAnalysisOptions& options) const;
+    QWidget* createRigidSettings(QWidget* parent);
 private:
     void refresh();
     void edit();
     QCheckBox* ground_;
     QDoubleSpinBox* friction_;
     QCheckBox* autoSteps_;
-    int pairCount() const { return modelPairs_ >= 0 ? modelPairs_ : taskPairs_; }
-    int modelPairs_ = -1;
-    int taskPairs_ = 0;
-    bool modelRigid_ = false;
-    bool modelPulleys_ = false;
-    bool hasPairs_ = false;
-    bool hasRepulsion_ = false;
+    ContactSources sources_;
+    RigidContactFields* inlineRigid_ = nullptr;
     analysis::DynamicAnalysisOptions draft_;
 };
+
+class DriveContactPanel final : public QWidget {
+    Q_OBJECT
+public:
+    DriveContactPanel(const model::GuiModel& model, const analysis::DynamicAnalysisOptions& options,
+                      QCheckBox* gravity, QCheckBox* autoSteps, QWidget* parent);
+    void save(analysis::DynamicAnalysisOptions& options) const;
+    void setDynamic(bool dynamic);
+    void setMultipleSpans(bool multiple);
+    bool valid() const;
+signals:
+    void validityChanged(bool valid);
+    void cableFrictionChanged(bool enabled);
+private:
+    bool event(QEvent* event) override;
+    QCheckBox *ground_, *rigid_, *autoSteps_, *cable_;
+    ContactSpinBox* cableMu_;
+    FrictionFields* friction_;
+};
+
 } // namespace gt::ui

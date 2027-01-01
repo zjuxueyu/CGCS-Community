@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QColor>
+#include <QPair>
 #include <QSet>
 #include <QWidget>
 #include <functional>
@@ -20,7 +21,9 @@ public:
     void setFrame(const QJsonArray& drives, double seconds, int selectedJoint, const QString& selectedAxis);
     void setAccentColor(const QColor& color);
     // An empty eligible set highlights the current group without taking over joint picking.
-    void setCableSelection(const QSet<int>& eligible, const QSet<int>& selected);
+    // selected contains whole cables. Spans are (element ID, one-based segment index).
+    void setCableSelection(const QSet<int>& eligible, const QSet<int>& selected,
+                           const QSet<QPair<int, int>>& spans = {});
     void setHighlightedMembranes(const QSet<int>& elementIds);
     std::function<void(int, const QString&)> onJointSelected;
     std::function<void(const QSet<int>&)> onCablesPicked;

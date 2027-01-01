@@ -74,6 +74,7 @@ void edit(MainWindow& window, const Model& model, Task& task, Phase phase, const
         auto* steps = field<QSpinBox>(d, "driveStepCount");
         auto* subdivision = field<QCheckBox>(d, "driveAutoSteps");
         auto* mu = field<QDoubleSpinBox>(d, "driveFriction");
+        auto* velocity = field<QDoubleSpinBox>(d, "frictionRegularizationVelocity");
         auto* time = field<QSlider>(d, "jointTime");
         auto* method = field<QLabel>(d, "driveMethod");
         auto* axes = field<QTableWidget>(d, "jointAxes");
@@ -117,6 +118,7 @@ void edit(MainWindow& window, const Model& model, Task& task, Phase phase, const
             if (!timed) expect(time->maximum() == count, "Static preview does not use the selected steps");
             dynamic->click();
             expect(ms->isVisible() != timed && duration->isVisible() != timed
+                   && velocity->isEnabled() != timed
                    && subdivision->isVisible() != timed && steps->isVisible() == timed,
                    "Time controls did not switch with the integration method");
             if (phase == Phase::ToStatic) {
@@ -130,7 +132,7 @@ void edit(MainWindow& window, const Model& model, Task& task, Phase phase, const
             // The first static state is step 1. Dynamic supports start from rest at t=0.
             points->item(0,0)->setText("0");
             if (phase == Phase::RestoreDynamic) {
-                expect(!subdivision->isChecked() && ms->value() == .25 && mu->value() == .47,
+                expect(!subdivision->isChecked() && ms->value() == .25 && mu->value() == .47 && velocity->value() == .0025,
                        "Switching through statics lost the saved time step or contact settings");
                 subdivision->click();
                 ok->click();
@@ -140,6 +142,7 @@ void edit(MainWindow& window, const Model& model, Task& task, Phase phase, const
                    "Contact controls unavailable for the support fixture");
             subdivision->click();
             mu->setValue(.47);
+            velocity->setValue(.0025);
             duration->setValue(.75);
             points->item(1,0)->setText("0.75");
             points->item(1,1)->setText("120");
@@ -172,6 +175,8 @@ void edit(MainWindow& window, const Model& model, Task& task, Phase phase, const
         settings = true;
         o.outputEveryNSteps = 5;
         o.rayleighAlphaM = 2.5;
+        o.contactStiffness = 145000.;
+        o.contactDampingRatio = .38;
         return true;
     });
     poll.stop();
@@ -179,6 +184,7 @@ void edit(MainWindow& window, const Model& model, Task& task, Phase phase, const
            "Unexpected result of drive edit");
     const auto& o = task.drivenOptions;
     expect(task.typeKey == "drivensimulation" && o.driverMode == "support"
+           && o.globalFrictionMu == original.globalFrictionMu
            && o.returnToStart == original.returnToStart && o.contactOptions == original.contactOptions
            && o.frictionMode == original.frictionMode && o.drivenSupportRanges.size() == original.drivenSupportRanges.size(),
            "Lost the engineering task, return path, contact pairs or pulley");
@@ -189,7 +195,9 @@ void edit(MainWindow& window, const Model& model, Task& task, Phase phase, const
     const auto& p = o.dynamicDrive;
     expect(p.value("enabled").toBool() == (phase != Phase::ToStatic)
            && p.value("autoContactTimeStep").toBool(true) == (phase == Phase::RestoreDynamic)
-           && p.value("frictionMu") == .47 && p.value("duration") == .75
+           && p.value("frictionMu") == .47 && p.value("frictionRegularizationVelocity") == .0025
+           && p.value("contactStiffness") == 145000. && p.value("contactDampingRatio") == .38
+           && p.value("duration") == .75
            && std::abs(p.value("timeStep").toDouble() - .00025) < 1.e-12
            && p.value("outputEveryNSteps") == 5 && p.value("massDamping") == 2.5 && p.value("smooth") == false,
            "Lost the SI time grid, solver or independent contact settings");
@@ -218,6 +226,7 @@ void run(const QTemporaryDir& tmp, const QString& capture) {
         return;
     }
     auto task = makeGuideTask(ws.modellingModel, 101);
+    task.drivenOptions.globalFrictionMu = .123456789123;
     expect(task.drivenOptions.contactOptions.value("surfaceContacts").toArray().size() == 4,
            "Expected four surface pairs in the guide fixture");
     ws.analysisTaskState.tasks.append(task);

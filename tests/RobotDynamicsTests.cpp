@@ -51,6 +51,16 @@ static SolverTables body() {
 
 static void checkRotor() {
     const auto t = body();
+    // Without an inertia override, mass is distributed over the six sites.
+    // Verify the velocity map at a rotated configuration independently of AD.
+    const auto xyz = CasadiEquilibriumSystemBuilder::build(t).coordinateFunction;
+    const Vector pos = Vector::LinSpaced(6, -.4, .3);
+    const Vector rate = Vector::LinSpaced(6, -.2, 1.1);
+    const double h = 1.e-6;
+    const Matrix siteVelocity = (xyz(pos + h * rate) - xyz(pos - h * rate)) / (2. * h);
+    const auto mass = ModalMassMatrixBuilder::build(t).sparseMassMatrixFunction(pos);
+    check(std::abs(rate.dot(mass * rate) - t.bodyRecords[0].mass * siteVelocity.squaredNorm() / 6.) < 1.e-8,
+          "rigid site kinetic energy disagrees with coordinate derivative");
     DynamicAnalysisOptions opt;
     opt.totalTime = 0.12;
     opt.timeStep = 0.0005;

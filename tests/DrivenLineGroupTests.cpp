@@ -9,10 +9,13 @@
 #include "io/ProjectFileService.h"
 #include <QFile>
 #include "tasks/MainWindowTaskExecutionHelpers.h"
+#include "ui/JointDrivePreview.h"
 #include "ui/UiScale.h"
 
 #include <QApplication>
+#include <QImage>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QJsonArray>
 #include <QSet>
 #include <numbers>
@@ -159,65 +162,124 @@ void runSlipHistory() {
     }
 }
 
+void pick(SceneViewportWidget& view, QPointF from, QPointF to) {
+    auto mouse = [&](QEvent::Type type, QPointF p, Qt::MouseButton button, Qt::MouseButtons held) {
+        QMouseEvent event(type, p, view.mapToGlobal(p.toPoint()), button, held, Qt::NoModifier);
+        QApplication::sendEvent(&view, &event);
+    };
+    mouse(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+    if (from != to) mouse(QEvent::MouseMove, to, Qt::NoButton, Qt::LeftButton);
+    mouse(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+}
+
+void checkSpanPreview(const gt::model::GuiModel& model, int id) {
+    gt::ui::JointDrivePreview preview(model);
+    preview.resize(600, 440);
+    const QColor accent("#ff00c0");
+    preview.setAccentColor(accent);
+    const auto highlightedPixels = [&] {
+        const QImage image = preview.grab().toImage().convertToFormat(QImage::Format_RGB32);
+        int pixels = 0;
+        for (int y = 0; y < image.height(); ++y) {
+            const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+            pixels += int(std::count(row, row + image.width(), accent.rgb()));
+        }
+        return pixels;
+    };
+    preview.setCableSelection({}, {id});
+    const int whole = highlightedPixels();
+    preview.setCableSelection({}, {}, {{id, 1}});
+    const int first = highlightedPixels();
+    preview.setCableSelection({}, {}, {{id, 2}});
+    const int second = highlightedPixels();
+    check(first > 0 && second > 0 && first < whole && second < whole, "preview highlights only the selected span");
+    preview.setCableSelection({}, {}, {{id, 1}, {id, 2}});
+    check(highlightedPixels() == whole, "selecting both spans restores the full preview highlight");
+    preview.setCableSelection({}, {});
+    check(highlightedPixels() == 0, "clearing the selection clears preview spans");
+}
+
 void checkSpanSelection() {
     using Picker = gt::ui::DriveSelectionDialog;
+    using Groups = std::vector<std::vector<int>>;
     gt::model::GuiModel model;
-    for (QVector3D point : {QVector3D(0,0,0), QVector3D(1,0,0), QVector3D(1,1,0)})
+    for (QVector3D point : {QVector3D(0,0,0), QVector3D(1,0,0), QVector3D(1,1,0), QVector3D(0,1,0)})
         model.addSingleNode("Guide",point,1.f);
     const int id = model.addElement("Cable", {1,2,3}, 1, "Cable", 500., 2.);
-    gt::analysis::DynamicAnalysisOptions o;
-    o.analysisType = "driven";
-    o.considerCableFriction = true;
+    const int single = model.addElement("Straight", {3,4}, 1, "Cable", 500., 1.);
+    checkSpanPreview(model, id);
     QWidget host;
     host.resize(980,720);
     SceneViewportWidget view(&host);
     view.setGeometry(host.rect());
     view.setGuiModel(&model);
+    view.setViewPreset(SceneViewportWidget::ViewPreset::Top);
     host.show();
     drainEvents();
-    for (int pass = 0; pass < 3; ++pass) {
-        gt::ui::ActuatorSchedules lines(model,o,false), air(model,o,true);
-        check(lines.curves.size()==3, "whole cable and two span targets");
-        Picker picker(&host,model,{},0.,{},lines,air,Picker::Cable,pass==1 ? 1 : -1);
-        check(picker.exec()==Picker::MainViewport,"pick spans in main viewport");
-        QTimer::singleShot(60,&view,[&] {
-            auto* bar=host.findChild<QWidget*>("driveViewportBar");
-            check(bar && bar->isVisible(),"cable picker active");
-            auto* whole=bar->findChild<QCheckBox*>("pickWholeCable");
-            auto* remove=bar->findChild<QPushButton*>("removeCableGroup");
-            auto* done=bar->findChild<QPushButton*>("finishDrivePick");
-            check(whole && whole->isVisible() && remove && done,"span controls");
-            const auto pick=[&](int slot) {
-                emit view.elementSegmentPicked(id,slot);
-                emit view.elementPicked(id);
-            };
-            if (pass==0) {
-                whole->setChecked(false);
-                pick(1);
-                pick(2);
-                check(picker.cableGroups()==std::vector<std::vector<int>>{{1,2}},"pick both spans");
-                whole->setChecked(true);
-                pick(1);
-                check(picker.cableGroups()==std::vector<std::vector<int>>{{0}},"whole replaces both spans");
-                whole->setChecked(false);
-                pick(1);
-                pick(2);
-            } else if (pass==1) {
-                check(!whole->isChecked() && picker.cableGroups()==std::vector<std::vector<int>>{{1,2}},
-                      "reopen synchronized spans");
-                remove->click();
-            } else check(picker.cableGroups().empty(),"last group stays removed");
-            done->click();
-        });
-        picker.pickInViewport();
-        check(picker.exec()==QDialog::Accepted,"apply span selection");
-        const auto groups=picker.cableGroups();
-        lines.setGroups(groups);
-        for (auto& c:lines.curves) c.enabled=false;
-        for (const auto& group:groups)
-            for (int index:group) lines.curves.at(index).enabled=true;
-        lines.save(o);
-        check(o.cableDrives.size()==(pass==0 ? 2u : 0u),"saved selection has no overlapping schedules");
+    const auto& edges = view.*member(Edges{});
+    using EdgeSet = QSet<QPair<int,int>>;
+    const auto highlights = [&](const EdgeSet& expected) {
+        EdgeSet actual;
+        for (const auto& edge : edges) actual.insert({edge.startSubnodeId, edge.endSubnodeId});
+        return edges.size()==expected.size() && actual==expected;
+    };
+    for (bool friction : {false, true}) {
+        gt::analysis::DynamicAnalysisOptions o;
+        o.analysisType = "driven";
+        o.considerCableFriction = friction;
+        const Groups expected = friction ? Groups{{0,1,2}} : Groups{{1,2}};
+        const EdgeSet selectedEdges = friction ? EdgeSet{{1,2},{2,3},{3,4}} : EdgeSet{{2,3},{3,4}};
+        const auto edit = [&](bool reopen) {
+            gt::ui::ActuatorSchedules lines(model,o,false), air(model,o,true);
+            check(lines.curves.size()==3 && lines.curves[0].id==id && lines.curves[0].segmentIndex==1
+                  && lines.curves[1].id==id && lines.curves[1].segmentIndex==2
+                  && lines.curves[2].id==single && lines.curves[2].segmentIndex==0,
+                  "two spans and one ordinary cable, no duplicate whole-line target");
+            Picker picker(&host,model,{},0.,{},lines,air,Picker::Cable,reopen ? 1 : -1);
+            check(picker.exec()==Picker::MainViewport,"pick spans in main viewport");
+            QTimer::singleShot(60,&view,[&] {
+                auto* bar=host.findChild<QWidget*>("driveViewportBar");
+                check(bar && bar->isVisible(),"cable picker active");
+                auto* remove=bar->findChild<QPushButton*>("removeCableGroup");
+                auto* done=bar->findChild<QPushButton*>("finishDrivePick");
+                check(!bar->findChild<QCheckBox*>("pickWholeCable") && remove && done,"direct span selection");
+                if (!reopen) {
+                    const auto p = view.layerProjectToScreen({1.f,.5f,0.f});
+                    pick(view, p + QPointF(18,12), p - QPointF(18,12));
+                    check(picker.cableGroups()==Groups{{1}}, "crossing box selects only the second span");
+                    check(highlights({{2,3}}), "only the boxed span is highlighted in either friction mode");
+                    pick(view,p,p);
+                    check(picker.cableGroups().empty() && edges.isEmpty(), "point pick toggles the boxed span off");
+                    pick(view, {1.,1.}, {double(view.width()-2),double(view.height()-2)});
+                    check(picker.cableGroups()==(friction ? Groups{{0,1,2}} : Groups{{0,2}})
+                          && highlights(friction ? selectedEdges : EdgeSet{{1,2},{3,4}}),
+                          "window box highlights only retained spans and the ordinary cable");
+                    if (!friction) {
+                        pick(view,p,p);
+                        check(picker.cableGroups()==expected && highlights(selectedEdges),
+                              "picking a different span moves the highlight without adding another drive");
+                    }
+                } else {
+                    check(picker.cableGroups()==expected && highlights(selectedEdges),
+                          "reopening restores exactly the selected span highlights");
+                    remove->click();
+                    check(picker.cableGroups().empty() && edges.isEmpty(), "remove last group");
+                }
+                done->click();
+            });
+            picker.pickInViewport();
+            check(picker.exec()==QDialog::Accepted,"apply span selection");
+            lines.applyCableSelection(picker.cableGroups());
+            check(lines.error().isEmpty(), "selected schedules valid");
+            lines.save(o);
+        };
+        edit(false);
+        check(o.cableDrives.size()==expected.front().size()
+              && o.robotDynamics.value("cableDriveSegments").toArray()==(friction ? QJsonArray{1,2,0} : QJsonArray{2,0}),
+              "saved span numbers align with schedules in both friction modes");
+        edit(true);
+        check(o.cableDrives.empty() && !o.robotDynamics.contains("cableDriveSegments")
+              && !o.robotDynamics.contains("segmentDriveGroups"), "removing group clears span metadata");
     }
 }
 
@@ -307,15 +369,18 @@ void runMainWindow(MainWindow& window, const QString& projectPath) {
         auto* members = bar->findChild<QListWidget*>("cableMembers");
         check(groups && members && groups->count()==1 && !members->count(), "empty cable group");
         check(view.pickMode() == SceneViewportWidget::PickMode::Element, "element picking");
+        emit view.elementSegmentsBoxPicked({{1,1},{1,2},{1,3},{2,3},{3,2}});
         emit view.boxSelectionRequested({}, {1,2,3}, {}, {}, {}, {}, Qt::NoModifier, false);
-        // Each highlighted edge is a span. Cables 1–4 have 3, 3, 2, 2 spans respectively.
-        check(members->count()==3 && edges.size()==8, "box highlights all spans of three members");
+        check(members->count()==3 && edges.size()==3, "box highlights one selected span per cable");
         press(bar,"newCableGroup");
         check(groups->count()==2 && !members->count() && edges.isEmpty(), "new group clears highlights");
-        for (int id : {4,1}) emit view.elementPicked(id);
-        check(members->count()==2 && edges.size()==5, "click adds a member and moves another to D2");
+        for (int id : {4,1}) {
+            emit view.elementSegmentPicked(id, 2);
+            emit view.elementPicked(id);
+        }
+        check(members->count()==2 && edges.size()==2, "D2 highlights the added and reassigned spans");
         groups->setCurrentRow(0);
-        check(members->count()==2 && edges.size()==5, "D1 no longer includes E1");
+        check(members->count()==2 && edges.size()==2, "D1 no longer highlights the reassigned cable");
         shot(window,"driven_groups_window");
         press(bar,"finishDrivePick");
     });
@@ -325,9 +390,14 @@ void runMainWindow(MainWindow& window, const QString& projectPath) {
     check(stage == 3 && edges.isEmpty(), "completed group editor and cleared highlights");
     const auto& o = state.tasks.back().dynamicOptions;
     check(state.tasks.back().id == taskId && o.cableDrives.size()==4, "four saved targets");
-    check(o.robotDynamics.value("cableDriveGroups").toArray().size()==2, "two synchronous groups");
+    check(!o.considerCableFriction && o.robotDynamics.value("segmentDriveGroups").toArray().size()==2,
+          "two synchronous groups retain selected spans with friction off");
+    const auto spans = o.robotDynamics.value("cableDriveSegments").toArray();
+    check(spans.size()==4, "one remembered span per cable");
     QSet<int> assigned;
-    for (const auto& c : o.cableDrives) {
+    for (int i = 0; i < spans.size(); ++i) {
+        const auto& c = o.cableDrives[i];
+        check(spans[i].toInt()==(c.elementId==2 ? 3 : 2), "selected inlet preserved after moving between groups");
         const double delta = c.elementId == 2 || c.elementId == 3 ? -.02 : .01;
         check(std::abs(gt::analysis::drivenCableDeltaAt(c,1.)-delta)<1.e-10, "correct group motion");
         assigned.insert(c.elementId);

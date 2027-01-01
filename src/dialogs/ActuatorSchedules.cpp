@@ -26,13 +26,13 @@ QString invalidPoints() {
                  "Enter two finite numbers per row with nonnegative, strictly increasing times.");
 }
 
-QString checkCurve(const ActuatorSchedule& c) {
+QString checkCurve(const ActuatorSchedule& c, bool friction) {
     if (!c.issue.isEmpty()) return c.issue;
     if (!validActuatorPoints(c.points)) return invalidPoints();
     for (const auto& p : c.points) {
         const double target = c.base + p[1];
         if (!std::isfinite(target)) return invalidPoints();
-        if (c.kind == Kind::Cable && !c.segmentIndex && target <= 0.)
+        if (c.kind == Kind::Cable && (!friction || !c.segmentIndex) && target <= 0.)
             return label("收索后原长须大于零。", "The resulting rest length must be positive.");
         if (c.kind == Kind::Volume && c.base > 0. && target <= 1.e-12)
             return label("气量变化后参考体积须大于零。", "The resulting reference volume must be positive.");
@@ -60,7 +60,8 @@ QString ActuatorSchedule::mode() const { return kind == Kind::Pressure ? "pressu
 QString ActuatorSchedule::description() const {
     const auto valueText = QString::number(base * scale(), 'g', 7);
     if (kind == Kind::Support) return label("支座位移 · %1", "Support displacement · %1").arg(axis);
-    if (segmentIndex) return label("连续索第 %1 段", "Continuous cable segment %1").arg(segmentIndex);
+    if (segmentIndex) return label("选中第 %1 段。开启索摩擦时在该段收放，关闭时调整整根索的原长。",
+                                   "Span %1 selected. Feed this span with cable friction on, or change the whole rest length with it off.").arg(segmentIndex);
     if (kind == Kind::Cable)
         return label("原长 %1 mm · 负值收索，正值放索", "Rest length %1 mm · Negative reels in, positive pays out").arg(valueText);
     if (kind == Kind::Pressure)
@@ -81,7 +82,8 @@ double ActuatorSchedule::value(double t) const {
 }
 
 ActuatorSchedules::ActuatorSchedules(const model::GuiModel& model, const analysis::DynamicAnalysisOptions& options,
-                                     bool pneumatic, bool supports) : air_(pneumatic), supports_(supports) {
+                                     bool pneumatic, bool supports)
+    : air_(pneumatic), supports_(supports), friction_(options.considerCableFriction) {
     const auto segments = options.robotDynamics.value("cableDriveSegments").toArray();
     QHash<QPair<int,int>,int> bySegment;
     QHash<int, int> byId;
@@ -148,19 +150,16 @@ ActuatorSchedules::ActuatorSchedules(const model::GuiModel& model, const analysi
         for (const auto& e : model.elements()) {
             if (!model::isLineElement(e) || model::isAxialSpring(e) || e.analysisType != 1
                 || !(e.stiffness > 0.) || !(e.restLength > 0.)) continue;
-            // A continuous cable is one model element, regardless of how many
-            // guide points or solver segments are present.
             if (!model::isCableRole(e.role) && !assigned.contains(e.id)) continue;
-            append(e.id, e.name, Kind::Cable, e.restLength);
-            const int whole = int(curves.size()) - 1;
-            if ((options.considerCableFriction || !segments.isEmpty()) && analysis::isDrivenFrictionSegmentCable(e)) {
+            if (analysis::isDrivenFrictionSegmentCable(e)) {
+                const int first = int(curves.size());
                 for (int k=1; k<int(e.subnodeIds.size()); ++k) {
                     append(e.id, e.name + label(" · 第 %1 段"," · Span %1").arg(k), Kind::Cable, e.restLength);
                     curves.back().segmentIndex=k;
                     bySegment.insert({e.id,k},int(curves.size())-1);
                 }
-                byId[e.id]=whole;
-            }
+                byId[e.id] = first;
+            } else append(e.id, e.name, Kind::Cable, e.restLength);
         }
     }
 
@@ -213,7 +212,10 @@ ActuatorSchedules::ActuatorSchedules(const model::GuiModel& model, const analysi
                     : std::nextafter(d.startTime, std::numeric_limits<double>::infinity());
                 knots = {{d.startTime, 0.}, {end, d.deltaLength}};
             }
-            restore(d.elementId, std::move(knots), index < segments.size() ? segments.at(index).toInt() : 0).original = d;
+            const int segment = index < segments.size() ? segments.at(index).toInt(-1) : 0;
+            auto& c = restore(d.elementId, std::move(knots), segment);
+            c.original = d;
+            c.legacyWhole = !segment && c.segmentIndex == 1;
             ++index;
         }
     }
@@ -226,7 +228,7 @@ ActuatorSchedules::ActuatorSchedules(const model::GuiModel& model, const analysi
         for (int i=0; i<int(curves.size()); ++i) {
             const auto& c=curves[i];
             if (c.segmentIndex) bySegment.insert({c.id,c.segmentIndex},i);
-            else byId.insert(c.id,i);
+            if (c.segmentIndex <= 1 && c.issue.isEmpty()) byId.insert(c.id,i);
         }
     }
     // Explicit membership only. A model edited in another version may have
@@ -275,6 +277,40 @@ std::vector<int> ActuatorSchedules::members(int index) const {
     return groups_[group];
 }
 
+bool ActuatorSchedules::multipleSpansOnOneCable() const {
+    QSet<int> seen;
+    for (const auto& c : curves) if (c.enabled && c.segmentIndex) {
+        if (seen.contains(c.id)) return true;
+        seen.insert(c.id);
+    }
+    return false;
+}
+
+void ActuatorSchedules::applyCableSelection(const std::vector<std::vector<int>>& groups) {
+    // With friction off, picking another span only moves the inlet. Preserve
+    // the same cable's edited curve and its position in the task sequence.
+    QHash<int, int> previous;
+    for (int i = 0; i < int(curves.size()); ++i) {
+        auto& c = curves[i];
+        if (!friction_ && c.enabled && c.segmentIndex) previous.insert(c.id, i);
+        c.enabled = false;
+    }
+    for (const auto& group : groups) for (int i : group) {
+        auto& c = curves[i];
+        const int prior = previous.value(c.id, i);
+        if (prior != i && c.segmentIndex) {
+            const auto& old = curves[prior];
+            c.points = old.points;
+            c.original = old.original;
+            c.untouched = old.untouched;
+            c.order = old.order;
+            c.legacyWhole = false;
+        }
+        c.enabled = true;
+    }
+    setGroups(groups);
+}
+
 void ActuatorSchedules::setGroups(const std::vector<std::vector<int>>& groups) {
     groups_.clear();
     membership_.assign(curves.size(), -1);
@@ -318,15 +354,17 @@ void ActuatorSchedules::setPoints(int index, const ActuatorPoints& points) {
 
 QString ActuatorSchedules::problem(int index) const {
     for (const int i : members(index)) {
-        const auto reason = checkCurve(curves[i]);
+        const auto reason = checkCurve(curves[i], friction_);
         if (!reason.isEmpty()) return i == index ? reason : curves[i].title + "  " + reason;
     }
     return {};
 }
 
 QString ActuatorSchedules::error() const {
+    if (!friction_ && multipleSpansOnOneCable())
+        return label("关闭索摩擦时，每根连续索只能选择一段。", "Select one span per cable when cable friction is off.");
     for (const auto& c : curves) if (c.enabled) {
-        const auto reason = checkCurve(c);
+        const auto reason = checkCurve(c, friction_);
         if (!reason.isEmpty()) return c.title + "  " + reason;
     }
     return {};
@@ -352,10 +390,11 @@ void ActuatorSchedules::save(analysis::DynamicAnalysisOptions& options) const {
         return;
     }
 
-    // Keep the native one-entry-per-element representation for the solver,
-    // results, old versions and advanced settings. Only the UI needs groups.
+    // Keep the picked span aligned with its schedule in both friction modes.
     options.cableDrives.clear();
+    QSet<int> otherInlets;
     for (const auto* c : selected) {
+        if (c->segmentIndex > 1) otherInlets.insert(c->id);
         if (c->original) {
             options.cableDrives.push_back(*c->original);
             continue;
@@ -371,9 +410,14 @@ void ActuatorSchedules::save(analysis::DynamicAnalysisOptions& options) const {
 
     QJsonArray groups, segmentGroups, segments;
     bool segmented = false;
+    // If a second inlet has been added to a legacy command, explicitly
+    // encode the first inlet too. Zero cannot coexist with named spans.
+    const auto segmentFor = [&](const ActuatorSchedule& c) {
+        return c.legacyWhole && !otherInlets.contains(c.id) ? 0 : c.segmentIndex;
+    };
     for (const auto* c:selected) {
-        segments.append(c->segmentIndex);
-        segmented |= c->segmentIndex>0;
+        segments.append(segmentFor(*c));
+        segmented |= segmentFor(*c)>0;
     }
     for (const auto& group : groups_) {
         QJsonArray ids, pairs;
@@ -381,8 +425,8 @@ void ActuatorSchedules::save(analysis::DynamicAnalysisOptions& options) const {
         for (const int i : group) if (curves[i].enabled) {
             const auto& c=curves[i];
             ids.append(c.id);
-            pairs.append(QJsonArray{c.id,c.segmentIndex});
-            hasSpans |= c.segmentIndex>0;
+            pairs.append(QJsonArray{c.id,segmentFor(c)});
+            hasSpans |= segmentFor(c)>0;
         }
         if (ids.size() > 1) {
             if (hasSpans) segmentGroups.append(pairs);

@@ -36,6 +36,7 @@
 #include <QListWidgetItem>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
@@ -120,7 +121,9 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     rootLayout->setSpacing(8);
 
     // 分析类型。
-    auto* typeRow = new QHBoxLayout();
+    typeHeader_ = new QWidget(this);
+    auto* typeRow = new QHBoxLayout(typeHeader_);
+    typeRow->setContentsMargins(0, 0, 0, 0);
     typeRow->addWidget(new QLabel(QCoreApplication::translate("CGCS", "分析类型"), this));
     analysisTypeCombo_ = new gt::ui::SmartComboBox(this);
     analysisTypeCombo_->addItem(QCoreApplication::translate("CGCS", "地震分析"), QStringLiteral("seismic"));
@@ -128,7 +131,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     analysisTypeCombo_->addItem(QCoreApplication::translate("CGCS", "驱动分析"), QStringLiteral("driven"));
     analysisTypeCombo_->addItem(QCoreApplication::translate("CGCS", "冲击模拟"), QStringLiteral("impact"));
     typeRow->addWidget(analysisTypeCombo_, 1);
-    rootLayout->addLayout(typeRow);
+    rootLayout->addWidget(typeHeader_);
 
     // 公共设置和类型输入分列显示；两列都可滚动，避免断索/驱动/冲击表格把按钮挤出窗口。
     auto* contentSplitter = new QSplitter(Qt::Horizontal, this);
@@ -139,6 +142,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     commonScroll->setFrameShape(QFrame::NoFrame);
     auto* commonPage = new QWidget(commonScroll);
     auto* commonLayout = new QVBoxLayout(commonPage);
+    commonLayout_ = commonLayout;
     commonLayout->setContentsMargins(0, 0, 6, 0);
     commonLayout->setSpacing(8);
     commonScroll->setWidget(commonPage);
@@ -155,6 +159,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     // 公共时程设置。
     auto* basicGroup = new QGroupBox(QCoreApplication::translate("CGCS", "时程设置"), this);
     auto* basicForm = new QFormLayout(basicGroup);
+    basicForm_ = basicForm;
     basicForm->setContentsMargins(8, 8, 8, 8);
     basicForm->setVerticalSpacing(6);
     totalTimeSpin_ = makeDoubleSpin(1.0e-9, 1.0e6, 9, 0.5);
@@ -165,7 +170,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
             this,
             [this](double timeStep) {
                 if (automaticOutputStrideDefault_) {
-                    advOutputEveryNSteps_ =
+                    task_.dynamicOptions.outputEveryNSteps =
                         gt::analysis::defaultDynamicOutputEveryNSteps(timeStep);
                 }
             });
@@ -175,6 +180,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
         QCoreApplication::translate("CGCS", "按接触刚度、质量矩阵和接触间隙雅可比估算最短接触周期，"
                        "将用户步长自动细分为整数个内部子步；输出帧间隔保持不变。"));
     integratorCombo_ = new gt::ui::SmartComboBox();
+    integratorCombo_->setObjectName("dynamicIntegrator");
     integratorCombo_->addItem(QStringLiteral("Newmark-β"), QStringLiteral("newmark"));
     integratorCombo_->addItem(QCoreApplication::translate("CGCS", "HHT-α (数值阻尼)"), QStringLiteral("hht"));
     massModelCombo_ = new gt::ui::SmartComboBox();
@@ -238,6 +244,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     contactSettings_ = new gt::ui::ContactSettingsButton(groundContactCheck_, frictionMuSpin_,
                                                         autoContactTimeStepCheck_, this);
     auto* contactTools = new QHBoxLayout();
+    contactTools_ = contactTools;
     contactTools->addWidget(autoContactTimeStepCheck_);
     contactTools->addStretch();
     contactTools->addWidget(contactSettings_);
@@ -251,6 +258,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
         basicForm->addRow(QCoreApplication::translate("CGCS", "摩擦系数 μ"), frictionMuSpin_);
     } else {
         auto* contactRow = new QHBoxLayout();
+        groundRow_ = contactRow;
         contactRow->addWidget(groundContactCheck_, 0);
         contactRow->addSpacing(12);
         contactRow->addWidget(new QLabel(QCoreApplication::translate("CGCS", "摩擦系数 μ")), 0);
@@ -259,8 +267,8 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     }
     auto* advancedRow = new QHBoxLayout();
     advancedRow->addStretch(1);
-    auto* advancedButton = new QPushButton(QCoreApplication::translate("CGCS", "高级求解参数…"));
-    advancedRow->addWidget(advancedButton);
+    advancedButton_ = new QPushButton(QCoreApplication::translate("CGCS", "高级求解参数…"));
+    advancedRow->addWidget(advancedButton_);
     const bool en = gt::ui::isEnglish();
     auto* inertiaButton = new QPushButton(en ? "COM and inertia…" : "质心与惯量…");
     inertiaButton->setObjectName("editBodyInertia");
@@ -354,7 +362,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
             }
             const auto edited = doc.object();
             const auto issue = gt::analysis::validateMechanismSettings(edited, motorSearchModel_.get(),
-                                                                        advConsiderCableFriction_);
+                                                                        task_.dynamicOptions.considerCableFriction);
             if (!issue.isEmpty()) {
                 QMessageBox::warning(&dlg, "JSON", issue);
                 return;
@@ -375,7 +383,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     });
     basicForm->addRow(advancedRow);
     commonLayout->addWidget(basicGroup);
-    connect(advancedButton, &QPushButton::clicked, this, [this]() { openAdvancedSettings(); });
+    connect(advancedButton_, &QPushButton::clicked, this, &DynamicAnalysisTaskDialog::openAdvancedSettings);
 
     // 静力荷载工况（勾选后作为恒载施加，结构绕带载平衡态振动；适用于所有分析类型）。
     auto* loadGroup = new QGroupBox(QCoreApplication::translate("CGCS", "静力荷载工况"), this);
@@ -498,6 +506,7 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     // —— 驱动页：驱动计划表（索单元 + 起始时刻 + 持续时间 + 原长变化 ΔL）——
     auto* drivenPage = new QWidget();
     auto* drivenLayout = new QVBoxLayout(drivenPage);
+    drivenLayout_ = drivenLayout;
     drivenLayout->setContentsMargins(0, 0, 0, 0);
     drivenLayout->setSpacing(6);
     motorsEnabled_ = new QCheckBox(en ? "Joint drives" : "启用关节驱动", drivenPage);
@@ -549,6 +558,10 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     driveTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
     driveTable_->setMinimumHeight(120);
     driveGroupLayout->addWidget(driveTable_);
+    driveSummary_ = new QLabel(driveGroup);
+    driveSummary_->setWordWrap(true);
+    driveSummary_->hide();
+    driveGroupLayout->addWidget(driveSummary_);
     auto* driveButtonRow = new QHBoxLayout();
     auto* addDriveButton = new QPushButton(QCoreApplication::translate("CGCS", "添加驱动"));
     auto* pickDriveButton = new QPushButton(QCoreApplication::translate("CGCS", "在绘图区点选"));
@@ -707,6 +720,8 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     rootLayout->addWidget(contentSplitter, 1);
 
     auto* buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    buttonBox->button(QDialogButtonBox::Ok)->setText(en ? "OK" : "确定");
+    buttonBox->button(QDialogButtonBox::Cancel)->setText(en ? "Cancel" : "取消");
     connect(buttonBox, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect(buttonBox, &QDialogButtonBox::rejected, this, &QDialog::reject);
     rootLayout->addWidget(buttonBox);
@@ -714,9 +729,9 @@ DynamicAnalysisTaskDialog::DynamicAnalysisTaskDialog(QWidget* parent)
     connect(analysisTypeCombo_, &QComboBox::currentIndexChanged, this, [this](int idx) {
         typeStack_->setCurrentIndex(idx);
         // 阻尼模型随分析类型自动切换：断索用刚度阻尼，其余用瑞雷（用户仍可在高级参数里改）。
-        advDampingModel_ = analysisTypeCombo_->currentData().toString() == QStringLiteral("cable_rupture")
-                               ? QStringLiteral("stiffness")
-                               : QStringLiteral("rayleigh");
+        task_.dynamicOptions.dampingModel = analysisTypeCombo_->currentData().toString() == QStringLiteral("cable_rupture")
+                                               ? QStringLiteral("stiffness")
+                                               : QStringLiteral("rayleigh");
     });
 
     populateWavePool();
@@ -810,139 +825,149 @@ void DynamicAnalysisTaskDialog::updateWaveInfoLabel() {
 }
 
 void DynamicAnalysisTaskDialog::openAdvancedSettings() {
+    // Ordinary time histories have a separate confirmation step. Keep edits
+    // local to the child until it is accepted, including the stride policy.
+    auto options = task_.dynamicOptions;
+    bool automaticStride = automaticOutputStrideDefault_;
     QDialog dialog(this);
     dialog.setWindowTitle(QCoreApplication::translate("CGCS", "高级求解参数"));
-    dialog.setModal(true);
     dialog.resize(440, 360);
     auto* layout = new QVBoxLayout(&dialog);
     layout->setContentsMargins(10, 10, 10, 10);
     layout->setSpacing(8);
-
-    const bool isHht = integratorCombo_->currentData().toString() == QStringLiteral("hht");
-
-    auto* integratorGroup = new QGroupBox(QCoreApplication::translate("CGCS", "时间积分内参"), &dialog);
-    auto* integratorForm = new QFormLayout(integratorGroup);
-    integratorForm->setContentsMargins(8, 8, 8, 8);
-    integratorForm->setVerticalSpacing(6);
-    auto* gammaSpin = makeDoubleSpin(0.0, 2.0, 4, 0.05);
-    auto* betaSpin = makeDoubleSpin(0.001, 1.0, 4, 0.01);
-    auto* alphaSpin = makeDoubleSpin(-0.333333, 0.0, 4, 0.01);
-    gammaSpin->setValue(advNewmarkGamma_);
-    betaSpin->setValue(advNewmarkBeta_);
-    alphaSpin->setValue(advHhtAlpha_);
-    gammaSpin->setEnabled(!isHht);
-    betaSpin->setEnabled(!isHht);
-    alphaSpin->setEnabled(isHht);
-    integratorForm->addRow(QStringLiteral("Newmark γ"), gammaSpin);
-    integratorForm->addRow(QStringLiteral("Newmark β"), betaSpin);
-    integratorForm->addRow(QStringLiteral("HHT α"), alphaSpin);
-    layout->addWidget(integratorGroup);
-
-    auto* dampingGroup = new QGroupBox(QCoreApplication::translate("CGCS", "阻尼"), &dialog);
-    auto* dampingForm = new QFormLayout(dampingGroup);
-    dampingForm->setContentsMargins(8, 8, 8, 8);
-    dampingForm->setVerticalSpacing(6);
-    // 阻尼比 + 阻尼模型放在同一行。
-    auto* dampingRow = new QHBoxLayout();
-    auto* dampingRatioSpin = makeDoubleSpin(0.0, 1.0, 4, 0.005);
-    dampingRatioSpin->setValue(advDampingRatio_);
-    auto* dampingModelCombo = new gt::ui::SmartComboBox();
-    dampingModelCombo->addItem(QCoreApplication::translate("CGCS", "瑞雷阻尼"), QStringLiteral("rayleigh"));
-    dampingModelCombo->addItem(QCoreApplication::translate("CGCS", "刚度阻尼"), QStringLiteral("stiffness"));
-    dampingModelCombo->setCurrentIndex(
-        advDampingModel_ == QStringLiteral("stiffness") ? 1 : 0);
-    dampingRow->addWidget(dampingRatioSpin, 1);
-    dampingRow->addWidget(dampingModelCombo, 0);
-    dampingForm->addRow(QCoreApplication::translate("CGCS", "阻尼比 ζ"), dampingRow);
-    layout->addWidget(dampingGroup);
-
-    auto* cableFrictionGroup = new QGroupBox(QCoreApplication::translate("CGCS", "连续索摩擦"), &dialog);
-    auto* cableFrictionForm = new QFormLayout(cableFrictionGroup);
-    cableFrictionForm->setContentsMargins(8, 8, 8, 8);
-    cableFrictionForm->setVerticalSpacing(6);
-    auto* cableFrictionCheck = new QCheckBox(QCoreApplication::translate("CGCS", "考虑连续索在节点处的摩擦滑移"), &dialog);
-    cableFrictionCheck->setChecked(advConsiderCableFriction_);
-    cableFrictionCheck->setToolTip(
-        gt::ui::isEnglish()
-            ? "Each guide uses its current wrap angle and adjacent span forces. This coefficient is independent of surface friction."
-            : "根据各导向点的实时包角和两侧索力计算黏滑。此系数与表面接触摩擦系数分别设置。");
-    auto* cableFrictionMuSpin = makeDoubleSpin(0.0, 5.0, 4, 0.05);
-    cableFrictionMuSpin->setValue(advCableFrictionMu_);
-    cableFrictionMuSpin->setEnabled(advConsiderCableFriction_);
-    connect(cableFrictionCheck, &QCheckBox::toggled, cableFrictionMuSpin, &QWidget::setEnabled);
-    cableFrictionForm->addRow(cableFrictionCheck);
-    cableFrictionForm->addRow(QCoreApplication::translate("CGCS", "摩擦系数 μ"), cableFrictionMuSpin);
-    layout->addWidget(cableFrictionGroup);
-
-    auto* iterationGroup = new QGroupBox(QCoreApplication::translate("CGCS", "迭代与输出"), &dialog);
-    auto* iterationForm = new QFormLayout(iterationGroup);
-    iterationForm->setContentsMargins(8, 8, 8, 8);
-    iterationForm->setVerticalSpacing(6);
-    auto* outputEverySpin = new gt::ui::SmartSpinBox(&dialog);
-    outputEverySpin->setRange(1, std::numeric_limits<int>::max());
-    outputEverySpin->setValue(std::max(1, advOutputEveryNSteps_));
-    outputEverySpin->setToolTip(
-        QCoreApplication::translate("CGCS", "新建任务默认随分析步长自动取值，使常规输出频率不超过 100 帧/秒；\n"
-                       "手动修改本项后，将保留用户值并停止随 dt 自动调整。\n"
-                       "初始帧和不足整间隔时的最终帧仍会单独保存。"));
-    bool outputStrideEdited = false;
-    connect(outputEverySpin,
-            QOverload<int>::of(&QSpinBox::valueChanged),
-            &dialog,
-            [&outputStrideEdited](int) { outputStrideEdited = true; });
-    auto* maxNewtonSpin = new gt::ui::SmartSpinBox(&dialog);
-    maxNewtonSpin->setRange(1, std::max(1000,advMaxNewtonIterations_));
-    maxNewtonSpin->setValue(std::max(1, advMaxNewtonIterations_));
-    auto* contactStepsSpin = new gt::ui::SmartSpinBox(&dialog);
-    contactStepsSpin->setRange(10, 1000);
-    contactStepsSpin->setValue(std::clamp(advContactStepsPerPeriod_, 10, 1000));
-    contactStepsSpin->setToolTip(QCoreApplication::translate("CGCS", "自动控制目标：每个最短接触周期至少包含的内部步数。推荐 40。"));
-    auto* maxContactSubstepsSpin = new gt::ui::SmartSpinBox(&dialog);
-    maxContactSubstepsSpin->setRange(1, 100000);
-    maxContactSubstepsSpin->setValue(std::clamp(advMaxAutomaticContactSubsteps_, 1, 100000));
-    auto* linearSolverCombo = new gt::ui::SmartComboBox();
-    linearSolverCombo->addItem(QCoreApplication::translate("CGCS", "自动（LU，奇异时转正则化求解）"),
-                               QStringLiteral("auto"));
-    linearSolverCombo->addItem(QCoreApplication::translate("CGCS", "纯 LU（奇异即中止）"), QStringLiteral("lu"));
-    linearSolverCombo->addItem(QCoreApplication::translate("CGCS", "正则化求解（适合过约束模型）"),
-                               QStringLiteral("damped_lm"));
-    linearSolverCombo->setToolTip(
-        QCoreApplication::translate("CGCS", "同一刚体上的冗余支座等过约束会使方程组奇异、LU 分解失败。\n"
-                       "自动模式在失败时切换 LM 式正则化求解并继续（约束相容时位移解不受影响）；\n"
-                       "已知过约束的模型可直接选正则化求解。"));
-    {
-        const int idx = linearSolverCombo->findData(advLinearSolver_);
-        linearSolverCombo->setCurrentIndex(idx >= 0 ? idx : 0);
-    }
-    iterationForm->addRow(QCoreApplication::translate("CGCS", "每隔几步保存一帧"), outputEverySpin);
-    iterationForm->addRow(QCoreApplication::translate("CGCS", "每步最大 Newton 迭代"), maxNewtonSpin);
-    iterationForm->addRow(QCoreApplication::translate("CGCS", "每接触周期最少步数"), contactStepsSpin);
-    iterationForm->addRow(QCoreApplication::translate("CGCS", "自动接触子步上限"), maxContactSubstepsSpin);
-    iterationForm->addRow(QCoreApplication::translate("CGCS", "线性求解"), linearSolverCombo);
-    layout->addWidget(iterationGroup);
-
+    layout->addWidget(createSolverPanel(options, automaticStride, false));
     auto* buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     connect(buttonBox, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttonBox, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addWidget(buttonBox);
 
     if (dialog.exec() == QDialog::Accepted) {
-        advNewmarkGamma_ = gammaSpin->value();
-        advNewmarkBeta_ = betaSpin->value();
-        advHhtAlpha_ = alphaSpin->value();
-        advDampingRatio_ = dampingRatioSpin->value();
-        advDampingModel_ = dampingModelCombo->currentData().toString();
-        advConsiderCableFriction_ = cableFrictionCheck->isChecked();
-        advCableFrictionMu_ = cableFrictionMuSpin->value();
-        advOutputEveryNSteps_ = outputEverySpin->value();
-        if (outputStrideEdited) {
-            automaticOutputStrideDefault_ = false;
-        }
-        advMaxNewtonIterations_ = maxNewtonSpin->value();
-        advContactStepsPerPeriod_ = contactStepsSpin->value();
-        advMaxAutomaticContactSubsteps_ = maxContactSubstepsSpin->value();
-        advLinearSolver_ = linearSolverCombo->currentData().toString();
+        task_.dynamicOptions = std::move(options);
+        automaticOutputStrideDefault_ = automaticStride;
     }
+}
+
+QWidget* DynamicAnalysisTaskDialog::createSolverPanel(gt::analysis::DynamicAnalysisOptions& options,
+                                                      bool& automaticStride, bool drive) {
+    auto* panel = new QWidget;
+    auto* layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(8);
+    auto addGroup = [layout](const QString& title) {
+        auto* group = new QGroupBox(title);
+        auto* form = new QFormLayout(group);
+        form->setContentsMargins(8, 8, 8, 8);
+        form->setVerticalSpacing(6);
+        layout->addWidget(group);
+        return form;
+    };
+    // Bind only after initialization. Merely visiting the panel must not
+    // round imported parameters to the precision of the display.
+    auto realField = [](const char* name, double& value, double min, double max, double step) {
+        auto* field = makeDoubleSpin(min, max, 6, step);
+        field->setObjectName(name);
+        field->setValue(value);
+        connect(field, &QDoubleSpinBox::valueChanged, field, [&value](double v) { value = v; });
+        return field;
+    };
+    auto integerField = [](const char* name, int& value, int min, int max) {
+        auto* field = new gt::ui::SmartSpinBox;
+        field->setObjectName(name);
+        field->setRange(min, max);
+        field->setValue(value);
+        connect(field, &QSpinBox::valueChanged, field, [&value](int v) { value = v; });
+        return field;
+    };
+    auto bindChoice = [](QComboBox* combo, QString& value) {
+        combo->setCurrentIndex(std::max(0, combo->findData(value)));
+        connect(combo, &QComboBox::currentIndexChanged, combo,
+                [combo, &value] { value = combo->currentData().toString(); });
+    };
+    const bool statics = drive && options.robotDynamics.value("quasiStatic").toBool();
+    if (!statics) {
+        auto* integrator = addGroup(QCoreApplication::translate("CGCS", "时间积分内参"));
+        auto* gamma = realField("dynamicNewmarkGamma", options.newmarkGamma, 0., 2., 0.05);
+        auto* beta = realField("dynamicNewmarkBeta", options.newmarkBeta, 0.001, 1., 0.01);
+        auto* alpha = realField("dynamicHhtAlpha", options.hhtAlpha, -0.333333, 0., 0.01);
+        auto updateIntegrator = [this, gamma, beta, alpha] {
+            const bool hht = integratorCombo_->currentData() == QStringLiteral("hht");
+            gamma->setEnabled(!hht);
+            beta->setEnabled(!hht);
+            alpha->setEnabled(hht);
+        };
+        connect(integratorCombo_, &QComboBox::currentIndexChanged, panel, updateIntegrator);
+        updateIntegrator();
+        integrator->addRow(QStringLiteral("Newmark γ"), gamma);
+        integrator->addRow(QStringLiteral("Newmark β"), beta);
+        integrator->addRow(QStringLiteral("HHT α"), alpha);
+
+        auto* damping = addGroup(QCoreApplication::translate("CGCS", "阻尼"));
+        auto* dampingRow = new QHBoxLayout();
+        auto* ratio = realField("dynamicDampingRatio", options.dampingRatio, 0., 1., 0.005);
+        auto* model = new gt::ui::SmartComboBox();
+        model->setObjectName("dynamicDampingModel");
+        model->addItem(QCoreApplication::translate("CGCS", "瑞雷阻尼"), QStringLiteral("rayleigh"));
+        model->addItem(QCoreApplication::translate("CGCS", "刚度阻尼"), QStringLiteral("stiffness"));
+        bindChoice(model, options.dampingModel);
+        dampingRow->addWidget(ratio, 1);
+        dampingRow->addWidget(model);
+        damping->addRow(QCoreApplication::translate("CGCS", "阻尼比 ζ"), dampingRow);
+    }
+
+    if (!drive) {
+        auto* friction = addGroup(QCoreApplication::translate("CGCS", "连续索摩擦"));
+        auto* enabled = new QCheckBox(QCoreApplication::translate("CGCS", "考虑连续索在节点处的摩擦滑移"));
+        enabled->setChecked(options.considerCableFriction);
+        enabled->setToolTip(
+            gt::ui::isEnglish()
+                ? "Each guide uses its current wrap angle and adjacent span forces. This coefficient is independent of surface friction."
+                : "根据各导向点的实时包角和两侧索力计算黏滑。此系数与表面接触摩擦系数分别设置。");
+        auto* mu = realField("dynamicCableFrictionMu", options.cableFrictionMu, 0., 5., 0.05);
+        mu->setEnabled(options.considerCableFriction);
+        connect(enabled, &QCheckBox::toggled, mu, &QWidget::setEnabled);
+        connect(enabled, &QCheckBox::toggled, panel, [&options](bool on) { options.considerCableFriction = on; });
+        friction->addRow(enabled);
+        friction->addRow(QCoreApplication::translate("CGCS", "摩擦系数 μ"), mu);
+    }
+
+    auto* iteration = addGroup(statics ? (gt::ui::isEnglish() ? "Static equilibrium" : "静力平衡")
+                                       : QCoreApplication::translate("CGCS", "迭代与输出"));
+    auto* newton = integerField("dynamicMaxNewton", options.maxNewtonIterations, 1,
+                                std::max(1000, options.maxNewtonIterations));
+    iteration->addRow(QCoreApplication::translate("CGCS", "每步最大 Newton 迭代"), newton);
+    if (statics) return panel;
+
+    auto* stride = integerField("dynamicOutputStride", options.outputEveryNSteps, 1, std::numeric_limits<int>::max());
+    stride->setToolTip(
+        QCoreApplication::translate("CGCS", "新建任务默认随分析步长自动取值，使常规输出频率不超过 100 帧/秒；\n"
+                       "手动修改本项后，将保留用户值并停止随 dt 自动调整。\n"
+                       "初始帧和不足整间隔时的最终帧仍会单独保存。"));
+    connect(stride, &QSpinBox::valueChanged, panel, [&automaticStride] { automaticStride = false; });
+    if (drive) {
+        connect(timeStepSpin_, &QDoubleSpinBox::valueChanged, panel, [stride, &options, &automaticStride] {
+            if (!automaticStride) return;
+            const QSignalBlocker block(stride);
+            stride->setValue(options.outputEveryNSteps);
+        });
+    }
+    auto* steps = integerField("dynamicContactSteps", options.contactStepsPerPeriod, 10, 1000);
+    steps->setToolTip(QCoreApplication::translate("CGCS", "自动控制目标：每个最短接触周期至少包含的内部步数。推荐 40。"));
+    auto* substeps = integerField("dynamicMaxSubsteps", options.maxAutomaticContactSubsteps, 1, 100000);
+    auto* solver = new gt::ui::SmartComboBox();
+    solver->setObjectName("dynamicLinearSolver");
+    solver->addItem(QCoreApplication::translate("CGCS", "自动（LU，奇异时转正则化求解）"), QStringLiteral("auto"));
+    solver->addItem(QCoreApplication::translate("CGCS", "纯 LU（奇异即中止）"), QStringLiteral("lu"));
+    solver->addItem(QCoreApplication::translate("CGCS", "正则化求解（适合过约束模型）"), QStringLiteral("damped_lm"));
+    solver->setToolTip(
+        QCoreApplication::translate("CGCS", "同一刚体上的冗余支座等过约束会使方程组奇异、LU 分解失败。\n"
+                       "自动模式在失败时切换 LM 式正则化求解并继续（约束相容时位移解不受影响）；\n"
+                       "已知过约束的模型可直接选正则化求解。"));
+    bindChoice(solver, options.linearSolver);
+    iteration->addRow(QCoreApplication::translate("CGCS", "每隔几步保存一帧"), stride);
+    iteration->addRow(QCoreApplication::translate("CGCS", "每接触周期最少步数"), steps);
+    iteration->addRow(QCoreApplication::translate("CGCS", "自动接触子步上限"), substeps);
+    iteration->addRow(QCoreApplication::translate("CGCS", "线性求解"), solver);
+    return panel;
 }
 
 void DynamicAnalysisTaskDialog::setJointMotorModel(const gt::model::GuiModel& model) {
@@ -1727,6 +1752,10 @@ void DynamicAnalysisTaskDialog::addPickedVelocityNode(int generalizedNodeId) {
 
 void DynamicAnalysisTaskDialog::setTask(const gt::analysis::AnalysisTask& task,
                                         bool useAutomaticOutputStrideDefault) {
+    delete driveSolverPanel_;
+    driveSolverPanel_ = nullptr;
+    delete rigidSettings_;
+    rigidSettings_ = nullptr;
     automaticOutputStrideDefault_ = useAutomaticOutputStrideDefault;
     task_ = task;
     if (useAutomaticOutputStrideDefault && motorSearchModel_ &&
@@ -1737,60 +1766,78 @@ void DynamicAnalysisTaskDialog::setTask(const gt::analysis::AnalysisTask& task,
     }
     // Legacy rigid-body motors still need the standalone schedules page.
     // Keep its role stable if the user edits or removes motors in Advanced JSON.
-    const auto& o=task_.dynamicOptions;
-    const bool curveEditor = property("unifiedDriveHost").toBool() && o.analysisType=="driven"
-                             && o.robotDynamics.value("motors").toArray().isEmpty();
+    auto& o = task_.dynamicOptions;
+    const bool unified = property("unifiedDriveHost").toBool();
+    const bool drive = o.analysisType == "driven";
+    const bool curveEditor = unified && drive && o.robotDynamics.value("motors").toArray().isEmpty();
     driveTable_->setProperty("managedByCurveEditor", curveEditor);
     rebuildFromTask();
-    if (!property("unifiedDriveHost").toBool()) return;
-    const bool drive=o.analysisType=="driven";
-    if (!drive) {
-        // Keep the original combo and stack indices aligned for impact analysis.
-        const int index=analysisTypeCombo_->findData("driven");
-        if (auto* items=qobject_cast<QStandardItemModel*>(analysisTypeCombo_->model()))
-            if (auto* item=items->item(index)) item->setEnabled(false);
-        if (auto* list=qobject_cast<QListView*>(analysisTypeCombo_->view())) list->setRowHidden(index,true);
-        return;
+    if (!unified) return;
+
+    // Keep the original combo and stack indices aligned for impact analysis.
+    const int index = analysisTypeCombo_->findData("driven");
+    if (auto* items = qobject_cast<QStandardItemModel*>(analysisTypeCombo_->model()))
+        if (auto* item = items->item(index)) item->setEnabled(drive);
+    if (auto* list = qobject_cast<QListView*>(analysisTypeCombo_->view())) list->setRowHidden(index, !drive);
+
+    const bool statics = curveEditor && o.robotDynamics.value("quasiStatic").toBool();
+    const bool en = gt::ui::isEnglish();
+    setWindowTitle(curveEditor ? (en ? "Advanced drive settings" : "驱动高级参数")
+                               : QCoreApplication::translate("CGCS", "动力时程分析设置"));
+    typeHeader_->setVisible(!curveEditor);
+    advancedButton_->setVisible(!curveEditor);
+    // The drive editor owns friction and contact switches. Keep the hidden
+    // ground control synchronized for inheritance from static initial states.
+    basicForm_->setRowVisible(contactTools_, !curveEditor);
+    if (groundRow_) {
+        basicForm_->setRowVisible(groundRow_, !curveEditor);
+    } else {
+        basicForm_->setRowVisible(groundContactCheck_, !curveEditor);
+        basicForm_->setRowVisible(frictionMuSpin_, !curveEditor);
     }
-    if (!curveEditor) return;
-    setWindowTitle(gt::ui::isEnglish() ? "Drive settings" : "驱动参数");
-    analysisTypeCombo_->setEnabled(false);
-    const bool statics=o.robotDynamics.value("quasiStatic").toBool();
-    motorOverrideButton_->hide();
-    motorsEnabled_->hide();
-    if (statics) motorSearchButton_->hide();
-    if (auto* hint=findChild<QLabel*>("driveScheduleHint")) hint->hide();
-    auto* group=qobject_cast<QGroupBox*>(driveTable_->parentWidget());
+    basicForm_->setRowVisible(timeStepSpin_, !statics);
+    basicForm_->setRowVisible(totalTimeSpin_, !statics);
+    basicForm_->setRowVisible(massModelCombo_, !statics);
+    basicForm_->setRowVisible(integratorCombo_, !statics);
+    motorsEnabled_->setVisible(!curveEditor);
+    motorSearchButton_->setVisible(!statics);
+    if (auto* hint = findChild<QLabel*>("driveScheduleHint")) hint->setVisible(!curveEditor);
+    auto* group = qobject_cast<QGroupBox*>(driveTable_->parentWidget());
     if (!group) return;
-    driveTable_->hide();
-    for (auto* b:group->findChildren<QPushButton*>()) b->hide();
-    group->setTitle(gt::ui::isEnglish() ? "Drive targets" : "驱动对象");
-    const auto summary=(gt::ui::isEnglish()
-        ? QString("Cables or spans  %1\nChambers  %2\nSupport axes  %3")
-        : QString("索及索段    %1\n气室    %2\n支座方向    %3"))
+    driveTable_->setVisible(!curveEditor);
+    for (auto* b : group->findChildren<QPushButton*>()) b->setVisible(!curveEditor);
+    group->setTitle(curveEditor ? (en ? "Drive targets" : "驱动对象") : (en ? "Cable drives" : "索驱动计划"));
+    driveSummary_->setVisible(curveEditor);
+    drivenLayout_->setAlignment(curveEditor ? Qt::AlignTop : Qt::Alignment());
+    if (!curveEditor) return;
+
+    motorOverrideButton_->hide();
+    driveSummary_->setText((en ? QString("Cables or spans  %1     Chambers  %2     Support axes  %3")
+                               : QString("索及索段  %1      气室  %2      支座方向  %3"))
         .arg(o.cableDrives.size()).arg(o.robotDynamics.value("inflationDrives").toArray().size())
-        .arg(o.robotDynamics.value("supportDrives").toArray().size());
-    group->layout()->addWidget(new QLabel(summary,group));
-    if (statics) {
-        if (auto* form=qobject_cast<QFormLayout*>(timeStepSpin_->parentWidget()->layout())) {
-            for (auto* field:{static_cast<QWidget*>(timeStepSpin_),static_cast<QWidget*>(totalTimeSpin_),
-                              static_cast<QWidget*>(massModelCombo_),static_cast<QWidget*>(integratorCombo_)})
-                if (form->indexOf(field)>=0) form->setRowVisible(field,false);
-        }
-    }
+        .arg(o.robotDynamics.value("supportDrives").toArray().size()));
+    driveSolverPanel_ = createSolverPanel(o, automaticOutputStrideDefault_, true);
+    drivenLayout_->insertWidget(0, driveSolverPanel_);
+    rigidSettings_ = contactSettings_->createRigidSettings(this);
+    commonLayout_->insertWidget(commonLayout_->count() - 1, rigidSettings_);
+    if (auto* splitter = findChild<QSplitter*>()) splitter->setSizes({480, 500});
+    const QSize available = screen()->availableGeometry().size() - QSize(32, 70);
+    resize(gt::ui::dps(en ? 1070 : 980, statics ? 540 : 660).boundedTo(available));
 }
 
 void DynamicAnalysisTaskDialog::rebuildFromTask() {
-    const gt::analysis::DynamicAnalysisOptions& options = task_.dynamicOptions;
+    auto& options = task_.dynamicOptions;
 
     motorsEnabled_->setChecked(options.useJointMotors);
     refreshMotorSummary();
     const QString type = options.analysisType.trimmed().toLower();
-    int typeIdx = analysisTypeCombo_->findData(type);
-    if (typeIdx < 0) {
-        typeIdx = 0;
+    const int typeIdx = std::max(0, analysisTypeCombo_->findData(type));
+    {
+        // Changing the analysis type by hand resets the damping model.
+        // Loading an existing task must keep its explicit model.
+        const QSignalBlocker block(analysisTypeCombo_);
+        analysisTypeCombo_->setCurrentIndex(typeIdx);
     }
-    analysisTypeCombo_->setCurrentIndex(typeIdx);
     typeStack_->setCurrentIndex(typeIdx);
 
     totalTimeSpin_->setValue(options.totalTime > 0.0 ? options.totalTime : 10.0);
@@ -1811,30 +1858,21 @@ void DynamicAnalysisTaskDialog::rebuildFromTask() {
     }
     updateGroundContactInheritance();
 
-    advNewmarkGamma_ = options.newmarkGamma;
-    advNewmarkBeta_ = options.newmarkBeta;
-    advHhtAlpha_ = options.hhtAlpha;
-    advRayleighAlphaM_ = options.rayleighAlphaM;
-    advRayleighBetaK_ = options.rayleighBetaK;
-    advDampingRatio_ = options.dampingRatio;
-    // 阻尼模型：任务有显式值则用之；否则按分析类型自动（断索=刚度，其余=瑞雷）。
-    advDampingModel_ = options.dampingModel.trimmed().isEmpty()
-                           ? (type == QStringLiteral("cable_rupture") ? QStringLiteral("stiffness")
-                                                                      : QStringLiteral("rayleigh"))
-                           : options.dampingModel.trimmed().toLower();
-    advOutputEveryNSteps_ = automaticOutputStrideDefault_
-                                ? gt::analysis::defaultDynamicOutputEveryNSteps(
-                                      timeStepSpin_->value())
-                                : std::max(1, options.outputEveryNSteps);
-    advConsiderCableFriction_ = options.considerCableFriction;
-    advCableFrictionMu_ = std::clamp(options.cableFrictionMu, 0.0, 5.0);
-    advContactStepsPerPeriod_ = std::clamp(options.contactStepsPerPeriod, 10, 1000);
-    advMaxAutomaticContactSubsteps_ =
-        std::clamp(options.maxAutomaticContactSubsteps, 1, 100000);
-    advMaxNewtonIterations_ = std::max(1, options.maxNewtonIterations);
-    advLinearSolver_ = options.linearSolver.trimmed().isEmpty()
-                           ? QStringLiteral("auto")
-                           : options.linearSolver.trimmed().toLower();
+    // Advanced edits stay in the task-local copy used by resultTask() and optimization.
+    options.dampingModel = options.dampingModel.trimmed().toLower();
+    if (options.dampingModel.isEmpty())
+        options.dampingModel = type == QStringLiteral("cable_rupture") ? QStringLiteral("stiffness")
+                                                                      : QStringLiteral("rayleigh");
+    options.outputEveryNSteps = automaticOutputStrideDefault_
+                                 ? gt::analysis::defaultDynamicOutputEveryNSteps(timeStepSpin_->value())
+                                 : std::max(1, options.outputEveryNSteps);
+    if (!driveTable_->property("managedByCurveEditor").toBool())
+        options.cableFrictionMu = std::clamp(options.cableFrictionMu, 0., 5.);
+    options.contactStepsPerPeriod = std::clamp(options.contactStepsPerPeriod, 10, 1000);
+    options.maxAutomaticContactSubsteps = std::clamp(options.maxAutomaticContactSubsteps, 1, 100000);
+    options.maxNewtonIterations = std::max(1, options.maxNewtonIterations);
+    options.linearSolver = options.linearSolver.trimmed().toLower();
+    if (options.linearSolver.isEmpty()) options.linearSolver = QStringLiteral("auto");
 
     // 已保存的地面运动：作为波库条目载入并选到对应方向。
     populateWavePool(); // 重置为内置波
@@ -1955,8 +1993,6 @@ gt::analysis::AnalysisTask DynamicAnalysisTaskDialog::resultTask() const {
     contactSettings_->save(options);
     task.options.considerGroundContact = options.considerGroundContact;
     task.options.includeRigidContact = options.rigidBodyContact;
-    options.contactStepsPerPeriod = advContactStepsPerPeriod_;
-    options.maxAutomaticContactSubsteps = advMaxAutomaticContactSubsteps_;
     options.integrator = integratorCombo_->currentData().toString() == QStringLiteral("hht")
                              ? gt::analysis::DynamicIntegrator::HHTAlpha
                              : gt::analysis::DynamicIntegrator::Newmark;
@@ -1967,21 +2003,13 @@ gt::analysis::AnalysisTask DynamicAnalysisTaskDialog::resultTask() const {
         baseStaticTaskCombo_ != nullptr && baseStaticTaskCombo_->currentData().isValid()
             ? baseStaticTaskCombo_->currentData().toInt()
             : 0;
-    options.newmarkGamma = advNewmarkGamma_;
-    options.newmarkBeta = advNewmarkBeta_;
-    options.hhtAlpha = advHhtAlpha_;
-    // 阻尼改为直接填阻尼比：αM/βK 在运行期由 ζ + 模态频率自动反算，这里清零原始系数。
-    options.dampingRatio = advDampingRatio_;
-    options.dampingModel = advDampingModel_; // "rayleigh"/"stiffness"
-    const bool preserveRayleigh = property("unifiedDriveHost").toBool() && options.analysisType=="driven"
-                                  && advDampingRatio_==0.;
-    options.rayleighAlphaM = preserveRayleigh ? advRayleighAlphaM_ : 0.;
-    options.rayleighBetaK = preserveRayleigh ? advRayleighBetaK_ : 0.;
-    options.outputEveryNSteps = advOutputEveryNSteps_;
-    options.maxNewtonIterations = advMaxNewtonIterations_;
-    options.linearSolver = advLinearSolver_;
-    options.considerCableFriction = advConsiderCableFriction_;
-    options.cableFrictionMu = advCableFrictionMu_;
+    // 驱动任务可直接指定瑞雷系数。其他模式由阻尼比和模态频率反算。
+    const bool preserveRayleigh = property("unifiedDriveHost").toBool() && options.analysisType == "driven"
+                                  && options.dampingRatio == 0.;
+    if (!preserveRayleigh) {
+        options.rayleighAlphaM = 0.;
+        options.rayleighBetaK = 0.;
+    }
     options.frictionalCables.clear(); // 运行期由 MainWindow 收集
     options.storeDeformedNodeTables = true;
 

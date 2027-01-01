@@ -1528,13 +1528,14 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
              dynOptions.resolvedVelocityImpulses) {
             ensureVelocitySubnodeMapped(impulse.subnodeId);
         }
-        // 当前状态起步：传空状态，动力服务回退到 system.initialGuess（存储几何）。
-        std::shared_ptr<gt::analysis::SealedGas> gas;
-        const auto system = gt::analysis::buildSplitSystem(tables, gas);
-        const gt::math::Vector rebasedState =
-            dynOptions.startFromCurrentState
-                ? gt::math::Vector()
-                : dynamicEquilibriumState(equilibriumResult,tables,system,materialReference);
+        // 仅平衡态起步需要转换已有解。回放直接复用求解器生成的坐标映射。
+        gt::analysis::FrameCoordinates frameCoordinates;
+        gt::math::Vector rebasedState;
+        if (!dynOptions.startFromCurrentState) {
+            std::shared_ptr<gt::analysis::SealedGas> gas;
+            const auto system = gt::analysis::buildSplitSystem(tables, gas);
+            rebasedState = dynamicEquilibriumState(equilibriumResult,tables,system,materialReference);
+        }
 
         dynOptions.considerStaticLoads = true;
         dynOptions.storeDeformedNodeTables = false;
@@ -1563,7 +1564,7 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
         if (dynOptions.considerCableFriction)
             dynOptions.slidingModel = std::make_shared<gt::model::GuiModel>(dynModel);
         output.dynamicResult = gt::analysis::DynamicAnalysisService::analyze(
-            tables, rebasedState, dynOptions, &stressRuptureCableIds);
+            tables, rebasedState, dynOptions, &stressRuptureCableIds, &frameCoordinates);
 
         // 逐帧结果装入静力载体，复用动画/曲线/包络后处理。
         gt::analysis::AnalysisTask::StaticResult staticResult;
@@ -1676,7 +1677,7 @@ BackgroundDynamicSolveResult runBackgroundDynamicSolve(
             frameStep.residualNorm = dynStep.residualNorm;
             // 逐帧只存轻量帧（去掉梁刚度矩阵/刚体记录等渲染用不到的重型数据）。
             gt::analysis::FormFindingResult fullFrame = gt::analysis::buildResultFrame(
-                frameTablesAt(dynStep), system.coordinateFunction, dynStep.displacement,
+                frameTablesAt(dynStep), frameCoordinates, dynStep.displacement,
                 output.dynamicResult.dofNumber);
             fullFrame.frameForces = dynStep.frameForces;
             zeroRupturedFrameForces(fullFrame, dynStep.time);

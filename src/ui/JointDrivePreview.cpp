@@ -108,7 +108,7 @@ enum class Member { Cable, Rod, Beam };
 struct Segment {
     Pin a, b;
     Member type;
-    int elementId;
+    int elementId, segmentIndex;
 };
 
 struct Membrane {
@@ -149,6 +149,7 @@ struct JointDrivePreview::Scene {
     std::vector<Segment> segments;
     std::vector<Membrane> membranes;
     QSet<int> eligibleCables, selectedCables, selectedMembranes;
+    QSet<QPair<int, int>> selectedSpans;
     QHash<int, QString> memberNames;
     // Routes are hit-tested against the very same screen-space segments that were painted.
     std::vector<std::pair<int, QLineF>> cableHits;
@@ -234,9 +235,9 @@ struct JointDrivePreview::Scene {
             bodies[b.body].incoming = true;
             joints.push_back(std::move(joint));
         }
-        auto segment = [&](int a, int b, Member type, int elementId = -1) {
+        auto segment = [&](int a, int b, Member type, int elementId = -1, int segmentIndex = 0) {
             if (pins.contains(a) && pins.contains(b))
-                segments.push_back({pins.value(a), pins.value(b), type, elementId});
+                segments.push_back({pins.value(a), pins.value(b), type, elementId, segmentIndex});
         };
         for (const auto& beam : model.beamElements())
             if (beam.enabled)
@@ -259,7 +260,7 @@ struct JointDrivePreview::Scene {
             }
             for (size_t i = 1; i < element.subnodeIds.size(); ++i)
                 segment(element.subnodeIds[i - 1], element.subnodeIds[i],
-                        model::isCableRole(element.role) ? Member::Cable : Member::Rod, element.id);
+                        model::isCableRole(element.role) ? Member::Cable : Member::Rod, element.id, int(i));
         }
         // Start with all supported bodies, then free roots. Revisiting a
         // body through a new edge implies a loop or conflicting supports.
@@ -362,9 +363,10 @@ JointDrivePreview::JointDrivePreview(const model::GuiModel& model, QWidget* pare
 
 JointDrivePreview::~JointDrivePreview() = default;
 
-void JointDrivePreview::setCableSelection(const QSet<int>& eligible, const QSet<int>& selected) {
+void JointDrivePreview::setCableSelection(const QSet<int>& eligible, const QSet<int>& selected,
+                                         const QSet<QPair<int, int>>& spans) {
     auto& s = *scene_;
-    if (s.eligibleCables == eligible && s.selectedCables == selected) return;
+    if (s.eligibleCables == eligible && s.selectedCables == selected && s.selectedSpans == spans) return;
     if (s.eligibleCables.isEmpty() != eligible.isEmpty()) {
         if (!eligible.isEmpty()) {
             s.defaultToolTip = toolTip();
@@ -379,6 +381,7 @@ void JointDrivePreview::setCableSelection(const QSet<int>& eligible, const QSet<
     }
     s.eligibleCables = eligible;
     s.selectedCables = selected;
+    s.selectedSpans = spans;
     if (!eligible.contains(s.hoveredCable)) s.hoveredCable = -1;
     update();
 }
@@ -613,21 +616,31 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
     auto pin = [&](const Pin& a) { return project(worldPin(a)); };
     const QColor cableColor(dark ? "#49b6ab" : "#22857e");
     const bool selecting = !s.eligibleCables.isEmpty();
-    auto drawMember = [&](int id, QPointF a, QPointF b, Member kind) {
+    const bool hasSelection = !s.selectedCables.isEmpty() || !s.selectedSpans.isEmpty();
+    struct Highlight {
+        QLineF line;
+        bool hovered, markShort;
+    };
+    std::vector<Highlight> highlights;
+    auto drawMember = [&](int id, int span, QPointF a, QPointF b, Member kind, bool routed = false) {
         const bool eligible = selecting && s.eligibleCables.contains(id);
+        const bool selected = s.selectedCables.contains(id) || s.selectedSpans.contains({id, span});
+        const bool hovered = eligible && id == s.hoveredCable;
         const bool cable = eligible || kind == Member::Cable;
         const bool beam = kind == Member::Beam;
-        if (eligible || s.selectedCables.contains(id))
+        if (eligible)
             s.cableHits.emplace_back(id, QLineF(a, b));
+        if (selected || hovered)
+            highlights.push_back({QLineF(a, b), hovered, !selecting && !routed});
         QColor color = beam ? QColor("#eb9437") : cable ? cableColor : ink;
         if (selecting && !eligible) color.setAlpha(100);
-        else if (!selecting && !s.selectedCables.isEmpty() && !s.selectedCables.contains(id))
+        else if (!selecting && hasSelection && !selected)
             color.setAlpha(110);
         p.setPen(QPen(color, dp(eligible ? 2.3 : beam ? 4 : cable ? 1.5 : 2.5), Qt::SolidLine, Qt::RoundCap));
         p.drawLine(a, b);
     };
     for (const auto& link : s.segments) {
-        drawMember(link.elementId, pin(link.a), pin(link.b), link.type);
+        drawMember(link.elementId, link.segmentIndex, pin(link.a), pin(link.b), link.type);
     }
     auto locate=[&](int id,QVector3D* out) {
         const auto it=s.shapePins.constFind(id);
@@ -647,25 +660,28 @@ void JointDrivePreview::paintEvent(QPaintEvent*) {
                 p.drawLine(screen(edge.a),screen(edge.b));
         } else {
             auto path=rendering::compound::route(e,locate,pulley);
+            const bool routed = !path.empty();
             if(path.empty()) for(int id:e.subnodeIds) {
                 QVector3D v;
                 if(!locate(id,&v)) { path.clear(); break; }
                 path.push_back(v);
             }
-            for (size_t i = 1; i < path.size(); ++i)
-                drawMember(e.id, screen(path[i-1]), screen(path[i]), Member::Cable);
+            // Match viewport picking. The many chords around a pulley belong
+            // to the adjacent spans and do not each need a short-span marker.
+            for (size_t i = 1; i < path.size(); ++i) {
+                const int span = routed ? int(rendering::compound::routeSegment(e, i, path.size())) + 1 : int(i);
+                drawMember(e.id, span, screen(path[i-1]), screen(path[i]), Member::Cable, routed);
+            }
         }
     }
-    // Draw full routes over the mesh and over crossing lines. A dark/light
+    // Draw selected spans over the mesh and over crossing lines. A dark/light
     // outline keeps them visible against both the mesh and the canvas.
     for (int pass = 0; pass < 2; ++pass) {
-        for (const auto& [id, line] : s.cableHits) {
-            const bool hovered = id == s.hoveredCable;
-            if (!hovered && !s.selectedCables.contains(id)) continue;
+        for (const auto& [line, hovered, markShort] : highlights) {
             const auto color = hovered ? QColor(dark ? "#ffffff" : "#1475d1") : selectedColor;
             p.setPen(QPen(pass ? color : paper, dp(pass ? 3.2 : 5.5), Qt::SolidLine, Qt::RoundCap));
             p.drawLine(line);
-            if (pass && !selecting && line.length()<dp(18)) {
+            if (pass && markShort && line.length()<dp(18)) {
                 p.setPen(QPen(color,dp(1.6)));
                 p.setBrush(Qt::NoBrush);
                 p.drawEllipse(line.center(),dp(5),dp(5));

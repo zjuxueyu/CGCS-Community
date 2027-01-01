@@ -7,6 +7,7 @@
 
 namespace gt::analysis {
 struct DriveTimePath;
+using FrameCoordinates = decltype(CasadiEquilibriumSystem::coordinateFunction);
 
 // 非线性动力时程分析。
 //
@@ -21,10 +22,13 @@ struct DriveTimePath;
 // a0=1/(βΔt²)），线性求解用稀疏 LU。不使用 Levenberg-Marquardt。
 class DynamicAnalysisService {
 public:
+    // Optional coordinate map for playback. It owns only the coordinate
+    // evaluator, so callers need not build a second equilibrium system.
     static DynamicAnalysisResult analyze(const SolverTables& tables,
                                          const gt::math::Vector& equilibriumState,
                                          const DynamicAnalysisOptions& options = DynamicAnalysisOptions(),
-                                         const std::unordered_set<int>* stressRuptureCableIds = nullptr);
+                                         const std::unordered_set<int>* stressRuptureCableIds = nullptr,
+                                         FrameCoordinates* frameCoordinates = nullptr);
 
     static DynamicAnalysisResult analyze(const SolverTables& tables,
                                          const gt::math::Vector& equilibriumState,

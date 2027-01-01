@@ -40,7 +40,7 @@
 
 #include "analysis/CasadiEquilibriumSystemBuilder.h"
 #include "analysis/FormFindingService.h"
-#include "analysis/ModalAnalysisService.h"
+#include "analysis/DampingModes.h"
 #include "analysis/ModalMassMatrixBuilder.h"
 #include "analysis/IdealJointDrive.h"
 #include "analysis/IdealJointSystem.h"
@@ -356,7 +356,8 @@ void applyMotorOverrides(SolverTables& tables, const QJsonArray& overrides) {
 static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTables,
         const Vector& equilibriumState, const DynamicAnalysisOptions& supplied,
         const std::unordered_set<int>* stressRuptureCableIds,
-        const CableTrajectoryDerivative* requested, const DriveTimePath* path=nullptr) {
+        const CableTrajectoryDerivative* requested, const DriveTimePath* path=nullptr,
+        FrameCoordinates* frameCoordinates=nullptr) {
     DynamicAnalysisResult result;
     const auto& modelSettings=inputTables.modelContactOptions;
     const bool unified=modelSettings.value("unifiedContact").toBool();
@@ -587,6 +588,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         return base;
     };
     CasadiEquilibriumSystem system = buildEquilibriumSystem(tables);
+    if (frameCoordinates) *frameCoordinates = system.coordinateFunction;
     const SupportDrivePath supports(tables, options.analysisType == "driven"
         ? options.robotDynamics.value("supportDrives") : QJsonValue(QJsonValue::Undefined), true);
     DriveTimePath withSupports;
@@ -1202,7 +1204,14 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
         std::vector<double> omegas;
         int contactDominatedModes = 0;
         try {
-            const ModalAnalysisResult modal = ModalAnalysisService::analyze(tables, x0, modalOpts);
+            // Damping is calibrated against the elastic model. In particular,
+            // the condensed sliding tangent must never replace that stiffness.
+            const bool sameStiffness = !sliding && tensionOnly.empty() && !idealCount &&
+                                       !path && !timedPairs && !requested;
+            const bool sameMass = !massOptions.buildDynamics && !massOptions.enableJointMotors &&
+                                  massOptions.robotDynamics.isEmpty();
+            const ModalAnalysisResult modal = detail::dampingModes(
+                tables, x0, modalOpts, sameStiffness ? &system : nullptr, sameMass ? &mass : nullptr);
             const bool classifyContactModes =
                 excludeGroundFromStiffnessDamping && modal.modeVectors.rows() == dofNumber
                 && modal.massMatrix.rows() == dofNumber && modal.massMatrix.cols() == dofNumber;
@@ -1976,7 +1985,7 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
     };
     std::vector<DriveState> drives;
     {
-        const auto segments=cableDriveSegments(options,sliding.get());
+        const auto segments=cableDriveSegments(options,sliding.get(),tables);
         int index=0;
         for (const DrivenCableSchedule& schedule : options.cableDrives) {
             const auto segment=segments[index++];
@@ -3466,7 +3475,8 @@ static DynamicAnalysisResult integrateTimeHistory(const SolverTables& inputTable
 DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables,
                                                       const Vector& equilibriumState,
                                                       const DynamicAnalysisOptions& options,
-                                                      const std::unordered_set<int>* stressRuptureCableIds) {
+                                                      const std::unordered_set<int>* stressRuptureCableIds,
+                                                      FrameCoordinates* frameCoordinates) {
     if (options.robotDynamics["slidingInterface"].toObject()["mode"] == "cycle")
         throw std::invalid_argument("旧版专用循环已停用。请用驱动模拟中的支座位移重新定义工况。");
     if (options.analysisType == "driven" && options.robotDynamics.value("quasiStatic").toBool()) {
@@ -3477,12 +3487,13 @@ DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables
             if (!overrides.toArray().isEmpty()) {
                 auto adjusted = tables;
                 applyMotorOverrides(adjusted, overrides.toArray());
-                return analyzeDriveEquilibrium(adjusted, equilibriumState, options);
+                return analyzeDriveEquilibrium(adjusted, equilibriumState, options, frameCoordinates);
             }
         }
-        return analyzeDriveEquilibrium(tables, equilibriumState, options);
+        return analyzeDriveEquilibrium(tables, equilibriumState, options, frameCoordinates);
     }
-    return integrateTimeHistory(tables, equilibriumState, options, stressRuptureCableIds, nullptr);
+    return integrateTimeHistory(tables, equilibriumState, options, stressRuptureCableIds,
+                                nullptr, nullptr, frameCoordinates);
 }
 
 DynamicAnalysisResult DynamicAnalysisService::analyze(const SolverTables& tables,
