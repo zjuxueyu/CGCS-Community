@@ -170,11 +170,10 @@ function renderUpdates() {
   const version = $("updateVersion").textContent;
   const currentGuide = root + "/blob/" + version + "/docs/";
   const guide = root + "/blob/v0.12.0/docs/";
-  const downloads = root + "/releases/download/" + version + "/";
   const changes = [
-    [currentGuide + "UPDATES.md", "版本更新", "Software updates",
-     "从 v0.12.1 起，可在软件内检查新版本。若有匹配的增量包，只需下载新增和变更的文件。旧版及个人工程保留。",
-     "Starting with v0.12.1, check for releases in CGCS. A matching incremental package downloads only new and changed files. The old version and personal projects stay in place."],
+    [root + "/blob/main/docs/UPDATES.md", "版本更新", "Software updates",
+     "首次使用或从旧版升级，请下载 v0.12.1 完整版。从该版本起，CGCS 启动时会自动检查更新，发现新版本后提示用户。",
+     "Download the full v0.12.1 installer or portable ZIP for a new installation or an upgrade. Starting with this version, CGCS checks for updates on startup and lets you know when a new release is available."],
     [currentGuide + "SLIDING_CABLES.md", "连续索驱动", "Cable drives",
      "在驱动时程中点选或框选索段。启用索摩擦后，可在所选段施加收放量，并查看各段张力和导向点滑移。",
      "Select cable segments in the drive timeline. With cable friction enabled, reel in or pay out at the selected segments and inspect segment tensions and slip at the guides."],
@@ -212,8 +211,6 @@ function renderUpdates() {
   const rows = entries => entries.map(([href,zh,eng,a,b]) =>
     `<div><a href="${href}">${t(zh,eng)}${icon(href.startsWith("#") ? "down" : "arrow")}</a><p>${t(a,b)}</p></div>`).join("");
   $("updateList").innerHTML = rows(changes) +
-    `<div class="updateFiles"><a href="${downloads}CGCS-Update-0.12.0-to-0.12.1.exe">${icon("export")}${t("v0.12.0 → v0.12.1 增量包", "v0.12.0 → v0.12.1 incremental update")}</a>` +
-    `<a href="${downloads}CGCS-Source.zip">${icon("export")}${t("下载源码", "Source ZIP")}</a><a href="${downloads}SHA256SUMS.txt">SHA-256</a><a href="${root}/releases">${t("历史版本", "All versions")}${icon("arrow")}</a></div>` +
     '<h3 class="releaseVersion">v0.12.0</h3>' + rows(membrane) +
     '<h3 class="releaseVersion">v0.11.0</h3>' + rows(previous);
 }
